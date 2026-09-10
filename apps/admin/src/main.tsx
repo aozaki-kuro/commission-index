@@ -5,6 +5,7 @@ import { preloadAdminRoute } from './app/routePreload'
 import '@fontsource/ibm-plex-sans/latin-400.css'
 import '@fontsource/ibm-plex-sans/latin-500.css'
 import '@fontsource/ibm-plex-sans/latin-600.css'
+import 'react-easy-crop/react-easy-crop.css'
 import './styles/globals.css'
 
 const rootElement = document.getElementById('root')
