@@ -96,21 +96,32 @@ function DialogContent({
   className,
   children,
   variant = 'default',
+  onOverlayClick,
   onPointerDownOutside,
   onInteractOutside,
   ...props
 }: React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content> & {
   ref?: React.RefObject<React.ComponentRef<typeof DialogPrimitive.Content> | null>
   variant?: DialogContentVariant
+  onOverlayClick?: () => void
 }) {
+  const overlayRef = React.useRef<HTMLDivElement>(null)
   return (
     <DialogPortal>
-      <DialogOverlay variant={variant} />
+      <DialogOverlay
+        ref={overlayRef}
+        variant={variant}
+        onClick={onOverlayClick && ((event) => {
+          if (event.button === 0 && !event.ctrlKey && event.currentTarget.dataset.state === 'open')
+            onOverlayClick()
+        })}
+      />
       <DialogPrimitive.Content
         ref={ref}
         className={cn(dialogContentBase[variant], className)}
         onPointerDownOutside={(event) => {
-          if (isToastInteraction(event)) {
+          // A nested Select can take Radix's outside dismissal. Handle the backdrop on click once.
+          if (isToastInteraction(event) || (onOverlayClick && event.target === overlayRef.current)) {
             event.preventDefault()
             return
           }
