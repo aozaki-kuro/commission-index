@@ -5,7 +5,7 @@ import type {
 } from '@commission-index/domain'
 import type { ChangeEvent } from 'react'
 import type { FormState } from '../../lib/formState'
-import { IconTrash, IconUpload } from '@tabler/icons-react'
+import { IconPhotoUp, IconTrash } from '@tabler/icons-react'
 import {
   useActionState,
   useEffect,
@@ -399,7 +399,7 @@ export function CommissionEditForm({
               disabled:cursor-not-allowed disabled:opacity-50
             "
           >
-            <IconUpload className="size-4" stroke={1.8} aria-hidden="true" />
+            <IconPhotoUp className="size-4" stroke={1.8} aria-hidden="true" />
           </button>
         </div>
 
