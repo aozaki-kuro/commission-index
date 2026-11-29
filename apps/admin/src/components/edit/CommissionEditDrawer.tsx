@@ -91,7 +91,7 @@ export function CommissionEditDrawer({
             handleRequestClose()
         }}
       >
-        <DialogContent variant="sheet" aria-describedby={undefined}>
+        <DialogContent variant="sheet" aria-describedby={undefined} onOverlayClick={handleRequestClose}>
           <DialogHeader>
             <DialogTitle
               aria-label={displayCommission

@@ -502,6 +502,44 @@ test('edit aligns field edges, preserves grouped values and floats persistent er
   expect(await dialog.evaluate(element => element.scrollWidth)).toBeLessThanOrEqual(390)
 })
 
+const backdropClick = {
+  position: { x: 10, y: 10 },
+}
+
+test('one backdrop click closes the edit drawer with Character open', async ({ page }) => {
+  await mockApi(page)
+  const dialog = await openEdit(page)
+  await dialog.getByRole('combobox', { name: 'Character', exact: true }).click()
+  await expect(page.getByRole('listbox')).toBeVisible()
+
+  await page.locator('[data-dialog-overlay="sheet"]').click(backdropClick)
+  await expect(page.getByRole('listbox')).toBeHidden()
+  await expect(dialog).toBeHidden()
+})
+
+test('one backdrop click with Character open asks before discarding an edit', async ({ page }) => {
+  await mockApi(page)
+  const dialog = await openEdit(page)
+  const character = dialog.getByRole('combobox', { name: 'Character', exact: true })
+  await character.click()
+  await page.getByRole('option', { name: 'Character 2', exact: true }).click()
+  await character.click()
+  await expect(page.getByRole('listbox')).toBeVisible()
+
+  const backdrop = page.locator('[data-dialog-overlay="sheet"]')
+  await backdrop.click(backdropClick)
+  const confirmation = page.getByRole('alertdialog', { name: 'Discard unsaved changes?' })
+  const keepEditing = confirmation.getByRole('button', { name: 'Keep editing' })
+  await expect(keepEditing).toBeFocused()
+  await keepEditing.click()
+  await expect(confirmation).toBeHidden()
+  await expect(character).toHaveText('Character 2')
+  await expect(page.getByRole('listbox')).toBeHidden()
+  await backdrop.click(backdropClick)
+  await confirmation.getByRole('button', { name: 'Discard', exact: true }).click()
+  await expect(dialog).toBeHidden()
+})
+
 test('one-card loading stays the same height, warm refresh is silent and search is lazy', async ({ page }) => {
   const control = await mockApi(page)
   await page.goto('/create')
