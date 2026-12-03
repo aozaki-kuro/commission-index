@@ -12,8 +12,10 @@ const api = vi.hoisted(() => ({
   mark: vi.fn(),
   notify: vi.fn(),
   saved: vi.fn(),
+  suggest: vi.fn(),
 }))
 vi.mock('../lib/adminActions', () => ({ saveCharacterAliasesBatchAction: api.character, saveCreatorAliasesBatchAction: api.creator, saveKeywordAliasesBatchAction: api.keyword }))
+vi.mock('../lib/adminApi', () => ({ suggestAdminAliases: api.suggest }))
 vi.mock('../lib/dataUpdateSignal', () => ({ notifyDataUpdate: api.notify }))
 vi.mock('../lib/pendingRebuildSignal', () => ({ markPendingRebuild: api.mark }))
 
@@ -51,6 +53,7 @@ describe('alias draft and batch editing', () => {
     vi.clearAllMocks()
     for (const action of [api.character, api.creator, api.keyword])
       action.mockReset().mockResolvedValue({ status: 'success', message: 'Saved' })
+    api.suggest.mockReset()
   })
   afterEach(async () => {
     await act(async () => root.unmount())
@@ -161,5 +164,206 @@ describe('alias draft and batch editing', () => {
     await submit('keyword')
     expect(api.mark).toHaveBeenCalledOnce()
     expect(payload('keyword')).toEqual([])
+  })
+
+  it('keeps Character manual, filters Missing by baseline, and supports single-row suggest + accept + merge + save', async () => {
+    await act(async () => root.render(
+      <FloatingNoticeProvider>
+        <AdminAliasesDashboard
+          characters={characters}
+          creators={[
+            {
+              creatorName: '七市',
+              aliases: ['Nanashi'],
+              commissionCount: 2,
+            },
+            { creatorName: '温野りょく', aliases: [], commissionCount: 1 },
+          ]}
+          keywords={[
+            {
+              baseKeyword: 'Hoshimachi Suisei',
+              aliases: ['Suisei'],
+              commissionCount: 3,
+            },
+            { baseKeyword: 'isj', aliases: [], commissionCount: 4 },
+          ]}
+          onSaved={api.saved}
+        />
+      </FloatingNoticeProvider>,
+    ))
+
+    expect(panel('character').querySelector('button[aria-label^="Suggest alias"]')).toBeNull()
+    expect(panel('character').textContent).not.toContain('Suggest missing')
+
+    await tab('creator')
+    const missingToggle = [
+      ...panel('creator').querySelectorAll('button'),
+    ].find(button => button.textContent?.includes('Missing ('))!
+    await act(async () => missingToggle.click())
+    expect([
+      ...panel('creator').querySelectorAll<HTMLInputElement>('input[type="text"]'),
+    ]).toHaveLength(1)
+
+    api.suggest.mockResolvedValueOnce({
+      kind: 'creator',
+      mode: 'llm_web_search',
+      webSearchFallback: false,
+      notice: null,
+      suggestions: [
+        {
+          term: '温野りょく',
+          aliases: ['UnoRyoku'],
+          source: 'web_search',
+          reason: 'Pixiv profile spelling',
+        },
+      ],
+    })
+
+    const suggestRowBtn = panel('creator').querySelector<HTMLButtonElement>('button[aria-label="Suggest alias for 温野りょく"]')!
+    await act(async () => suggestRowBtn.click())
+    await vi.waitFor(() => {
+      expect(panel('creator').textContent).toContain('UnoRyoku')
+      expect(panel('creator').textContent).toContain('Web search · Pixiv profile spelling')
+    })
+
+    const acceptBtn = [
+      ...panel('creator').querySelectorAll('button'),
+    ].find(button => button.textContent === 'Accept')!
+    await act(async () => acceptBtn.click())
+
+    // Row stays visible and focused under Missing because filtering reads baseline, not draft.
+    const creatorInputs = [
+      ...panel('creator').querySelectorAll<HTMLInputElement>('input[type="text"]'),
+    ]
+    expect(creatorInputs).toHaveLength(1)
+    expect(creatorInputs[0]!.value).toBe('UnoRyoku')
+    expect(panel('creator').textContent).not.toContain('Pixiv profile spelling')
+
+    await submit('creator')
+    expect(JSON.parse(api.creator.mock.calls[0]![1].get('rowsJson'))).toEqual([
+      { creatorName: '温野りょく', aliases: 'UnoRyoku' },
+    ])
+
+    // Keyword accept merges without duplicating existing case variants.
+    await tab('keyword')
+    api.suggest.mockResolvedValueOnce({
+      kind: 'keyword',
+      mode: 'llm',
+      webSearchFallback: true,
+      notice: 'Web search was unavailable on the upstream model; suggestions were generated without web search.',
+      suggestions: [
+        {
+          term: 'Hoshimachi Suisei',
+          aliases: ['suisei', '星街すいせい'],
+          source: 'llm',
+          reason: 'Japanese name',
+        },
+      ],
+    })
+    await act(async () => panel('keyword').querySelector<HTMLButtonElement>('button[aria-label="Suggest alias for Hoshimachi Suisei"]')!.click())
+    await vi.waitFor(() => {
+      expect(panel('keyword').textContent).toContain('Web search was unavailable on the upstream model')
+      expect(panel('keyword').textContent).toContain('Model (no web search) · Japanese name')
+    })
+    const acceptKeyword = [
+      ...panel('keyword').querySelectorAll('button'),
+    ].find(button => button.textContent === 'Accept')!
+    await act(async () => acceptKeyword.click())
+    expect(panel('keyword').querySelectorAll<HTMLInputElement>('input[type="text"]')[0]!.value).toBe('Suisei, 星街すいせい')
+  })
+
+  it('chunks batch Suggest missing requests by 5, preserves partial successes on failure, and supports Accept all', async () => {
+    const manyCreators = Array.from({ length: 7 }, (_, index) => ({
+      creatorName: `絵師${index + 1}`,
+      aliases: [],
+      commissionCount: 1,
+    }))
+    await act(async () => root.render(
+      <FloatingNoticeProvider>
+        <AdminAliasesDashboard
+          characters={characters}
+          creators={manyCreators}
+          keywords={[]}
+          onSaved={api.saved}
+        />
+      </FloatingNoticeProvider>,
+    ))
+
+    await tab('creator')
+    api.suggest
+      .mockResolvedValueOnce({
+        kind: 'creator',
+        mode: 'deterministic_only',
+        webSearchFallback: false,
+        notice: 'ALIAS_LLM_API_KEY is not configured. Showing local link and kana hints only.',
+        suggestions: [
+          {
+            term: '絵師1',
+            aliases: ['Eshi1'],
+            source: 'link_handle',
+            reason: 'From Twitter @eshi1',
+          },
+          {
+            term: '絵師2',
+            aliases: [],
+            source: 'none',
+            reason: 'No local link handle or kana hint found',
+          },
+          {
+            term: '絵師3',
+            aliases: ['Eshi3'],
+            source: 'kana',
+            reason: 'From kana reading',
+          },
+          {
+            term: '絵師4',
+            aliases: [],
+            source: 'none',
+            reason: 'No local link handle or kana hint found',
+          },
+          {
+            term: '絵師5',
+            aliases: [],
+            source: 'none',
+            reason: 'No local link handle or kana hint found',
+          },
+        ],
+      })
+      .mockRejectedValueOnce(new Error('Upstream timeout'))
+
+    const suggestMissingBtn = [
+      ...panel('creator').querySelectorAll('button'),
+    ].find(button => button.textContent?.includes('Suggest missing (7)'))!
+    await act(async () => suggestMissingBtn.click())
+
+    await vi.waitFor(() => {
+      expect(api.suggest).toHaveBeenCalledTimes(2)
+      expect(panel('creator').textContent).toContain('Stopped after partial suggestions: Upstream timeout')
+      expect(panel('creator').textContent).toContain('Eshi1')
+      expect(panel('creator').textContent).toContain('Eshi3')
+    })
+
+    expect(api.suggest.mock.calls[0]).toEqual([
+      'creator',
+      ['絵師1', '絵師2', '絵師3', '絵師4', '絵師5'],
+      expect.any(AbortSignal),
+    ])
+    expect(api.suggest.mock.calls[1]).toEqual([
+      'creator',
+      ['絵師6', '絵師7'],
+      expect.any(AbortSignal),
+    ])
+
+    const acceptAllBtn = [
+      ...panel('creator').querySelectorAll('button'),
+    ].find(button => button.textContent === 'Accept all')!
+    await act(async () => acceptAllBtn.click())
+
+    const inputs = [
+      ...panel('creator').querySelectorAll<HTMLInputElement>('input[type="text"]'),
+    ]
+    expect(inputs[0]!.value).toBe('Eshi1')
+    expect(inputs[2]!.value).toBe('Eshi3')
+    expect(panel('creator').textContent).toContain('No alias suggested')
   })
 })

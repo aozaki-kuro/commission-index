@@ -1,5 +1,12 @@
-import type { CharacterStatus } from '../../../packages/domain/src/index'
+import type { AliasSuggestionKind, CharacterStatus } from '../../../packages/domain/src/index'
+import type { AliasSuggestionEnv } from './adminAliasSuggestions'
 import type { D1DatabaseLike } from './adminPersistence'
+import {
+  normalizeCreatorName,
+  normalizeKeywordAliasKey,
+  normalizeKeywordBaseTerm,
+} from '../../../packages/domain/src/index'
+import { MAX_SUGGEST_ITEMS, suggestAliases } from './adminAliasSuggestions'
 import { failure, failureFrom, handleAdminReadRequest, json, parseIdFromPath, success } from './adminData'
 import { INTEREST_SINCE, loadInterestCounts, loadLinkClicks } from './adminInterest'
 import {
@@ -36,7 +43,7 @@ const COMMISSION_ITEM_ID_PATTERN = /^\/api\/admin\/commissions\/(\d+)$/
 const COMMISSION_SOURCE_IMAGE_PATH_PATTERN = /^\/api\/admin\/commissions\/\d+\/source-image$/
 const COMMISSION_SOURCE_IMAGE_ID_PATTERN = /^\/api\/admin\/commissions\/(\d+)\/source-image$/
 
-export interface Env {
+export interface Env extends AliasSuggestionEnv {
   DB?: unknown
   IMAGES?: unknown
   GITHUB_DISPATCH_TOKEN?: string
@@ -845,6 +852,58 @@ const BATCH_WRITE_ROUTES: Record<string, {
   },
 }
 
+function parseAliasSuggestionRequest(body: Record<string, unknown>):
+  | { ok: true, kind: AliasSuggestionKind, items: string[] }
+  | { ok: false, message: string } {
+  const kind = body.kind
+  if (kind !== 'creator' && kind !== 'keyword') {
+    return { ok: false, message: 'Suggestion kind must be "creator" or "keyword".' }
+  }
+
+  if (!Array.isArray(body.items) || body.items.length === 0) {
+    return { ok: false, message: 'Suggestion items must be a non-empty array.' }
+  }
+
+  if (body.items.length > MAX_SUGGEST_ITEMS) {
+    return { ok: false, message: `At most ${MAX_SUGGEST_ITEMS} items may be suggested per request.` }
+  }
+
+  const deduped = new Map<string, string>()
+  for (const rawItem of body.items) {
+    if (typeof rawItem !== 'string') {
+      return { ok: false, message: 'Each suggestion item must be a non-empty string.' }
+    }
+    if ([...rawItem].some(character => character.charCodeAt(0) <= 0x1F || character.charCodeAt(0) === 0x7F)) {
+      return { ok: false, message: 'Each suggestion item must be valid text.' }
+    }
+
+    const normalized = kind === 'creator'
+      ? normalizeCreatorName(rawItem)
+      : normalizeKeywordBaseTerm(rawItem)
+    if (!normalized) {
+      return { ok: false, message: 'Each suggestion item must be a non-empty string.' }
+    }
+    if (normalized.length > MAX_ALIAS_TERM_LENGTH) {
+      return { ok: false, message: `Each suggestion item must be ${MAX_ALIAS_TERM_LENGTH} characters or fewer.` }
+    }
+
+    const dedupeKey = kind === 'creator'
+      ? normalized
+      : (normalizeKeywordAliasKey(normalized) ?? normalized.toLowerCase())
+    if (!deduped.has(dedupeKey)) {
+      deduped.set(dedupeKey, normalized)
+    }
+  }
+
+  return {
+    ok: true,
+    kind,
+    items: [
+      ...deduped.values(),
+    ],
+  }
+}
+
 async function handleBatchWriteRequest(request: Request, env: Env) {
   if (request.method !== 'POST') {
     return null
@@ -945,6 +1004,36 @@ export async function handleAdminApiRequest(
     }
     catch (error) {
       return failureFrom(error, 'Failed to dispatch rebuild.', 502)
+    }
+  }
+
+  if (request.method === 'POST' && pathname === '/api/admin/aliases/suggest') {
+    const jsonResult = await readJsonBody(request)
+    if (!jsonResult.ok) {
+      return jsonResult.response
+    }
+
+    const parsed = parseAliasSuggestionRequest(jsonResult.body)
+    if (!parsed.ok) {
+      return failure(parsed.message)
+    }
+
+    const db = resolveD1Database(env.DB)
+    if (!db) {
+      return bindingFailure('Admin worker DB binding is required for this route.')
+    }
+
+    try {
+      const result = await suggestAliases(db, env, {
+        kind: parsed.kind,
+        items: parsed.items,
+      })
+      return result.ok
+        ? json(result.data)
+        : failure(result.message, 502)
+    }
+    catch (error) {
+      return failureFrom(error, 'Failed to generate alias suggestions.', 500)
     }
   }
 

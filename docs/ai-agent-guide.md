@@ -107,6 +107,7 @@ origins; non-GET requests from any other `Origin` return `403` before any handle
   only a trailing ` (part N)` is folded, so `Q (part 2)` and `Q` are one row but `q` is another.
 - `GET /aliases/bootstrap` hides creator/keyword rows that collide with a higher-priority name, so a
   name you just saved under one type may not show up in that list.
+- `POST /aliases/suggest` is read-only/single-attempt: it returns suggestions for `creator` or `keyword` (`items` <= 20) without modifying D1. When `ALIAS_LLM_API_KEY` is unset, it returns `200` in `deterministic_only` mode (local link-handle and kana hints for creators). If `web_search` is rejected upstream, it retries once without tools (`webSearchFallback: true`). Only allowlisted link handles/platforms and pure-kana hints leave the worker — never images, masked characters, or descriptions.
 - `POST /suggestion` is the opposite: it is a **full replace** of the featured list (empty list
   clears it, duplicates are dropped before the cap of 6). A body without a `keywords` array (or a
   `keywordsJson` array string), such as a mistyped key, is a `400` and keeps the current list.

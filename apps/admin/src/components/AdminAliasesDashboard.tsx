@@ -74,6 +74,7 @@ type AliasPanelConfig = Omit<ComponentProps<typeof AliasPanel>, 'isLoading' | 'i
 
 interface AliasTabConfig {
   label: string
+  description: string
   panel: AliasPanelConfig
   rows: AliasRow[]
   tab: AliasTab
@@ -144,15 +145,15 @@ export function AdminAliasesDashboard({
   const tabs: AliasTabConfig[] = [
     {
       label: 'Character',
+      description: 'Character aliases have top priority over creator and keyword aliases for duplicate terms.',
       panel: {
         formAction: saveCharacterAliasesBatchAction,
         title: 'Character aliases',
-        description: 'Character aliases have top priority over creator and keyword aliases for duplicate terms.',
         saveLabel: 'Save character aliases',
         errorFallback: 'Unable to save character aliases.',
         emptyMessage: 'No characters available.',
         columnHeader: 'Character',
-        placeholder: 'e.g. 七市, ななし',
+        placeholder: 'Comma-separated aliases…',
         buildPayload: buildCharacterPayload,
       },
       rows: characterRows,
@@ -160,14 +161,16 @@ export function AdminAliasesDashboard({
     },
     {
       label: 'Creator',
+      description: 'Edit romanized aliases for creators with CJK names to stabilize search matching.',
       panel: {
         formAction: saveCreatorAliasesBatchAction,
         title: 'Creator aliases',
-        description: 'Edit romanized aliases for creators with CJK names to stabilize search matching.',
         saveLabel: 'Save creator aliases',
         errorFallback: 'Unable to save creator aliases.',
         emptyMessage: 'No creators available for alias editing.',
         columnHeader: 'Creator',
+        placeholder: 'Comma-separated aliases…',
+        suggestionKind: 'creator',
         buildPayload: buildCreatorPayload,
       },
       rows: creatorRows,
@@ -175,21 +178,24 @@ export function AdminAliasesDashboard({
     },
     {
       label: 'Keyword',
+      description: 'Keywords duplicated in character or creator aliases are hidden here to avoid mapping conflicts.',
       panel: {
         formAction: saveKeywordAliasesBatchAction,
         title: 'Keyword aliases',
-        description: 'Keywords duplicated in character or creator aliases are hidden here to avoid mapping conflicts.',
         saveLabel: 'Save keyword aliases',
         errorFallback: 'Unable to save keyword aliases.',
         emptyMessage: 'No keywords available yet. Add keywords to commissions first.',
         columnHeader: 'Base keyword',
-        placeholder: 'e.g. full body, fullbody',
+        placeholder: 'Comma-separated aliases…',
+        suggestionKind: 'keyword',
         buildPayload: buildKeywordPayload,
       },
       rows: keywordRows,
       tab: 'keyword',
     },
   ]
+
+  const activeDescription = tabs.find(item => item.tab === activeTab)?.description ?? ''
 
   const handleTabKeyDown = useCallback((event: KeyboardEvent<HTMLDivElement>) => {
     const currentIndex = aliasTabs.indexOf(activeTab)
@@ -223,29 +229,34 @@ export function AdminAliasesDashboard({
   }, [activeTab])
 
   return (
-    <section className="space-y-5">
-      <div
-        ref={tablistRef}
-        role="tablist"
-        aria-label="Alias mapping sections"
-        onKeyDown={handleTabKeyDown}
-        className="
-          grid grid-cols-3 gap-1 rounded-lg bg-gray-100/80 p-1 sm:w-fit sm:min-w-96
-          dark:bg-gray-950/50
-        "
-      >
-        {tabs.map(({ label, rows, tab }) => (
-          <TabButton
-            key={tab}
-            activeTab={activeTab}
-            count={isLoading || isUnavailable
-              ? null
-              : rows.length}
-            label={label}
-            onSelect={setActiveTab}
-            tab={tab}
-          />
-        ))}
+    <section className="space-y-4">
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+        <div
+          ref={tablistRef}
+          role="tablist"
+          aria-label="Alias mapping sections"
+          onKeyDown={handleTabKeyDown}
+          className="
+            grid grid-cols-3 gap-1 rounded-lg bg-gray-100/80 p-1 sm:w-fit sm:min-w-96
+            dark:bg-gray-950/50
+          "
+        >
+          {tabs.map(({ label, rows, tab }) => (
+            <TabButton
+              key={tab}
+              activeTab={activeTab}
+              count={isLoading || isUnavailable
+                ? null
+                : rows.length}
+              label={label}
+              onSelect={setActiveTab}
+              tab={tab}
+            />
+          ))}
+        </div>
+        <p className="min-w-0 text-sm leading-relaxed text-gray-600 dark:text-gray-400">
+          {activeDescription}
+        </p>
       </div>
 
       <div>

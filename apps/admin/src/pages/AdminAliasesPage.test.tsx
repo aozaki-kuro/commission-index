@@ -8,8 +8,9 @@ import { AdminAliasesPage } from './AdminAliasesPage'
 const api = vi.hoisted(() => ({
   fetch: vi.fn(),
   cached: vi.fn(),
+  suggest: vi.fn(),
 }))
-vi.mock('../lib/adminApi', () => ({ fetchAdminJsonWithRetry: api.fetch, readCachedAdminJson: api.cached }))
+vi.mock('../lib/adminApi', () => ({ fetchAdminJsonWithRetry: api.fetch, readCachedAdminJson: api.cached, suggestAdminAliases: api.suggest }))
 vi.mock('../lib/dataUpdateSignal', () => ({
   subscribeToDataUpdates: () => () => {},
   notifyDataUpdate: vi.fn(),
