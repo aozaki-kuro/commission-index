@@ -1,4 +1,4 @@
-import type { ChangeEvent, ReactNode, RefObject } from 'react'
+import type { ChangeEvent, ReactNode } from 'react'
 import type { CommissionWorkGroupOption } from '../../lib/commissionWorkGroups'
 import { isFutureCommissionDate } from '@commission-index/domain'
 import * as Popover from '@radix-ui/react-popover'
@@ -145,6 +145,13 @@ export function CommissionCharacterField({
 
   return (
     <div className={alignedFieldStyles}>
+      <input
+        type="hidden"
+        name="characterId"
+        value={selectedCharacterId === null
+          ? ''
+          : String(selectedCharacterId)}
+      />
       <label className={fieldLabelStyles} htmlFor="create-commission-character">
         Character
       </label>
@@ -156,7 +163,6 @@ export function CommissionCharacterField({
           ? Number(value)
           : null)}
         disabled={isDisabled}
-        name="characterId"
       >
         <SelectTrigger
           id="create-commission-character"
@@ -194,48 +200,6 @@ interface CommissionWorkGroupFieldProps {
   partNumber: string
   onPartNumberChange: (value: string) => void
   visibilityControl?: ReactNode
-}
-
-const sourceImageAccept = 'image/jpeg,image/png,.jpg,.jpeg,.png'
-
-interface CommissionSourceImageFieldProps {
-  inputRef?: RefObject<HTMLInputElement | null>
-  onChange?: (event: ChangeEvent<HTMLInputElement>) => void
-}
-
-export function CommissionSourceImageField({
-  inputRef,
-  onChange,
-}: CommissionSourceImageFieldProps) {
-  return (
-    <div className={alignedFieldStyles}>
-      <label className={fieldLabelStyles} htmlFor="create-commission-source-image">
-        Source image
-      </label>
-      <input
-        ref={inputRef}
-        id="create-commission-source-image"
-        type="file"
-        name="sourceImage"
-        accept={sourceImageAccept}
-        required
-        onChange={onChange}
-        className={`
-          ${formControlStyles}
-          pointer-events-none cursor-pointer
-          file:pointer-events-auto file:mr-3 file:rounded-md file:border-0
-          file:bg-gray-100 file:px-3 file:py-1.5 file:text-sm file:font-medium
-          file:text-gray-700
-          hover:file:bg-gray-200
-          dark:file:bg-gray-800 dark:file:text-gray-200
-          dark:hover:file:bg-gray-700
-        `}
-      />
-      <p className={fieldDescriptionStyles}>
-        Choose or drop a JPG or PNG. Crop to 1280×525 before uploading.
-      </p>
-    </div>
-  )
 }
 
 export function CommissionDateField({

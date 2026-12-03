@@ -1000,36 +1000,31 @@ function isImageFullyOpaque(image: HTMLImageElement, width: number, height: numb
   return true
 }
 
-async function resolveIdentityPassthroughFile(
-  sourceFile: File | undefined,
-  image: HTMLImageElement,
-  transform: CropTransform,
-  outputScale: number,
-  drawScale: number,
-) {
-  if (
-    !sourceFile
-    || sourceFile.size <= 0
-    || sourceFile.size > MAX_PASSTHROUGH_BYTES
-    || image.naturalWidth !== SOURCE_IMAGE_WIDTH
-    || image.naturalHeight !== SOURCE_IMAGE_HEIGHT
-  ) {
-    return null
-  }
-
-  const normalizedRotation = ((transform.rotation % 360) + 360) % 360
-  if (
-    Math.min(normalizedRotation, 360 - normalizedRotation) >= 0.01
-    || Math.abs(drawScale - 1) >= 1e-3
-    || Math.abs(transform.crop.x * outputScale) >= 0.5
-    || Math.abs(transform.crop.y * outputScale) >= 0.5
-  ) {
+async function inspectPassthroughHeader(sourceFile: File): Promise<RawSourceImageHeader | null> {
+  if (sourceFile.size <= 0 || sourceFile.size > MAX_PASSTHROUGH_BYTES) {
     return null
   }
 
   const bytes = new Uint8Array(await sourceFile.arrayBuffer())
   const header = readRawSourceImageHeader(bytes)
-  if (!header || header.hasNonDefaultOrientation || header.width !== SOURCE_IMAGE_WIDTH || header.height !== SOURCE_IMAGE_HEIGHT) {
+  if (
+    !header
+    || header.hasNonDefaultOrientation
+    || header.width !== SOURCE_IMAGE_WIDTH
+    || header.height !== SOURCE_IMAGE_HEIGHT
+  ) {
+    return null
+  }
+
+  return header
+}
+
+function finalizePassthroughFile(
+  sourceFile: File,
+  header: RawSourceImageHeader,
+  image: HTMLImageElement,
+) {
+  if (image.naturalWidth !== SOURCE_IMAGE_WIDTH || image.naturalHeight !== SOURCE_IMAGE_HEIGHT) {
     return null
   }
 
@@ -1046,6 +1041,62 @@ async function resolveIdentityPassthroughFile(
         lastModified: sourceFile.lastModified,
         type: expectedMime,
       })
+}
+
+async function resolveIdentityPassthroughFile(
+  sourceFile: File | undefined,
+  image: HTMLImageElement,
+  transform: CropTransform,
+  outputScale: number,
+  drawScale: number,
+) {
+  if (
+    !sourceFile
+    || image.naturalWidth !== SOURCE_IMAGE_WIDTH
+    || image.naturalHeight !== SOURCE_IMAGE_HEIGHT
+  ) {
+    return null
+  }
+
+  const normalizedRotation = ((transform.rotation % 360) + 360) % 360
+  if (
+    Math.min(normalizedRotation, 360 - normalizedRotation) >= 0.01
+    || Math.abs(drawScale - 1) >= 1e-3
+    || Math.abs(transform.crop.x * outputScale) >= 0.5
+    || Math.abs(transform.crop.y * outputScale) >= 0.5
+  ) {
+    return null
+  }
+
+  const header = await inspectPassthroughHeader(sourceFile)
+  if (!header) {
+    return null
+  }
+
+  return finalizePassthroughFile(sourceFile, header, image)
+}
+
+/**
+ * Checks whether a picked/dropped image can skip the crop dialog directly as an untouched 1280×525 source.
+ * Keeps header/opacity/decode guards aligned with `exportCroppedImage` without importing Cropper.js.
+ */
+export async function tryDirectPassthroughSourceImage(sourceFile: File): Promise<File | null> {
+  const header = await inspectPassthroughHeader(sourceFile)
+  if (!header) {
+    return null
+  }
+
+  const objectUrl = URL.createObjectURL(sourceFile)
+  try {
+    const image = await loadImage(objectUrl)
+    return finalizePassthroughFile(sourceFile, header, image)
+  }
+  catch {
+    return null
+  }
+  finally {
+    URL.revokeObjectURL(objectUrl)
+  }
 }
 
 interface ExportCroppedImageOptions {

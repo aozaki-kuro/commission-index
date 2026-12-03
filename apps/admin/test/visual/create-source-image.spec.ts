@@ -1,4 +1,5 @@
 import type { Page } from '@playwright/test'
+import { Buffer } from 'node:buffer'
 import { expect, test } from '@playwright/test'
 import { createTestSourceImage, mockAdminApi } from './helpers'
 
@@ -37,13 +38,31 @@ async function confirmCrop(page: Page) {
   const dialog = page.getByRole('dialog', { name: 'Crop source image' })
   await expect(dialog.getByRole('button', { name: 'Use image' })).toBeEnabled()
   await dialog.getByRole('button', { name: 'Use image' }).click()
-  await expect(dialog).toBeHidden()
+  await expect(dialog).toHaveCount(0)
+}
+
+async function openCreateDrawer(page: Page) {
+  await page.goto('/edit')
+  await page.getByRole('button', { name: 'New entry', exact: true }).click()
+  await page.getByRole('dialog', { name: 'New commission' }).waitFor()
+}
+
+async function createTransparentTestSourceImage(page: Page, size = { height: 525, width: 1280 }) {
+  const dataUrl = await page.evaluate(({ height, width }) => {
+    const canvas = document.createElement('canvas')
+    canvas.width = width
+    canvas.height = height
+    const context = canvas.getContext('2d')!
+    context.fillStyle = '#9d3757'
+    context.fillRect(width * 0.25, height * 0.2, width * 0.5, height * 0.6)
+    return canvas.toDataURL('image/png')
+  }, size)
+  return Buffer.from(dataUrl.slice(dataUrl.indexOf(',') + 1), 'base64')
 }
 
 async function dropCropAndRecrop(page: Page) {
   await mockAdminApi(page)
-  await page.goto('/create')
-  await page.getByRole('heading', { name: 'Entry details' }).waitFor()
+  await openCreateDrawer(page)
   await expect(page.getByRole('button', { name: 'Edit image' })).toHaveCount(0)
 
   const base64 = (await createTestSourceImage(page)).toString('base64')
@@ -166,8 +185,7 @@ function readAttachedPixels(page: Page, points: Array<{ x: number, y: number }>)
 
 test('overflow mode lets the frame take the full image height and fills the sides', async ({ page }) => {
   await mockAdminApi(page)
-  await page.goto('/create')
-  await page.getByRole('heading', { name: 'Entry details' }).waitFor()
+  await openCreateDrawer(page)
 
   // Same proportions as a 4093×2894 artwork, which is narrower than the 1280×525 frame.
   const base64 = (await createTestSourceImage(page, { height: 1447, width: 2046 })).toString('base64')
@@ -232,22 +250,20 @@ test('overflow mode lets the frame take the full image height and fills the side
   await expect(dialog).toBeHidden()
 })
 
-test('exact 1280x525 uploads pass through untouched and downscaled exports keep 4:4:4 chroma', async ({ page }) => {
+test('exact 1280x525 opaque uploads skip cropper untouched, transparent 1280x525 opens cropper, and downscaled exports keep 4:4:4 chroma', async ({ page }) => {
   await mockAdminApi(page)
-  await page.goto('/create')
-  await page.getByRole('heading', { name: 'Entry details' }).waitFor()
+  await openCreateDrawer(page)
 
-  // 1. Exact 1280×525 opaque PNG: no upscale warning, passes through bit-for-bit untouched.
+  // 1. Exact 1280×525 opaque PNG: skips crop dialog directly, passes through bit-for-bit untouched, and keeps Edit image available.
   const exactPng = await createTestSourceImage(page, { height: 525, width: 1280 })
   await dropFile(page, {
     base64: exactPng.toString('base64'),
     name: '20260929_Exact.png',
     type: 'image/png',
   })
-  const dialog = page.getByRole('dialog', { name: 'Crop source image' })
-  await expect(dialog.getByRole('button', { name: 'Use image' })).toBeEnabled()
-  await expect(dialog.getByText(/This crop will be enlarged/)).toHaveCount(0)
-  await confirmCrop(page)
+  const cropDialog = page.getByRole('dialog', { name: 'Crop source image' })
+  await expect.poll(async () => (await readAttachedImage(page))?.name ?? null).toBe('20260929_Exact.png')
+  await expect(cropDialog).toHaveCount(0)
 
   expect(await readAttachedImage(page)).toMatchObject({
     height: 525,
@@ -258,7 +274,30 @@ test('exact 1280x525 uploads pass through untouched and downscaled exports keep 
   })
   await expect(page.getByText('Image ready (1280×525 PNG). Delivery details were suggested from the image name.')).toBeVisible()
 
-  // 2. High-res 2560×1050 PNG: downscaled via Lanczos-3 and encoded as 4:4:4 JPEG (sampling 1x1/1x1/1x1).
+  // Edit image still opens the cropper on demand for a passthrough upload.
+  await page.getByRole('button', { name: 'Edit image' }).click()
+  await expect(cropDialog.getByRole('button', { name: 'Use image' })).toBeEnabled()
+  await expect(cropDialog.getByText(/This crop will be enlarged/)).toHaveCount(0)
+  await cropDialog.getByRole('button', { name: 'Cancel' }).click()
+  await expect(cropDialog).toHaveCount(0)
+
+  // 2. Transparent 1280×525 PNG: opens crop dialog so transparency is flattened onto white.
+  const transparentPng = await createTransparentTestSourceImage(page, { height: 525, width: 1280 })
+  await dropFile(page, {
+    base64: transparentPng.toString('base64'),
+    name: '20260929_Transparent.png',
+    type: 'image/png',
+  })
+  await expect(cropDialog.getByRole('button', { name: 'Use image' })).toBeEnabled()
+  await confirmCrop(page)
+  expect(await readAttachedImage(page)).toMatchObject({
+    height: 525,
+    name: '20260929_Transparent.jpg',
+    type: 'image/jpeg',
+    width: 1280,
+  })
+
+  // 3. High-res 2560×1050 PNG: downscaled via Lanczos-3 and encoded as 4:4:4 JPEG (sampling 1x1/1x1/1x1).
   const hiResPng = await createTestSourceImage(page, { height: 1050, width: 2560 })
   await dropFile(page, {
     base64: hiResPng.toString('base64'),
@@ -299,4 +338,25 @@ test('exact 1280x525 uploads pass through untouched and downscaled exports keep 
     factors: ['1x1', '1x1', '1x1'],
     type: 'image/jpeg',
   })
+})
+
+test('exact 1280x525 opaque replacement skips cropper and uploads immediately in edit drawer', async ({ page }) => {
+  const capture = await mockAdminApi(page)
+  await page.goto('/edit')
+  const character = page.locator('[data-character-section]').first()
+  await character.locator('button[aria-controls$="-panel"]').click()
+  await character.locator('[data-commission-id]').first().click()
+
+  const exactPng = await createTestSourceImage(page, { height: 525, width: 1280 })
+  const editDialog = page.getByRole('dialog')
+  await editDialog.locator('input[type="file"]').setInputFiles({
+    buffer: exactPng,
+    mimeType: 'image/png',
+    name: 'exact-replacement.png',
+  })
+
+  await expect(page.getByText('Test source image replaced.')).toBeVisible()
+  await expect(page.getByRole('dialog', { name: 'Crop source image' })).toHaveCount(0)
+  expect(capture.sourceImageBody?.toString('latin1')).toContain('filename="exact-replacement.png"')
+  expect(capture.sourceImageBody?.toString('latin1')).toContain('Content-Type: image/png')
 })

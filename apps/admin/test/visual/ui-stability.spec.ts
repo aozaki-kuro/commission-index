@@ -275,7 +275,7 @@ async function relativeBox(locator: Locator) {
 async function openEdit(page: Page) {
   await page.goto('/edit')
   const character = page.locator('[data-character-section]').first()
-  await character.locator('button[aria-expanded]').click()
+  await character.locator('button[aria-controls$="-panel"]').click()
   await character.locator('[data-commission-id]').click()
   return page.getByRole('dialog')
 }
@@ -284,10 +284,8 @@ async function waitForMaintenanceReady(page: Page, path: string) {
   await expect(page.getByRole('main').getByRole('heading', { level: 1 })).toBeVisible()
   if (path === '/')
     await expect(page.getByRole('region', { name: 'Collection summary' })).toHaveAttribute('aria-busy', 'false')
-  if (path === '/create')
-    await expect(page.getByRole('combobox', { name: 'Character', exact: true })).toBeEnabled()
   if (path === '/edit')
-    await expect(page.getByRole('button', { name: 'Rename Character 1', exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Add entry for Character 1', exact: true })).toBeVisible()
   if (path === '/aliases')
     await expect(page.getByLabel('Character 1 aliases', { exact: true })).toBeEnabled()
   if (path === '/suggestion')
@@ -349,8 +347,7 @@ for (const { viewport, colorScheme } of [
       const documentHandle = await page.evaluateHandle(() => document)
       const routes = [
         { path: '/', label: 'Overview' },
-        { path: '/create', label: 'Create' },
-        { path: '/edit', label: 'Edit' },
+        { path: '/edit', label: 'Create & Edit' },
         { path: '/aliases', label: 'Aliases' },
         { path: '/suggestion', label: 'Suggestion' },
       ]
@@ -362,7 +359,7 @@ for (const { viewport, colorScheme } of [
         }
         await waitForMaintenanceReady(page, route.path)
         if (route.path === '/edit') {
-          await page.locator('[data-character-section]').first().locator('button[aria-expanded]').click()
+          await page.locator('[data-character-section]').first().locator('button[aria-controls$="-panel"]').click()
           await expect(page.locator('[data-commission-id]')).toHaveCount(18)
         }
         const boundaries = await collectWorkspaceBoundaries(page)
@@ -390,52 +387,69 @@ for (const { viewport, colorScheme } of [
   })
 }
 
-test('cold create keeps one form and a neutral character placeholder while data arrives', async ({ page }) => {
+test('legacy /create route redirects silently to /edit', async ({ page }) => {
+  await mockApi(page)
+  await page.goto('/create')
+  await expect(page).toHaveURL(/\/edit$/)
+  await expect(page.getByRole('heading', { level: 1, name: 'Create & Edit' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'New entry', exact: true })).toBeEnabled()
+})
+
+test('cold create & edit keeps toolbar anchors stable while data arrives and pre-fills cleanly', async ({ page }) => {
   const control = await mockApi(page)
   const gate = deferred()
   control.bootstrapGate = gate.promise
-  await page.goto('/create')
+  await page.goto('/edit')
   await page.evaluate(() => document.fonts.ready)
-  const character = page.getByRole('combobox', { name: 'Character', exact: true })
-  await expect(character).toBeDisabled()
-  await expect(character).toHaveText('Select character')
-  await expect(page.getByText('No characters available', { exact: false })).toHaveCount(0)
-  const before = await relativeBox(character)
-  const formHeight = await page.locator('form').evaluate(element => element.getBoundingClientRect().height)
+  const newEntry = page.getByRole('button', { name: 'New entry', exact: true })
+  await expect(newEntry).toBeDisabled()
+  await expect(page.getByText('No characters yet', { exact: false })).toHaveCount(0)
+  const before = await newEntry.boundingBox()
   gate.resolve()
-  await expect(character).toBeEnabled()
-  expect(await relativeBox(character)).toEqual(before)
-  expect(await page.locator('form').evaluate(element => element.getBoundingClientRect().height)).toBe(formHeight)
+  await expect(newEntry).toBeEnabled()
+  expect(await newEntry.boundingBox()).toEqual(before)
   await expect(page.locator('[data-notice-viewport="page"] > *')).toHaveCount(0)
   await expect(page.getByText('Refreshing', { exact: false })).toHaveCount(0)
+
+  await newEntry.click()
+  const dialog = page.getByRole('dialog', { name: 'New commission' })
+  await expect(dialog).toBeVisible()
+  const character = dialog.getByRole('combobox', { name: 'Character', exact: true })
+  await expect(character).toBeEnabled()
+  await expect(character).toHaveText('Select character')
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
 })
 
-test('create feedback and duplicate review never move fields or save; 320px fits', async ({ page }) => {
+test('create drawer feedback and duplicate review never move fields or save; 320px fits', async ({ page }) => {
   await mockApi(page)
   await page.setViewportSize({ width: 320, height: 844 })
-  await page.goto('/create')
-  const character = page.getByRole('combobox', { name: 'Character', exact: true })
+  await page.goto('/edit')
+  await page.getByRole('button', { name: 'New entry', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'New commission' })
+  const character = dialog.getByRole('combobox', { name: 'Character', exact: true })
   await expect(character).toBeEnabled()
   await page.evaluate(() => document.fonts.ready)
   const before = await relativeBox(character)
-  await page.getByLabel('Source image', { exact: true }).setInputFiles({
+  await dialog.getByLabel('Source image', { exact: true }).setInputFiles({
     name: 'invalid.txt',
     mimeType: 'text/plain',
     buffer: Buffer.from('invalid'),
   })
-  await expect(page.getByText('Choose a valid JPG or PNG image.')).toBeVisible()
+  await expect(dialog.getByText('Choose a valid JPG or PNG image.')).toBeVisible()
   expect(await relativeBox(character)).toEqual(before)
-  await page.getByRole('button', { name: 'Dismiss notification' }).click()
+  await dialog.getByRole('button', { name: 'Dismiss notification' }).click()
   await character.click()
   await page.getByRole('option', { name: 'Character 2', exact: true }).click()
-  await page.getByRole('textbox', { name: 'Delivery date', exact: true }).fill('2026-09-29')
-  const save = page.getByRole('button', { name: 'Save commission', exact: true })
+  await dialog.getByRole('textbox', { name: 'Delivery date', exact: true }).fill('2026-09-29')
+  const save = dialog.getByRole('button', { name: 'Save commission', exact: true })
   const saveBefore = await relativeBox(save)
-  await page.getByRole('textbox', { name: 'Creator (optional)', exact: true }).fill('Artist')
-  await expect(page.locator('[data-notice-viewport] summary').filter({ hasText: 'possible duplicate' })).toBeVisible()
+  await dialog.getByRole('textbox', { name: 'Creator (optional)', exact: true }).fill('Artist')
+  await expect(dialog.locator('[data-notice-viewport="dialog"] summary').filter({ hasText: 'possible duplicate' })).toBeVisible()
   expect(await relativeBox(save)).toEqual(saveBefore)
-  await page.locator('[data-notice-viewport] summary').filter({ hasText: 'possible duplicate' }).click()
+  await dialog.locator('[data-notice-viewport="dialog"] summary').filter({ hasText: 'possible duplicate' }).click()
   expect(await relativeBox(save)).toEqual(saveBefore)
+  expect(await dialog.evaluate(element => element.scrollWidth)).toBeLessThanOrEqual(320)
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
 })
 
@@ -540,31 +554,60 @@ test('one backdrop click with Character open asks before discarding an edit', as
   await expect(dialog).toBeHidden()
 })
 
+test('create drawer pre-selects from character + cleanly and guards dirty drafts on backdrop click', async ({ page }) => {
+  await mockApi(page)
+  await page.goto('/edit')
+  await page.getByRole('button', { name: 'Add entry for Character 2', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'New commission' })
+  const character = dialog.getByRole('combobox', { name: 'Character', exact: true })
+  await expect(character).toHaveText('Character 2')
+
+  // Opening with a pre-selected character starts clean so an immediate backdrop click closes without confirmation.
+  const backdrop = page.locator('[data-dialog-overlay="sheet"]')
+  await backdrop.click(backdropClick)
+  await expect(page.getByRole('alertdialog', { name: 'Discard unsaved changes?' })).toHaveCount(0)
+  await expect(dialog).toBeHidden()
+
+  // Editing any field triggers the discard guard, including when the Character menu is open.
+  await page.getByRole('button', { name: 'Add entry for Character 2', exact: true }).click()
+  await dialog.getByRole('textbox', { name: 'Creator (optional)', exact: true }).fill('Draft artist')
+  await character.click()
+  await expect(page.getByRole('listbox')).toBeVisible()
+  await backdrop.click(backdropClick)
+  const confirmation = page.getByRole('alertdialog', { name: 'Discard unsaved changes?' })
+  await expect(confirmation.getByRole('button', { name: 'Keep editing' })).toBeFocused()
+  await confirmation.getByRole('button', { name: 'Keep editing' }).click()
+  await expect(dialog.getByRole('textbox', { name: 'Creator (optional)', exact: true })).toHaveValue('Draft artist')
+  await backdrop.click(backdropClick)
+  await confirmation.getByRole('button', { name: 'Discard', exact: true }).click()
+  await expect(dialog).toBeHidden()
+})
+
 test('one-card loading stays the same height, warm refresh is silent and search is lazy', async ({ page }) => {
   const control = await mockApi(page)
-  await page.goto('/create')
-  await expect(page.getByRole('combobox', { name: 'Character', exact: true })).toBeEnabled()
+  await page.goto('/')
+  await expect(page.getByRole('region', { name: 'Collection summary' })).toHaveAttribute('aria-busy', 'false')
   const bootstrapGate = deferred()
   control.bootstrapGate = bootstrapGate.promise
-  await page.getByRole('link', { name: 'Edit', exact: true }).click()
-  const heading = page.getByRole('heading', { name: 'Existing commissions', exact: true })
-  await expect(heading).toBeVisible()
-  const before = await heading.boundingBox()
+  await page.getByRole('link', { name: 'Create & Edit', exact: true }).click()
+  const search = page.getByRole('searchbox', { name: 'Search commissions' })
+  await expect(search).toBeVisible()
+  const before = await search.boundingBox()
   bootstrapGate.resolve()
   await expect(page.getByText('Refreshing', { exact: false })).toHaveCount(0)
-  expect(await heading.boundingBox()).toEqual(before)
+  expect(await search.boundingBox()).toEqual(before)
   const gate = deferred()
   control.characterGate = gate.promise
   const first = page.locator('[data-character-section]').first()
   const following = page.locator('[data-character-section]').nth(1)
-  await first.locator('button[aria-expanded]').click()
+  await first.locator('button[aria-controls$="-panel"]').click()
   await expect.poll(() => control.characterRequests).toBeGreaterThan(0)
   const y = (await following.boundingBox())!.y
   gate.resolve()
   await expect(first.locator('[data-commission-id]')).toBeVisible()
   expect((await following.boundingBox())!.y).toBeCloseTo(y, 1)
   const requests = control.characterRequests
-  await page.getByRole('searchbox', { name: 'Search commissions' }).fill('Character 2')
+  await search.fill('Character 2')
   await expect(page.getByRole('button').filter({ hasText: 'Character 2 ·' })).toBeVisible()
   expect(control.characterRequests).toBe(requests)
   await page.getByRole('button').filter({ hasText: 'Character 2 ·' }).click()
@@ -572,28 +615,31 @@ test('one-card loading stays the same height, warm refresh is silent and search 
   expect(control.characterRequests).toBe(requests + 1)
 })
 
-test('new character dialog preserves the commission draft and refreshes its options', async ({ page }) => {
+test('new character dialog refreshes the character list and create selector', async ({ page }) => {
   await mockApi(page)
-  await page.goto('/create')
-  await page.getByRole('textbox', { name: 'Creator (optional)', exact: true }).fill('Draft artist')
-  await page.getByRole('button', { name: 'New character', exact: true }).click()
+  await page.goto('/edit')
+  await page.getByRole('button', { name: 'More actions', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'New character', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: 'New character' })
   await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill('New fixture character')
   await dialog.getByRole('button', { name: 'Save character', exact: true }).click()
   await expect(dialog).toBeHidden()
-  await expect(page.getByRole('textbox', { name: 'Creator (optional)', exact: true })).toHaveValue('Draft artist')
-  await page.getByRole('combobox', { name: 'Character', exact: true }).click()
+  await expect(page.locator('[data-character-section]').filter({ hasText: 'New fixture character' })).toBeVisible()
+  await page.getByRole('button', { name: 'New entry', exact: true }).click()
+  const createDialog = page.getByRole('dialog', { name: 'New commission' })
+  await createDialog.getByRole('combobox', { name: 'Character', exact: true }).click()
   await expect(page.getByRole('option', { name: 'New fixture character', exact: true })).toBeVisible()
 })
 
 test('normal motion retains page, disclosure and dialog animations', async ({ page }) => {
   await mockApi(page)
   await page.emulateMedia({ reducedMotion: 'no-preference' })
-  await page.goto('/create')
+  await page.goto('/')
+  await expect(page.getByRole('region', { name: 'Collection summary' })).toHaveAttribute('aria-busy', 'false')
+  await page.getByRole('link', { name: 'Create & Edit', exact: true }).click()
   await expect(page.locator('#admin-content > div')).toHaveCSS('animation-name', 'tabFade')
-  await page.getByRole('link', { name: 'Edit', exact: true }).click()
   const first = page.locator('[data-character-section]').first()
-  await first.locator('button[aria-expanded]').click()
+  await first.locator('button[aria-controls$="-panel"]').click()
   await expect(first.locator('[id$="-panel"]')).toHaveCSS('transition-duration', '0.2s')
   await first.locator('[data-commission-id]').click()
   await expect(page.getByRole('dialog')).toHaveCSS('animation-name', 'dialog-content-in')
@@ -606,7 +652,7 @@ test('reload restores a long-list anchor after delayed data without another scro
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/edit')
   const first = page.locator('[data-character-section]').first()
-  await first.locator('button[aria-expanded]').click()
+  await first.locator('button[aria-controls$="-panel"]').click()
   await expect(first.locator('[data-commission-id]')).toHaveCount(30)
   await page.evaluate(() => document.fonts.ready)
   await page.evaluate(() => window.scrollTo(0, 1200))
@@ -627,8 +673,10 @@ test('reload restores a long-list anchor after delayed data without another scro
 test('mobile image crop retains rotation, preview and retry until a successful save', async ({ page }) => {
   const control = await mockApi(page)
   await page.setViewportSize({ width: 390, height: 844 })
-  await page.goto('/create')
-  const source = page.locator('input[name="sourceImage"]')
+  await page.goto('/edit')
+  await page.getByRole('button', { name: 'New entry', exact: true }).click()
+  const createDrawer = page.getByRole('dialog', { name: 'New commission' })
+  const source = createDrawer.locator('input[name="sourceImage"]')
   await source.setInputFiles({
     buffer: await createTestSourceImage(page),
     mimeType: 'image/png',
@@ -651,24 +699,24 @@ test('mobile image crop retains rotation, preview and retry until a successful s
     return result
   })
   expect(output).toEqual({ type: 'image/jpeg', width: 1280, height: 525 })
-  await expect.poll(() => page.getByAltText('Cropped artwork ready to upload').evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(1280)
-  await expect(page.getByRole('button', { name: 'Save commission' })).toBeEnabled()
-  await expect(page.getByRole('textbox', { name: 'Delivery date' })).toHaveValue('2026-09-29')
-  await expect(page.getByRole('textbox', { name: 'Creator (optional)' })).toHaveValue('Artist')
+  await expect.poll(() => createDrawer.getByAltText('Cropped artwork ready to upload').evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(1280)
+  await expect(createDrawer.getByRole('button', { name: 'Save commission' })).toBeEnabled()
+  await expect(createDrawer.getByRole('textbox', { name: 'Delivery date' })).toHaveValue('2026-09-29')
+  await expect(createDrawer.getByRole('textbox', { name: 'Creator (optional)' })).toHaveValue('Artist')
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
-  await page.getByRole('combobox', { name: 'Character', exact: true }).click()
+  await createDrawer.getByRole('combobox', { name: 'Character', exact: true }).click()
   await page.getByRole('option', { name: 'Character 2', exact: true }).click()
-  await page.getByRole('textbox', { name: 'Links (optional, one per line)' }).fill('https://example.com/new')
-  await page.getByRole('button', { name: 'Save commission' }).click()
-  await expect(page.getByText('Unable to save commission.', { exact: false })).toBeVisible()
-  await expect(page.getByRole('textbox', { name: 'Links (optional, one per line)' })).toHaveValue('https://example.com/new')
+  await createDrawer.getByRole('textbox', { name: 'Links (optional, one per line)' }).fill('https://example.com/new')
+  await createDrawer.getByRole('button', { name: 'Save commission' }).click()
+  await expect(createDrawer.getByText('Unable to save commission.', { exact: false })).toBeVisible()
+  await expect(createDrawer.getByRole('textbox', { name: 'Links (optional, one per line)' })).toHaveValue('https://example.com/new')
   expect(await source.evaluate((input: HTMLInputElement) => input.files?.[0]?.type)).toBe('image/jpeg')
-  await expect.poll(() => page.getByAltText('Cropped artwork ready to upload').evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(1280)
-  await page.getByRole('button', { name: 'Dismiss notification' }).last().click()
+  await expect.poll(() => createDrawer.getByAltText('Cropped artwork ready to upload').evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(1280)
+  await createDrawer.getByRole('button', { name: 'Dismiss notification' }).click()
   control.createSucceeds = true
-  await page.getByRole('button', { name: 'Save commission' }).click()
-  await expect(page.getByAltText('Cropped artwork ready to upload')).toHaveCount(0)
-  expect(await source.evaluate((input: HTMLInputElement) => input.files?.length)).toBe(0)
+  await createDrawer.getByRole('button', { name: 'Save commission' }).click()
+  await expect(createDrawer).toBeHidden()
+  await expect(page.getByText('Commission saved.')).toBeVisible()
 })
 
 test('mobile workspace keeps all pages and navigation usable', async ({ page }) => {
@@ -679,7 +727,6 @@ test('mobile workspace keeps all pages and navigation usable', async ({ page }) 
   await page.emulateMedia({ colorScheme })
   for (const path of [
     '/',
-    '/create',
     '/edit',
     '/aliases',
     '/suggestion',
@@ -689,9 +736,7 @@ test('mobile workspace keeps all pages and navigation usable', async ({ page }) 
     await page.evaluate(() => document.fonts.ready)
     const nav = page.getByRole('navigation', { name: 'Admin sections' })
     await expect(nav.locator('[aria-current="page"]')).toHaveCount(1)
-    await expect(nav.getByRole('link').filter({ hasNotText: 'Public Site' })).toHaveCount(4)
-    if (path === '/create')
-      await expect(page.getByRole('combobox', { name: 'Character', exact: true })).toBeEnabled()
+    await expect(nav.getByRole('link').filter({ hasNotText: 'Public Site' })).toHaveCount(3)
     if (path === '/aliases')
       await expect(page.getByLabel('Character 1 aliases', { exact: true })).toBeEnabled()
     if (path === '/suggestion')
@@ -699,9 +744,10 @@ test('mobile workspace keeps all pages and navigation usable', async ({ page }) 
     if (path === '/')
       await expect(page.getByRole('region', { name: 'Collection summary' })).toHaveAttribute('aria-busy', 'false')
     if (path === '/edit') {
-      await page.locator('[data-character-section]').first().locator('button[aria-expanded]').click()
+      await page.locator('[data-character-section]').first().locator('button[aria-controls$="-panel"]').click()
       await expect(page.locator('[data-commission-id]')).toHaveCount(6)
-      await expect(page.getByRole('button', { name: 'Enter reorder mode' })).toBeVisible()
+      await expect(page.getByRole('button', { name: 'New entry', exact: true })).toBeVisible()
+      await expect(page.getByRole('button', { name: 'More actions', exact: true })).toBeVisible()
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width)
   }
@@ -710,7 +756,7 @@ test('mobile workspace keeps all pages and navigation usable', async ({ page }) 
 test('short desktop navigation and keyboard skip link keep every destination reachable', async ({ page }) => {
   await mockApi(page)
   await page.setViewportSize({ width: 1280, height: 300 })
-  await page.goto('/create')
+  await page.goto('/edit')
   await page.keyboard.press('Tab')
   await expect(page.getByRole('link', { name: 'Skip to content' })).toBeFocused()
   await page.keyboard.press('Enter')
@@ -725,7 +771,6 @@ test('all maintenance pages remain usable with doubled text size', async ({ page
   await page.setViewportSize({ width: 1280, height: 1000 })
   for (const path of [
     '/',
-    '/create',
     '/edit',
     '/aliases',
     '/suggestion',
@@ -739,13 +784,11 @@ test('all maintenance pages remain usable with doubled text size', async ({ page
       await expect(page.getByLabel('Character 1 aliases', { exact: true })).toBeEnabled()
     }
     else if (path === '/edit') {
-      await expect(page.getByRole('button', { name: 'Rename Character 1', exact: true })).toBeVisible()
+      await expect(page.getByRole('button', { name: 'Add entry for Character 1', exact: true })).toBeVisible()
     }
     else {
       await expect(page.getByRole('button', {
-        name: path === '/create'
-          ? 'Save commission'
-          : 'Save suggestions',
+        name: 'Save suggestions',
         exact: true,
       })).toBeEnabled()
     }
@@ -779,10 +822,11 @@ test('character cancellation and archive roundtrip keep visible status', async (
   const secondStatusIcon = secondCharacter.locator('[data-character-status-icon]')
   await expect(firstStatus).toHaveText('Active')
   await expect(firstStatusIcon).toHaveCount(0)
-  await expect(firstCharacter.locator('button[aria-expanded]')).toHaveAccessibleDescription('Active')
+  await expect(firstCharacter.locator('button[aria-controls$="-panel"]')).toHaveAccessibleDescription('Active')
   await expect(secondStatus).toHaveText('Active')
   await expect(secondStatusIcon).toHaveCount(0)
-  await page.getByRole('button', { name: 'Rename Character 1', exact: true }).click()
+  await page.getByRole('button', { name: 'More actions for Character 1', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Rename', exact: true }).click()
   const input = page.getByRole('textbox', { name: 'Name for Character 1', exact: true })
   await input.fill('Cancelled name')
   await expect(input).toHaveAccessibleDescription('Active')
@@ -790,7 +834,8 @@ test('character cancellation and archive roundtrip keep visible status', async (
   await page.getByRole('button', { name: 'Cancel renaming Character 1', exact: true }).click()
   await expect(input).toHaveCount(0)
   expect(control.mutations).toHaveLength(0)
-  await page.getByRole('button', { name: 'Enter reorder mode' }).click()
+  await page.getByRole('button', { name: 'More actions', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Reorder characters', exact: true }).click()
   const move = page.getByRole('button', { name: 'Move Character 2 down', exact: true })
   await move.focus()
   await page.keyboard.press('Enter')
@@ -804,7 +849,7 @@ test('character cancellation and archive roundtrip keep visible status', async (
   await expect(secondStatus).toHaveText('Archived')
   await expect(secondStatusIcon).toBeVisible()
   await expect(secondStatusIcon).toHaveAccessibleName('Archived')
-  await expect(secondCharacter.locator('button[aria-expanded]')).toHaveAccessibleDescription('Archived')
+  await expect(secondCharacter.locator('button[aria-controls$="-panel"]')).toHaveAccessibleDescription('Archived')
   await expect(page.locator('[data-stale-divider]')).toHaveText('Archived (1)')
   const restore = page.getByRole('button', { name: 'Move Character 2 up', exact: true })
   await restore.focus()
@@ -839,7 +884,7 @@ test('archived status icon stays visible with long names and doubled mobile text
   await expect(status).toHaveText('Archived')
   await expect(statusIcon).toBeVisible()
   await expect(statusIcon).toHaveAccessibleName('Archived')
-  await expect(character.locator('button[aria-expanded]')).toHaveAccessibleDescription('Archived')
+  await expect(character.locator('button[aria-controls$="-panel"]')).toHaveAccessibleDescription('Archived')
   await statusIcon.scrollIntoViewIfNeeded()
   const geometry = await character.evaluate((element) => {
     const bounds = element.getBoundingClientRect()
@@ -926,7 +971,7 @@ test('overview keeps primary actions stable and queues publishing once', async (
   control.rebuildGate = publishing.promise
   await rebuild.click()
   await expect(page.getByRole('button', { name: 'Queueing…' })).toBeDisabled()
-  await page.getByRole('navigation', { name: 'Admin sections' }).getByRole('link', { name: 'Create', exact: true }).click()
+  await page.getByRole('navigation', { name: 'Admin sections' }).getByRole('link', { name: 'Create & Edit', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Checking…' })).toBeDisabled()
   await page.getByRole('navigation', { name: 'Admin sections' }).getByRole('link', { name: 'Overview', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Queueing…' })).toBeDisabled()
@@ -1030,7 +1075,8 @@ test('keyword workspace keeps input and action anchors stable as preview and err
   await page.setViewportSize({ width: 320, height: 844 })
   await page.goto('/edit')
   await expect(page.locator('[data-character-section]').first()).toBeVisible()
-  await page.getByRole('button', { name: 'Replace keywords', exact: true }).click()
+  await page.getByRole('button', { name: 'More actions', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Replace keywords', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: 'Replace keywords', exact: true })
   const find = dialog.getByRole('textbox', { name: 'Find', exact: true })
   const save = dialog.getByRole('button', { name: 'Replace all', exact: true })
@@ -1072,7 +1118,7 @@ for (const scenario of [
     gate.resolve()
     await waitForMaintenanceReady(page, '/edit')
     const character = page.locator('[data-character-id="1"]')
-    await expect(character.locator('button[aria-expanded]')).toHaveAttribute('aria-expanded', 'false')
+    await expect(character.locator('button[aria-controls$="-panel"]')).toHaveAttribute('aria-expanded', 'false')
     await expect(page.locator('[data-character-skeleton]')).toHaveCount(0)
     const after = await character.boundingBox()
     expect(after).not.toBeNull()
@@ -1096,7 +1142,7 @@ for (const { width, count } of [
     await page.evaluate(() => document.fonts.ready)
     const first = page.locator('[data-character-section]').first()
     const following = page.locator('[data-character-section]').nth(1)
-    await first.locator('button[aria-expanded]').click()
+    await first.locator('button[aria-controls$="-panel"]').click()
     await expect.poll(() => control.characterRequests).toBe(1)
     const y = await following.evaluate(element => element.getBoundingClientRect().y + window.scrollY)
     gate.resolve()

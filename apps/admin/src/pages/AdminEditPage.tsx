@@ -379,6 +379,9 @@ export function AdminEditPage({ onReady }: { onReady?: () => void }) {
         </FloatingNotice>
       )}
       <CommissionManager
+        bootstrapState={state.payload !== null
+          ? 'ready'
+          : state.isLoading ? 'loading' : 'unavailable'}
         characters={state.payload?.characters ?? []}
         commissionSearchRows={state.payload?.commissionSearchRows ?? []}
         creatorAliases={state.payload?.creatorAliases ?? []}

@@ -22,7 +22,57 @@ vi.mock('../../lib/adminActions', () => ({
   saveCharacterOrder: api.saveOrder,
 }))
 vi.mock('./KeywordReplacePopover', () => ({
-  KeywordReplacePopover: ({ onComplete }: { onComplete: () => void }) => createElement('button', { onClick: onComplete }, 'Complete replacement'),
+  KeywordReplacePopover: ({ open, onComplete, onOpenChange }: { open: boolean, onComplete: () => void, onOpenChange: (open: boolean) => void }) => open
+    ? createElement('div', { 'role': 'dialog', 'aria-label': 'Replace keywords' }, createElement('button', {
+        onClick: () => {
+          onComplete()
+          onOpenChange(false)
+        },
+      }, 'Complete replacement'))
+    : null,
+}))
+vi.mock('../create/CommissionCreateDrawer', () => ({
+  CommissionCreateDrawer: ({
+    open,
+    initialCharacterId,
+    sessionId,
+    onClose,
+    onCreated,
+  }: {
+    open: boolean
+    initialCharacterId: number | null
+    sessionId: number
+    onClose: () => void
+    onCreated: (characterId: number, sessionId: number) => void
+  }) => open
+    ? createElement('div', {
+        'role': 'dialog',
+        'aria-label': 'New commission',
+        'data-initial-character-id': initialCharacterId === null
+          ? ''
+          : String(initialCharacterId),
+      }, `Creating ${initialCharacterId ?? 'unselected'}`, createElement('button', {
+        onClick: () => onCreated(initialCharacterId ?? 1, sessionId),
+      }, 'Save created'), createElement('button', { onClick: onClose }, 'Close creator'))
+    : null,
+}))
+vi.mock('../create/CharacterCreateDialog', () => ({
+  CharacterCreateDialog: ({
+    open,
+    onSaved,
+    onOpenChange,
+  }: {
+    open: boolean
+    onSaved: () => void
+    onOpenChange: (open: boolean) => void
+  }) => open
+    ? createElement('div', { 'role': 'dialog', 'aria-label': 'New character' }, createElement('button', {
+        onClick: () => {
+          onSaved()
+          onOpenChange(false)
+        },
+      }, 'Save character'))
+    : null,
 }))
 vi.mock('./CommissionEditDrawer', () => ({
   CommissionEditDrawer: ({ commission, discardGuardRef, onSaveSuccess, onDelete, onClose }: { commission: CommissionRow | null, discardGuardRef?: { current: ((action: () => void) => void) | null }, onSaveSuccess: (row: CommissionRow) => void, onDelete: () => void, onClose: () => void }) => commission
@@ -95,9 +145,9 @@ describe('commission manager search and disclosure lifecycle', () => {
     await act(async () => root.unmount())
     container.remove()
   })
-  const render = (searchRows = rows, refreshScope?: ReadonlySet<number> | null) => act(async () => root.render(
+  const render = (searchRows = rows, refreshScope?: ReadonlySet<number> | null, characterList = characters) => act(async () => root.render(
     <FloatingNoticeProvider>
-      <CommissionManager characters={characters} commissionSearchRows={searchRows} creatorAliases={[]} onRefresh={api.refresh} refreshScope={refreshScope} />
+      <CommissionManager characters={characterList} commissionSearchRows={searchRows} creatorAliases={[]} onRefresh={api.refresh} refreshScope={refreshScope} />
     </FloatingNoticeProvider>,
   ))
   const search = (value: string) => act(async () => {
@@ -105,10 +155,26 @@ describe('commission manager search and disclosure lifecycle', () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
     input.dispatchEvent(new Event('input', { bubbles: true }))
   })
+  const clickMenuItem = async (triggerSelector: string, itemLabel: string) => {
+    await act(async () => container.querySelector<HTMLButtonElement>(triggerSelector)!.click())
+    const item = [
+      ...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
+    ].find(button => button.textContent?.trim() === itemLabel)!
+    await act(async () => item.click())
+  }
+  const openToolbarAction = (label: string) => clickMenuItem('[aria-label="More actions"]', label)
+  const openCharacterAction = (characterName: string, label: string) =>
+    clickMenuItem(`[aria-label="More actions for ${characterName}"]`, label)
+  const triggerKeywordReplace = async () => {
+    await openToolbarAction('Replace keywords')
+    await act(async () => [
+      ...document.querySelectorAll<HTMLButtonElement>('button'),
+    ].find(button => button.textContent === 'Complete replacement')!.click())
+  }
 
   it('moves a character across the divider even when the stale group is empty', async () => {
     await render()
-    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Enter reorder mode"]')!.click())
+    await openToolbarAction('Reorder characters')
     await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Move Second down"]')!.click())
     expect(container.querySelector('#admin-character-2')?.getAttribute('data-character-status')).toBe('archived')
     expect(api.saveOrder).toHaveBeenLastCalledWith({
@@ -121,11 +187,13 @@ describe('commission manager search and disclosure lifecycle', () => {
       active: [1, 2],
       archived: [],
     })
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Exit reorder mode"]')!.click())
+    expect(container.querySelector('[aria-label="More actions"]')).not.toBeNull()
   })
 
   it('keeps focus on the pressed move control and announces the new position', async () => {
     await render()
-    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Enter reorder mode"]')!.click())
+    await openToolbarAction('Reorder characters')
     const control = (label: string) => container.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!
     const announcement = () => container.querySelector('[role="status"]')?.textContent
     const press = async (label: string) => {
@@ -153,15 +221,16 @@ describe('commission manager search and disclosure lifecycle', () => {
     expect(announcement()).toBe('First moved to position 1 of 2')
   })
 
-  it('saves the current name when focus moves to another character action', async () => {
+  it('keeps focus on the inline rename input when opened from the character menu and saves on external focus shift', async () => {
     await render()
-    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Rename First"]')!.click())
+    await openCharacterAction('First', 'Rename')
     const input = container.querySelector<HTMLInputElement>('[aria-label="Name for First"]')!
+    expect(document.activeElement).toBe(input)
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Changed name')
       input.dispatchEvent(new Event('input', { bubbles: true }))
     })
-    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Rename Second"]')!.focus())
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="More actions for Second"]')!.focus())
     expect(api.rename).toHaveBeenCalledExactlyOnceWith({ id: 1, name: 'Changed name', status: 'active' })
     expect(container.querySelector('#admin-character-1 button[aria-expanded]')?.textContent).toContain('Changed name')
   })
@@ -169,7 +238,7 @@ describe('commission manager search and disclosure lifecycle', () => {
   it('keeps the rename input outside buttons and cancels by keyboard or pointer without saving', async () => {
     await render()
     for (const interaction of ['keyboard', 'pointer']) {
-      await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Rename First"]')!.click())
+      await openCharacterAction('First', 'Rename')
       const input = container.querySelector<HTMLInputElement>('[aria-label="Name for First"]')!
       expect(input.closest('button')).toBeNull()
       await act(async () => {
@@ -195,6 +264,52 @@ describe('commission manager search and disclosure lifecycle', () => {
       expect(api.rename).not.toHaveBeenCalled()
       expect(container.querySelector('#admin-character-1 button[aria-expanded]')?.textContent).toContain('First')
     }
+  })
+
+  it('opens the create drawer from character + (pre-selected) and toolbar New entry (unselected), refreshing scoped character on save', async () => {
+    await render()
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Add entry for Second"]')!.click())
+    const drawer = document.querySelector('[role="dialog"][aria-label="New commission"]')!
+    expect(drawer.getAttribute('data-initial-character-id')).toBe('2')
+    await act(async () => [
+      ...drawer.querySelectorAll('button'),
+    ].find(button => button.textContent === 'Save created')!.click())
+    expect(document.querySelector('[role="dialog"][aria-label="New commission"]')).toBeNull()
+    expect(api.refresh).toHaveBeenCalledExactlyOnceWith({
+      characterIds: [2],
+    })
+
+    api.refresh.mockClear()
+    await act(async () => [
+      ...container.querySelectorAll('button'),
+    ].find(button => button.textContent?.includes('New entry'))!.click())
+    const globalDrawer = document.querySelector('[role="dialog"][aria-label="New commission"]')!
+    expect(globalDrawer.getAttribute('data-initial-character-id')).toBe('')
+    await act(async () => [
+      ...globalDrawer.querySelectorAll('button'),
+    ].find(button => button.textContent === 'Close creator')!.click())
+    expect(document.querySelector('[role="dialog"][aria-label="New commission"]')).toBeNull()
+    expect(api.refresh).not.toHaveBeenCalled()
+  })
+
+  it('opens New character from the toolbar menu and shows a direct New character action when empty', async () => {
+    await render([], null, [])
+    expect(container.textContent).toContain('No characters yet.')
+    expect(container.querySelector<HTMLButtonElement>('button[disabled]')?.textContent).toContain('New entry')
+    await act(async () => [
+      ...container.querySelectorAll('button'),
+    ].find(button => button.textContent?.includes('New character'))!.click())
+    const dialog = document.querySelector('[role="dialog"][aria-label="New character"]')!
+    expect(dialog).not.toBeNull()
+    await act(async () => [
+      ...dialog.querySelectorAll('button'),
+    ].find(button => button.textContent === 'Save character')!.click())
+    expect(api.refresh).toHaveBeenCalledTimes(1)
+
+    api.refresh.mockClear()
+    await render()
+    await openToolbarAction('New character')
+    expect(document.querySelector('[role="dialog"][aria-label="New character"]')).not.toBeNull()
   })
 
   it('searches bootstrap rows without fetching or changing the browse disclosures', async () => {
@@ -387,9 +502,7 @@ describe('commission manager search and disclosure lifecycle', () => {
   it('requests bootstrap refresh after keyword replacement while retaining the query', async () => {
     await render()
     await search('Second')
-    await act(async () => [
-      ...container.querySelectorAll('button'),
-    ].find(button => button.textContent === 'Complete replacement')!.click())
+    await triggerKeywordReplace()
     expect(api.refresh).toHaveBeenCalledOnce()
     expect((container.querySelector('input[aria-label="Search commissions"]') as HTMLInputElement).value).toBe('Second')
   })
@@ -405,9 +518,7 @@ describe('commission manager search and disclosure lifecycle', () => {
     api.load.mockImplementationOnce(() => new Promise((resolve) => {
       finish = resolve
     }))
-    await act(async () => [
-      ...container.querySelectorAll('button'),
-    ].find(button => button.textContent === 'Complete replacement')!.click())
+    await triggerKeywordReplace()
     if (mode === 'search')
       await search('First')
     await act(async () => (mode === 'browse'
@@ -459,9 +570,7 @@ describe('commission manager search and disclosure lifecycle', () => {
     api.load
       .mockImplementationOnce(() => new Promise((resolve) => { finishOld = resolve }))
       .mockImplementationOnce(() => new Promise((resolve) => { finishNew = resolve }))
-    await act(async () => [
-      ...container.querySelectorAll('button'),
-    ].find(button => button.textContent === 'Complete replacement')!.click())
+    await triggerKeywordReplace()
     await act(async () => container.querySelector<HTMLButtonElement>('[data-commission-id="1"]')!.click())
     await render([...rows])
     await act(async () => finishNew([
@@ -484,9 +593,7 @@ describe('commission manager search and disclosure lifecycle', () => {
       finish = resolve
     }))
     await render([...rows])
-    await act(async () => [
-      ...container.querySelectorAll('button'),
-    ].find(button => button.textContent === 'Complete replacement')!.click())
+    await triggerKeywordReplace()
     await act(async () => container.querySelector<HTMLButtonElement>('[data-commission-id="1"]')!.click())
     await act(async () => finish([
       { ...commissions[0]!, keyword: 'Before replacement' },

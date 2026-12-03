@@ -1,5 +1,5 @@
 import type { AdminCommissionSearchRow } from '@commission-index/domain'
-import { IconReplace } from '@tabler/icons-react'
+import type { RefObject } from 'react'
 import { useCallback, useMemo, useState, useTransition } from 'react'
 import { buttonStyles, fieldLabelStyles, formControlStyles } from '../../app/ui'
 import { useToast } from '../../hooks/useToast'
@@ -10,11 +10,14 @@ import {
 } from '../../lib/commissionPresentation'
 import { parseCommissionLinks } from '../../lib/popularCommissions'
 import { DialogNoticeSlot, FloatingNotice } from '../FloatingNotice'
-import { Dialog, DialogClose, DialogCloseButton, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '../ui/dialog'
+import { Dialog, DialogClose, DialogCloseButton, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../ui/dialog'
 
 interface KeywordReplacePopoverProps {
   commissionSearchRows: AdminCommissionSearchRow[]
   onComplete: () => void
+  onOpenChange: (open: boolean) => void
+  open: boolean
+  returnFocusRef?: RefObject<HTMLElement | null>
 }
 
 type MatchedCommission = AdminCommissionSearchRow & {
@@ -67,9 +70,11 @@ function computeReplacement(
 export function KeywordReplacePopover({
   commissionSearchRows,
   onComplete,
+  onOpenChange,
+  open,
+  returnFocusRef,
 }: KeywordReplacePopoverProps) {
   const toast = useToast()
-  const [open, setOpen] = useState(false)
   const [findTerm, setFindTerm] = useState('')
   const [replaceTerm, setReplaceTerm] = useState('')
   const [isPending, startTransition] = useTransition()
@@ -159,7 +164,7 @@ export function KeywordReplacePopover({
       setFindTerm('')
       setReplaceTerm('')
       setCompletedIds(new Set())
-      setOpen(false)
+      onOpenChange(false)
       toast.push({
         id: 'keyword-replace-success',
         tone: 'success',
@@ -169,12 +174,17 @@ export function KeywordReplacePopover({
       })
       onComplete()
     })
-  }, [matchesWithPreview, onComplete, toast])
+  }, [
+    matchesWithPreview,
+    onComplete,
+    onOpenChange,
+    toast,
+  ])
 
   const handleOpenChange = (isOpen: boolean) => {
     if (!isOpen && isPending)
       return
-    setOpen(isOpen)
+    onOpenChange(isOpen)
     if (!isOpen) {
       setFindTerm('')
       setReplaceTerm('')
@@ -186,17 +196,15 @@ export function KeywordReplacePopover({
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogTrigger asChild>
-        <button
-          type="button"
-          aria-label="Replace keywords"
-          className={`${buttonStyles.secondary} max-w-full min-w-0 shrink-0`}
-        >
-          <IconReplace className="size-4 shrink-0" stroke={1.8} aria-hidden="true" />
-          <span className="min-w-0 text-left break-words">Replace keywords</span>
-        </button>
-      </DialogTrigger>
-      <DialogContent className="h-[min(42rem,calc(100dvh-2rem))] max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)]">
+      <DialogContent
+        className="h-[min(42rem,calc(100dvh-2rem))] max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)]"
+        onCloseAutoFocus={(event) => {
+          if (returnFocusRef?.current) {
+            event.preventDefault()
+            returnFocusRef.current.focus()
+          }
+        }}
+      >
         <DialogHeader>
           <DialogTitle className="text-lg font-semibold text-gray-900 dark:text-gray-100">Replace keywords</DialogTitle>
           <DialogCloseButton disabled={isPending} />
