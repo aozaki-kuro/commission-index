@@ -1,12 +1,15 @@
 import type {
   AdminAliasesData,
   AdminBootstrapData,
+  AliasSuggestionKind,
+  AliasSuggestionResponse,
   HomeSuggestionAdminData,
 } from '@commission-index/domain'
 
 const DEFAULT_ATTEMPTS = 4
 const DEFAULT_BASE_DELAY_MS = 250
 const DEFAULT_REQUEST_TIMEOUT_MS = 8000
+const SUGGESTION_TIMEOUT_MS = 60_000
 const TRAILING_SLASH_PATTERN = /\/+$/
 const adminJsonCache = new Map<string, unknown>()
 
@@ -275,4 +278,55 @@ export async function fetchAdminOverviewPayload(
   writeCachedAdminJson('/api/admin/overview', payload)
 
   return payload
+}
+
+export async function suggestAdminAliases(
+  kind: AliasSuggestionKind,
+  items: string[],
+  signal?: AbortSignal,
+): Promise<AliasSuggestionResponse> {
+  const { controller, cleanup } = createAbortController(signal)
+  let didTimeout = false
+  const timeoutId = setTimeout(() => {
+    didTimeout = true
+    controller.abort()
+  }, SUGGESTION_TIMEOUT_MS)
+
+  try {
+    const response = await fetch(getAdminApiUrl('/api/admin/aliases/suggest'), {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ kind, items }),
+      signal: controller.signal,
+      cache: 'no-store',
+    })
+
+    const data = await response.json().catch(() => null) as (AliasSuggestionResponse & { message?: string }) | { message?: string } | null
+    if (!response.ok) {
+      throw new Error(data && 'message' in data && data.message
+        ? data.message
+        : `Failed to suggest ${kind} aliases (HTTP ${response.status}).`)
+    }
+    if (!data || !('suggestions' in data) || !Array.isArray(data.suggestions)) {
+      throw new Error('Alias suggestion endpoint returned an unreadable response.')
+    }
+    return data
+  }
+  catch (error) {
+    if (signal?.aborted) {
+      throw error
+    }
+    if (didTimeout) {
+      throw new Error('Alias suggestion request timed out.')
+    }
+    throw error instanceof Error
+      ? error
+      : new Error('Failed to suggest aliases.')
+  }
+  finally {
+    clearTimeout(timeoutId)
+    cleanup()
+  }
 }

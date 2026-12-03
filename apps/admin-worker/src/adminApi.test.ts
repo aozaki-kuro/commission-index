@@ -2301,4 +2301,98 @@ describe('s-7 payload bounds and replace-image retention', () => {
     expect(put).toHaveBeenCalledTimes(1)
     expect(deleteObject).not.toHaveBeenCalled()
   })
+
+  it('validates POST /api/admin/aliases/suggest inputs, enforces DB binding, and maps upstream errors to 502', async () => {
+    const invalidKind = await handleAdminApiRequest(
+      new Request(`${baseUrl}/api/admin/aliases/suggest`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          kind: 'character',
+          items: ['Lucia'],
+        }),
+      }),
+      {},
+    )
+    expect(invalidKind.status).toBe(400)
+    expect(await invalidKind.json()).toEqual({
+      status: 'error',
+      message: 'Suggestion kind must be "creator" or "keyword".',
+    })
+
+    const emptyItems = await handleAdminApiRequest(
+      new Request(`${baseUrl}/api/admin/aliases/suggest`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ kind: 'creator', items: [] }),
+      }),
+      {},
+    )
+    expect(emptyItems.status).toBe(400)
+
+    const tooManyItems = await handleAdminApiRequest(
+      new Request(`${baseUrl}/api/admin/aliases/suggest`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          kind: 'keyword',
+          items: Array.from({ length: 21 }, (_, index) => `kw-${index}`),
+        }),
+      }),
+      {},
+    )
+    expect(tooManyItems.status).toBe(400)
+
+    const missingDb = await handleAdminApiRequest(
+      new Request(`${baseUrl}/api/admin/aliases/suggest`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          kind: 'creator',
+          items: ['アタ'],
+        }),
+      }),
+      {},
+    )
+    expect(missingDb.status).toBe(503)
+
+    const { db } = createSQLiteD1()
+    const okDeterministic = await handleAdminApiRequest(
+      new Request(`${baseUrl}/api/admin/aliases/suggest`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          kind: 'creator',
+          items: ['アタ (part 2)', 'アタ'],
+        }),
+      }),
+      { DB: db },
+    )
+    expect(okDeterministic.status).toBe(200)
+    expect(await okDeterministic.json()).toMatchObject({
+      kind: 'creator',
+      mode: 'deterministic_only',
+      suggestions: [
+        {
+          term: 'アタ',
+          aliases: ['Ata'],
+          source: 'kana',
+        },
+      ],
+    })
+
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('upstream boom', { status: 500 })))
+    const upstreamFailure = await handleAdminApiRequest(
+      new Request(`${baseUrl}/api/admin/aliases/suggest`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          kind: 'keyword',
+          items: ['Sekai'],
+        }),
+      }),
+      { DB: db, ALIAS_LLM_API_KEY: 'test-key' },
+    )
+    expect(upstreamFailure.status).toBe(502)
+  })
 })

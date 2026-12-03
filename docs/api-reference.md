@@ -34,15 +34,15 @@ directly. All JSON responses send `Cache-Control: no-store`. Every `/api/admin/*
 
 **Status codes.**
 
-| Status | Meaning                                                                                                                             |
-| ------ | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `400`  | Validation failure, **and** any failure inside a mutation (including D1 errors and missing rows)                                    |
-| `403`  | Non-GET request whose `Origin` header is not the worker's own origin (see below)                                                    |
-| `404`  | Unmatched route; unresolved source image                                                                                            |
-| `413`  | JSON request body exceeds 1 MiB (`Request JSON body must be 1 MiB or smaller.`)                                                     |
-| `500`  | Failure while loading a `GET` payload (bootstrap, aliases, suggestion, character commissions, source image); uncaught worker fault  |
-| `502`  | `POST /rebuild` could not reach or was rejected by GitHub; `GET /interest` / `GET /link-clicks` could not get a valid Rybbit answer |
-| `503`  | Missing `DB` / `IMAGES` binding, or missing `GITHUB_DISPATCH_TOKEN` / `RYBBIT_API_KEY`                                              |
+| Status | Meaning                                                                                                                                                                                                   |
+| ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `400`  | Validation failure, **and** any failure inside a mutation (including D1 errors and missing rows)                                                                                                          |
+| `403`  | Non-GET request whose `Origin` header is not the worker's own origin (see below)                                                                                                                          |
+| `404`  | Unmatched route; unresolved source image                                                                                                                                                                  |
+| `413`  | JSON request body exceeds 1 MiB (`Request JSON body must be 1 MiB or smaller.`)                                                                                                                           |
+| `500`  | Failure while loading a `GET` payload (bootstrap, aliases, suggestion, character commissions, source image); uncaught worker fault                                                                        |
+| `502`  | `POST /rebuild` could not reach or was rejected by GitHub; `GET /interest` / `GET /link-clicks` could not get a valid Rybbit answer; `POST /aliases/suggest` failed reaching or parsing the alias LLM API |
+| `503`  | Missing `DB` / `IMAGES` binding, or missing `GITHUB_DISPATCH_TOKEN` / `RYBBIT_API_KEY`                                                                                                                    |
 
 Mutation wrappers convert every thrown error into `400` with the error message (for example a D1
 `UNIQUE` violation or `D1 write operation failed.`). A body that is not valid JSON also returns `400`
@@ -604,6 +604,47 @@ resolve to the canonical keyword in search.
 curl -X POST https://admin.crystallize.cc/api/admin/keyword-aliases/batch \
   -H 'Content-Type: application/json' \
   -d '{"rows": [{"baseKeyword": "casual", "aliases": ["カジュアル", "everyday"]}]}'
+```
+
+### `POST /api/admin/aliases/suggest`
+
+Suggests concise aliases for `creator` or `keyword` terms (requires `DB`; `character` is intentionally unsupported). Never persists anything to D1.
+
+```text
+{
+  kind: 'creator' | 'keyword' // required
+  items: string[]             // required, 1..20 non-empty strings, each trimmed <= 200 chars; deduped in order
+}
+```
+
+- When `ALIAS_LLM_API_KEY` is configured on the worker, calls the OpenAI-compatible Responses API (`{ALIAS_LLM_BASE_URL}/responses`, `ALIAS_LLM_MODEL`, optional `web_search` tool when `ALIAS_LLM_WEB_SEARCH` is truthy), sending only `{ term }` (plus allowlisted creator link handles/platforms and pure-kana readings for `creator`) and up to 6 same-kind existing alias examples. Never sends images, character names, descriptions, or non-allowlisted URLs.
+- If `web_search` is enabled and rejected upstream (`400`/`404`/`422` mentioning `web_search`/`tool`/`unsupported`), retries once without `tools`, sets `webSearchFallback: true`, `mode: "llm"`, and returns an explanatory `notice`.
+- When `ALIAS_LLM_API_KEY` is unset, returns `200` with `mode: "deterministic_only"`, local link-handle / pure-kana hints for `creator` (`source: "link_handle" | "kana" | "none"`), and a `notice`.
+- Post-processing drops self-matches, URLs, control characters, terms over 200 chars, and collisions with higher-priority names/aliases (`character > creator > keyword`), capping each entry at 2 aliases.
+
+**`200`:**
+
+```typescript
+{
+  kind: 'creator' | 'keyword'
+  mode: 'llm_web_search' | 'llm' | 'deterministic_only'
+  webSearchFallback: boolean
+  notice: string | null
+  suggestions: Array<{
+    term: string
+    aliases: string[]
+    source: 'link_handle' | 'kana' | 'web_search' | 'llm' | 'none'
+    reason: string
+  }>
+}
+```
+
+**Errors:** `400` invalid JSON, unsupported `kind`, or invalid/empty/oversized `items`; `413` body exceeds 1 MiB; `503` missing `DB`; `502` upstream LLM API unreachable, non-2xx, or unreadable output (never echoes `ALIAS_LLM_API_KEY`).
+
+```bash
+curl -X POST https://admin.crystallize.cc/api/admin/aliases/suggest \
+  -H 'Content-Type: application/json' \
+  -d '{"kind": "creator", "items": ["温野りょく", "アタ"]}'
 ```
 
 ### `POST /api/admin/suggestion`

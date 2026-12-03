@@ -17,6 +17,11 @@
   },
   "preview_urls": false,
   "workers_dev": false,
+  "vars": {
+    "ALIAS_LLM_BASE_URL": "https://api.moleapi.com/v1",
+    "ALIAS_LLM_MODEL": "gpt-6-luna",
+    "ALIAS_LLM_WEB_SEARCH": "true"
+  },
   "d1_databases": [
     {
       "binding": "DB",
