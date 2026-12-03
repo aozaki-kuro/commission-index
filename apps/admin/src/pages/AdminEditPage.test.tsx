@@ -193,7 +193,7 @@ describe('admin edit page cached refresh recovery', () => {
     ],
     [
       'a document reloaded on another route',
-      (href: string) => new URL('/create', href).href,
+      (href: string) => new URL('/aliases', href).href,
       false,
     ],
   ])('does not restore from storage for %s', async (_label, entryName, mountTwice) => {

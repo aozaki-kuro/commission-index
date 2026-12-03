@@ -3,15 +3,25 @@ import { expect, test } from '@playwright/test'
 import {
   ADMIN_PROJECT_NAME,
   createTestSourceImage,
-  expectUnionToMatchSnapshot,
   mockAdminApi,
   prepareStablePage,
   rotateCropImage,
   skipUnlessProject,
 } from './helpers'
 
+async function openCreateDrawer(page: Page) {
+  await page.goto('/edit')
+  await page.getByRole('heading', { level: 1, name: 'Create & Edit' }).waitFor()
+  await page.getByRole('button', { name: 'New entry', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'New commission' })
+  await dialog.waitFor()
+  await dialog.evaluate(element => Promise.all(element.getAnimations().map(animation => animation.finished)))
+  return dialog
+}
+
 async function openCropDialog(page: Page) {
-  const sourceImage = page.getByLabel('Source image')
+  const createDialog = await openCreateDrawer(page)
+  const sourceImage = createDialog.getByLabel('Source image')
   await sourceImage.setInputFiles({
     buffer: await createTestSourceImage(page),
     mimeType: 'image/png',
@@ -23,29 +33,25 @@ async function openCropDialog(page: Page) {
   return sourceImage
 }
 
-test('create page stays visually stable', async ({ page }, testInfo) => {
+test('create drawer stays visually stable', async ({ page }, testInfo) => {
   skipUnlessProject(testInfo, ADMIN_PROJECT_NAME)
   await mockAdminApi(page)
-  await page.goto('/create')
-  await page.getByRole('heading', { level: 1, name: 'Create' }).waitFor()
-  await page.getByRole('heading', { name: 'Entry details' }).waitFor()
+  const dialog = await openCreateDrawer(page)
   await prepareStablePage(page)
 
-  await expectUnionToMatchSnapshot(page, 'admin-create-page.png', [
-    page.getByRole('heading', { level: 1, name: 'Create' }),
-    page.getByRole('button', { name: 'New character' }),
-    page.getByRole('heading', { name: 'Entry details' }),
-    page.getByRole('button', { name: 'Save commission' }),
-  ])
+  await expect(dialog).toHaveScreenshot('admin-create-drawer.png', {
+    animations: 'disabled',
+    caret: 'hide',
+  })
 })
 
-test('new character dialog stays visually stable and preserves the commission draft', async ({ page }, testInfo) => {
+test('new character dialog stays visually stable', async ({ page }, testInfo) => {
   skipUnlessProject(testInfo, ADMIN_PROJECT_NAME)
   await mockAdminApi(page)
-  await page.goto('/create')
-  await page.getByRole('heading', { name: 'Entry details' }).waitFor()
-  await page.getByRole('textbox', { name: 'Creator (optional)' }).fill('Draft creator')
-  await page.getByRole('button', { name: 'New character' }).click()
+  await page.goto('/edit')
+  await page.getByRole('heading', { level: 1, name: 'Create & Edit' }).waitFor()
+  await page.getByRole('button', { name: 'More actions', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'New character', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: 'New character' })
   await expect(dialog).toBeVisible()
   await prepareStablePage(page)
@@ -58,7 +64,6 @@ test('new character dialog stays visually stable and preserves the commission dr
   await expect.poll(() => dialog.evaluate(element => element.contains(document.activeElement))).toBe(true)
   await dialog.getByRole('button', { name: 'Close', exact: true }).click()
   await expect(dialog).toBeHidden()
-  await expect(page.getByRole('textbox', { name: 'Creator (optional)' })).toHaveValue('Draft creator')
 })
 
 test('commission metadata fields align and the date picker fits desktop and mobile', async ({ page }, testInfo) => {
@@ -67,21 +72,20 @@ test('commission metadata fields align and the date picker fits desktop and mobi
   await mockAdminApi(page)
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 844 })
-    await page.goto('/create')
-    await page.getByRole('heading', { name: 'Entry details' }).waitFor()
+    const dialog = await openCreateDrawer(page)
 
     const fieldPairs = [
       [
-        page.getByText('Character', { exact: true }),
-        page.getByRole('combobox', { name: 'Character' }),
+        dialog.getByText('Character', { exact: true }),
+        dialog.getByRole('combobox', { name: 'Character' }),
       ],
       [
-        page.getByText('Delivery date', { exact: true }),
-        page.getByRole('textbox', { name: 'Delivery date' }),
+        dialog.getByText('Delivery date', { exact: true }),
+        dialog.getByRole('textbox', { name: 'Delivery date' }),
       ],
       [
-        page.getByText('Creator (optional)', { exact: true }),
-        page.getByRole('textbox', { name: 'Creator (optional)' }),
+        dialog.getByText('Creator (optional)', { exact: true }),
+        dialog.getByRole('textbox', { name: 'Creator (optional)' }),
       ],
     ] as const
 
@@ -97,7 +101,7 @@ test('commission metadata fields align and the date picker fits desktop and mobi
       expect(Math.abs(labelTextX - controlBox!.x)).toBeLessThanOrEqual(1)
     }
 
-    await page.getByRole('button', { name: 'Choose delivery date' }).click()
+    await dialog.getByRole('button', { name: 'Choose delivery date' }).click()
     const calendar = page.getByRole('dialog', { name: 'Choose delivery date' })
     await expect(calendar).toBeVisible()
     await expect(calendar).toBeInViewport()
@@ -105,25 +109,23 @@ test('commission metadata fields align and the date picker fits desktop and mobi
     await page.keyboard.press('Escape')
     await expect(calendar).toBeHidden()
 
-    const groupSelect = page.getByRole('combobox', { name: 'Part grouping' })
+    const groupSelect = dialog.getByRole('combobox', { name: 'Part grouping' })
     await expect(groupSelect).toHaveCount(0)
-    await page.getByRole('checkbox', { name: 'Part of a multi-part work' }).check()
+    await dialog.getByRole('checkbox', { name: 'Part of a multi-part work' }).check()
     await groupSelect.click()
     await page.getByRole('option', { name: 'New multi-part group' }).click()
-    await expect(page.getByRole('spinbutton', { name: 'Part number' })).toHaveValue('1')
-    await expect(page.locator('input[name="workGroupId"]')).toHaveValue('new')
-    await page.getByRole('checkbox', { name: 'Part of a multi-part work' }).uncheck()
+    await expect(dialog.getByRole('spinbutton', { name: 'Part number' })).toHaveValue('1')
+    await expect(dialog.locator('input[name="workGroupId"]')).toHaveValue('new')
+    await dialog.getByRole('checkbox', { name: 'Part of a multi-part work' }).uncheck()
     await expect(groupSelect).toHaveCount(0)
-    await expect(page.getByRole('spinbutton', { name: 'Part number' })).toHaveCount(0)
-    await expect(page.locator('input[name="workGroupId"]')).toHaveValue('')
+    await expect(dialog.getByRole('spinbutton', { name: 'Part number' })).toHaveCount(0)
+    await expect(dialog.locator('input[name="workGroupId"]')).toHaveValue('')
   }
 })
 
 test('source image cropper exports the fixed JPEG contract', async ({ page }, testInfo) => {
   skipUnlessProject(testInfo, ADMIN_PROJECT_NAME)
   await mockAdminApi(page)
-  await page.goto('/create')
-  await page.getByRole('heading', { name: 'Entry details' }).waitFor()
   const sourceImage = await openCropDialog(page)
 
   await rotateCropImage(page, 37)
@@ -152,7 +154,7 @@ test('source image cropper exports the fixed JPEG contract', async ({ page }, te
   await page.mouse.move(box.x + box.width * 2, box.y - box.height * 2, { steps: 4 })
   await page.mouse.up()
 
-  await expect(page.getByRole('dialog')).toHaveScreenshot('admin-image-crop-dialog.png', {
+  await expect(page.getByRole('dialog', { name: 'Crop source image' })).toHaveScreenshot('admin-image-crop-dialog.png', {
     animations: 'disabled',
     caret: 'hide',
   })
@@ -206,11 +208,9 @@ test('source image cropper keeps controls available on a narrow screen', async (
   skipUnlessProject(testInfo, ADMIN_PROJECT_NAME)
   await page.setViewportSize({ width: 390, height: 844 })
   await mockAdminApi(page)
-  await page.goto('/create')
-  await page.getByRole('heading', { name: 'Entry details' }).waitFor()
   await openCropDialog(page)
 
-  await expect(page.getByRole('dialog')).toHaveScreenshot('admin-image-crop-dialog-mobile.png', {
+  await expect(page.getByRole('dialog', { name: 'Crop source image' })).toHaveScreenshot('admin-image-crop-dialog-mobile.png', {
     animations: 'disabled',
     caret: 'hide',
   })
@@ -222,14 +222,14 @@ test('source image cropper keeps controls available on a narrow screen', async (
     document.documentElement.style.fontSize = '200%'
   })
   const assertCropToolbarFits = async (buttonNames: string[]) => {
-    const dialog = page.getByRole('dialog')
+    const dialog = page.getByRole('dialog', { name: 'Crop source image' })
     const overflow = await dialog.evaluate(element => element.scrollWidth - element.clientWidth)
     expect(overflow).toBeLessThanOrEqual(1)
 
     const dialogBox = await dialog.boundingBox()
     expect(dialogBox).not.toBeNull()
     for (const name of buttonNames) {
-      const button = page.getByRole('button', { name })
+      const button = dialog.getByRole('button', { name })
       await expect(button).toBeInViewport()
       const box = await button.boundingBox()
       expect(box).not.toBeNull()
@@ -266,8 +266,6 @@ test('source image cropper supports touch transform gestures', async ({ page }, 
   skipUnlessProject(testInfo, ADMIN_PROJECT_NAME)
   await page.setViewportSize({ width: 390, height: 844 })
   await mockAdminApi(page)
-  await page.goto('/create')
-  await page.getByRole('heading', { name: 'Entry details' }).waitFor()
   await openCropDialog(page)
 
   const rotation = page.getByLabel('Image rotation')
@@ -323,8 +321,6 @@ test('source image cropper supports touch transform gestures', async ({ page }, 
 test('crop dialog uses the site glass and adaptive neutral workspace', async ({ page }, testInfo) => {
   skipUnlessProject(testInfo, ADMIN_PROJECT_NAME)
   await mockAdminApi(page)
-  await page.goto('/create')
-  await page.getByRole('heading', { name: 'Entry details' }).waitFor()
   await openCropDialog(page)
 
   const overlay = page.locator('[data-dialog-overlay="crop"]')
@@ -344,8 +340,6 @@ test('crop dialog uses the site glass and adaptive neutral workspace', async ({ 
 test('cancelling a portrait recrop preserves the confirmed JPEG', async ({ page }, testInfo) => {
   skipUnlessProject(testInfo, ADMIN_PROJECT_NAME)
   await mockAdminApi(page)
-  await page.goto('/create')
-  await page.getByRole('heading', { name: 'Entry details' }).waitFor()
   const sourceImage = await openCropDialog(page)
   await page.getByRole('button', { name: 'Use image' }).click()
   await expect(page.getByRole('heading', { name: 'Crop source image' })).toBeHidden()
@@ -368,8 +362,8 @@ test('cancelling a portrait recrop preserves the confirmed JPEG', async ({ page 
 test('admin nav switches sections without a full reload', async ({ page }, testInfo) => {
   skipUnlessProject(testInfo, ADMIN_PROJECT_NAME)
   await mockAdminApi(page)
-  await page.goto('/create')
-  await page.getByRole('heading', { name: 'Entry details' }).waitFor()
+  await page.goto('/')
+  await page.getByRole('heading', { level: 1, name: 'Admin Overview' }).waitFor()
 
   await page.evaluate(() => {
     sessionStorage.removeItem('__admin-beforeunload')
@@ -378,9 +372,9 @@ test('admin nav switches sections without a full reload', async ({ page }, testI
     }, { once: true })
   })
 
-  await page.getByRole('navigation', { name: 'Admin sections' }).getByRole('link', { name: 'Edit' }).click()
-  await page.getByRole('heading', { level: 1, name: 'Edit' }).waitFor()
-  await page.getByRole('heading', { name: 'Existing commissions' }).waitFor()
+  await page.getByRole('navigation', { name: 'Admin sections' }).getByRole('link', { name: 'Create & Edit' }).click()
+  await page.getByRole('heading', { level: 1, name: 'Create & Edit' }).waitFor()
+  await page.getByRole('searchbox', { name: 'Search commissions' }).waitFor()
 
   await expect(page).toHaveURL(/\/edit$/)
   await expect.poll(async () => page.evaluate(() => sessionStorage.getItem('__admin-beforeunload'))).toBeNull()
@@ -402,7 +396,7 @@ test('an overview card opens its commission in the edit drawer without a full re
   })
 
   await card.click()
-  await page.getByRole('heading', { level: 1, name: 'Edit' }).waitFor()
+  await page.getByRole('heading', { level: 1, name: 'Create & Edit' }).waitFor()
   await expect(page).toHaveURL(/\/edit$/)
   // The second fixture commission, not merely any drawer.
   await expect(page.getByRole('dialog').getByLabel(/^Keywords/)).toHaveValue('Summer, Winter')
@@ -410,7 +404,7 @@ test('an overview card opens its commission in the edit drawer without a full re
 })
 
 // 使用模拟 API，覆盖两个入口；动画开启时必须等内容和遮罩实际退场。
-for (const routeName of ['create', 'edit']) {
+for (const routeName of ['create', 'edit'] as const) {
   for (const reducedMotion of ['no-preference', 'reduce'] as const) {
     for (const action of [
       'Cancel',
@@ -418,16 +412,21 @@ for (const routeName of ['create', 'edit']) {
       'Escape',
       'Use image',
     ]) {
-      test(`crop lifecycle ${routeName} ${reducedMotion} ${action}`, async ({ page }) => {
+      test(`crop lifecycle ${routeName} ${reducedMotion} ${action}`, async ({ page }, testInfo) => {
+        skipUnlessProject(testInfo, ADMIN_PROJECT_NAME)
         await mockAdminApi(page)
         await page.emulateMedia({ reducedMotion })
-        await page.goto(`/${routeName}`)
-        if (routeName === 'edit') {
+        await page.goto('/edit')
+        if (routeName === 'create') {
+          await page.getByRole('button', { name: 'New entry', exact: true }).click()
+          await page.getByRole('dialog', { name: 'New commission' }).waitFor()
+        }
+        else {
           const character = page.locator('[data-character-section]').first()
-          await character.locator('button[aria-expanded]').click()
+          await character.locator('button[aria-controls$="-panel"]').click()
           await character.locator('button:has(img)').first().click()
         }
-        const input = page.locator('input[type="file"]').first()
+        const input = page.getByRole('dialog').locator('input[type="file"]').first()
         await input.waitFor({ state: 'attached' })
         await input.setInputFiles({
           buffer: await createTestSourceImage(page),
@@ -464,8 +463,8 @@ for (const routeName of ['create', 'edit']) {
         expect(events.sort()).toEqual(reducedMotion === 'reduce'
           ? []
           : ['content', 'overlay'])
+        await expect(page.getByRole('dialog')).toHaveCount(1)
         if (routeName === 'edit') {
-          await expect(page.getByRole('dialog')).toHaveCount(1)
           if (action === 'Use image')
             await expect(page.getByText('Test source image replaced.')).toBeVisible()
         }

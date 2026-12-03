@@ -31,7 +31,7 @@ import {
 import { notifyDataUpdate } from '../../lib/dataUpdateSignal'
 import { findDuplicateCommissionHints } from '../../lib/duplicateCommissionHints'
 import { INITIAL_FORM_STATE } from '../../lib/formState'
-import { isSupportedSourceImage } from '../../lib/imageCrop'
+import { isSupportedSourceImage, tryDirectPassthroughSourceImage } from '../../lib/imageCrop'
 import { markPendingRebuild } from '../../lib/pendingRebuildSignal'
 import {
   getCommissionSourceImageUrl,
@@ -108,7 +108,16 @@ export function CommissionEditForm({
   const [workGroupId, setWorkGroupId] = useState(commission.workGroupId ?? '')
   const [partNumber, setPartNumber] = useState(commission.partNumber?.toString() ?? '')
   const [pendingCropFile, setPendingCropFile] = useState<File | null>(null)
+  const [isInspectingImage, setIsInspectingImage] = useState(false)
   const sourceImageInputRef = useRef<HTMLInputElement | null>(null)
+  const pickSequenceRef = useRef(0)
+  const isMountedRef = useRef(true)
+  useEffect(() => {
+    isMountedRef.current = true
+    return () => {
+      isMountedRef.current = false
+    }
+  }, [])
   const [imageVersion, setImageVersion] = useState(() => readPreviewImageVersion(commission.id))
   const {
     commissionDate,
@@ -149,7 +158,7 @@ export function CommissionEditForm({
     keyword: keywordValue,
   })
   const [savedSnapshot, setSavedSnapshot] = useState(draftSnapshot)
-  const isDirty = draftSnapshot !== savedSnapshot || pendingCropFile !== null
+  const isDirty = draftSnapshot !== savedSnapshot || pendingCropFile !== null || isInspectingImage
   useUnsavedChangesGuard(isDirty)
   useEffect(() => {
     onDirtyChange?.(isDirty)
@@ -279,23 +288,6 @@ export function CommissionEditForm({
     sourceImageInputRef.current?.click()
   }
 
-  const handleSourceImageChange = (event: ChangeEvent<HTMLInputElement>) => {
-    const input = event.currentTarget
-    const file = input.files?.[0]
-    if (!file) {
-      return
-    }
-
-    if (!isSupportedSourceImage(file)) {
-      setUploadError('Choose a valid JPG or PNG image.')
-      input.value = ''
-      return
-    }
-
-    setUploadError(null)
-    setPendingCropFile(file)
-  }
-
   const uploadSourceImage = (file: File) => {
     const payload = new FormData()
     payload.set('id', String(commission.id))
@@ -330,6 +322,37 @@ export function CommissionEditForm({
     })
   }
 
+  const handleSourceImageChange = (event: ChangeEvent<HTMLInputElement>) => {
+    const input = event.currentTarget
+    const file = input.files?.[0]
+    if (!file) {
+      return
+    }
+
+    if (!isSupportedSourceImage(file)) {
+      pickSequenceRef.current += 1
+      setIsInspectingImage(false)
+      setUploadError('Choose a valid JPG or PNG image.')
+      input.value = ''
+      return
+    }
+
+    setUploadError(null)
+    const sequence = ++pickSequenceRef.current
+    setIsInspectingImage(true)
+    void tryDirectPassthroughSourceImage(file).then((passthrough) => {
+      if (!isMountedRef.current || sequence !== pickSequenceRef.current) {
+        return
+      }
+      setIsInspectingImage(false)
+      if (passthrough) {
+        uploadSourceImage(passthrough)
+        return
+      }
+      setPendingCropFile(file)
+    })
+  }
+
   const handleCropCancel = () => {
     setPendingCropFile(null)
     clearSourceImageInput()
@@ -346,7 +369,6 @@ export function CommissionEditForm({
       className="flex min-h-0 flex-1 flex-col"
     >
       <input type="hidden" name="id" value={commission.id} />
-      <input type="hidden" name="characterId" value={selectedCharacterId} />
 
       <div className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain px-5 py-5">
         <div className="
@@ -386,7 +408,7 @@ export function CommissionEditForm({
           <button
             type="button"
             onClick={handleSelectSourceImage}
-            disabled={isDeleting || isUploading || isSaving}
+            disabled={isDeleting || isUploading || isSaving || isInspectingImage}
             aria-label={`Reupload source image for ${accessibleLabel}`}
             title={`Public ID: ${commission.publicId}`}
             className="
@@ -473,7 +495,7 @@ export function CommissionEditForm({
         <button
           type="button"
           onClick={() => setIsDeleteDialogOpen(true)}
-          disabled={isDeleting || isUploading || isSaving}
+          disabled={isDeleting || isUploading || isSaving || isInspectingImage}
           className={`${buttonStyles.ghostDanger} -ml-2 shrink-0`}
         >
           <IconTrash className="size-4 shrink-0" stroke={1.8} aria-hidden="true" />
@@ -493,7 +515,7 @@ export function CommissionEditForm({
                 </button>
               )
             : null}
-          <SubmitButton disabled={isDeleting || isUploading}>Save changes</SubmitButton>
+          <SubmitButton disabled={isDeleting || isUploading || isInspectingImage}>Save changes</SubmitButton>
         </div>
       </footer>
 

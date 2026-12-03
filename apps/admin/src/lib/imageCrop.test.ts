@@ -23,6 +23,7 @@ import {
   SOURCE_IMAGE_HEIGHT,
   SOURCE_IMAGE_WIDTH,
   toCropTransform,
+  tryDirectPassthroughSourceImage,
   zoomImageToFitOverflowFrame,
 } from './imageCrop'
 
@@ -956,6 +957,111 @@ describe('axis-aligned bleed, opening fit, and quality preservation', () => {
 
     expect(result).toBe(sourceFile)
     expect(createElement).not.toHaveBeenCalled()
+  })
+
+  it('directly passes through compliant 1280×525 images without cropper and rejects non-compliant ones', async () => {
+    const createObjectURL = vi.fn(() => 'blob:passthrough')
+    const revokeObjectURL = vi.fn()
+    vi.stubGlobal('URL', {
+      ...URL,
+      createObjectURL,
+      revokeObjectURL,
+    })
+
+    let imageBehavior: { width: number, height: number, alpha?: number, failDecode?: boolean } = {
+      width: SOURCE_IMAGE_WIDTH,
+      height: SOURCE_IMAGE_HEIGHT,
+      alpha: 255,
+    }
+    vi.stubGlobal('Image', class {
+      decoding = ''
+      naturalHeight = imageBehavior.height
+      naturalWidth = imageBehavior.width
+      onerror: (() => void) | null = null
+      onload: (() => void) | null = null
+      get src() {
+        return ''
+      }
+
+      set src(_value: string) {
+        this.naturalWidth = imageBehavior.width
+        this.naturalHeight = imageBehavior.height
+        queueMicrotask(() => {
+          if (imageBehavior.failDecode)
+            this.onerror?.()
+          else
+            this.onload?.()
+        })
+      }
+    })
+    vi.stubGlobal('document', {
+      createElement: () => {
+        const pixels = new Uint8ClampedArray(SOURCE_IMAGE_WIDTH * SOURCE_IMAGE_HEIGHT * 4)
+        pixels.fill(imageBehavior.alpha ?? 255)
+        return {
+          width: 0,
+          height: 0,
+          getContext: () => ({
+            drawImage: () => {},
+            getImageData: () => ({ data: pixels }),
+          }),
+        }
+      },
+    })
+
+    const exactJpeg = new File(
+      [
+        buildMinimalJpegHeaderBytes(SOURCE_IMAGE_WIDTH, SOURCE_IMAGE_HEIGHT),
+      ],
+      'exact.jpeg',
+      { type: '' },
+    )
+    const jpegResult = await tryDirectPassthroughSourceImage(exactJpeg)
+    expect(jpegResult).not.toBeNull()
+    expect(jpegResult?.type).toBe('image/jpeg')
+    expect(revokeObjectURL).toHaveBeenCalledWith('blob:passthrough')
+
+    const opaquePng = new File(
+      [
+        buildMinimalPngHeaderBytes(SOURCE_IMAGE_WIDTH, SOURCE_IMAGE_HEIGHT),
+      ],
+      'exact.png',
+      { type: 'image/png' },
+    )
+    expect(await tryDirectPassthroughSourceImage(opaquePng)).toBe(opaquePng)
+
+    // Transparent 1280×525 PNG must still open the cropper so transparency is flattened onto white.
+    imageBehavior = { width: SOURCE_IMAGE_WIDTH, height: SOURCE_IMAGE_HEIGHT, alpha: 0 }
+    expect(await tryDirectPassthroughSourceImage(opaquePng)).toBeNull()
+
+    // Decode failure returns null instead of throwing.
+    imageBehavior = { width: SOURCE_IMAGE_WIDTH, height: SOURCE_IMAGE_HEIGHT, failDecode: true }
+    expect(await tryDirectPassthroughSourceImage(opaquePng)).toBeNull()
+
+    // Non-1280×525, rotated EXIF, oversized, and invalid headers reject before creating an object URL.
+    createObjectURL.mockClear()
+    imageBehavior = { width: 1600, height: 1000, alpha: 255 }
+    expect(await tryDirectPassthroughSourceImage(
+      new File([
+        buildMinimalPngHeaderBytes(1600, 1000),
+      ], 'wide.png', { type: 'image/png' }),
+    )).toBeNull()
+    expect(await tryDirectPassthroughSourceImage(
+      new File([
+        buildMinimalJpegHeaderBytes(SOURCE_IMAGE_WIDTH, SOURCE_IMAGE_HEIGHT, { exifOrientation: 6 }),
+      ], 'rotated.jpg', { type: 'image/jpeg' }),
+    )).toBeNull()
+    const oversized = new File([
+      buildMinimalPngHeaderBytes(SOURCE_IMAGE_WIDTH, SOURCE_IMAGE_HEIGHT),
+    ], 'big.png', { type: 'image/png' })
+    Object.defineProperty(oversized, 'size', { value: 10 * 1024 * 1024 + 1 })
+    expect(await tryDirectPassthroughSourceImage(oversized)).toBeNull()
+    expect(await tryDirectPassthroughSourceImage(
+      new File([
+        new Uint8Array([1, 2, 3, 4]),
+      ], 'bad.png', { type: 'image/png' }),
+    )).toBeNull()
+    expect(createObjectURL).not.toHaveBeenCalled()
   })
 })
 

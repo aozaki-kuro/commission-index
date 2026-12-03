@@ -48,10 +48,7 @@ parts. It maintains a separate static public index rather than serving as a mark
 
 - Overview: maintenance destinations, recent artwork, collection totals, publication status, and
   connection diagnostics.
-- Create: select or add a character, prepare an image, enter delivery and descriptive metadata,
-  attach source links, and optionally mark a work hidden or assign explicit numbered parts.
-- Edit: find works, edit or delete records, replace images, manage characters and ordering, and
-  preview bulk keyword replacements. Partial successes must remain visible and recoverable.
+- Create & Edit: add or select characters, create new commissions (globally or directly under a character), find works, edit or delete records, replace images, organize characters and ordering, and preview bulk keyword replacements in one workspace. Partial successes must remain visible and recoverable.
 - Aliases: maintain alternate character names, creator names, and keywords while retaining drafts
   across tabs; save only changed rows.
 - Suggestion: choose and order up to six initial public-search keywords from the pool or manual input.
@@ -62,8 +59,7 @@ parts. It maintains a separate static public index rather than serving as a mark
 - Numbered parts are explicit relationships; sharing a character, artist, date, or link must not
   silently group records or merge their images.
 - Create and replacement uploads share the crop tool: move, zoom, rotate, and resize a fixed-ratio
-  frame. Output is a 1280 × 525 JPEG at 95% quality, with transparency flattened onto white and a
-  warning when upscaling is needed. Metadata-only edits preserve the existing image.
+  frame. Exact opaque 1280 × 525 JPG/PNG uploads skip the cropper automatically (Create still allows re-cropping on demand before save). Output is a 1280 × 525 JPEG at 100% quality (or untouched 1280 × 525 passthrough), with transparency flattened onto white and a warning when upscaling is needed. Metadata-only edits preserve the existing image.
 - Background refresh must preserve drafts, focus, query, and ordering context. Loading, failure, and
   confirmed empty results are different states. Errors remain actionable until resolved or dismissed.
 - API contracts and maintenance rules remain authoritative in the repository's `AGENTS.md` files,
@@ -78,7 +74,7 @@ app's `.impeccable.md`, admin guidance, and implementation.
 
 ## Evidence on Hand
 
-- `src/app/sections.ts` defines the five maintenance routes and their purpose.
+- `src/app/sections.ts` defines the four maintenance routes and their purpose.
 - `src/components/`, `src/pages/`, and `src/lib/imageCrop.ts` implement the workflows and crop contract.
 - `public/favicon.svg` and `public/fonts/` contain existing identity assets.
 - `test/visual/` contains browser fixtures and regression coverage. Repository-level admin audit

@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { App, RouteLoadBoundary } from './App'
 
-const lazyCreate = vi.hoisted(() => {
+const lazyAliases = vi.hoisted(() => {
   let resolve!: () => void
   const promise = new Promise<void>((done) => {
     resolve = done
@@ -18,10 +18,10 @@ vi.mock('./components/FloatingRebuildButton', () => ({
 vi.mock('./pages/AdminOverviewPage', () => ({
   AdminOverviewPage: () => <p>Overview ready</p>,
 }))
-vi.mock('./pages/AdminCreatePage', async () => {
-  await lazyCreate.promise
+vi.mock('./pages/AdminAliasesPage', async () => {
+  await lazyAliases.promise
   return {
-    AdminCreatePage: () => <p>Create ready</p>,
+    AdminAliasesPage: () => <p>Aliases ready</p>,
   }
 })
 vi.mock('./pages/AdminEditPage', () => ({
@@ -59,6 +59,23 @@ describe('route load boundary', () => {
     expect(container.querySelector('button')?.textContent).toBe('Reload admin')
   })
 
+  it('silently redirects legacy /create route to /edit', async () => {
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+    window.history.replaceState(null, '', '/create')
+    container = document.createElement('div')
+    document.body.append(container)
+    root = createRoot(container)
+
+    await act(async () => root.render(<App />))
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 0))
+    })
+
+    expect(window.location.pathname).toBe('/edit')
+    expect(container.querySelector('h1')?.textContent).toBe('Create & Edit')
+    expect(container.textContent).toContain('Finish loading edit groups')
+  })
+
   it('慢路由只显示浮动提示，等页面提交或Edit数据就绪后恢复滚动', async () => {
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
     window.history.replaceState(null, '', '/')
@@ -74,7 +91,7 @@ describe('route load boundary', () => {
     expect(container.textContent).toContain('Overview ready')
     expect(window.history.scrollRestoration).toBe('auto')
 
-    await act(async () => container.querySelector<HTMLAnchorElement>('a[href="/create"]')!.click())
+    await act(async () => container.querySelector<HTMLAnchorElement>('a[href="/aliases"]')!.click())
     expect(scrollTo).not.toHaveBeenCalled()
     expect(container.textContent).not.toContain('Loading page…')
     await act(async () => {
@@ -84,8 +101,8 @@ describe('route load boundary', () => {
     expect(loading.textContent).toBe('Loading page…')
     expect(container.querySelector('section[aria-busy]')).toBeNull()
 
-    await act(async () => lazyCreate.resolve())
-    expect(container.textContent).toContain('Create ready')
+    await act(async () => lazyAliases.resolve())
+    expect(container.textContent).toContain('Aliases ready')
     expect(window.history.scrollRestoration).toBe('auto')
     expect(scrollTo).toHaveBeenLastCalledWith({ behavior: 'auto', top: 0 })
     expect(container.textContent).not.toContain('Loading page…')

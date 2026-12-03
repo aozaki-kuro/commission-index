@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import type { AdminCommissionSearchRow } from '@commission-index/domain'
-import { act } from 'react'
+import { act, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { KeywordReplacePopover } from './KeywordReplacePopover'
@@ -27,6 +27,31 @@ const rows: AdminCommissionSearchRow[] = [1, 2].map(id => ({
     : '[]',
 }))
 
+function KeywordReplaceHarness({
+  commissionSearchRows,
+  onComplete,
+}: {
+  commissionSearchRows: AdminCommissionSearchRow[]
+  onComplete: () => void
+}) {
+  const [open, setOpen] = useState(false)
+  const triggerRef = useRef<HTMLButtonElement | null>(null)
+  return (
+    <>
+      <button ref={triggerRef} type="button" aria-label="Replace keywords" onClick={() => setOpen(true)}>
+        Replace keywords
+      </button>
+      <KeywordReplacePopover
+        open={open}
+        onOpenChange={setOpen}
+        commissionSearchRows={commissionSearchRows}
+        onComplete={onComplete}
+        returnFocusRef={triggerRef}
+      />
+    </>
+  )
+}
+
 describe('keyword replacement metadata contract', () => {
   let container: HTMLDivElement
   let root: ReturnType<typeof createRoot>
@@ -43,7 +68,7 @@ describe('keyword replacement metadata contract', () => {
     container = document.createElement('div')
     document.body.append(container)
     root = createRoot(container)
-    await act(async () => root.render(<KeywordReplacePopover commissionSearchRows={rows} onComplete={onComplete} />))
+    await act(async () => root.render(<KeywordReplaceHarness commissionSearchRows={rows} onComplete={onComplete} />))
     await act(async () => buttons().find(button => button.getAttribute('aria-label') === 'Replace keywords')!.click())
     for (const [id, value] of [
       ['keyword-replace-find', 'old'],
@@ -101,7 +126,7 @@ describe('keyword replacement metadata contract', () => {
     const refreshed = rows.map(row => row.id === 1
       ? { ...row, keyword: 'old-new' }
       : row)
-    await act(async () => root.render(<KeywordReplacePopover commissionSearchRows={refreshed} onComplete={onComplete} />))
+    await act(async () => root.render(<KeywordReplaceHarness commissionSearchRows={refreshed} onComplete={onComplete} />))
     await replace()
     expect(fetchMock).toHaveBeenCalledTimes(3)
     expect(fetchMock.mock.calls[2]![0]).toContain('/commissions/2')

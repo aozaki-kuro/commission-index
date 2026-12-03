@@ -1,3 +1,4 @@
+import type { RefObject } from 'react'
 import type { CropEditorState } from '../../lib/imageCrop'
 import type { ImageCropSnapshot, ImageCropWorkspaceHandle } from './ImageCropWorkspace'
 import {
@@ -9,7 +10,7 @@ import {
   IconRotate2,
   IconRotateClockwise2,
 } from '@tabler/icons-react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { buttonStyles } from '../../app/ui'
 import {
   DEFAULT_CROP_FILL_COLOR,
@@ -36,6 +37,20 @@ interface ImageCropDialogProps {
   initialEditorState?: CropEditorState
   onCancel: () => void
   onConfirm: (file: File, editorState: CropEditorState | null) => void
+}
+
+function flushCloseAction(closeActionRef: RefObject<(() => void) | null>) {
+  const action = closeActionRef.current
+  closeActionRef.current = null
+  action?.()
+}
+
+// Flushes on DialogContent unmount (after Radix Presence exit finishes) so FocusScope's setTimeout(0) never leaves pending state behind.
+function DialogExitWatcher({ closeActionRef }: { closeActionRef: RefObject<(() => void) | null> }) {
+  useLayoutEffect(() => {
+    return () => flushCloseAction(closeActionRef)
+  }, [closeActionRef])
+  return null
 }
 
 export function ImageCropDialog({
@@ -163,16 +178,13 @@ export function ImageCropDialog({
         variant="crop"
         aria-describedby={undefined}
         onPointerDownOutside={event => event.preventDefault()}
-        onCloseAutoFocus={() => {
-          const action = closeActionRef.current
-          closeActionRef.current = null
-          action?.()
-        }}
+        onCloseAutoFocus={() => flushCloseAction(closeActionRef)}
         onEscapeKeyDown={(event) => {
           if (isProcessing)
             event.preventDefault()
         }}
       >
+        <DialogExitWatcher closeActionRef={closeActionRef} />
         <DialogHeader className="gap-[16px] pt-[max(16px,env(safe-area-inset-top))] sm:gap-4 sm:pt-[max(1rem,env(safe-area-inset-top))]">
           <DialogTitle>
             <span className="block text-base font-semibold text-gray-900 dark:text-gray-100">

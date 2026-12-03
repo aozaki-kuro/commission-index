@@ -1,4 +1,4 @@
-export type AdminSectionKey = 'overview' | 'create' | 'edit' | 'aliases' | 'suggestion'
+export type AdminSectionKey = 'overview' | 'edit' | 'aliases' | 'suggestion'
 
 export interface AdminSectionDefinition {
   key: AdminSectionKey
@@ -17,18 +17,11 @@ export const adminSections: AdminSectionDefinition[] = [
     description: 'Create, maintain, and publish your collection.',
   },
   {
-    key: 'create',
-    label: 'Create',
-    path: '/create',
-    title: 'Create',
-    description: 'Add artwork and its delivery details.',
-  },
-  {
     key: 'edit',
-    label: 'Edit',
+    label: 'Create & Edit',
     path: '/edit',
-    title: 'Edit',
-    description: 'Search, reorder, rename, and maintain existing commission records.',
+    title: 'Create & Edit',
+    description: 'Add, search, reorder, and maintain characters and commission records.',
   },
   {
     key: 'aliases',

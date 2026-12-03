@@ -1,5 +1,5 @@
 import type { AdminSectionKey } from '../app/sections'
-import { IconArrowUpRight, IconHome, IconListDetails, IconPlus, IconSearch, IconTags } from '@tabler/icons-react'
+import { IconArrowUpRight, IconHome, IconListDetails, IconSearch, IconTags } from '@tabler/icons-react'
 import { useSyncExternalStore } from 'react'
 import { adminSections } from '../app/sections'
 import { getLiveBuildInfo, getServerLiveBuildInfo, subscribeToLiveBuildInfo } from '../lib/liveBuildInfo'
@@ -7,7 +7,6 @@ import { AdminInternalLink } from './AdminInternalLink'
 
 const icons = {
   overview: IconHome,
-  create: IconPlus,
   edit: IconListDetails,
   aliases: IconTags,
   suggestion: IconSearch,
@@ -54,13 +53,13 @@ export function AdminSectionNav({ current, onNavigate, publicSiteUrl }: AdminSec
           <IconArrowUpRight className="size-3.5" stroke={1.8} aria-hidden="true" />
         </a>
       </div>
-      <div className="grid shrink-0 grid-cols-5 gap-1 lg:flex lg:flex-col lg:gap-1.5">
+      <div className="grid shrink-0 grid-cols-4 gap-1 lg:flex lg:flex-col lg:gap-1.5">
         {adminSections.map((item) => {
           const Icon = icons[item.key]
           const content = (
             <>
               <Icon className="size-[18px] shrink-0" stroke={1.8} aria-hidden="true" />
-              <span>{item.label}</span>
+              <span className="text-center leading-tight lg:text-left">{item.label}</span>
             </>
           )
           return (
