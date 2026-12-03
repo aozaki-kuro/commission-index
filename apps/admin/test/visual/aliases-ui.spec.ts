@@ -1,5 +1,17 @@
 import { expect, test } from '@playwright/test'
 
+async function measureDocumentBox(locator: ReturnType<import('@playwright/test').Page['locator']>) {
+  return locator.evaluate((element) => {
+    const rect = element.getBoundingClientRect()
+    return {
+      x: Math.round(rect.x * 10) / 10,
+      y: Math.round((rect.y + window.scrollY) * 10) / 10,
+      width: Math.round(rect.width * 10) / 10,
+      height: Math.round(rect.height * 10) / 10,
+    }
+  })
+}
+
 for (const width of [320, 390, 1280]) {
   test(`alias sections preserve drafts and stable controls at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 1000 })
@@ -133,10 +145,16 @@ for (const width of [320, 390, 1280]) {
           commissionCount: 2,
         },
         { creatorName: '温野りょく', aliases: [], commissionCount: 1 },
+        { creatorName: '月', aliases: [], commissionCount: 3 },
       ],
       keywordAliases: [
         { baseKeyword: 'Hoshimachi Suisei', aliases: [], commissionCount: 4 },
         { baseKeyword: 'isj', aliases: [], commissionCount: 6 },
+        {
+          baseKeyword: 'Tokino Sora',
+          aliases: ['ときのそら'],
+          commissionCount: 5,
+        },
       ],
     }
 
@@ -158,7 +176,9 @@ for (const width of [320, 390, 1280]) {
               notice: null,
               suggestions: body.items.map(term => ({
                 term,
-                aliases: ['UnoRyoku'],
+                aliases: term === '温野りょく'
+                  ? ['UnoRyoku']
+                  : ['Tsuki'],
                 source: 'web_search',
                 reason: 'Official Pixiv romanization',
               })),
@@ -179,12 +199,19 @@ for (const width of [320, 390, 1280]) {
                   source: 'none',
                   reason: 'Personal abbreviation',
                 }
-              : {
-                  term,
-                  aliases: ['星街すいせい'],
-                  source: 'llm',
-                  reason: 'Japanese name',
-                }),
+              : term === 'Tokino Sora'
+                ? {
+                    term,
+                    aliases: ['ときのそら'],
+                    source: 'llm',
+                    reason: 'Japanese name',
+                  }
+                : {
+                    term,
+                    aliases: ['星街すいせい'],
+                    source: 'llm',
+                    reason: 'Japanese name',
+                  }),
           },
         })
         return
@@ -206,25 +233,61 @@ for (const width of [320, 390, 1280]) {
     await expect(page.getByRole('button', { name: /Suggest/ })).toHaveCount(0)
 
     await page.getByRole('tab', { name: 'Creator' }).click()
-    await page.getByRole('button', { name: 'Missing (1)', exact: true }).click()
-    await expect(page.getByLabel('七市 aliases', { exact: true })).toHaveCount(0)
-    await expect(page.getByLabel('温野りょく aliases', { exact: true })).toBeVisible()
+    const measureCreatorGeometry = async () => ({
+      form: await measureDocumentBox(page.locator('#aliases-panel-creator form')),
+      row1: await measureDocumentBox(page.getByLabel('七市 aliases', { exact: true })),
+      row2: await measureDocumentBox(page.getByLabel('温野りょく aliases', { exact: true })),
+      row3: await measureDocumentBox(page.getByLabel('月 aliases', { exact: true })),
+      save: await measureDocumentBox(page.locator('#aliases-panel-creator button[type="submit"]')),
+    })
 
+    const creatorBefore = await measureCreatorGeometry()
     await page.getByRole('button', { name: 'Suggest alias for 温野りょく', exact: true }).click()
     await expect(page.getByText('Web search · Official Pixiv romanization')).toBeVisible()
+    expect(await measureCreatorGeometry()).toEqual(creatorBefore)
+
     await page.getByRole('button', { name: 'Accept', exact: true }).click()
     await expect(page.getByLabel('温野りょく aliases', { exact: true })).toHaveValue('UnoRyoku')
+    expect(await measureCreatorGeometry()).toEqual(creatorBefore)
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+
+    await page.getByRole('button', { name: 'Missing (2)', exact: true }).click()
+    await expect(page.getByLabel('七市 aliases', { exact: true })).toHaveCount(0)
+    await expect(page.getByLabel('温野りょく aliases', { exact: true })).toBeVisible()
+    await expect(page.getByLabel('月 aliases', { exact: true })).toBeVisible()
 
     await page.getByRole('button', { name: 'Save creator aliases', exact: true }).click()
     await expect(page.getByRole('button', { name: 'Save creator aliases', exact: true })).toBeDisabled()
 
     await page.getByRole('tab', { name: 'Keyword' }).click()
+    const keywordPanel = page.locator('#aliases-panel-keyword')
+    const measureKeywordGeometry = async () => ({
+      form: await measureDocumentBox(keywordPanel.locator('form')),
+      row1: await measureDocumentBox(keywordPanel.locator('input[type="text"]').nth(0)),
+      row2: await measureDocumentBox(keywordPanel.locator('input[type="text"]').nth(1)),
+      row3: await measureDocumentBox(keywordPanel.locator('input[type="text"]').nth(2)),
+      save: await measureDocumentBox(keywordPanel.locator('button[type="submit"]')),
+    })
+
+    const keywordBefore = await measureKeywordGeometry()
+    await page.getByRole('button', { name: 'Suggest alias for Tokino Sora', exact: true }).click()
+    await expect(page.getByText('Tokino Sora already includes ときのそら.')).toBeVisible()
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    expect(await measureKeywordGeometry()).toEqual(keywordBefore)
+
     await page.getByRole('button', { name: 'Suggest missing (2)', exact: true }).click()
-    await expect(page.getByText('1 suggestion ready to review')).toBeVisible()
-    await page.getByRole('button', { name: 'Accept all', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: 'Suggest missing keyword aliases' })
+    await expect(dialog).toBeVisible()
+    await expect(dialog.getByText('星街すいせい')).toBeVisible()
+    await expect(dialog.getByText('No alias suggested · Personal abbreviation')).toBeVisible()
+    expect(await measureKeywordGeometry()).toEqual(keywordBefore)
+
+    await dialog.getByRole('button', { name: 'Apply 1 suggestion', exact: true }).click()
+    await expect(dialog).toBeHidden()
     await expect(page.getByLabel('Hoshimachi Suisei aliases', { exact: true })).toHaveValue('星街すいせい')
-    await expect(page.getByText('No alias suggested · Personal abbreviation')).toBeVisible()
+    await expect(page.getByLabel('isj aliases', { exact: true })).toHaveValue('')
+    await expect(page.getByRole('button', { name: 'Suggest missing (1)', exact: true })).toBeVisible()
+    expect(await measureKeywordGeometry()).toEqual(keywordBefore)
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
   })
 }

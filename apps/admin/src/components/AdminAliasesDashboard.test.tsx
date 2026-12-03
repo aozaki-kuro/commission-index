@@ -166,7 +166,7 @@ describe('alias draft and batch editing', () => {
     expect(payload('keyword')).toEqual([])
   })
 
-  it('keeps Character manual, filters Missing by baseline, and supports single-row suggest + accept + merge + save', async () => {
+  it('keeps Character manual, uses floating Popover for single-row suggestions, deduplicates existing values, and surfaces errors out-of-flow', async () => {
     await act(async () => root.render(
       <FloatingNoticeProvider>
         <AdminAliasesDashboard
@@ -184,6 +184,11 @@ describe('alias draft and batch editing', () => {
               baseKeyword: 'Hoshimachi Suisei',
               aliases: ['Suisei'],
               commissionCount: 3,
+            },
+            {
+              baseKeyword: 'Tokino Sora',
+              aliases: ['ときのそら'],
+              commissionCount: 5,
             },
             { baseKeyword: 'isj', aliases: [], commissionCount: 4 },
           ]}
@@ -222,12 +227,14 @@ describe('alias draft and batch editing', () => {
     const suggestRowBtn = panel('creator').querySelector<HTMLButtonElement>('button[aria-label="Suggest alias for 温野りょく"]')!
     await act(async () => suggestRowBtn.click())
     await vi.waitFor(() => {
-      expect(panel('creator').textContent).toContain('UnoRyoku')
-      expect(panel('creator').textContent).toContain('Web search · Pixiv profile spelling')
+      expect(document.body.textContent).toContain('UnoRyoku')
+      expect(document.body.textContent).toContain('Web search · Pixiv profile spelling')
     })
+    // Floating Popover renders outside the grid panel so rows never shift.
+    expect(panel('creator').textContent).not.toContain('Pixiv profile spelling')
 
     const acceptBtn = [
-      ...panel('creator').querySelectorAll('button'),
+      ...document.body.querySelectorAll('button'),
     ].find(button => button.textContent === 'Accept')!
     await act(async () => acceptBtn.click())
 
@@ -237,7 +244,7 @@ describe('alias draft and batch editing', () => {
     ]
     expect(creatorInputs).toHaveLength(1)
     expect(creatorInputs[0]!.value).toBe('UnoRyoku')
-    expect(panel('creator').textContent).not.toContain('Pixiv profile spelling')
+    expect(document.body.textContent).not.toContain('Pixiv profile spelling')
 
     await submit('creator')
     expect(JSON.parse(api.creator.mock.calls[0]![1].get('rowsJson'))).toEqual([
@@ -262,17 +269,45 @@ describe('alias draft and batch editing', () => {
     })
     await act(async () => panel('keyword').querySelector<HTMLButtonElement>('button[aria-label="Suggest alias for Hoshimachi Suisei"]')!.click())
     await vi.waitFor(() => {
-      expect(panel('keyword').textContent).toContain('Web search was unavailable on the upstream model')
-      expect(panel('keyword').textContent).toContain('Model (no web search) · Japanese name')
+      expect(document.body.textContent).toContain('Web search was unavailable on the upstream model')
+      expect(document.body.textContent).toContain('Model (no web search) · Japanese name')
     })
     const acceptKeyword = [
-      ...panel('keyword').querySelectorAll('button'),
+      ...document.body.querySelectorAll('button'),
     ].find(button => button.textContent === 'Accept')!
     await act(async () => acceptKeyword.click())
     expect(panel('keyword').querySelectorAll<HTMLInputElement>('input[type="text"]')[0]!.value).toBe('Suisei, 星街すいせい')
+
+    // Redundant suggestion matching existing input shows a toast without opening a Popover.
+    api.suggest.mockResolvedValueOnce({
+      kind: 'keyword',
+      mode: 'llm',
+      webSearchFallback: false,
+      notice: null,
+      suggestions: [
+        {
+          term: 'Tokino Sora',
+          aliases: ['ときのそら'],
+          source: 'llm',
+          reason: 'Japanese name',
+        },
+      ],
+    })
+    await act(async () => panel('keyword').querySelector<HTMLButtonElement>('button[aria-label="Suggest alias for Tokino Sora"]')!.click())
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-notice-viewport="toast"]')?.textContent).toContain('Tokino Sora already includes ときのそら.')
+    })
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull()
+
+    // Single-row error renders in page FloatingNotice instead of shifting the grid.
+    api.suggest.mockRejectedValueOnce(new Error('Rate limited'))
+    await act(async () => panel('keyword').querySelector<HTMLButtonElement>('button[aria-label="Suggest alias for isj"]')!.click())
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-notice-viewport="page"]')?.textContent).toContain('Rate limited')
+    })
   })
 
-  it('chunks batch Suggest missing requests by 5, preserves partial successes on failure, and supports Accept all', async () => {
+  it('reviews Suggest missing inside a Dialog with chunking by 5, partial retry, and selective apply', async () => {
     const manyCreators = Array.from({ length: 7 }, (_, index) => ({
       creatorName: `絵師${index + 1}`,
       aliases: [],
@@ -330,6 +365,26 @@ describe('alias draft and batch editing', () => {
         ],
       })
       .mockRejectedValueOnce(new Error('Upstream timeout'))
+      .mockResolvedValueOnce({
+        kind: 'creator',
+        mode: 'deterministic_only',
+        webSearchFallback: false,
+        notice: 'ALIAS_LLM_API_KEY is not configured. Showing local link and kana hints only.',
+        suggestions: [
+          {
+            term: '絵師6',
+            aliases: ['Eshi6'],
+            source: 'link_handle',
+            reason: 'From Twitter @eshi6',
+          },
+          {
+            term: '絵師7',
+            aliases: [],
+            source: 'none',
+            reason: 'No local link handle or kana hint found',
+          },
+        ],
+      })
 
     const suggestMissingBtn = [
       ...panel('creator').querySelectorAll('button'),
@@ -337,10 +392,12 @@ describe('alias draft and batch editing', () => {
     await act(async () => suggestMissingBtn.click())
 
     await vi.waitFor(() => {
+      const dialog = document.body.querySelector('[role="dialog"]')
+      expect(dialog).not.toBeNull()
       expect(api.suggest).toHaveBeenCalledTimes(2)
-      expect(panel('creator').textContent).toContain('Stopped after partial suggestions: Upstream timeout')
-      expect(panel('creator').textContent).toContain('Eshi1')
-      expect(panel('creator').textContent).toContain('Eshi3')
+      expect(dialog?.querySelector('[data-notice-viewport="dialog"]')?.textContent).toContain('Stopped after partial suggestions: Upstream timeout')
+      expect(dialog?.textContent).toContain('Eshi1')
+      expect(dialog?.textContent).toContain('Eshi3')
     })
 
     expect(api.suggest.mock.calls[0]).toEqual([
@@ -354,16 +411,35 @@ describe('alias draft and batch editing', () => {
       expect.any(AbortSignal),
     ])
 
-    const acceptAllBtn = [
-      ...panel('creator').querySelectorAll('button'),
-    ].find(button => button.textContent === 'Accept all')!
-    await act(async () => acceptAllBtn.click())
+    const retryBtn = [
+      ...document.body.querySelectorAll('button'),
+    ].find(button => button.textContent === 'Retry remaining')!
+    await act(async () => retryBtn.click())
 
+    await vi.waitFor(() => {
+      expect(api.suggest).toHaveBeenCalledTimes(3)
+      expect(document.body.querySelector('[role="dialog"]')?.textContent).toContain('Eshi6')
+    })
+
+    // Deselect one item before applying.
+    const checkboxes = [
+      ...document.body.querySelectorAll<HTMLInputElement>('[role="dialog"] input[type="checkbox"]'),
+    ]
+    expect(checkboxes).toHaveLength(3)
+    await act(async () => checkboxes[1]!.click())
+
+    const applyBtn = [
+      ...document.body.querySelectorAll('button'),
+    ].find(button => button.textContent === 'Apply 2 suggestions')!
+    await act(async () => applyBtn.click())
+
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull()
     const inputs = [
       ...panel('creator').querySelectorAll<HTMLInputElement>('input[type="text"]'),
     ]
     expect(inputs[0]!.value).toBe('Eshi1')
-    expect(inputs[2]!.value).toBe('Eshi3')
-    expect(panel('creator').textContent).toContain('No alias suggested')
+    expect(inputs[2]!.value).toBe('')
+    expect(inputs[5]!.value).toBe('Eshi6')
+    expect(container.querySelector('[data-notice-viewport="toast"]')?.textContent).toContain('Applied 2 suggestions to drafts.')
   })
 })
