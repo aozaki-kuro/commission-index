@@ -6,6 +6,7 @@ Standalone admin Cloudflare Worker: API router, D1/R2 CRUD, asset serving. Produ
 
 - `src/index.ts` — entrypoint (CORS, asset serving, API delegation)
 - `src/adminApi.ts` — routes, payload normalization, error envelopes
+- `src/adminAliasSuggestions.ts` — deterministic link-handle / kana hints and OpenAI-compatible Responses API alias suggestions
 - `src/adminInterest.ts` — Rybbit reads (vote counts, outbound link clicks)
 - `src/adminData.ts` — read side (bootstrap, aliases, source-image GET)
 - `src/adminPersistence.ts` — D1 write helpers
@@ -39,6 +40,13 @@ Standalone admin Cloudflare Worker: API router, D1/R2 CRUD, asset serving. Produ
 - Alias batch saves (`replaceAliasRowsAtomically`) delete every stored row whose normalized key matches the
   submitted one before writing one row, because the tables are keyed by the exact name while reads merge by
   normalized key. Creator keys stay case-sensitive (only `(part N)` is folded).
+- `POST /api/admin/aliases/suggest` (`adminAliasSuggestions.ts`) suggests up to 2 aliases per term for `creator` or
+  `keyword` (`items` <= 20; `character` is rejected). Non-secret defaults (`ALIAS_LLM_BASE_URL`, `ALIAS_LLM_MODEL`,
+  `ALIAS_LLM_WEB_SEARCH`) live in `wrangler.jsonc` `vars`; the secret `ALIAS_LLM_API_KEY` must never be committed or
+  echoed. Unconfigured keys degrade to `200` `deterministic_only` (local link-handle + kana hints); upstream
+  `web_search` rejections (`400`/`404`/`422` mentioning `web_search`/`tool`/`unsupported`) retry once without tools;
+  other upstream faults return `502`. Outbound requests never include images, character names/aliases, descriptions, or
+  non-allowlisted URLs.
 - D1 allows at most 100 bound parameters per statement (the sqlite test double enforces it); never bind one
   parameter per row of an unbounded list. A `db.batch()` counts as one query toward the per-invocation limit.
 - Renaming a character re-homes its `character_aliases` row in the same atomic batch (the table is keyed by the exact

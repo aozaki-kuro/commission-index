@@ -7,6 +7,11 @@ export type {
   HomeSuggestionAdminData,
 } from './admin'
 export type {
+  AliasSuggestionItem,
+  AliasSuggestionKind,
+  AliasSuggestionMode,
+  AliasSuggestionResponse,
+  AliasSuggestionSource,
   CharacterAliasEntry,
   CharacterAliasRow,
   CreatorAliasEntry,
@@ -14,6 +19,17 @@ export type {
   KeywordAliasEntry,
   KeywordAliasRow,
 } from './aliases'
+export type {
+  CreatorLinkHandle,
+  CreatorLinkHints,
+  DeterministicCreatorSuggestion,
+} from './aliasSuggestions'
+export {
+  buildDeterministicCreatorSuggestion,
+  extractCreatorLinkHints,
+  formatLinkHandleAsAlias,
+  romanizePureKana,
+} from './aliasSuggestions'
 export type { BuildInfo, BuildMeta } from './buildInfo'
 export { createPublicBuildInfo } from './buildInfo'
 export {
