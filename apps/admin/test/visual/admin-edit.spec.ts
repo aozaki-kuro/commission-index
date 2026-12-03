@@ -14,11 +14,11 @@ test('replacement source image is cropped before upload', async ({ page }, testI
   const upload = await mockAdminApi(page)
 
   await page.goto('/edit')
-  await page.getByRole('heading', { name: 'Existing commissions' }).waitFor()
+  await page.getByRole('heading', { level: 1, name: 'Create & Edit' }).waitFor()
   const character = page
     .locator('[data-character-section][data-total-commissions]:not([data-total-commissions="0"])')
     .first()
-  await character.locator('button[aria-expanded]').click()
+  await character.locator('button[aria-controls$="-panel"]').click()
   const commission = character.locator('button:has(img)').first()
   await commission.waitFor()
   await commission.click()
@@ -49,7 +49,7 @@ test('edit page stays visually stable', async ({ page }, testInfo) => {
   skipUnlessProject(testInfo, ADMIN_PROJECT_NAME)
   await mockAdminApi(page)
   await page.goto('/edit')
-  await page.getByRole('heading', { level: 1, name: 'Edit' }).waitFor()
+  await page.getByRole('heading', { level: 1, name: 'Create & Edit' }).waitFor()
   // Fixture data renders after the heading; capture only once a character row is present.
   await expect(page.locator('[data-character-section]').filter({ hasText: 'Aster' })).toBeVisible()
   await prepareStablePage(page)
@@ -64,11 +64,10 @@ test('edit manager stays visually stable', async ({ page }, testInfo) => {
   skipUnlessProject(testInfo, ADMIN_PROJECT_NAME)
   await mockAdminApi(page)
   await page.goto('/edit')
-  const managerSection = page.getByRole('heading', { name: 'Existing commissions' })
-    .locator('..')
-    .locator('..')
+  const managerSection = page.getByRole('searchbox', { name: 'Search commissions' })
+    .locator('xpath=ancestor::section[1]')
 
-  await page.getByRole('heading', { name: 'Existing commissions' }).waitFor()
+  await page.getByRole('heading', { level: 1, name: 'Create & Edit' }).waitFor()
   await expect(page.locator('[data-character-section]').filter({ hasText: 'Aster' })).toBeVisible()
   await prepareStablePage(page)
 

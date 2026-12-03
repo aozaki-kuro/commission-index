@@ -4,6 +4,7 @@ import type { ReactNode } from 'react'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { tryDirectPassthroughSourceImage } from '../../lib/imageCrop'
 import { FloatingNoticeProvider } from '../FloatingNotice'
 import { CommissionEditForm } from './CommissionEditForm'
 
@@ -31,6 +32,7 @@ vi.mock('../create/DuplicateCommissionNotice', () => ({
 }))
 vi.mock('../create/CommissionSharedFields', () => ({
   CommissionSharedFields: (props: {
+    selectedCharacterId: number | null
     creatorName: string
     onCreatorNameChange: (value: string) => void
     commissionDate: string
@@ -42,6 +44,13 @@ vi.mock('../create/CommissionSharedFields', () => ({
   }) => (
     <div>
       {props.visibilityControl}
+      <input
+        type="hidden"
+        name="characterId"
+        value={props.selectedCharacterId === null
+          ? ''
+          : String(props.selectedCharacterId)}
+      />
       <input name="creatorName" value={props.creatorName} onChange={event => props.onCreatorNameChange(event.target.value)} />
       <input name="commissionDate" value={props.commissionDate} readOnly />
       <input name="workGroupId" value={props.workGroupId} readOnly />
@@ -64,6 +73,13 @@ vi.mock('../create/CommissionSharedFields', () => ({
 vi.mock('../image/ImageCropDialog', () => ({
   ImageCropDialog: ({ file, onConfirm }: { file: File, onConfirm: (file: File) => void }) => <button type="button" onClick={() => onConfirm(file)}>Confirm crop</button>,
 }))
+vi.mock('../../lib/imageCrop', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../lib/imageCrop')>()
+  return {
+    ...actual,
+    tryDirectPassthroughSourceImage: vi.fn(actual.tryDirectPassthroughSourceImage),
+  }
+})
 
 const characters: CharacterRow[] = [
   {
@@ -255,6 +271,7 @@ describe('edit form mutation lifecycle', () => {
       ],
     })
     await act(async () => input.dispatchEvent(new Event('change', { bubbles: true })))
+    await vi.waitFor(() => expect(button('Confirm crop')).toBeTruthy())
     await act(async () => button('Confirm crop').click())
     expect(button('Save changes').disabled).toBe(true)
     expect(button('Delete').disabled).toBe(true)
@@ -262,5 +279,20 @@ describe('edit form mutation lifecycle', () => {
     await act(async () => finish(success))
     expect(button('Save changes').disabled).toBe(false)
     expect(container.querySelector('img')!.src).toContain('?v=')
+  })
+
+  it('skips cropper and uploads immediately when replacement image is already compliant 1280×525', async () => {
+    const exactFile = new File(['exact-1280x525'], 'exact.jpg', { type: 'image/jpeg' })
+    vi.mocked(tryDirectPassthroughSourceImage).mockResolvedValueOnce(exactFile)
+    api.upload.mockResolvedValueOnce(success)
+
+    const input = container.querySelector('input[type="file"]')!
+    Object.defineProperty(input, 'files', {
+      value: [exactFile],
+    })
+    await act(async () => input.dispatchEvent(new Event('change', { bubbles: true })))
+    await vi.waitFor(() => expect(api.upload).toHaveBeenCalledOnce())
+    expect(button('Confirm crop')).toBeUndefined()
+    expect(container.querySelector('[data-notice-viewport="toast"]')?.textContent).toContain('Saved.')
   })
 })

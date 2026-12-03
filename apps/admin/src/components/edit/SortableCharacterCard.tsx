@@ -3,8 +3,9 @@ import type {
   CommissionRow,
 } from '@commission-index/domain'
 import type { DragHandleProps } from '../../hooks/useNativeDragReorder'
-import { IconArchiveFilled, IconArrowDown, IconArrowUp, IconChevronRight, IconDeviceFloppy, IconGripHorizontal, IconPencil, IconTrash, IconX } from '@tabler/icons-react'
+import { IconArchiveFilled, IconArrowDown, IconArrowUp, IconChevronRight, IconDeviceFloppy, IconGripHorizontal, IconPencil, IconPlus, IconTrash, IconX } from '@tabler/icons-react'
 import { buttonStyles, formControlStyles } from '../../app/ui'
+import { ActionMenuPopover } from '../ui/action-menu'
 import { CommissionThumbnailGrid, CommissionThumbnailGridSkeleton } from './CommissionThumbnailGrid'
 
 const inlineEditStyles = `${formControlStyles} min-w-0 font-medium`
@@ -44,11 +45,12 @@ interface SortableCharacterCardProps {
   isEditing: boolean
   isReorderMode?: boolean
   isOpen: boolean
+  onAddCommission: () => void
   onCancelEdit: () => void
   onMoveDown?: () => void
   onMoveUp?: () => void
   onRenameChange: (value: string) => void
-  onRequestDelete: () => void
+  onRequestDelete: (returnFocusElement?: HTMLElement | null) => void
   onRetryLoad?: () => void
   onSelectCommission: (commission: CommissionRow) => void
   onStartEdit: () => void
@@ -71,6 +73,7 @@ export function SortableCharacterCard({
   isEditing,
   isOpen,
   isReorderMode = false,
+  onAddCommission,
   onCancelEdit,
   onMoveDown,
   onMoveUp,
@@ -209,82 +212,112 @@ export function SortableCharacterCard({
             </span>
           </span>
 
-          {/* 操作按钮 — 位置尺寸固定，编辑/reorder 模式时原地替换图标和功能 */}
+          {/* 操作按钮 — 位置尺寸始终固定为两个槽位：常态 [ + ][ ⋯ ]，编辑/排序模式原地替换 */}
           <div className="flex shrink-0 items-center gap-0.5">
-            <button
-              type="button"
-              data-rename-action={isEditing ? 'save' : undefined}
-              data-move-direction={isReorderMode ? 'up' : undefined}
-              onPointerDown={(event) => {
-                if (isEditing)
-                  event.preventDefault()
-              }}
-              onClick={(event) => {
-                event.stopPropagation()
-                if (isReorderMode) {
-                  onMoveUp?.()
-                }
-                else if (isEditing) {
-                  onSubmitRename()
-                }
-                else {
-                  onStartEdit()
-                }
-              }}
-              disabled={isReorderMode
-                ? !onMoveUp
-                : isDeleting}
-              aria-label={isReorderMode
-                ? `Move ${character.name} up`
-                : isEditing
-                  ? `Save name for ${character.name}`
-                  : `Rename ${character.name}`}
-              className={`${buttonStyles.icon} size-11`}
-            >
-              {isReorderMode
-                ? <IconArrowUp className="size-4" stroke={1.8} aria-hidden="true" />
-                : isEditing
-                  ? <IconDeviceFloppy className="size-4" stroke={1.8} aria-hidden="true" />
-                  : <IconPencil className="size-4" stroke={1.8} aria-hidden="true" />}
-            </button>
+            {isReorderMode || isEditing
+              ? (
+                  <>
+                    <button
+                      type="button"
+                      data-rename-action={isEditing ? 'save' : undefined}
+                      data-move-direction={isReorderMode ? 'up' : undefined}
+                      onPointerDown={(event) => {
+                        if (isEditing)
+                          event.preventDefault()
+                      }}
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        if (isReorderMode) {
+                          onMoveUp?.()
+                        }
+                        else {
+                          onSubmitRename()
+                        }
+                      }}
+                      disabled={isReorderMode
+                        ? !onMoveUp
+                        : isDeleting}
+                      aria-label={isReorderMode
+                        ? `Move ${character.name} up`
+                        : `Save name for ${character.name}`}
+                      className={`${buttonStyles.icon} size-11`}
+                    >
+                      {isReorderMode
+                        ? <IconArrowUp className="size-4" stroke={1.8} aria-hidden="true" />
+                        : <IconDeviceFloppy className="size-4" stroke={1.8} aria-hidden="true" />}
+                    </button>
 
-            <button
-              type="button"
-              data-rename-action={isEditing ? 'cancel' : undefined}
-              data-move-direction={isReorderMode ? 'down' : undefined}
-              onPointerDown={(event) => {
-                if (isEditing)
-                  event.preventDefault()
-              }}
-              onClick={(event) => {
-                event.stopPropagation()
-                if (isReorderMode) {
-                  onMoveDown?.()
-                }
-                else if (isEditing) {
-                  onCancelEdit()
-                }
-                else {
-                  onRequestDelete()
-                }
-              }}
-              disabled={isReorderMode
-                ? !onMoveDown
-                : isDeleting}
-              aria-label={isReorderMode
-                ? `Move ${character.name} down`
-                : isEditing
-                  ? `Cancel renaming ${character.name}`
-                  : `Remove ${character.name}`}
-              className={`${buttonStyles.icon} group size-11`}
-            >
-              {isReorderMode
-                ? <IconArrowDown className="size-4" stroke={1.8} aria-hidden="true" />
-                : isEditing
-                  ? <IconX className="size-4" stroke={1.8} aria-hidden="true" />
-                  // Danger hover lives on the glyph so it does not fight the shared icon tone.
-                  : <IconTrash className="size-4 group-enabled:group-hover:text-red-600 dark:group-enabled:group-hover:text-red-400" stroke={1.8} aria-hidden="true" />}
-            </button>
+                    <button
+                      type="button"
+                      data-rename-action={isEditing ? 'cancel' : undefined}
+                      data-move-direction={isReorderMode ? 'down' : undefined}
+                      onPointerDown={(event) => {
+                        if (isEditing)
+                          event.preventDefault()
+                      }}
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        if (isReorderMode) {
+                          onMoveDown?.()
+                        }
+                        else {
+                          onCancelEdit()
+                        }
+                      }}
+                      disabled={isReorderMode
+                        ? !onMoveDown
+                        : isDeleting}
+                      aria-label={isReorderMode
+                        ? `Move ${character.name} down`
+                        : `Cancel renaming ${character.name}`}
+                      className={`${buttonStyles.icon} size-11`}
+                    >
+                      {isReorderMode
+                        ? <IconArrowDown className="size-4" stroke={1.8} aria-hidden="true" />
+                        : <IconX className="size-4" stroke={1.8} aria-hidden="true" />}
+                    </button>
+                  </>
+                )
+              : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        onAddCommission()
+                      }}
+                      disabled={isDeleting}
+                      aria-label={`Add entry for ${character.name}`}
+                      title="Add entry"
+                      className={`${buttonStyles.icon} size-11`}
+                    >
+                      <IconPlus className="size-4" stroke={1.8} aria-hidden="true" />
+                    </button>
+
+                    <ActionMenuPopover
+                      triggerAriaLabel={`More actions for ${character.name}`}
+                      triggerDisabled={isDeleting}
+                      menuLabel={`Actions for ${character.name}`}
+                      menuMinWidthClass="min-w-40"
+                      stopTriggerPropagation
+                      items={[
+                        {
+                          label: 'Rename',
+                          icon: <IconPencil className="size-4 shrink-0" stroke={1.8} aria-hidden="true" />,
+                          transfersFocus: true,
+                          onSelect: () => onStartEdit(),
+                        },
+                        {
+                          label: 'Delete',
+                          tone: 'danger',
+                          icon: <IconTrash className="size-4 shrink-0" stroke={1.8} aria-hidden="true" />,
+                          transfersFocus: true,
+                          onSelect: trigger => onRequestDelete(trigger),
+                        },
+                      ]}
+                    />
+                  </>
+                )}
           </div>
         </div>
 

@@ -4,9 +4,11 @@ import type {
   CreatorAliasRow,
 } from '@commission-index/domain'
 import type { ChangeEvent, DragEvent, ReactNode } from 'react'
+import type { FormState } from '../../lib/formState'
 import type { CropEditorState } from '../../lib/imageCrop'
-import { IconCrop } from '@tabler/icons-react'
+import { IconCrop, IconPhotoUp } from '@tabler/icons-react'
 import { useActionState, useEffect, useMemo, useRef, useState } from 'react'
+import { buttonStyles } from '../../app/ui'
 import { useToast } from '../../hooks/useToast'
 import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard'
 import { addCommissionAction } from '../../lib/adminActions'
@@ -19,13 +21,17 @@ import {
 import { notifyDataUpdate } from '../../lib/dataUpdateSignal'
 import { findDuplicateCommissionHints } from '../../lib/duplicateCommissionHints'
 import { INITIAL_FORM_STATE } from '../../lib/formState'
-import { isSupportedSourceImage, setFileInputValue } from '../../lib/imageCrop'
+import {
+  isSupportedSourceImage,
+  setFileInputValue,
+  tryDirectPassthroughSourceImage,
+} from '../../lib/imageCrop'
 import { markPendingRebuild } from '../../lib/pendingRebuildSignal'
-import { FloatingNotice } from '../FloatingNotice'
+import { DialogNoticeSlot, FloatingNotice } from '../FloatingNotice'
 import { FormStatusIndicator } from '../FormStatusIndicator'
 import { LazyImageCropDialog } from '../image/LazyImageCropDialog'
 import { SubmitButton } from '../SubmitButton'
-import { CommissionHiddenSwitch, CommissionSourceImageField } from './CommissionFormFields'
+import { CommissionHiddenSwitch } from './CommissionFormFields'
 import { CommissionSharedFields } from './CommissionSharedFields'
 import { DuplicateCommissionNotice } from './DuplicateCommissionNotice'
 
@@ -41,23 +47,65 @@ interface AddCommissionFormProps {
   commissionSearchRows: AdminCommissionSearchRow[]
   creatorAliases: CreatorAliasRow[]
   bootstrapState: 'loading' | 'ready' | 'unavailable'
-  onAddCharacter: () => void
-  // notifyDataUpdate ignores the current tab, so the page must refresh its own bootstrap data.
-  onCreated?: () => void
+  initialCharacterId?: number | null
+  isActive?: boolean
+  onCancel?: () => void
+  onDirtyChange?: (isDirty: boolean) => void
+  onCreated?: (characterId: number) => void
 }
 
-// links/design/description are uncontrolled, so they are read from the form instead of state.
-const UNCONTROLLED_DRAFT_FIELDS = ['links', 'design', 'description']
-const EMPTY_DRAFT = JSON.stringify([null, false, '', '', '', '', ''])
+function buildCreateDraftSnapshot(draft: {
+  characterId: number | null
+  hidden: boolean
+  commissionDate: string
+  creatorName: string
+  workGroupId: string
+  partNumber: string
+  links: string
+  design: string
+  description: string
+  keyword: string
+}) {
+  const trim = (value: string) => value.trim()
+  return JSON.stringify([
+    draft.characterId,
+    draft.hidden,
+    trim(draft.commissionDate),
+    trim(draft.creatorName),
+    trim(draft.workGroupId),
+    trim(draft.partNumber) === ''
+      ? ''
+      : String(Number(draft.partNumber)),
+    draft.links.split('\n').map(trim).filter(Boolean),
+    trim(draft.design),
+    trim(draft.description),
+    trim(draft.keyword),
+  ])
+}
 
 function hasDraggedFiles(event: DragEvent) {
   return event.dataTransfer.types.includes('Files')
 }
 
-function SourceImagePreview({ file, isDropTarget, children }: { file: File | null, isDropTarget: boolean, children?: ReactNode }) {
+const previewActionButtonStyles = `
+  inline-flex size-11 items-center justify-center rounded-full border
+  border-white/20 bg-black/55 text-white transition hover:bg-black/70
+  focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white
+  disabled:cursor-not-allowed disabled:opacity-50
+`
+
+function SourceImagePreview({
+  file,
+  isDropTarget,
+  children,
+}: {
+  file: File
+  isDropTarget: boolean
+  children: ReactNode
+}) {
   const imageRef = useRef<HTMLImageElement>(null)
   useEffect(() => {
-    if (!file || !imageRef.current)
+    if (!imageRef.current)
       return
     const url = URL.createObjectURL(file)
     imageRef.current.src = url
@@ -67,19 +115,14 @@ function SourceImagePreview({ file, isDropTarget, children }: { file: File | nul
   return (
     <div
       className={`
-        relative flex aspect-1280/525 items-center justify-center overflow-hidden rounded-md
+        relative aspect-1280/525 w-full overflow-hidden rounded-xl bg-gray-50
+        dark:bg-gray-900/30
         ${isDropTarget
-      ? 'bg-gray-200 outline-2 -outline-offset-2 outline-gray-400 outline-dashed dark:bg-gray-700 dark:outline-gray-500'
-      : 'bg-gray-100 dark:bg-gray-800'}
+      ? 'outline-2 -outline-offset-2 outline-gray-400 outline-dashed dark:outline-gray-500'
+      : ''}
       `}
     >
-      {file
-        ? <img ref={imageRef} alt="Cropped artwork ready to upload" className="size-full object-contain" />
-        : (
-            <span className="text-xs text-gray-500 dark:text-gray-400">
-              {isDropTarget ? 'Drop to crop' : 'Drop artwork here · 1280 × 525'}
-            </span>
-          )}
+      <img ref={imageRef} alt="Cropped artwork ready to upload" className="size-full object-contain" />
       {children}
     </div>
   )
@@ -90,21 +133,28 @@ export function AddCommissionForm({
   commissionSearchRows,
   creatorAliases,
   bootstrapState,
-  onAddCharacter,
+  initialCharacterId = null,
+  isActive = true,
+  onCancel,
+  onDirtyChange,
   onCreated,
 }: AddCommissionFormProps) {
-  const [state, formAction] = useActionState(addCommissionAction, INITIAL_FORM_STATE)
-  const [characterId, setCharacterId] = useState<number | null>(null)
+  const [characterId, setCharacterId] = useState<number | null>(initialCharacterId)
   const [isHidden, setIsHidden] = useState(false)
   const [commissionDate, setCommissionDate] = useState('')
   const [creatorName, setCreatorName] = useState('')
   const [workGroupId, setWorkGroupId] = useState('')
   const [partNumber, setPartNumber] = useState('')
+  const [linksValue, setLinksValue] = useState('')
+  const [designValue, setDesignValue] = useState('')
+  const [descriptionValue, setDescriptionValue] = useState('')
   const [keywordValue, setKeywordValue] = useState('')
   const [sourceImageError, setSourceImageError] = useState<string | null>(null)
+  const [characterMismatchNotice, setCharacterMismatchNotice] = useState<string | null>(null)
   const toast = useToast()
   const [croppedImage, setCroppedImage] = useState<File | null>(null)
   const [pendingCropFile, setPendingCropFile] = useState<File | null>(null)
+  const [isInspectingImage, setIsInspectingImage] = useState(false)
   // The original pick, kept so the crop can be redone without re-cropping the lossy 1280×525 output.
   const [sourceFile, setSourceFile] = useState<File | null>(null)
   // The frame confirmed for sourceFile, so "Edit image" reopens where the last crop left off.
@@ -113,33 +163,54 @@ export function AddCommissionForm({
   // dragenter/dragleave fire for every child element; only the outermost pair toggles the highlight.
   const dragDepthRef = useRef(0)
   const sourceImageInputRef = useRef<HTMLInputElement | null>(null)
-  const [hasTextDraft, setHasTextDraft] = useState(false)
-  const [savedDraft, setSavedDraft] = useState(EMPTY_DRAFT)
-  // Controlled fields survive a successful reset, so dirty is measured against the last saved values.
-  const controlledDraft = JSON.stringify([
+  const uploadButtonRef = useRef<HTMLButtonElement | null>(null)
+  const pickSequenceRef = useRef(0)
+  const isMountedRef = useRef(true)
+  const characterIdRef = useRef(characterId)
+  characterIdRef.current = characterId
+
+  useEffect(() => {
+    isMountedRef.current = true
+    return () => {
+      isMountedRef.current = false
+    }
+  }, [])
+
+  const draftSnapshot = buildCreateDraftSnapshot({
     characterId,
-    isHidden,
+    hidden: isHidden,
     commissionDate,
     creatorName,
     workGroupId,
     partNumber,
-    keywordValue,
-  ])
-  useUnsavedChangesGuard(controlledDraft !== savedDraft || hasTextDraft || croppedImage !== null || pendingCropFile !== null)
-
-  // Latest callback via ref so a new identity while still in 'success' cannot re-fire the effect.
-  const onCreatedRef = useRef(onCreated)
-  useEffect(() => {
-    onCreatedRef.current = onCreated
+    links: linksValue,
+    design: designValue,
+    description: descriptionValue,
+    keyword: keywordValue,
   })
+  const [savedSnapshot, setSavedSnapshot] = useState(() => buildCreateDraftSnapshot({
+    characterId: initialCharacterId,
+    hidden: false,
+    commissionDate: '',
+    creatorName: '',
+    workGroupId: '',
+    partNumber: '',
+    links: '',
+    design: '',
+    description: '',
+    keyword: '',
+  }))
 
+  const isDirty = draftSnapshot !== savedSnapshot
+    || croppedImage !== null
+    || pendingCropFile !== null
+    || isInspectingImage
+
+  useUnsavedChangesGuard(isActive && isDirty)
   useEffect(() => {
-    if (state.status === 'success') {
-      notifyDataUpdate()
-      markPendingRebuild()
-      onCreatedRef.current?.()
-    }
-  }, [state])
+    onDirtyChange?.(isActive && isDirty)
+    return () => onDirtyChange?.(false)
+  }, [isActive, isDirty, onDirtyChange])
 
   const options = useMemo(
     () => characters.toSorted((left, right) => left.sortOrder - right.sortOrder),
@@ -170,16 +241,181 @@ export function AddCommissionForm({
     ],
   )
 
+  async function saveCommission(previous: FormState, payload: FormData): Promise<FormState> {
+    const submittedCharacterId = Number(payload.get('characterId'))
+    const result = await addCommissionAction(previous, payload)
+    if (result.status !== 'success') {
+      return result
+    }
+
+    const hasValidCharacterId = Number.isInteger(submittedCharacterId) && submittedCharacterId > 0
+    notifyDataUpdate(hasValidCharacterId
+      ? {
+          characterIds: [submittedCharacterId],
+        }
+      : undefined)
+    markPendingRebuild()
+    toast.push({
+      id: 'create-commission-success',
+      tone: 'success',
+      message: result.message || 'Commission saved.',
+    })
+
+    if (sourceImageInputRef.current) {
+      sourceImageInputRef.current.value = ''
+    }
+    setCroppedImage(null)
+    setSourceFile(null)
+    setSourceCropState(null)
+    setPendingCropFile(null)
+    setSourceImageError(null)
+    setCharacterMismatchNotice(null)
+    setCharacterId(initialCharacterId)
+    setIsHidden(false)
+    setCommissionDate('')
+    setCreatorName('')
+    setWorkGroupId('')
+    setPartNumber('')
+    setLinksValue('')
+    setDesignValue('')
+    setDescriptionValue('')
+    setKeywordValue('')
+    setSavedSnapshot(buildCreateDraftSnapshot({
+      characterId: initialCharacterId,
+      hidden: false,
+      commissionDate: '',
+      creatorName: '',
+      workGroupId: '',
+      partNumber: '',
+      links: '',
+      design: '',
+      description: '',
+      keyword: '',
+    }))
+    onDirtyChange?.(false)
+    onCreated?.(hasValidCharacterId
+      ? submittedCharacterId
+      : 0)
+
+    return result
+  }
+
+  const [state, formAction, isSaving] = useActionState(saveCommission, INITIAL_FORM_STATE)
+
   const rejectUnsupportedSourceImage = () => {
     setSourceImageError('Choose a valid JPG or PNG image.')
   }
 
-  // The file input only ever holds the confirmed crop output; anything else picked is put back.
+  // The file input only ever holds the confirmed crop/passthrough output; anything else picked is put back.
   const restoreFileInput = (input: HTMLInputElement) => {
     if (croppedImage)
       setFileInputValue(input, croppedImage)
     else
       input.value = ''
+  }
+
+  const applyConfirmedImage = (output: File, source: File, editorState: CropEditorState | null) => {
+    const input = sourceImageInputRef.current
+    if (!input) {
+      return
+    }
+
+    try {
+      setFileInputValue(input, output)
+    }
+    catch {
+      input.value = ''
+      setSourceImageError('This browser could not attach the processed image to the form.')
+      return
+    }
+
+    setSourceImageError(null)
+    setCroppedImage(output)
+    setSourceFile(source)
+    setSourceCropState(editorState)
+    const formatLabel = output.type === 'image/png'
+      ? 'PNG'
+      : 'JPG'
+
+    // Re-cropping the retained source must not overwrite details typed since the first crop.
+    if (source === sourceFile) {
+      toast.push({ id: 'source-image-ready', tone: 'success', message: `Image updated (1280×525 ${formatLabel}).` })
+      return
+    }
+
+    const details = extractCommissionDetails(source.name)
+    if (!details) {
+      setCharacterMismatchNotice(null)
+      toast.push({
+        id: 'source-image-ready',
+        tone: 'success',
+        message: `Ready: ${output.name} (1280×525 ${formatLabel}). Add delivery details if known.`,
+      })
+      return
+    }
+
+    const classified = details.segments.length > 0
+      ? classifyFileNameSegments(details.segments, buildFileNameSegmentContext(commissionSearchRows, creatorAliases))
+      : { creatorName: details.creatorName, keyword: '' }
+    const character = details.characterToken
+      ? resolveCharacterToken(details.characterToken, options)
+      : null
+    setCommissionDate(details.commissionDate)
+    setCreatorName(classified.creatorName)
+    // Character, keyword and part only fill fields that are still empty.
+    const currentCharacterId = characterIdRef.current
+    if (character) {
+      if (currentCharacterId === null) {
+        setCharacterId(character.id)
+        setCharacterMismatchNotice(null)
+      }
+      else if (character.id !== currentCharacterId) {
+        const keptCharacterName = options.find(option => option.id === currentCharacterId)?.name ?? 'selected character'
+        setCharacterMismatchNotice(`File name matched ${character.name}; kept ${keptCharacterName}.`)
+      }
+      else {
+        setCharacterMismatchNotice(null)
+      }
+    }
+    else {
+      setCharacterMismatchNotice(null)
+    }
+    if (classified.keyword) {
+      setKeywordValue(current => current.trim()
+        ? current
+        : classified.keyword)
+    }
+    if (!workGroupId)
+      setPartNumber(current => current || details.partNumber?.toString() || '')
+    toast.push({
+      id: 'source-image-ready',
+      tone: 'success',
+      message: details.partNumber
+        ? `Image ready (1280×525 ${formatLabel}). Details were suggested; enable part grouping to use part ${details.partNumber}.`
+        : `Image ready (1280×525 ${formatLabel}). Delivery details were suggested from the image name.`,
+    })
+  }
+
+  const handleSelectSourceImage = () => {
+    sourceImageInputRef.current?.click()
+  }
+
+  const processPickedSourceImage = async (file: File) => {
+    setSourceImageError(null)
+    const sequence = ++pickSequenceRef.current
+    setIsInspectingImage(true)
+    const passthrough = await tryDirectPassthroughSourceImage(file)
+    if (!isMountedRef.current || sequence !== pickSequenceRef.current) {
+      return
+    }
+    setIsInspectingImage(false)
+
+    if (passthrough) {
+      applyConfirmedImage(passthrough, file, null)
+      return
+    }
+
+    setPendingCropFile(file)
   }
 
   const handleSourceImageChange = (event: ChangeEvent<HTMLInputElement>) => {
@@ -188,13 +424,15 @@ export function AddCommissionForm({
       return
     }
 
+    restoreFileInput(event.currentTarget)
     if (!isSupportedSourceImage(file)) {
-      restoreFileInput(event.currentTarget)
+      pickSequenceRef.current += 1
+      setIsInspectingImage(false)
       rejectUnsupportedSourceImage()
       return
     }
 
-    setPendingCropFile(file)
+    void processPickedSourceImage(file)
   }
 
   const handleArtworkDragEnter = (event: DragEvent<HTMLElement>) => {
@@ -221,7 +459,7 @@ export function AddCommissionForm({
       setIsDropTarget(false)
   }
 
-  // A drop bypasses the file input: the input only ever holds the confirmed crop output.
+  // A drop bypasses the file input: the input only ever holds the confirmed crop/passthrough output.
   const handleArtworkDrop = (event: DragEvent<HTMLElement>) => {
     if (!hasDraggedFiles(event))
       return
@@ -232,10 +470,12 @@ export function AddCommissionForm({
     if (!file || pendingCropFile)
       return
     if (!isSupportedSourceImage(file)) {
+      pickSequenceRef.current += 1
+      setIsInspectingImage(false)
       rejectUnsupportedSourceImage()
       return
     }
-    setPendingCropFile(file)
+    void processPickedSourceImage(file)
   }
 
   const restoreCroppedImageSelection = () => {
@@ -245,149 +485,154 @@ export function AddCommissionForm({
   }
 
   const handleCropConfirm = (output: File, editorState: CropEditorState | null) => {
-    const input = sourceImageInputRef.current
     const source = pendingCropFile
-    if (!input || !source) {
+    if (!source) {
       return
     }
 
     setPendingCropFile(null)
-    try {
-      setFileInputValue(input, output)
-    }
-    catch {
-      input.value = ''
-      setSourceImageError('This browser could not attach the processed image to the form.')
-      return
-    }
-
-    setSourceImageError(null)
-    setCroppedImage(output)
-    setSourceFile(source)
-    setSourceCropState(editorState)
-    const formatLabel = output.type === 'image/png'
-      ? 'PNG'
-      : 'JPG'
-
-    // Re-cropping the retained source must not overwrite details typed since the first crop.
-    if (source === sourceFile) {
-      toast.push({ id: 'source-image-ready', tone: 'success', message: `Image updated (1280×525 ${formatLabel}).` })
-      return
-    }
-
-    const details = extractCommissionDetails(source.name)
-    if (!details) {
-      toast.push({
-        id: 'source-image-ready',
-        tone: 'success',
-        message: `Ready: ${output.name} (1280×525 ${formatLabel}). Add delivery details if known.`,
-      })
-      return
-    }
-
-    const classified = details.segments.length > 0
-      ? classifyFileNameSegments(details.segments, buildFileNameSegmentContext(commissionSearchRows, creatorAliases))
-      : { creatorName: details.creatorName, keyword: '' }
-    const character = details.characterToken
-      ? resolveCharacterToken(details.characterToken, options)
-      : null
-    setCommissionDate(details.commissionDate)
-    setCreatorName(classified.creatorName)
-    // Character, keyword and part only fill fields that are still empty.
-    if (character)
-      setCharacterId(current => current ?? character.id)
-    if (classified.keyword) {
-      setKeywordValue(current => current.trim()
-        ? current
-        : classified.keyword)
-    }
-    if (!workGroupId)
-      setPartNumber(current => current || details.partNumber?.toString() || '')
-    toast.push({
-      id: 'source-image-ready',
-      tone: 'success',
-      message: details.partNumber
-        ? `Image ready (1280×525 ${formatLabel}). Details were suggested; enable part grouping to use part ${details.partNumber}.`
-        : `Image ready (1280×525 ${formatLabel}). Delivery details were suggested from the image name.`,
-    })
+    applyConfirmedImage(output, source, editorState)
   }
 
   return (
     <form
       action={formAction}
-      onInput={(event) => {
-        const data = new FormData(event.currentTarget)
-        setHasTextDraft(UNCONTROLLED_DRAFT_FIELDS.some(name => String(data.get(name) ?? '').trim() !== ''))
-      }}
-      onReset={(event) => {
-        // React action 正常返回也会重置；业务失败必须保留草稿和已确认图片。
-        if (state.status !== 'success') {
-          event.preventDefault()
-        }
-        else {
-          setCroppedImage(null)
-          setSourceFile(null)
-          setSourceCropState(null)
-          setSourceImageError(null)
-          setHasTextDraft(false)
-          setSavedDraft(controlledDraft)
-        }
-      }}
-      className="
-        admin-surface flex min-w-0 flex-1 flex-col gap-6 rounded-xl border
-        border-gray-200 p-4 sm:p-6 dark:border-gray-800
-      "
+      onReset={event => event.preventDefault()}
+      className="flex min-h-0 flex-1 flex-col"
     >
-      <section
-        aria-label="Artwork"
-        onDragEnter={handleArtworkDragEnter}
-        onDragOver={handleArtworkDragOver}
-        onDragLeave={handleArtworkDragLeave}
-        onDrop={handleArtworkDrop}
-        className="grid min-w-0 items-center gap-5 border-b border-gray-200 pb-6 @min-[40rem]/workspace:grid-cols-[minmax(0,24rem)_minmax(0,1fr)] dark:border-gray-800"
-      >
-        <SourceImagePreview file={croppedImage} isDropTarget={isDropTarget}>
-          {croppedImage && sourceFile
-            ? (
-                <button
-                  type="button"
-                  onClick={() => setPendingCropFile(sourceFile)}
-                  disabled={pendingCropFile !== null}
-                  aria-label="Edit image"
-                  title="Edit image"
-                  className="
-                    absolute right-3 bottom-3 inline-flex size-11 items-center
-                    justify-center rounded-full border border-white/20 bg-black/55
-                    text-white transition
-                    hover:bg-black/70
-                    focus-visible:outline-2 focus-visible:outline-offset-2
-                    focus-visible:outline-white
-                    disabled:cursor-not-allowed disabled:opacity-50
-                  "
-                >
-                  <IconCrop className="size-4" stroke={1.8} aria-hidden="true" />
-                </button>
-              )
-            : null}
-        </SourceImagePreview>
-        <div className="min-w-0">
-          <CommissionSourceImageField
-            inputRef={sourceImageInputRef}
-            onChange={handleSourceImageChange}
-          />
-        </div>
-      </section>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-base font-semibold text-gray-900 dark:text-gray-100">Entry details</h2>
-        <button
-          type="button"
-          onClick={onAddCharacter}
-          className="inline-flex min-h-11 shrink-0 items-center rounded-md px-2 text-sm font-medium text-gray-600 underline underline-offset-4 hover:text-gray-950 focus-visible:outline-2 focus-visible:outline-offset-2 dark:text-gray-300 dark:hover:text-white"
+      <div className="@container/fields min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain px-5 py-5">
+        <section
+          aria-label="Artwork"
+          onDragEnter={handleArtworkDragEnter}
+          onDragOver={handleArtworkDragOver}
+          onDragLeave={handleArtworkDragLeave}
+          onDrop={handleArtworkDrop}
+          className="relative"
         >
-          New character
-        </button>
+          {/* Kept sr-only (not display:none) so native required validation still guards submit. */}
+          <input
+            ref={sourceImageInputRef}
+            id="create-commission-source-image"
+            type="file"
+            name="sourceImage"
+            accept="image/jpeg,image/png,.jpg,.jpeg,.png"
+            required
+            aria-label="Source image"
+            tabIndex={-1}
+            onChange={handleSourceImageChange}
+            onInvalid={(event) => {
+              event.preventDefault()
+              setSourceImageError('Choose a JPG or PNG image before saving.')
+              uploadButtonRef.current?.focus()
+            }}
+            className="sr-only"
+          />
+          {croppedImage
+            ? (
+                <SourceImagePreview file={croppedImage} isDropTarget={isDropTarget}>
+                  <div className="absolute right-3 bottom-3 flex items-center gap-2">
+                    {sourceFile
+                      ? (
+                          <button
+                            type="button"
+                            onClick={() => setPendingCropFile(sourceFile)}
+                            disabled={pendingCropFile !== null || isInspectingImage || isSaving}
+                            aria-label="Edit image"
+                            title="Edit image"
+                            className={previewActionButtonStyles}
+                          >
+                            <IconCrop className="size-4" stroke={1.8} aria-hidden="true" />
+                          </button>
+                        )
+                      : null}
+                    <button
+                      type="button"
+                      onClick={handleSelectSourceImage}
+                      disabled={pendingCropFile !== null || isInspectingImage || isSaving}
+                      aria-label="Replace image"
+                      title="Replace image"
+                      className={previewActionButtonStyles}
+                    >
+                      <IconPhotoUp className="size-4" stroke={1.8} aria-hidden="true" />
+                    </button>
+                  </div>
+                </SourceImagePreview>
+              )
+            : (
+                <button
+                  ref={uploadButtonRef}
+                  type="button"
+                  onClick={handleSelectSourceImage}
+                  disabled={pendingCropFile !== null || isInspectingImage || isSaving}
+                  className={`
+                    flex aspect-1280/525 w-full cursor-pointer flex-col items-center
+                    justify-center gap-2 rounded-xl px-4 text-center transition
+                    focus-visible:outline-2 focus-visible:outline-offset-2
+                    focus-visible:outline-gray-900 disabled:cursor-not-allowed
+                    disabled:opacity-50 dark:focus-visible:outline-gray-100
+                    ${isDropTarget
+                  ? 'border-2 border-dashed border-gray-500 bg-gray-100 text-gray-900 dark:border-gray-400 dark:bg-gray-800/80 dark:text-gray-100'
+                  : 'border border-dashed border-gray-300 bg-gray-50/90 text-gray-600 hover:border-gray-400 hover:bg-gray-100/80 hover:text-gray-900 dark:border-gray-700 dark:bg-gray-900/40 dark:text-gray-300 dark:hover:border-gray-500 dark:hover:bg-gray-800/60 dark:hover:text-gray-100'}
+                  `}
+                >
+                  <span className="inline-flex size-10 items-center justify-center rounded-full bg-white text-gray-600 shadow-xs ring-1 ring-gray-900/8 dark:bg-gray-800 dark:text-gray-300 dark:ring-white/10">
+                    <IconPhotoUp className="size-5" stroke={1.7} aria-hidden="true" />
+                  </span>
+                  <span className="text-sm font-medium">
+                    {isDropTarget
+                      ? 'Drop image to upload'
+                      : isInspectingImage
+                        ? 'Checking image…'
+                        : 'Click or drop artwork here'}
+                  </span>
+                  <span className="text-xs text-gray-500 dark:text-gray-400">
+                    JPG or PNG · 1280 × 525
+                  </span>
+                </button>
+              )}
+        </section>
+
+        <CommissionSharedFields
+          characterOptions={options}
+          characterDataState={bootstrapState}
+          selectedCharacterId={characterId}
+          onCharacterChange={(id) => {
+            setCharacterId(id)
+            setCharacterMismatchNotice(null)
+          }}
+          commissionSearchRows={commissionSearchRows}
+          workGroupId={workGroupId}
+          onWorkGroupIdChange={setWorkGroupId}
+          partNumber={partNumber}
+          onPartNumberChange={setPartNumber}
+          commissionDate={commissionDate}
+          onCommissionDateChange={setCommissionDate}
+          creatorName={creatorName}
+          onCreatorNameChange={setCreatorName}
+          linksValue={linksValue}
+          onLinksChange={setLinksValue}
+          designValue={designValue}
+          onDesignChange={setDesignValue}
+          descriptionValue={descriptionValue}
+          onDescriptionChange={setDescriptionValue}
+          descriptionPlaceholder="Short description"
+          keywordValue={keywordValue}
+          onKeywordChange={setKeywordValue}
+          visibilityControl={<CommissionHiddenSwitch isHidden={isHidden} onChange={setIsHidden} />}
+        />
+
+        <DuplicateCommissionNotice hints={duplicateHints} />
       </div>
 
+      <DialogNoticeSlot />
+
+      <FormStatusIndicator
+        status={state.status === 'error'
+          ? 'error'
+          : 'idle'}
+        message={state.message}
+        errorFallback="Unable to save commission."
+      />
       {sourceImageError
         ? (
             <FloatingNotice
@@ -398,37 +643,37 @@ export function AddCommissionForm({
             </FloatingNotice>
           )
         : null}
+      {characterMismatchNotice
+        ? (
+            <FloatingNotice
+              tone="warning"
+              onDismiss={() => setCharacterMismatchNotice(null)}
+            >
+              {characterMismatchNotice}
+            </FloatingNotice>
+          )
+        : null}
 
-      <CommissionSharedFields
-        characterOptions={options}
-        characterDataState={bootstrapState}
-        selectedCharacterId={characterId}
-        onCharacterChange={setCharacterId}
-        commissionSearchRows={commissionSearchRows}
-        workGroupId={workGroupId}
-        onWorkGroupIdChange={setWorkGroupId}
-        partNumber={partNumber}
-        onPartNumberChange={setPartNumber}
-        commissionDate={commissionDate}
-        onCommissionDateChange={setCommissionDate}
-        creatorName={creatorName}
-        onCreatorNameChange={setCreatorName}
-        descriptionPlaceholder="Short description"
-        keywordValue={keywordValue}
-        onKeywordChange={setKeywordValue}
-        visibilityControl={<CommissionHiddenSwitch isHidden={isHidden} onChange={setIsHidden} />}
-      />
-
-      <DuplicateCommissionNotice hints={duplicateHints} />
-
-      <div className="mt-2 flex min-w-0 border-t border-gray-200 pt-6 dark:border-gray-800">
-        <SubmitButton disabled={bootstrapState !== 'ready'}>Save commission</SubmitButton>
-        <FormStatusIndicator
-          status={state.status}
-          message={state.message}
-          errorFallback="Unable to save commission."
-        />
-      </div>
+      <footer className="
+        flex shrink-0 flex-wrap items-center justify-end gap-2 sm:gap-3 border-t
+        border-gray-200 px-5 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))]
+        dark:border-gray-800
+        sm:pb-4
+      "
+      >
+        {onCancel
+          ? (
+              <button
+                type="button"
+                onClick={onCancel}
+                className={`${buttonStyles.secondary} min-w-20 shrink-0`}
+              >
+                Cancel
+              </button>
+            )
+          : null}
+        <SubmitButton disabled={bootstrapState !== 'ready' || isInspectingImage}>Save commission</SubmitButton>
+      </footer>
 
       {pendingCropFile
         ? (

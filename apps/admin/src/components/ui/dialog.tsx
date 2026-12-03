@@ -27,7 +27,12 @@ function DialogOverlay({
         'fixed inset-0',
         variant === 'alert'
           ? 'z-80 data-[state=closed]:animate-none motion-safe:animate-[dialog-overlay-in_200ms_ease-out]'
-          : 'z-60 motion-safe:data-[state=open]:animate-[dialog-overlay-in_150ms_ease-out] motion-safe:data-[state=closed]:animate-[dialog-overlay-out_150ms_ease-in]',
+          : cn(
+              variant === 'crop'
+                ? 'z-75'
+                : 'z-60',
+              'motion-safe:data-[state=open]:animate-[dialog-overlay-in_150ms_ease-out] motion-safe:data-[state=closed]:animate-[dialog-overlay-out_150ms_ease-in]',
+            ),
         variant === 'crop'
           ? 'bg-gray-200/[0.18] backdrop-blur-[20px] backdrop-saturate-150 dark:bg-gray-900/[0.18]'
           : variant === 'alert'
@@ -54,8 +59,9 @@ const dialogContentBase = {
     motion-safe:animate-[dialogEnter_240ms_cubic-bezier(0.25,1,0.5,1)]
   `,
   // crop：移动端全屏、桌面端大尺寸工作区；不做 scale 动画，避免破坏裁剪器测量。
+  // 层级高于 sheet / default（z-70），但低于 alert（z-80）与 toast（z-90）。
   crop: `
-    fixed inset-0 z-70 flex flex-col overflow-hidden border-white/45
+    fixed inset-0 z-75 flex flex-col overflow-hidden border-white/45
     bg-white dark:border-white/12 dark:bg-[#1c1c1e]
     motion-safe:data-[state=open]:animate-[dialog-crop-content-in_200ms_ease-out]
     motion-safe:data-[state=closed]:animate-[dialog-crop-content-out_150ms_ease-in]

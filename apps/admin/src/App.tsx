@@ -11,10 +11,23 @@ import { getWindowScrollTop } from './lib/navigation'
 import { getPublicSiteUrl } from './lib/publicSiteUrl'
 
 const AdminOverviewPage = lazy(() => import('./pages/AdminOverviewPage').then(m => ({ default: m.AdminOverviewPage })))
-const AdminCreatePage = lazy(() => import('./pages/AdminCreatePage').then(m => ({ default: m.AdminCreatePage })))
 const AdminEditPage = lazy(() => import('./pages/AdminEditPage').then(m => ({ default: m.AdminEditPage })))
 const AdminAliasesPage = lazy(() => import('./pages/AdminAliasesPage').then(m => ({ default: m.AdminAliasesPage })))
 const AdminSuggestionPage = lazy(() => import('./pages/AdminSuggestionPage').then(m => ({ default: m.AdminSuggestionPage })))
+
+const LEGACY_CREATE_PATH = '/create'
+const MERGED_EDIT_PATH = '/edit'
+
+function resolveAdminRoutePath(pathname: string, syncHistory = false) {
+  const normalized = normalizeAdminPath(pathname)
+  if (normalized === LEGACY_CREATE_PATH) {
+    if (syncHistory) {
+      window.history.replaceState(null, '', MERGED_EDIT_PATH)
+    }
+    return MERGED_EDIT_PATH
+  }
+  return normalized
+}
 
 function RouteLoadingNotice() {
   const [visible, setVisible] = useState(false)
@@ -82,7 +95,7 @@ export class RouteLoadBoundary extends Component<RouteLoadBoundaryProps, RouteLo
 }
 
 export function App() {
-  const [currentPath, setCurrentPath] = useState(() => normalizeAdminPath(window.location.pathname))
+  const [currentPath, setCurrentPath] = useState(() => resolveAdminRoutePath(window.location.pathname, true))
   const scrollPositionByPathRef = useRef(new Map<string, number>())
   const currentPathRef = useRef(currentPath)
   const pendingScrollRef = useRef<{ path: string, top: number } | null>(null)
@@ -113,7 +126,7 @@ export function App() {
 
   const navigateTo = useCallback((nextPath: string, historyMode: 'push' | 'replace' = 'push') => {
     const previousPath = currentPathRef.current
-    const normalizedPath = normalizeAdminPath(nextPath)
+    const normalizedPath = resolveAdminRoutePath(nextPath)
     if (normalizedPath === previousPath) {
       return
     }
@@ -151,7 +164,7 @@ export function App() {
     const handlePopState = () => {
       scrollPositionByPathRef.current.set(currentPathRef.current, getWindowScrollTop())
 
-      const normalizedPath = normalizeAdminPath(window.location.pathname)
+      const normalizedPath = resolveAdminRoutePath(window.location.pathname, true)
       pendingScrollRef.current = {
         path: normalizedPath,
         top: scrollPositionByPathRef.current.get(normalizedPath) ?? 0,
@@ -262,7 +275,6 @@ export function App() {
 
   const page = {
     overview: <AdminOverviewPage onNavigate={navigateTo} />,
-    create: <AdminCreatePage />,
     edit: <AdminEditPage onReady={handlePageReady} />,
     aliases: <AdminAliasesPage />,
     suggestion: <AdminSuggestionPage />,
