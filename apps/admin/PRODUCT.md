@@ -49,7 +49,7 @@ parts. It maintains a separate static public index rather than serving as a mark
 - Overview: maintenance destinations, recent artwork, collection totals, publication status, and
   connection diagnostics.
 - Create & Edit: add or select characters, create new commissions (globally or directly under a character), find works, edit or delete records, replace images, organize characters and ordering, and preview bulk keyword replacements in one workspace. Partial successes must remain visible and recoverable.
-- Aliases: maintain alternate character names, creator names, and keywords in a compact responsive grid while retaining drafts across tabs; filter by missing entries, review optional AI/hint suggestions inline on creator and keyword tabs, and save only changed rows.
+- Aliases: maintain alternate character names, creator names, and keywords in a compact responsive grid while retaining drafts across tabs; filter by missing entries, review optional AI/hint suggestions in floating popovers or a batch review dialog on creator and keyword tabs without shifting the grid, and save only changed rows.
 - Suggestion: choose and order up to six initial public-search keywords from the pool or manual input.
 - `Active` and `Archived` are character states. Archived characters are folded by default on the
   public site. Archiving is distinct from an individual work's `Hidden` setting.
