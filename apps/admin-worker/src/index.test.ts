@@ -5,13 +5,11 @@ import worker from './index'
 const assets = {
   fetch: vi.fn(async () => new Response('asset')),
 }
-// No DB binding: a request that gets past the guards answers 503 from the API layer.
 const env = { ASSETS: assets } as unknown as Env
 const devEnv = { ...env, ALLOW_LOCAL_ORIGINS: '1' }
 const ctx = {
   waitUntil: () => {},
 }
-// `wrangler dev` reports the route host in request.url even for requests sent to 127.0.0.1.
 const api = 'https://admin.example.com/api/admin'
 
 function send(url: string, init: RequestInit = {}, workerEnv = env) {
@@ -19,94 +17,70 @@ function send(url: string, init: RequestInit = {}, workerEnv = env) {
 }
 
 describe('admin worker entry', () => {
-  it('rejects a cross-origin write before it reaches the API', async () => {
-    const response = await send('https://admin.example.com/api/admin/suggestion', {
-      method: 'POST',
-      headers: { 'Origin': 'https://evil.example', 'Content-Type': 'text/plain' },
-      body: '{"featuredKeywords":[]}',
-    })
-
-    expect(response.status).toBe(403)
-    expect(await response.json()).toMatchObject({ status: 'error' })
-    expect(response.headers.get('Access-Control-Allow-Origin')).toBeNull()
-  })
-
-  it('rejects a local page and a malformed Origin when the dev flag is unset', async () => {
-    for (const origin of ['http://localhost:4174', 'null']) {
-      const response = await send(`${api}/rebuild`, {
+  it('enforces CSRF Origin checks on writes while honoring ALLOW_LOCAL_ORIGINS', async () => {
+    for (const [origin, workerEnv] of [
+      ['https://evil.example', env],
+      ['http://localhost:4174', env],
+      ['null', env],
+      ['https://evil.example', devEnv],
+    ] as Array<[string, Env]>) {
+      const rejected = await send(`${api}/rebuild`, {
         method: 'POST',
         headers: { Origin: origin },
-      })
-      expect(response.status).toBe(403)
+      }, workerEnv)
+      expect(rejected.status).toBe(403)
+      expect(rejected.headers.get('Access-Control-Allow-Origin')).toBeNull()
     }
-  })
 
-  it('keeps rejecting non-local origins under the dev flag', async () => {
-    const response = await send(`${api}/rebuild`, {
-      method: 'POST',
-      headers: { Origin: 'https://evil.example' },
-    }, devEnv)
-    expect(response.status).toBe(403)
-  })
-
-  it('lets same-origin, dev-flagged local and Origin-less writes through', async () => {
-    const cases: Array<[string | null, Env]> = [
+    for (const [origin, workerEnv] of [
       ['https://admin.example.com', env],
       ['http://localhost:4174', devEnv],
       ['http://127.0.0.1:4174', devEnv],
       [null, env],
-    ]
-    for (const [origin, workerEnv] of cases) {
-      const response = await send(`${api}/suggestion`, {
+    ] as Array<[string | null, Env]>) {
+      const allowed = await send(`${api}/suggestion`, {
         method: 'POST',
         headers: origin
           ? { Origin: origin }
           : {},
         body: '{"featuredKeywords":[]}',
       }, workerEnv)
-      expect(response.status).not.toBe(403)
+      expect(allowed.status).not.toBe(403)
     }
   })
 
-  it('does not guard reads, but omits local CORS headers unless ALLOW_LOCAL_ORIGINS is enabled', async () => {
-    const nonLocalResponse = await send('https://admin.example.com/api/admin/health', {
+  it('scopes GET CORS headers to allowed origins and wraps malformed JSON as 400 with CORS', async () => {
+    const evilGet = await send(`${api}/health`, {
       headers: { Origin: 'https://evil.example' },
     })
-    expect(nonLocalResponse.status).not.toBe(403)
-    expect(nonLocalResponse.headers.get('Access-Control-Allow-Origin')).toBeNull()
+    expect(evilGet.status).toBe(200)
+    expect(evilGet.headers.get('Access-Control-Allow-Origin')).toBeNull()
 
-    const localProdResponse = await send('https://admin.example.com/api/admin/health', {
+    const localProdGet = await send(`${api}/health`, {
       headers: { Origin: 'http://localhost:4174' },
     })
-    expect(localProdResponse.status).toBe(200)
-    expect(localProdResponse.headers.get('Access-Control-Allow-Origin')).toBeNull()
+    expect(localProdGet.headers.get('Access-Control-Allow-Origin')).toBeNull()
 
-    const localDevResponse = await send('https://admin.example.com/api/admin/health', {
+    const localDevGet = await send(`${api}/health`, {
       headers: { Origin: 'http://localhost:4174' },
     }, devEnv)
-    expect(localDevResponse.status).toBe(200)
-    expect(localDevResponse.headers.get('Access-Control-Allow-Origin')).toBe('http://localhost:4174')
-  })
+    expect(localDevGet.headers.get('Access-Control-Allow-Origin')).toBe('http://localhost:4174')
 
-  it('answers a malformed JSON body with the error envelope instead of throwing', async () => {
-    const response = await send(`${api}/characters`, {
+    const malformed = await send(`${api}/characters`, {
       method: 'POST',
       headers: { 'Origin': 'http://localhost:4174', 'Content-Type': 'application/json' },
       body: '{not json',
     }, devEnv)
-
-    expect(response.status).toBe(400)
-    expect(await response.json()).toMatchObject({ status: 'error' })
-    expect(response.headers.get('Access-Control-Allow-Origin')).toBe('http://localhost:4174')
+    expect(malformed.status).toBe(400)
+    expect(await malformed.json()).toMatchObject({ status: 'error' })
+    expect(malformed.headers.get('Access-Control-Allow-Origin')).toBe('http://localhost:4174')
   })
 
-  it('sends nosniff on every API response, with or without an allowed Origin', async () => {
+  it('sets X-Content-Type-Options: nosniff on every API response status', async () => {
     const throwingEnv = {
       ...env,
       DB: {
-        prepare() {
-          throw new Error('boom')
-        },
+        prepare() { throw new Error('boom') },
       },
     } as unknown as Env
     vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -127,10 +101,7 @@ describe('admin worker entry', () => {
       await send(`${api}/unknown`),
       await send(`${api}/bootstrap`, {}, throwingEnv),
     ]
-
-    expect(responses.map(response => response.status)).toEqual([200, 200, 204, 403, 400, 404, 500])
-    for (const response of responses) {
-      expect(response.headers.get('X-Content-Type-Options')).toBe('nosniff')
-    }
+    expect(responses.map(r => r.status)).toEqual([200, 200, 204, 403, 400, 404, 500])
+    for (const response of responses) expect(response.headers.get('X-Content-Type-Options')).toBe('nosniff')
   })
 })

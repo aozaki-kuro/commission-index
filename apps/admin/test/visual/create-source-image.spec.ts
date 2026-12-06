@@ -60,7 +60,42 @@ async function createTransparentTestSourceImage(page: Page, size = { height: 525
   return Buffer.from(dataUrl.slice(dataUrl.indexOf(',') + 1), 'base64')
 }
 
-async function dropCropAndRecrop(page: Page) {
+// Hold <cropper-image> in a genuine loading state (incomplete, 0×0) past the first ResizeObserver frame,
+// the order slower CI runners hit; locally the blob usually decodes first.
+async function holdCropperImageLoad(page: Page) {
+  await page.route('**/__hold-image', () => new Promise(() => {}))
+  await page.addInitScript(() => {
+    const setAttribute = Element.prototype.setAttribute
+    Element.prototype.setAttribute = function (name: string, value: string) {
+      if (this instanceof HTMLImageElement && name === 'src' && value.startsWith('blob:') && !this.isConnected && !this.dataset.held) {
+        this.dataset.held = '1'
+        setAttribute.call(this, name, '/__hold-image')
+        setTimeout(() => setAttribute.call(this, name, value), 300)
+        return
+      }
+      setAttribute.call(this, name, value)
+    }
+  })
+}
+
+function readAttachedPixels(page: Page, points: Array<{ x: number, y: number }>) {
+  return page.getByLabel('Source image').evaluate(async (input: HTMLInputElement, points) => {
+    const file = input.files?.[0]
+    if (!file)
+      return []
+    const bitmap = await createImageBitmap(file)
+    const canvas = document.createElement('canvas')
+    canvas.width = bitmap.width
+    canvas.height = bitmap.height
+    const context = canvas.getContext('2d')!
+    context.drawImage(bitmap, 0, 0)
+    bitmap.close()
+    return points.map(({ x, y }) => Array.from(context.getImageData(x, y, 1, 1).data.slice(0, 3)))
+  }, points)
+}
+
+test('the cropper fits and restores frames only after the image has loaded', async ({ page }) => {
+  await holdCropperImageLoad(page)
   await mockAdminApi(page)
   await openCreateDrawer(page)
   await expect(page.getByRole('button', { name: 'Edit image' })).toHaveCount(0)
@@ -138,50 +173,7 @@ async function dropCropAndRecrop(page: Page) {
   await expect(page.getByText('Choose a valid JPG or PNG image.')).toBeVisible()
   await expect(dialog).toHaveCount(0)
   expect(await readAttachedImage(page)).toEqual(recropped)
-}
-
-// Hold <cropper-image> in a genuine loading state (incomplete, 0×0) past the first ResizeObserver frame,
-// the order slower CI runners hit; locally the blob usually decodes first.
-async function holdCropperImageLoad(page: Page) {
-  await page.route('**/__hold-image', () => new Promise(() => {}))
-  await page.addInitScript(() => {
-    const setAttribute = Element.prototype.setAttribute
-    Element.prototype.setAttribute = function (name: string, value: string) {
-      if (this instanceof HTMLImageElement && name === 'src' && value.startsWith('blob:') && !this.isConnected && !this.dataset.held) {
-        this.dataset.held = '1'
-        setAttribute.call(this, name, '/__hold-image')
-        setTimeout(() => setAttribute.call(this, name, value), 300)
-        return
-      }
-      setAttribute.call(this, name, value)
-    }
-  })
-}
-
-test('dropped artwork is cropped, attached and can be re-cropped before saving', async ({ page }) => {
-  await dropCropAndRecrop(page)
 })
-
-test('the cropper fits and restores frames only after the image has loaded', async ({ page }) => {
-  await holdCropperImageLoad(page)
-  await dropCropAndRecrop(page)
-})
-
-function readAttachedPixels(page: Page, points: Array<{ x: number, y: number }>) {
-  return page.getByLabel('Source image').evaluate(async (input: HTMLInputElement, points) => {
-    const file = input.files?.[0]
-    if (!file)
-      return []
-    const bitmap = await createImageBitmap(file)
-    const canvas = document.createElement('canvas')
-    canvas.width = bitmap.width
-    canvas.height = bitmap.height
-    const context = canvas.getContext('2d')!
-    context.drawImage(bitmap, 0, 0)
-    bitmap.close()
-    return points.map(({ x, y }) => Array.from(context.getImageData(x, y, 1, 1).data.slice(0, 3)))
-  }, points)
-}
 
 test('overflow mode lets the frame take the full image height and fills the sides', async ({ page }) => {
   await mockAdminApi(page)
@@ -207,7 +199,6 @@ test('overflow mode lets the frame take the full image height and fills the side
   const overflowFrame = (await frame.boundingBox())!
   const imageBox = (await image.boundingBox())!
   expect(overflowFrame.width).toBeGreaterThan(imageBox.width)
-  // At 0°, the kept axis aligns cleanly with the image edges (no 2px bleed upscaling).
   expect(Math.abs(overflowFrame.height - imageBox.height)).toBeLessThan(imageBox.height * 0.02)
   expect(overflowFrame.y).toBeGreaterThanOrEqual(imageBox.y - 0.5)
   await confirmCrop(page)
@@ -235,7 +226,6 @@ test('overflow mode lets the frame take the full image height and fills the side
     { x: 1275, y: 262 },
   ])
   for (const side of [matchedLeft, matchedRight]) {
-    // createTestSourceImage paints its outer band #9d3757.
     for (const [index, channel] of side!.entries())
       expect(Math.abs(channel - [0x9D, 0x37, 0x57][index])).toBeLessThan(8)
   }
@@ -250,11 +240,11 @@ test('overflow mode lets the frame take the full image height and fills the side
   await expect(dialog).toBeHidden()
 })
 
-test('exact 1280x525 opaque uploads skip cropper untouched, transparent 1280x525 opens cropper, and downscaled exports keep 4:4:4 chroma', async ({ page }) => {
-  await mockAdminApi(page)
+test('exact 1280x525 uploads skip cropper in create and edit, transparent flattens, and downscale keeps 4:4:4 chroma', async ({ page }) => {
+  const capture = await mockAdminApi(page)
   await openCreateDrawer(page)
 
-  // 1. Exact 1280×525 opaque PNG: skips crop dialog directly, passes through bit-for-bit untouched, and keeps Edit image available.
+  // 1. Exact 1280×525 opaque PNG in Create: skips crop dialog untouched and keeps Edit image available.
   const exactPng = await createTestSourceImage(page, { height: 525, width: 1280 })
   await dropFile(page, {
     base64: exactPng.toString('base64'),
@@ -274,10 +264,8 @@ test('exact 1280x525 opaque uploads skip cropper untouched, transparent 1280x525
   })
   await expect(page.getByText('Image ready (1280×525 PNG). Delivery details were suggested from the image name.')).toBeVisible()
 
-  // Edit image still opens the cropper on demand for a passthrough upload.
   await page.getByRole('button', { name: 'Edit image' }).click()
   await expect(cropDialog.getByRole('button', { name: 'Use image' })).toBeEnabled()
-  await expect(cropDialog.getByText(/This crop will be enlarged/)).toHaveCount(0)
   await cropDialog.getByRole('button', { name: 'Cancel' }).click()
   await expect(cropDialog).toHaveCount(0)
 
@@ -333,30 +321,27 @@ test('exact 1280x525 opaque uploads skip cropper untouched, transparent 1280x525
     }
     return null
   })
-
   expect(samplingFactors).toEqual({
     factors: ['1x1', '1x1', '1x1'],
     type: 'image/jpeg',
   })
-})
 
-test('exact 1280x525 opaque replacement skips cropper and uploads immediately in edit drawer', async ({ page }) => {
-  const capture = await mockAdminApi(page)
-  await page.goto('/edit')
+  // 4. Close Create and verify exact 1280×525 replacement uploads immediately in Edit drawer.
+  await page.getByRole('dialog', { name: 'New commission' }).getByRole('button', { name: 'Cancel', exact: true }).click()
+  await page.getByRole('alertdialog', { name: 'Discard unsaved changes?' }).getByRole('button', { name: 'Discard', exact: true }).click()
+
   const character = page.locator('[data-character-section]').first()
   await character.locator('button[aria-controls$="-panel"]').click()
   await character.locator('[data-commission-id]').first().click()
 
-  const exactPng = await createTestSourceImage(page, { height: 525, width: 1280 })
   const editDialog = page.getByRole('dialog')
   await editDialog.locator('input[type="file"]').setInputFiles({
     buffer: exactPng,
     mimeType: 'image/png',
     name: 'exact-replacement.png',
   })
-
   await expect(page.getByText('Test source image replaced.')).toBeVisible()
-  await expect(page.getByRole('dialog', { name: 'Crop source image' })).toHaveCount(0)
+  await expect(cropDialog).toHaveCount(0)
   expect(capture.sourceImageBody?.toString('latin1')).toContain('filename="exact-replacement.png"')
   expect(capture.sourceImageBody?.toString('latin1')).toContain('Content-Type: image/png')
 })

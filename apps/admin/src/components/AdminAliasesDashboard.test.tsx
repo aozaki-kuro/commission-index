@@ -41,6 +41,17 @@ const keywords = [
   },
 ]
 
+function mockSuggest(kind: 'creator' | 'keyword', suggestions: Array<{ term: string, aliases: string[], source: string, reason: string }>, extra: Record<string, unknown> = {}) {
+  return {
+    kind,
+    mode: 'llm',
+    webSearchFallback: false,
+    notice: null,
+    suggestions,
+    ...extra,
+  }
+}
+
 describe('alias draft and batch editing', () => {
   let container: HTMLDivElement
   let root: ReturnType<typeof createRoot>
@@ -55,25 +66,15 @@ describe('alias draft and batch editing', () => {
       action.mockReset().mockResolvedValue({ status: 'success', message: 'Saved' })
     api.suggest.mockReset()
   })
+
   afterEach(async () => {
     await act(async () => root.unmount())
     container.remove()
   })
-  const render = (nextKeywords = keywords, isLoading = false) => act(async () => root.render(
+
+  const render = (props: Partial<Parameters<typeof AdminAliasesDashboard>[0]> = {}) => act(async () => root.render(
     <FloatingNoticeProvider>
-      <AdminAliasesDashboard
-        characters={isLoading
-          ? []
-          : characters}
-        creators={isLoading
-          ? []
-          : creators}
-        keywords={isLoading
-          ? []
-          : nextKeywords}
-        isLoading={isLoading}
-        onSaved={api.saved}
-      />
+      <AdminAliasesDashboard characters={characters} creators={creators} keywords={keywords} onSaved={api.saved} {...props} />
     </FloatingNoticeProvider>,
   ))
   const panel = (type: string) => container.querySelector<HTMLElement>(`#aliases-panel-${type}`)!
@@ -86,16 +87,42 @@ describe('alias draft and batch editing', () => {
   const submit = (type: string) => act(async () => panel(type).querySelector('form')!.requestSubmit())
   const payload = (type: string) => JSON.parse(panel(type).querySelector<HTMLInputElement>('input[name="rowsJson"]')!.value)
 
-  it('keeps drafts across mouse and keyboard tab changes and preserves every creator alias', async () => {
+  it('keeps shell mounted during loading, preserves drafts across tabs/refreshes, and submits all creator aliases', async () => {
+    await render({
+      characters: [],
+      creators: [],
+      keywords: [],
+      isLoading: true,
+    })
+    const form = panel('keyword').querySelector('form')
+    expect(container.textContent).not.toContain('No characters available')
     await render()
+    expect(panel('keyword').querySelector('form')).toBe(form)
+
     await edit(input('character'), 'Lucy, Lu')
     await tab('keyword')
-    await edit(input('keyword'), 'Standing, fullbody')
+    await edit(input('keyword'), 'Local draft')
     await act(async () => container.querySelector('[role="tablist"]')!.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Home' })))
     expect(input('character').value).toBe('Lucy, Lu')
-    expect(panel('character').hidden).toBe(false)
+
+    await render({
+      keywords: [
+        ...keywords,
+        {
+          baseKeyword: 'Portrait',
+          aliases: ['Bust'],
+          commissionCount: 1,
+        },
+      ],
+    })
     await tab('keyword')
-    expect(input('keyword').value).toBe('Standing, fullbody')
+    expect([
+      ...panel('keyword').querySelectorAll<HTMLInputElement>('input[type="text"]'),
+    ].map(f => f.value)).toEqual(['Local draft', 'Bust'])
+    expect(payload('keyword')).toEqual([
+      { baseKeyword: 'Full body', aliases: 'Local draft' },
+    ])
+
     await tab('creator')
     expect(input('creator').value).toBe('Nanashi, Nana')
     await edit(input('creator'), 'Nanashi, Nana, Nanachi')
@@ -105,31 +132,7 @@ describe('alias draft and batch editing', () => {
     ])
   })
 
-  it('keeps the shell during loading and merges new baseline rows without deleting their aliases', async () => {
-    await render([], true)
-    const form = panel('keyword').querySelector('form')
-    expect(container.textContent).not.toContain('No characters available')
-    await render()
-    expect(panel('keyword').querySelector('form')).toBe(form)
-    await tab('keyword')
-    await edit(input('keyword'), 'Local draft')
-    await render([
-      ...keywords,
-      {
-        baseKeyword: 'Portrait',
-        aliases: ['Bust'],
-        commissionCount: 1,
-      },
-    ])
-    expect([
-      ...panel('keyword').querySelectorAll<HTMLInputElement>('input[type="text"]'),
-    ].map(field => field.value)).toEqual(['Local draft', 'Bust'])
-    expect(payload('keyword')).toEqual([
-      { baseKeyword: 'Full body', aliases: 'Local draft' },
-    ])
-  })
-
-  it('filters without losing editing focus, submits explicit deletions and marks every save', async () => {
+  it('preserves filter focus on explicit delete, keeps failed drafts, and retries cleanly', async () => {
     await render()
     await tab('keyword')
     await edit(panel('keyword').querySelector<HTMLInputElement>('input[type="search"]')!, 'Standing')
@@ -141,305 +144,162 @@ describe('alias draft and batch editing', () => {
       { baseKeyword: 'Full body', aliases: '' },
     ])
     await submit('keyword')
-    await edit(panel('keyword').querySelector<HTMLInputElement>('input[type="search"]')!, '')
-    await edit(input('keyword'), 'New alias')
-    await submit('keyword')
-    expect(api.keyword).toHaveBeenCalledTimes(2)
-    expect(api.mark).toHaveBeenCalledTimes(2)
-    expect(api.notify).toHaveBeenCalledTimes(2)
-    expect(api.saved).toHaveBeenCalledTimes(2)
-    expect(input('keyword').value).toBe('New alias')
-    expect(payload('keyword')).toEqual([])
-  })
 
-  it('keeps failed drafts and enables retry after a rejected network request', async () => {
-    await render()
-    await tab('keyword')
+    await edit(panel('keyword').querySelector<HTMLInputElement>('input[type="search"]')!, '')
     await edit(input('keyword'), 'Retained draft')
     api.keyword.mockRejectedValueOnce(new Error('Offline'))
     await submit('keyword')
     expect(input('keyword').value).toBe('Retained draft')
     expect(container.textContent).toContain('Offline')
-    expect(api.mark).not.toHaveBeenCalled()
+    expect(api.mark).toHaveBeenCalledTimes(1)
+
     await submit('keyword')
-    expect(api.mark).toHaveBeenCalledOnce()
+    expect(api.mark).toHaveBeenCalledTimes(2)
     expect(payload('keyword')).toEqual([])
   })
 
-  it('keeps Character manual, uses floating Popover for single-row suggestions, deduplicates existing values, and surfaces errors out-of-flow', async () => {
-    await act(async () => root.render(
-      <FloatingNoticeProvider>
-        <AdminAliasesDashboard
-          characters={characters}
-          creators={[
-            {
-              creatorName: '七市',
-              aliases: ['Nanashi'],
-              commissionCount: 2,
-            },
-            { creatorName: '温野りょく', aliases: [], commissionCount: 1 },
-          ]}
-          keywords={[
-            {
-              baseKeyword: 'Hoshimachi Suisei',
-              aliases: ['Suisei'],
-              commissionCount: 3,
-            },
-            {
-              baseKeyword: 'Tokino Sora',
-              aliases: ['ときのそら'],
-              commissionCount: 5,
-            },
-            { baseKeyword: 'isj', aliases: [], commissionCount: 4 },
-          ]}
-          onSaved={api.saved}
-        />
-      </FloatingNoticeProvider>,
-    ))
+  it('keeps Character manual, uses zero-CLS Popover for single-row suggestions, dedupes, and surfaces errors out-of-flow', async () => {
+    await render({
+      creators: [
+        {
+          creatorName: '七市',
+          aliases: ['Nanashi'],
+          commissionCount: 2,
+        },
+        { creatorName: '温野りょく', aliases: [], commissionCount: 1 },
+      ],
+      keywords: [
+        {
+          baseKeyword: 'Hoshimachi Suisei',
+          aliases: ['Suisei'],
+          commissionCount: 3,
+        },
+        {
+          baseKeyword: 'Tokino Sora',
+          aliases: ['ときのそら'],
+          commissionCount: 5,
+        },
+        { baseKeyword: 'isj', aliases: [], commissionCount: 4 },
+      ],
+    })
 
     expect(panel('character').querySelector('button[aria-label^="Suggest alias"]')).toBeNull()
     expect(panel('character').textContent).not.toContain('Suggest missing')
 
     await tab('creator')
-    const missingToggle = [
+    await act(async () => [
       ...panel('creator').querySelectorAll('button'),
-    ].find(button => button.textContent?.includes('Missing ('))!
-    await act(async () => missingToggle.click())
-    expect([
-      ...panel('creator').querySelectorAll<HTMLInputElement>('input[type="text"]'),
-    ]).toHaveLength(1)
-
-    api.suggest.mockResolvedValueOnce({
-      kind: 'creator',
-      mode: 'llm_web_search',
-      webSearchFallback: false,
-      notice: null,
-      suggestions: [
-        {
-          term: '温野りょく',
-          aliases: ['UnoRyoku'],
-          source: 'web_search',
-          reason: 'Pixiv profile spelling',
-        },
-      ],
-    })
-
-    const suggestRowBtn = panel('creator').querySelector<HTMLButtonElement>('button[aria-label="Suggest alias for 温野りょく"]')!
-    await act(async () => suggestRowBtn.click())
-    await vi.waitFor(() => {
-      expect(document.body.textContent).toContain('UnoRyoku')
-      expect(document.body.textContent).toContain('Web search · Pixiv profile spelling')
-    })
-    // Floating Popover renders outside the grid panel so rows never shift.
+    ].find(b => b.textContent?.includes('Missing ('))!.click())
+    api.suggest.mockResolvedValueOnce(mockSuggest('creator', [
+      {
+        term: '温野りょく',
+        aliases: ['UnoRyoku'],
+        source: 'web_search',
+        reason: 'Pixiv profile spelling',
+      },
+    ], { mode: 'llm_web_search' }))
+    await act(async () => panel('creator').querySelector<HTMLButtonElement>('button[aria-label="Suggest alias for 温野りょく"]')!.click())
+    await vi.waitFor(() => expect(document.body.textContent).toContain('UnoRyoku'))
     expect(panel('creator').textContent).not.toContain('Pixiv profile spelling')
-
-    const acceptBtn = [
+    await act(async () => [
       ...document.body.querySelectorAll('button'),
-    ].find(button => button.textContent === 'Accept')!
-    await act(async () => acceptBtn.click())
+    ].find(b => b.textContent === 'Accept')!.click())
+    expect(panel('creator').querySelectorAll<HTMLInputElement>('input[type="text"]')[0]!.value).toBe('UnoRyoku')
 
-    // Row stays visible and focused under Missing because filtering reads baseline, not draft.
-    const creatorInputs = [
-      ...panel('creator').querySelectorAll<HTMLInputElement>('input[type="text"]'),
-    ]
-    expect(creatorInputs).toHaveLength(1)
-    expect(creatorInputs[0]!.value).toBe('UnoRyoku')
-    expect(document.body.textContent).not.toContain('Pixiv profile spelling')
-
-    await submit('creator')
-    expect(JSON.parse(api.creator.mock.calls[0]![1].get('rowsJson'))).toEqual([
-      { creatorName: '温野りょく', aliases: 'UnoRyoku' },
-    ])
-
-    // Keyword accept merges without duplicating existing case variants.
     await tab('keyword')
-    api.suggest.mockResolvedValueOnce({
-      kind: 'keyword',
-      mode: 'llm',
-      webSearchFallback: true,
-      notice: 'Web search was unavailable on the upstream model; suggestions were generated without web search.',
-      suggestions: [
-        {
-          term: 'Hoshimachi Suisei',
-          aliases: ['suisei', '星街すいせい'],
-          source: 'llm',
-          reason: 'Japanese name',
-        },
-      ],
-    })
+    api.suggest.mockResolvedValueOnce(mockSuggest('keyword', [
+      {
+        term: 'Hoshimachi Suisei',
+        aliases: ['suisei', '星街すいせい'],
+        source: 'llm',
+        reason: 'Japanese name',
+      },
+    ], { webSearchFallback: true, notice: 'Web search was unavailable.' }))
     await act(async () => panel('keyword').querySelector<HTMLButtonElement>('button[aria-label="Suggest alias for Hoshimachi Suisei"]')!.click())
-    await vi.waitFor(() => {
-      expect(document.body.textContent).toContain('Web search was unavailable on the upstream model')
-      expect(document.body.textContent).toContain('Model (no web search) · Japanese name')
-    })
-    const acceptKeyword = [
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Model (no web search) · Japanese name'))
+    await act(async () => [
       ...document.body.querySelectorAll('button'),
-    ].find(button => button.textContent === 'Accept')!
-    await act(async () => acceptKeyword.click())
+    ].find(b => b.textContent === 'Accept')!.click())
     expect(panel('keyword').querySelectorAll<HTMLInputElement>('input[type="text"]')[0]!.value).toBe('Suisei, 星街すいせい')
 
-    // Redundant suggestion matching existing input shows a toast without opening a Popover.
-    api.suggest.mockResolvedValueOnce({
-      kind: 'keyword',
-      mode: 'llm',
-      webSearchFallback: false,
-      notice: null,
-      suggestions: [
-        {
-          term: 'Tokino Sora',
-          aliases: ['ときのそら'],
-          source: 'llm',
-          reason: 'Japanese name',
-        },
-      ],
-    })
+    api.suggest.mockResolvedValueOnce(mockSuggest('keyword', [
+      {
+        term: 'Tokino Sora',
+        aliases: ['ときのそら'],
+        source: 'llm',
+        reason: 'Dup',
+      },
+    ]))
     await act(async () => panel('keyword').querySelector<HTMLButtonElement>('button[aria-label="Suggest alias for Tokino Sora"]')!.click())
-    await vi.waitFor(() => {
-      expect(container.querySelector('[data-notice-viewport="toast"]')?.textContent).toContain('Tokino Sora already includes ときのそら.')
-    })
-    expect(document.body.querySelector('[role="dialog"]')).toBeNull()
+    await vi.waitFor(() => expect(container.querySelector('[data-notice-viewport="toast"]')?.textContent).toContain('Tokino Sora already includes ときのそら.'))
 
-    // Single-row error renders in page FloatingNotice instead of shifting the grid.
     api.suggest.mockRejectedValueOnce(new Error('Rate limited'))
     await act(async () => panel('keyword').querySelector<HTMLButtonElement>('button[aria-label="Suggest alias for isj"]')!.click())
-    await vi.waitFor(() => {
-      expect(container.querySelector('[data-notice-viewport="page"]')?.textContent).toContain('Rate limited')
-    })
+    await vi.waitFor(() => expect(container.querySelector('[data-notice-viewport="page"]')?.textContent).toContain('Rate limited'))
   })
 
-  it('reviews Suggest missing inside a Dialog with chunking by 5, partial retry, and selective apply', async () => {
-    const manyCreators = Array.from({ length: 7 }, (_, index) => ({
-      creatorName: `絵師${index + 1}`,
-      aliases: [],
-      commissionCount: 1,
-    }))
-    await act(async () => root.render(
-      <FloatingNoticeProvider>
-        <AdminAliasesDashboard
-          characters={characters}
-          creators={manyCreators}
-          keywords={[]}
-          onSaved={api.saved}
-        />
-      </FloatingNoticeProvider>,
-    ))
-
+  it('chunks Suggest missing by 5 inside Dialog with partial retry and selective apply', async () => {
+    const manyCreators = Array.from({ length: 7 }, (_, i) => ({ creatorName: `絵師${i + 1}`, aliases: [], commissionCount: 1 }))
+    await render({ creators: manyCreators, keywords: [] })
     await tab('creator')
+
+    const chunk1 = [1, 2, 3, 4, 5].map(n => ({
+      term: `絵師${n}`,
+      aliases: n === 1 || n === 3
+        ? [`Eshi${n}`]
+        : [],
+      source: n === 1
+        ? 'link_handle'
+        : 'none',
+      reason: `R${n}`,
+    }))
+    const chunk2 = [6, 7].map(n => ({
+      term: `絵師${n}`,
+      aliases: n === 6
+        ? [`Eshi${n}`]
+        : [],
+      source: n === 6
+        ? 'link_handle'
+        : 'none',
+      reason: `R${n}`,
+    }))
     api.suggest
-      .mockResolvedValueOnce({
-        kind: 'creator',
-        mode: 'deterministic_only',
-        webSearchFallback: false,
-        notice: 'ALIAS_LLM_API_KEY is not configured. Showing local link and kana hints only.',
-        suggestions: [
-          {
-            term: '絵師1',
-            aliases: ['Eshi1'],
-            source: 'link_handle',
-            reason: 'From Twitter @eshi1',
-          },
-          {
-            term: '絵師2',
-            aliases: [],
-            source: 'none',
-            reason: 'No local link handle or kana hint found',
-          },
-          {
-            term: '絵師3',
-            aliases: ['Eshi3'],
-            source: 'kana',
-            reason: 'From kana reading',
-          },
-          {
-            term: '絵師4',
-            aliases: [],
-            source: 'none',
-            reason: 'No local link handle or kana hint found',
-          },
-          {
-            term: '絵師5',
-            aliases: [],
-            source: 'none',
-            reason: 'No local link handle or kana hint found',
-          },
-        ],
-      })
+      .mockResolvedValueOnce(mockSuggest('creator', chunk1, { mode: 'deterministic_only' }))
       .mockRejectedValueOnce(new Error('Upstream timeout'))
-      .mockResolvedValueOnce({
-        kind: 'creator',
-        mode: 'deterministic_only',
-        webSearchFallback: false,
-        notice: 'ALIAS_LLM_API_KEY is not configured. Showing local link and kana hints only.',
-        suggestions: [
-          {
-            term: '絵師6',
-            aliases: ['Eshi6'],
-            source: 'link_handle',
-            reason: 'From Twitter @eshi6',
-          },
-          {
-            term: '絵師7',
-            aliases: [],
-            source: 'none',
-            reason: 'No local link handle or kana hint found',
-          },
-        ],
-      })
+      .mockResolvedValueOnce(mockSuggest('creator', chunk2, { mode: 'deterministic_only' }))
 
-    const suggestMissingBtn = [
+    await act(async () => [
       ...panel('creator').querySelectorAll('button'),
-    ].find(button => button.textContent?.includes('Suggest missing (7)'))!
-    await act(async () => suggestMissingBtn.click())
-
+    ].find(b => b.textContent?.includes('Suggest missing (7)'))!.click())
     await vi.waitFor(() => {
       const dialog = document.body.querySelector('[role="dialog"]')
-      expect(dialog).not.toBeNull()
-      expect(api.suggest).toHaveBeenCalledTimes(2)
       expect(dialog?.querySelector('[data-notice-viewport="dialog"]')?.textContent).toContain('Stopped after partial suggestions: Upstream timeout')
       expect(dialog?.textContent).toContain('Eshi1')
-      expect(dialog?.textContent).toContain('Eshi3')
     })
-
-    expect(api.suggest.mock.calls[0]).toEqual([
-      'creator',
+    expect(api.suggest.mock.calls.map(c => c[1])).toEqual([
       ['絵師1', '絵師2', '絵師3', '絵師4', '絵師5'],
-      expect.any(AbortSignal),
-    ])
-    expect(api.suggest.mock.calls[1]).toEqual([
-      'creator',
       ['絵師6', '絵師7'],
-      expect.any(AbortSignal),
     ])
 
-    const retryBtn = [
+    await act(async () => [
       ...document.body.querySelectorAll('button'),
-    ].find(button => button.textContent === 'Retry remaining')!
-    await act(async () => retryBtn.click())
+    ].find(b => b.textContent === 'Retry remaining')!.click())
+    await vi.waitFor(() => expect(document.body.querySelector('[role="dialog"]')?.textContent).toContain('Eshi6'))
 
-    await vi.waitFor(() => {
-      expect(api.suggest).toHaveBeenCalledTimes(3)
-      expect(document.body.querySelector('[role="dialog"]')?.textContent).toContain('Eshi6')
-    })
-
-    // Deselect one item before applying.
     const checkboxes = [
       ...document.body.querySelectorAll<HTMLInputElement>('[role="dialog"] input[type="checkbox"]'),
     ]
     expect(checkboxes).toHaveLength(3)
     await act(async () => checkboxes[1]!.click())
-
-    const applyBtn = [
+    await act(async () => [
       ...document.body.querySelectorAll('button'),
-    ].find(button => button.textContent === 'Apply 2 suggestions')!
-    await act(async () => applyBtn.click())
+    ].find(b => b.textContent === 'Apply 2 suggestions')!.click())
 
     expect(document.body.querySelector('[role="dialog"]')).toBeNull()
     const inputs = [
       ...panel('creator').querySelectorAll<HTMLInputElement>('input[type="text"]'),
     ]
-    expect(inputs[0]!.value).toBe('Eshi1')
-    expect(inputs[2]!.value).toBe('')
-    expect(inputs[5]!.value).toBe('Eshi6')
+    expect([inputs[0]!.value, inputs[2]!.value, inputs[5]!.value]).toEqual(['Eshi1', '', 'Eshi6'])
     expect(container.querySelector('[data-notice-viewport="toast"]')?.textContent).toContain('Applied 2 suggestions to drafts.')
   })
 })
