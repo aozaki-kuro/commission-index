@@ -62,3 +62,4 @@ GitHub 仓库设置（Settings → Rules，id 24860148），不随代码版本�
   缓存。改变缓存内容规则时同时升级 key 前缀，否则旧 revision key 会精确命中而跳过 save
 - Astro 优化图产物缓存（`web-astro-assets-v1-<pipeline-hash>-<assets-hash>`）缓存 `apps/web/.astro/assets`：Astro 自身按源图与变换参数哈希命名，不会因 `astro.config.ts` 的 Sharp 参数或 `astro`/`sharp` 版本升级而失效，因此先对这三项算 `pipeline-hash` 隔离缓存；部署后按 `apps/web/dist/_astro/` 实际产出的文件名裁剪 `.astro/assets`（确保已删除或 `Hidden: true` 作品以及废弃宽度的 WebP 不会留在缓存中），并以裁剪后文件名列表哈希作为精确 save key，未变化则跳过 save
 - 不要在 `push: master` 上按 `before..sha` 路径 diff 跳过 `web` 或 `admin` 部署：与过期候选跳过机制叠加时，若前一个修改了 web 的提交被紧随其后的仅改 admin 的提交取代，后者按单次 diff 跳过 web 部署会导致前一提交的 web 改动丢失
+- `web` 与 `admin` 部署 job 必须在 `if:` 中显式写 `always() && !cancelled() && needs.build.result == 'success'`：由于 `admin-ui` 在 `push: master` 时会被跳过且是 `build` 的上游，未带状态函数的 `if:` 会被 GitHub Actions 隐式套上传递 `success()`，导致即使 `Validate & Build` 通过也会把下游部署 job 连带跳过
