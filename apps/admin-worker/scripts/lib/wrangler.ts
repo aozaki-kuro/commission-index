@@ -1,6 +1,8 @@
 import type { SpawnSyncReturns } from 'node:child_process'
+import { Buffer } from 'node:buffer'
 import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, rmSync } from 'node:fs'
+import { writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
@@ -19,6 +21,8 @@ const missingObjectPattern = /NoSuchKey|The specified key does not exist|not fou
 const maxDownloadAttempts = 3
 const downloadFileWaitAttempts = 5
 const downloadFileWaitMilliseconds = 50
+const cloudflareApiBase = 'https://api.cloudflare.com/client/v4'
+const restDownloadTimeoutMs = 30_000
 
 // Call the repo-local binary: runner wrappers have broken `d1 execute --command` argument parsing before.
 function getWranglerCommand() {
@@ -107,6 +111,62 @@ export interface R2DownloadResult {
   ok: boolean
 }
 
+function encodeObjectKey(key: string) {
+  return key.split('/').map(segment => encodeURIComponent(segment)).join('/')
+}
+
+async function downloadR2ObjectViaRestApi({
+  accountId,
+  apiToken,
+  bucketName,
+  objectKey,
+  outputPath,
+  onFailedAttempt,
+}: {
+  accountId: string
+  apiToken: string
+  bucketName: string
+  objectKey: string
+  outputPath: string
+  onFailedAttempt?: (attempt: number, maxAttempts: number, message: string) => void
+}): Promise<R2DownloadResult> {
+  const url = `${cloudflareApiBase}/accounts/${encodeURIComponent(accountId)}/r2/buckets/${encodeURIComponent(bucketName)}/objects/${encodeObjectKey(objectKey)}`
+  let message = ''
+
+  for (let attempt = 1; attempt <= maxDownloadAttempts; attempt += 1) {
+    try {
+      const response = await fetch(url, {
+        headers: { Authorization: `Bearer ${apiToken}` },
+        signal: AbortSignal.timeout(restDownloadTimeoutMs),
+      })
+
+      if (response.status === 404) {
+        rmSync(outputPath, { force: true })
+        return { message: 'R2 object not found (HTTP 404).', missing: true, ok: false }
+      }
+
+      if (!response.ok) {
+        rmSync(outputPath, { force: true })
+        message = `R2 download failed with HTTP ${response.status}.`
+        onFailedAttempt?.(attempt, maxDownloadAttempts, message)
+        continue
+      }
+
+      await writeFile(outputPath, Buffer.from(await response.arrayBuffer()))
+      return { message: '', missing: false, ok: true }
+    }
+    catch (error) {
+      rmSync(outputPath, { force: true })
+      message = error instanceof Error
+        ? error.message
+        : String(error)
+      onFailedAttempt?.(attempt, maxDownloadAttempts, message)
+    }
+  }
+
+  return { message, missing: false, ok: false }
+}
+
 // Retries transient failures; a not-found answer returns at once so callers can treat it as its own case.
 export async function downloadR2Object({
   bucketName,
@@ -121,6 +181,19 @@ export async function downloadR2Object({
   wranglerConfigPath: string
   onFailedAttempt?: (attempt: number, maxAttempts: number, message: string) => void
 }): Promise<R2DownloadResult> {
+  const apiToken = process.env.CLOUDFLARE_API_TOKEN?.trim()
+  const accountId = process.env.CLOUDFLARE_ACCOUNT_ID?.trim()
+  if (apiToken && accountId) {
+    return downloadR2ObjectViaRestApi({
+      accountId,
+      apiToken,
+      bucketName,
+      objectKey,
+      outputPath,
+      onFailedAttempt,
+    })
+  }
+
   let message = ''
 
   for (let attempt = 1; attempt <= maxDownloadAttempts; attempt += 1) {

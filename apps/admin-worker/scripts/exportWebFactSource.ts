@@ -734,9 +734,7 @@ async function stageSourceImages(
             hardFailureMessage = `图片内容与读取的 D1 快照不一致：作品 #${commissionId}`
             break
           }
-          rmSync(outputPath, { force: true })
-          writeFileSync(outputPath, readFileSync(tempOutputPath))
-          rmSync(tempOutputPath, { force: true })
+          renameSync(tempOutputPath, outputPath)
           console.log(`  ✓ ${progressLabel} -> ${objectKey}`)
           exportedRecord = record
 

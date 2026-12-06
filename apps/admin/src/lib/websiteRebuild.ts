@@ -11,10 +11,10 @@ const idleState: RebuildState = { status: 'idle', message: null }
 // The rebuild workflow runs checkout + setup + validate (lint/typecheck/test) + the one-time
 // snapshot export + astro check + wrangler build + deploy, then Cloudflare propagates the new
 // deployment; a cold run is several minutes. Allow ~10 min before reporting the workflow as
-// unconfirmed. Backoff ramps to a 30 s cap so a slow build is not polled too aggressively.
+// unconfirmed. Backoff ramps to a 10 s cap so a slow build is not polled too aggressively.
 export const websiteRebuildPollTimeoutMs = 600000
 const firstPollDelayMs = 5000
-const maxPollDelayMs = 30000
+const maxPollDelayMs = 10000
 const listeners = new Set<() => void>()
 let state = idleState
 let inFlight: Promise<void> | null = null

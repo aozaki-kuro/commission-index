@@ -1,19 +1,23 @@
 name: Setup
 description: Install Node/pnpm, cache pnpm store, and install dependencies. Repo must already be checked out.
 
+inputs:
+  save-cache:
+    description: Whether to save the pnpm store cache at the end of the job.
+    required: false
+    default: 'true'
+
 runs:
   using: composite
   steps:
-    - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
-      name: Install pnpm
-      # Version comes from packageManager in package.json
-      # https://pnpm.io/continuous-integration#github-actions
-
     - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
       with:
         node-version: 26
-        cache: pnpm
 
-    - name: Install dependencies
-      shell: bash
-      run: pnpm install --frozen-lockfile
+    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3
+      name: Setup pnpm and install dependencies
+      with:
+        node-version-file: false
+        cache: true
+        save-cache: ${{ inputs.save-cache }}
+        require-lockfile: true

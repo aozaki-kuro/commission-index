@@ -65,6 +65,23 @@ runs:
         pnpm run lint
         pnpm run typecheck
         pnpm run test
+    - name: Compute Astro image pipeline hash
+      id: astro-assets-key
+      if: steps.candidate.outputs.current == 'true'
+      shell: bash
+      run: |
+        pipeline_hash=$(node -e '
+          const crypto = require("node:crypto");
+          const fs = require("node:fs");
+          const h = crypto.createHash("sha256");
+          h.update(fs.readFileSync("apps/web/astro.config.ts"));
+          h.update("\0");
+          h.update(JSON.parse(fs.readFileSync("apps/web/node_modules/astro/package.json", "utf8")).version);
+          h.update("\0");
+          h.update(JSON.parse(fs.readFileSync("apps/web/node_modules/sharp/package.json", "utf8")).version);
+          console.log(h.digest("hex").slice(0, 16));
+        ')
+        echo "pipeline-hash=${pipeline_hash}" >> "$GITHUB_OUTPUT"
     # Restore the previously materialized source images. Never trusted blindly: the exporter re-hashes
     # every local file against the current D1 snapshot (size + sha256) and re-downloads any mismatch,
     # and drops files not retained by the new manifest, so stale bytes can never be published.
@@ -77,6 +94,17 @@ runs:
         key: web-source-images-v2-${{ github.run_id }}
         restore-keys: |
           web-source-images-v2-
+    # Astro's asset cache hits by transformed filename hash (which omits Sharp options and tool versions),
+    # so keying on the pipeline hash keeps Sharp/Astro upgrades cleanly isolated.
+    - name: Restore cached Astro optimized images
+      id: restore-astro-assets
+      if: steps.candidate.outputs.current == 'true'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      with:
+        path: apps/web/.astro/assets
+        key: web-astro-assets-v1-${{ steps.astro-assets-key.outputs.pipeline-hash }}-${{ github.run_id }}
+        restore-keys: |
+          web-astro-assets-v1-${{ steps.astro-assets-key.outputs.pipeline-hash }}-
     - name: Export one read-only snapshot
       if: steps.candidate.outputs.current == 'true'
       shell: bash
@@ -86,11 +114,20 @@ runs:
       run: |
         pnpm run web:fact-source:export
         revision=$(node -p "require('./apps/web/generated/fact-source/content.json').meta.revision")
+        visible_images_hash=$(jq -r --slurpfile content apps/web/generated/fact-source/content.json '
+          [$content[0].characters[].commissions[] | select(.Hidden == false) | .id] as $visible
+          | [.files[] | select(.commissionId | IN($visible[])) | "\(.relativePath)\t\(.sha256)"]
+          | sort | join("\n")
+        ' apps/web/generated/fact-source/source-images-manifest.json | sha256sum | awk '{print $1}')
         echo "WEB_BUILD_CACHE_TOKEN=${revision}" >> "$GITHUB_ENV"
+        echo "WEB_VISIBLE_IMAGES_HASH=${visible_images_hash}" >> "$GITHUB_ENV"
         echo 'FACT_SOURCE_USE_EXISTING_SNAPSHOT=1' >> "$GITHUB_ENV"
         echo "code=${GITHUB_SHA} revision=${revision}" >> "$GITHUB_STEP_SUMMARY"
+    # generatedFactSource.ts reads JSON via fs.readFileSync and sourceImageRegistry.ts uses typed
+    # import.meta.glob, so astro check checks identical TS/Astro inputs when `Validate & Build`
+    # already succeeded on this SHA.
     - name: Astro check against frozen snapshot
-      if: steps.candidate.outputs.current == 'true'
+      if: steps.candidate.outputs.current == 'true' && inputs.validate-code == 'true' && steps.upstream-validation.outputs.skip != 'true'
       shell: bash
       run: pnpm -C apps/web run check:astro
     # Wrangler 的 custom build 是唯一正式构建入口；export 依赖只校验已有快照。
@@ -119,7 +156,7 @@ runs:
     - name: Limit cached source images to visible commissions
       if: >-
         steps.deploy.outputs.deployed == 'true' &&
-        steps.restore-images.outputs.cache-matched-key != format('web-source-images-v2-{0}', env.WEB_BUILD_CACHE_TOKEN)
+        steps.restore-images.outputs.cache-matched-key != format('web-source-images-v2-vis-{0}', env.WEB_VISIBLE_IMAGES_HASH)
       shell: bash
       run: |
         snapshot=apps/web/generated/fact-source
@@ -132,18 +169,39 @@ runs:
         find "$images" -mindepth 1 -maxdepth 1 -print0 | while IFS= read -r -d '' entry; do
           grep -qxF "source-images/${entry##*/}" "$allowlist" || rm -r -- "$entry"
         done
-    # Keyed on the content revision: the restore step's key is the run id, so an exact match on
-    # `web-source-images-v2-<revision>` only happens when a previous run already saved this revision.
-    # In that case the identical image set is already cached and saving again would only collide
-    # with the existing key, so skip it. `v2`: the cache content rule changed.
+    # Keyed on the visible-images hash: metadata-only changes leave source images intact, so saving
+    # skips when the restored visible image set already matches.
     - name: Save cached source images
       if: >-
         steps.deploy.outputs.deployed == 'true' &&
-        steps.restore-images.outputs.cache-matched-key != format('web-source-images-v2-{0}', env.WEB_BUILD_CACHE_TOKEN)
+        steps.restore-images.outputs.cache-matched-key != format('web-source-images-v2-vis-{0}', env.WEB_VISIBLE_IMAGES_HASH)
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
       with:
         path: apps/web/generated/source-images
-        key: web-source-images-v2-${{ env.WEB_BUILD_CACHE_TOKEN }}
+        key: web-source-images-v2-vis-${{ env.WEB_VISIBLE_IMAGES_HASH }}
+    - name: Prune Astro optimized image cache to built output
+      id: prune-astro-assets
+      if: steps.deploy.outputs.deployed == 'true'
+      shell: bash
+      run: |
+        cache_dir=apps/web/.astro/assets
+        built_dir=apps/web/dist/_astro
+        mkdir -p "$cache_dir"
+        allowlist="${RUNNER_TEMP}/astro-assets-cache-allowlist.txt"
+        find "$built_dir" -mindepth 1 -maxdepth 1 -type f -printf '%f\n' | LC_ALL=C sort > "$allowlist"
+        find "$cache_dir" -mindepth 1 -maxdepth 1 -print0 | while IFS= read -r -d '' entry; do
+          grep -qxF "${entry##*/}" "$allowlist" || rm -rf -- "$entry"
+        done
+        assets_hash=$(find "$cache_dir" -mindepth 1 -maxdepth 1 -type f -printf '%f\n' | LC_ALL=C sort | sha256sum | awk '{print $1}')
+        echo "assets-hash=${assets_hash}" >> "$GITHUB_OUTPUT"
+    - name: Save cached Astro optimized images
+      if: >-
+        steps.deploy.outputs.deployed == 'true' &&
+        steps.restore-astro-assets.outputs.cache-matched-key != format('web-astro-assets-v1-{0}-{1}', steps.astro-assets-key.outputs.pipeline-hash, steps.prune-astro-assets.outputs.assets-hash)
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      with:
+        path: apps/web/.astro/assets
+        key: web-astro-assets-v1-${{ steps.astro-assets-key.outputs.pipeline-hash }}-${{ steps.prune-astro-assets.outputs.assets-hash }}
     # The public deployment must stay static-only (apps/web/AGENTS.md) and serve the snapshot this run built.
     # The origin is the custom-domain route in apps/web/wrangler.jsonc, the one Wrangler just deployed to.
     # Retries cover edge propagation; the total wait stays short because the release lock is held.
