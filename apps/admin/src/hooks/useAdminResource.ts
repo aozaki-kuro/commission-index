@@ -53,7 +53,10 @@ export function useAdminResource<T>(path: string, fallbackMessage: string): [Adm
 
     dispatch({ type: 'loading' })
 
-    void fetchAdminJsonWithRetry<T>(path, { signal: controller.signal })
+    void fetchAdminJsonWithRetry<T>(path, {
+      signal: controller.signal,
+      preferPreloaded: reloadToken === 0,
+    })
       .then((payload) => {
         if (!controller.signal.aborted) {
           dispatch({ payload, type: 'loaded' })

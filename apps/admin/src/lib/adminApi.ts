@@ -10,8 +10,10 @@ const DEFAULT_ATTEMPTS = 4
 const DEFAULT_BASE_DELAY_MS = 250
 const DEFAULT_REQUEST_TIMEOUT_MS = 8000
 const SUGGESTION_TIMEOUT_MS = 60_000
+const PRELOAD_TTL_MS = 10_000
 const TRAILING_SLASH_PATTERN = /\/+$/
 const adminJsonCache = new Map<string, unknown>()
+const preloadedPromises = new Map<string, { promise: Promise<unknown>, expiresAt: number }>()
 
 interface AdminHealthPayload {
   status: string
@@ -27,14 +29,45 @@ export interface AdminOverviewPayload {
 
 interface FetchAdminJsonOptions {
   signal?: AbortSignal
+  preferPreloaded?: boolean
+}
+
+interface FetchAdminOverviewOptions extends FetchAdminJsonOptions {
+  onPartial?: (partial: Partial<AdminOverviewPayload>) => void
+}
+
+interface FetchAdminAnalyticsOptions {
+  signal?: AbortSignal
+  preferPreloaded?: boolean
+  bypassCache?: boolean
 }
 
 function trimTrailingSlash(value: string) {
   return value.replace(TRAILING_SLASH_PATTERN, '')
 }
 
-export function readCachedAdminJson<TPayload>(cacheKey: string) {
-  return (adminJsonCache.get(cacheKey) as TPayload | undefined) ?? null
+export function readCachedAdminJson<TPayload>(cacheKey: string): TPayload | null {
+  const direct = adminJsonCache.get(cacheKey) as TPayload | undefined
+  if (direct !== undefined) {
+    return direct
+  }
+
+  if (cacheKey === '/api/admin/overview') {
+    const health = adminJsonCache.get('/api/admin/health') as AdminHealthPayload | undefined
+    const bootstrap = adminJsonCache.get('/api/admin/bootstrap') as AdminBootstrapData | undefined
+    const aliases = adminJsonCache.get('/api/admin/aliases/bootstrap') as AdminAliasesData | undefined
+    const suggestion = adminJsonCache.get('/api/admin/suggestion') as HomeSuggestionAdminData | undefined
+    if (health && bootstrap && aliases && suggestion) {
+      return {
+        health,
+        bootstrap,
+        aliases,
+        suggestion,
+      } as TPayload
+    }
+  }
+
+  return null
 }
 
 export function writeCachedAdminJson<TPayload>(cacheKey: string, payload: TPayload) {
@@ -121,11 +154,78 @@ function createAbortController(signal?: AbortSignal) {
   }
 }
 
+function raceWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) {
+    return promise
+  }
+  if (signal.aborted) {
+    return Promise.reject(new DOMException('Aborted', 'AbortError'))
+  }
+
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      reject(new DOMException('Aborted', 'AbortError'))
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort)
+        resolve(value)
+      },
+      (error) => {
+        signal.removeEventListener('abort', onAbort)
+        reject(error)
+      },
+    )
+  })
+}
+
+function consumePreloadedPromise<TPayload>(pathname: string, signal?: AbortSignal): Promise<TPayload> | null {
+  const entry = preloadedPromises.get(pathname)
+  if (!entry) {
+    return null
+  }
+  preloadedPromises.delete(pathname)
+  if (Date.now() > entry.expiresAt) {
+    return null
+  }
+  return raceWithAbort(entry.promise as Promise<TPayload>, signal)
+}
+
+function registerPreload(pathname: string, factory: () => Promise<unknown>) {
+  const existing = preloadedPromises.get(pathname)
+  if (existing && Date.now() <= existing.expiresAt) {
+    return
+  }
+
+  const promise = factory()
+  promise.catch(() => {})
+  preloadedPromises.set(pathname, {
+    promise,
+    expiresAt: Date.now() + PRELOAD_TTL_MS,
+  })
+}
+
+export function preloadAdminJson<TPayload>(pathname: string) {
+  registerPreload(pathname, () => fetchAdminJsonWithRetry<TPayload>(pathname))
+}
+
+export function clearAdminPreloadsForTest() {
+  preloadedPromises.clear()
+}
+
 export async function fetchAdminJsonWithRetry<TPayload>(
   pathname: string,
   options: FetchAdminJsonOptions = {},
 ): Promise<TPayload> {
   const signal = options.signal
+  if (options.preferPreloaded) {
+    const preloaded = consumePreloadedPromise<TPayload>(pathname, signal)
+    if (preloaded) {
+      return preloaded
+    }
+  }
+
   const url = getAdminApiUrl(pathname)
 
   let lastError: unknown = null
@@ -210,7 +310,22 @@ export class AdminAnalyticsNotConfiguredError extends Error {}
 const ANALYTICS_ATTEMPTS = 2
 
 // Rybbit-backed reads: a 503 (no key) fails at once; anything else gets one retry. Success is cached for first paint.
-async function fetchAdminAnalytics<T>(pathname: string, signal?: AbortSignal): Promise<T> {
+async function fetchAdminAnalytics<T>(
+  pathname: string,
+  signalOrOptions?: AbortSignal | FetchAdminAnalyticsOptions,
+): Promise<T> {
+  const options: FetchAdminAnalyticsOptions = signalOrOptions instanceof AbortSignal || signalOrOptions === undefined
+    ? { signal: signalOrOptions }
+    : signalOrOptions
+  const { signal, preferPreloaded = false, bypassCache = false } = options
+
+  if (preferPreloaded) {
+    const preloaded = consumePreloadedPromise<T>(pathname, signal)
+    if (preloaded) {
+      return preloaded
+    }
+  }
+
   let lastError: unknown = null
 
   for (let attempt = 1; attempt <= ANALYTICS_ATTEMPTS; attempt += 1) {
@@ -218,7 +333,12 @@ async function fetchAdminAnalytics<T>(pathname: string, signal?: AbortSignal): P
     const timeoutId = setTimeout(() => controller.abort(), DEFAULT_REQUEST_TIMEOUT_MS)
 
     try {
-      const response = await fetch(getAdminApiUrl(pathname), { signal: controller.signal, cache: 'no-store' })
+      const response = await fetch(getAdminApiUrl(pathname), {
+        signal: controller.signal,
+        ...(bypassCache || attempt > 1
+          ? { cache: 'no-store' as const }
+          : {}),
+      })
       if (response.status === 503) {
         throw new AdminAnalyticsNotConfiguredError('Visitor analytics is not connected.')
       }
@@ -250,22 +370,39 @@ async function fetchAdminAnalytics<T>(pathname: string, signal?: AbortSignal): P
     : new Error(`Failed to load ${pathname}.`)
 }
 
-export function fetchAdminInterest(signal?: AbortSignal) {
-  return fetchAdminAnalytics<AdminInterestPayload>('/api/admin/interest', signal)
+export function preloadAdminAnalytics(pathname: '/api/admin/interest' | '/api/admin/link-clicks') {
+  registerPreload(pathname, () => fetchAdminAnalytics(pathname, { bypassCache: false }))
 }
 
-export function fetchAdminLinkClicks(signal?: AbortSignal) {
-  return fetchAdminAnalytics<AdminLinkClicksPayload>('/api/admin/link-clicks', signal)
+export function fetchAdminInterest(signalOrOptions?: AbortSignal | FetchAdminAnalyticsOptions) {
+  return fetchAdminAnalytics<AdminInterestPayload>('/api/admin/interest', signalOrOptions)
+}
+
+export function fetchAdminLinkClicks(signalOrOptions?: AbortSignal | FetchAdminAnalyticsOptions) {
+  return fetchAdminAnalytics<AdminLinkClicksPayload>('/api/admin/link-clicks', signalOrOptions)
 }
 
 export async function fetchAdminOverviewPayload(
-  options: FetchAdminJsonOptions = {},
+  options: FetchAdminOverviewOptions = {},
 ): Promise<AdminOverviewPayload> {
+  const { onPartial, ...fetchOptions } = options
+  const healthPromise = fetchAdminJsonWithRetry<AdminHealthPayload>('/api/admin/health', fetchOptions)
+  const bootstrapPromise = fetchAdminJsonWithRetry<AdminBootstrapData>('/api/admin/bootstrap', fetchOptions)
+  const aliasesPromise = fetchAdminJsonWithRetry<AdminAliasesData>('/api/admin/aliases/bootstrap', fetchOptions)
+  const suggestionPromise = fetchAdminJsonWithRetry<HomeSuggestionAdminData>('/api/admin/suggestion', fetchOptions)
+
+  if (onPartial) {
+    void healthPromise.then(health => onPartial({ health }), () => {})
+    void bootstrapPromise.then(bootstrap => onPartial({ bootstrap }), () => {})
+    void aliasesPromise.then(aliases => onPartial({ aliases }), () => {})
+    void suggestionPromise.then(suggestion => onPartial({ suggestion }), () => {})
+  }
+
   const [health, bootstrap, aliases, suggestion] = await Promise.all([
-    fetchAdminJsonWithRetry<AdminHealthPayload>('/api/admin/health', options),
-    fetchAdminJsonWithRetry<AdminBootstrapData>('/api/admin/bootstrap', options),
-    fetchAdminJsonWithRetry<AdminAliasesData>('/api/admin/aliases/bootstrap', options),
-    fetchAdminJsonWithRetry<HomeSuggestionAdminData>('/api/admin/suggestion', options),
+    healthPromise,
+    bootstrapPromise,
+    aliasesPromise,
+    suggestionPromise,
   ])
 
   const payload = {

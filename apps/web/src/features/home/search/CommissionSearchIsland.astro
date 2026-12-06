@@ -27,11 +27,8 @@ const controls = resolveHomeSearchControls(locale)
 // Rendered here so the row is complete in the first frame; the controller adopts these nodes on hydration. Without
 // featured keywords the controller fills the row from the search entries and un-hides it.
 const featuredChips = computeFeaturedKeywordChips(featuredKeywords, suggestionAliasGroups)
-// Chip looks and hovers live in the scoped CSS; a color hover or transition utility here would beat those rules.
-const browseTermClass = `
-  focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gray-500
-  dark:focus-visible:outline-gray-400
-`
+// Chip looks and hovers live in the scoped CSS; a color hover or transition utility here would beat those rules. Keep single-line: repeated per browse chip.
+const browseTermClass = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gray-500 dark:focus-visible:outline-gray-400'
 ---
 
 <section

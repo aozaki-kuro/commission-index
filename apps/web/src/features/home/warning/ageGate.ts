@@ -1,4 +1,4 @@
-// Single definition shared by the module script (AgeGateScript.astro) and the pre-paint inline
+// Single definition shared by the module script (ageGateMount.ts / HomeClientScript.astro) and the pre-paint inline
 // script in HomePage.astro (passed through define:vars), so the two decisions cannot drift apart.
 export const CONFIRMED_AGE_KEY = 'hasConfirmedAge'
 // `window` property set when a confirmation could not be persisted. `window` survives ClientRouter soft

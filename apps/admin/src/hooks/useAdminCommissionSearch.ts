@@ -21,6 +21,8 @@ interface UseAdminCommissionSearchOptions {
   creatorAliases: CreatorAliasRow[]
   // Already deferred by the caller, which owns the input state.
   query: string
+  // Defer building entries and loading fuse.js until search is focused or receives a query.
+  enabled?: boolean
 }
 
 // Search over bootstrap rows plus a local overlay of saved/deleted rows, so a save is searchable immediately.
@@ -29,6 +31,7 @@ export function useAdminCommissionSearch({
   commissionSearchRows,
   creatorAliases,
   query,
+  enabled = false,
 }: UseAdminCommissionSearchOptions) {
   const [searchUpdates, setSearchUpdates] = useState<{ base: AdminCommissionSearchRow[], rows: Map<number, CommissionRow | null> }>(() => ({
     base: commissionSearchRows,
@@ -45,6 +48,7 @@ export function useAdminCommissionSearch({
     [query],
   )
   const hasAppliedSearchQuery = normalizedQuery.length > 0
+  const isSearchActive = enabled || hasAppliedSearchQuery
   const currentSearchRows = useMemo(() => commissionSearchRows.flatMap((row) => {
     if (searchUpdates.base !== commissionSearchRows || !searchUpdates.rows.has(row.id)) {
       return [row]
@@ -61,15 +65,22 @@ export function useAdminCommissionSearch({
       : []
   }), [commissionSearchRows, searchUpdates])
   const searchEntries = useMemo(
-    () => buildAdminCommissionSearchEntries(currentSearchRows, creatorAliases),
-    [currentSearchRows, creatorAliases],
+    () => isSearchActive
+      ? buildAdminCommissionSearchEntries(currentSearchRows, creatorAliases)
+      : [],
+    [currentSearchRows, creatorAliases, isSearchActive],
   )
   const baseSearchIndex = useMemo(
-    () => createSearchIndex(searchEntries),
-    [searchEntries],
+    () => isSearchActive
+      ? createSearchIndex(searchEntries)
+      : null,
+    [searchEntries, isSearchActive],
   )
   const [hydratedIndex, setHydratedIndex] = useState<{ base: SearchIndexLike<AdminCommissionSearchEntry>, index: SearchIndexLike<AdminCommissionSearchEntry> } | null>(null)
   useEffect(() => {
+    if (!baseSearchIndex) {
+      return
+    }
     let cancelled = false
     hydrateSearchIndexFuse(baseSearchIndex).then((hydrated) => {
       if (!cancelled)
@@ -79,12 +90,14 @@ export function useAdminCommissionSearch({
       cancelled = true
     }
   }, [baseSearchIndex])
-  const searchIndex = (hydratedIndex?.base === baseSearchIndex)
+  const searchIndex = (baseSearchIndex && hydratedIndex?.base === baseSearchIndex)
     ? hydratedIndex.index
     : baseSearchIndex
   const matchedCommissionIds = useMemo(
-    () => getMatchedEntryIds(query, searchIndex),
-    [searchIndex, query],
+    () => (hasAppliedSearchQuery && searchIndex)
+      ? getMatchedEntryIds(query, searchIndex)
+      : new Set<number>(),
+    [searchIndex, query, hasAppliedSearchQuery],
   )
   const matchedSearchRows = useMemo(
     () => hasAppliedSearchQuery

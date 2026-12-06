@@ -37,6 +37,7 @@ const { altText, imageAlt, sourceImage, priority = false } = Astro.props as Prot
     sizes={COMMISSION_IMAGE_SIZES}
     class="pointer-events-none relative z-10 block w-full select-none"
     loading={priority ? 'eager' : 'lazy'}
+    decoding={priority ? 'sync' : 'async'}
     fetchpriority={priority ? 'high' : undefined}
     style="height:auto"
   />
