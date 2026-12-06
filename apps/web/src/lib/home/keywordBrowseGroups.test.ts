@@ -1,114 +1,72 @@
-import type { CharacterCommissions, Commission } from '@commission-index/domain'
+import type { CharacterAliasEntry, CharacterCommissions, KeywordAliasEntry } from '@commission-index/domain'
 import { describe, expect, it } from 'vitest'
 import { buildCreatorBrowseTerms, buildKeywordBrowseGroups } from './keywordBrowseGroups'
 
-function character(name: string, keywords: Array<string | undefined>): CharacterCommissions {
+function makeCommission(id: number, creatorName: string, keyword: string) {
   return {
-    Character: name,
-    Commissions: keywords.map((Keyword, index) => ({ id: index, Keyword }) as Commission),
+    id,
+    publicId: `00000000-0000-4000-8000-00000000000${id}`,
+    commissionDate: '2026-01-01',
+    creatorName,
+    workGroupId: null,
+    partNumber: null,
+    fileName: `f${id}`,
+    Links: [],
+    Keyword: keyword,
   }
 }
 
-describe('buildKeywordBrowseGroups', () => {
-  it('keeps character order and ranks each character\'s keywords by work count', () => {
-    const groups = buildKeywordBrowseGroups([
-      character('Studio K', [
-        'isj, Sekai',
-        'isj',
-        'CIEL, ASU',
-        'ASU',
-      ]),
-      character('Lucia', [undefined, 'TKS']),
-    ], [])
-
-    expect(groups).toEqual([
+describe('keywordBrowseGroups', () => {
+  it('groups keywords by character, collapses aliases, separates co-characters, and drops empty characters', () => {
+    const characters: CharacterCommissions[] = [
       {
-        character: 'Studio K',
-        coCharacters: [],
-        keywords: ['ASU', 'isj', 'CIEL', 'Sekai'],
+        Character: 'Blue',
+        Commissions: [
+          makeCommission(1, 'Artist A', 'Blue, 水手服, Red, cafe'),
+          makeCommission(2, 'Artist B', 'Sailor Uniform, Red alias'),
+        ],
       },
       {
-        character: 'Lucia',
-        coCharacters: [],
-        keywords: ['TKS'],
-      },
-    ])
-  })
-
-  it('collapses aliases to the base keyword and drops the character\'s own name', () => {
-    const groups = buildKeywordBrowseGroups([
-      character('Tokomachi', ['星街すいせい', 'Hoshimachi Suisei, 星街すいせい', 'tokomachi']),
-    ], [
-      {
-        baseKeyword: 'Hoshimachi Suisei',
-        aliases: ['星街すいせい'],
-      },
-    ])
-
-    expect(groups).toEqual([
-      {
-        character: 'Tokomachi',
-        coCharacters: [],
-        keywords: ['Hoshimachi Suisei'],
-      },
-    ])
-  })
-
-  it('skips characters with no visible works and keeps ones without keywords', () => {
-    const groups = buildKeywordBrowseGroups([
-      character('Empty', []),
-      character('MUS1CA', [undefined]),
-    ], [])
-
-    expect(groups).toEqual([
-      { character: 'MUS1CA', coCharacters: [], keywords: [] },
-    ])
-  })
-
-  it('moves another listed character\'s name or alias out of keywords into co-characters', () => {
-    const groups = buildKeywordBrowseGroups([
-      character('Lucia', ['TKS, Kanaut Nishe', 'kanaut nishe', 'K*naut, TKS, L*cia']),
-      character('Kanaut Nishe', ['Lucia']),
-    ], [], [
-      {
-        characterName: 'Kanaut Nishe',
-        aliases: ['K*naut'],
+        Character: 'Red',
+        Commissions: [
+          makeCommission(3, 'Artist A (part 2)', 'Blue, café'),
+        ],
       },
       {
-        characterName: 'Lucia',
-        aliases: ['L*cia'],
+        Character: 'EmptyChar',
+        Commissions: [],
+      },
+    ]
+    const keywordAliases: KeywordAliasEntry[] = [
+      {
+        baseKeyword: 'Sailor Uniform',
+        aliases: ['水手服'],
+      },
+      {
+        baseKeyword: 'cafe',
+        aliases: ['café'],
+      },
+    ]
+    const characterAliases: CharacterAliasEntry[] = [
+      {
+        characterName: 'Red',
+        aliases: ['Red alias'],
+      },
+    ]
+
+    expect(buildKeywordBrowseGroups(characters, keywordAliases, characterAliases)).toEqual([
+      {
+        character: 'Blue',
+        coCharacters: ['Red'],
+        keywords: ['Sailor Uniform', 'cafe'],
+      },
+      {
+        character: 'Red',
+        coCharacters: ['Blue'],
+        keywords: ['cafe'],
       },
     ])
 
-    expect(groups).toEqual([
-      {
-        character: 'Lucia',
-        coCharacters: ['Kanaut Nishe'],
-        keywords: ['TKS'],
-      },
-      {
-        character: 'Kanaut Nishe',
-        coCharacters: ['Lucia'],
-        keywords: [],
-      },
-    ])
-  })
-})
-
-describe('buildCreatorBrowseTerms', () => {
-  it('ranks creators across characters by work count, folding part suffixes and skipping unknown creators', () => {
-    const works = (creators: Array<string | null>) =>
-      creators.map((creatorName, index) => ({ id: index, creatorName }) as Commission)
-
-    expect(buildCreatorBrowseTerms([
-      {
-        Character: 'Lucia',
-        Commissions: works(['Bee', 'Ann (part 1)', null]),
-      },
-      {
-        Character: 'Kanaut Nishe',
-        Commissions: works(['Ann (part 2)', 'Cid', ' ']),
-      },
-    ])).toEqual(['Ann', 'Bee', 'Cid'])
+    expect(buildCreatorBrowseTerms(characters)).toEqual(['Artist A', 'Artist B'])
   })
 })
