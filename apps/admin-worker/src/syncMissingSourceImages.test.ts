@@ -61,6 +61,8 @@ function mockWrangler(handle: (args: string[], child: EventEmitter & { stderr: P
 
 beforeEach(() => {
   vi.clearAllMocks()
+  vi.stubEnv('CLOUDFLARE_API_TOKEN', '')
+  vi.stubEnv('CLOUDFLARE_ACCOUNT_ID', '')
   vi.spyOn(console, 'log').mockImplementation(() => {})
   vi.spyOn(console, 'error').mockImplementation(() => {})
 })

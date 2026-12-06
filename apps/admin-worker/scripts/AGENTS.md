@@ -3,7 +3,9 @@
 ## lib/
 
 - `lib/wrangler.ts` — repo-local Wrangler resolution, sync runner (64 MiB `maxBuffer`, `result.error` surfaced) and async
-  runner (both `CI=true`), the missing-object classifier and `downloadR2Object` (3 attempts). Each script keeps
+  runner (both `CI=true`), the missing-object classifier and `downloadR2Object` (3 attempts; uses direct Cloudflare R2
+  REST API `fetch()` with a 30 s timeout and immediate HTTP 404 `missing: true` when both `CLOUDFLARE_API_TOKEN` and
+  `CLOUDFLARE_ACCOUNT_ID` are set, falling back to `wrangler r2 object get` otherwise). Each script keeps
   resolving its own `--config` path.
 - `lib/concurrency.ts` — `FACT_SOURCE_DOWNLOAD_CONCURRENCY` (default 8, max 16) and `mapWithConcurrency`, which stops scheduling new items after the first error and lets in-flight workers settle before rethrowing it.
 
