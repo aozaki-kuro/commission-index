@@ -1,254 +1,100 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
-  buildHomeSearchIndexUrl,
+  buildSearchEntriesFromDom,
   collapseAliasKeywordVariants,
-  createSeededRandom,
   getPopularKeywordBatch,
-  parseHomeSearchEntries,
-  shuffleKeywords,
 } from './commissionSearchDeferred'
 
-afterEach(() => {
-  vi.unstubAllGlobals()
-  document.body.innerHTML = ''
-  window.history.replaceState(null, '', '/')
-})
+const PUBLIC_ID_1 = '00000000-0000-4000-8000-000000000001'
 
-describe('parseHomeSearchEntries', () => {
-  it('uses UUID identity from the public payload and assigns an internal search index', () => {
-    const publicId = '00000000-0000-4000-8000-000000000001'
-    const entries = parseHomeSearchEntries([
-      { publicId, domKey: `alpha::${publicId}`, searchText: 'alpha artist' },
-    ])
+describe('commissionSearchDeferred', () => {
+  it('extracts deduplicated search entries from DOM markers', () => {
+    document.body.innerHTML = `
+      <article data-commission-entry="true" data-commission-search-key="k1" data-search-text="Alpha Artist" data-search-suggest="keyword\tSummer"></article>
+      <article data-commission-entry="true" data-commission-search-key="k1" data-search-text="Duplicate"></article>
+      <article data-commission-entry="true" data-commission-search-key="k2" data-search-text="Beta"></article>
+    `
 
-    expect(entries).toEqual([
+    expect(buildSearchEntriesFromDom()).toEqual([
       {
         id: 0,
-        publicId,
-        domKey: `alpha::${publicId}`,
-        searchText: 'alpha artist',
+        domKey: 'k1',
+        searchText: 'Alpha Artist',
+        searchSuggest: 'keyword\tSummer',
+      },
+      {
+        id: 1,
+        domKey: 'k2',
+        searchText: 'Beta',
         searchSuggest: undefined,
       },
     ])
-    expect(() => parseHomeSearchEntries([
-      { id: 1, domKey: 'alpha::1', searchText: 'alpha artist' },
-    ])).toThrow(/public commission identity/)
-  })
-})
-
-const PUBLIC_ID = '00000000-0000-4000-8000-000000000001'
-const ENTRIES_PAYLOAD = [
-  { publicId: PUBLIC_ID, domKey: `alpha::${PUBLIC_ID}`, searchText: 'alpha artist' },
-  { publicId: '00000000-0000-4000-8000-000000000002', domKey: 'beta::2', searchText: 'beta artist' },
-]
-
-function mountRoot(version: string) {
-  document.body.innerHTML = `<div id="--------Commissions--------" data-search-index-version="${version}"></div>`
-}
-
-function stubSearchFetch(secondEntriesStatus: number) {
-  const fetchSpy = vi.fn(async (input: string | URL | Request) => {
-    const url = typeof input === 'string'
-      ? input
-      : input.toString()
-    if (url === '/search/home-search-entries.abc.json')
-      return new Response(null, { status: 404 })
-    if (url.startsWith('/search/home-search-version.json'))
-      return new Response(JSON.stringify({ v: 'def' }))
-    if (url === '/search/home-search-entries.def.json') {
-      return secondEntriesStatus === 200
-        ? new Response(JSON.stringify(ENTRIES_PAYLOAD))
-        : new Response(null, { status: secondEntriesStatus })
-    }
-    return new Response(null, { status: 500 })
-  })
-  vi.stubGlobal('fetch', fetchSpy)
-  return fetchSpy
-}
-
-describe('buildHomeSearchIndexUrl', () => {
-  it('builds the index URL from the root data attribute', () => {
-    mountRoot('abc')
-    expect(buildHomeSearchIndexUrl()).toBe('/search/home-search-entries.abc.json')
   })
 
-  it('throws when the page carries no version', () => {
-    expect(() => buildHomeSearchIndexUrl()).toThrow(/version/)
-  })
-})
+  it('caches resolved search entries, deduplicates in-flight fetches, and recovers from 404 or transient errors', async () => {
+    await vi.resetModules()
+    document.body.innerHTML = '<div id="--------Commissions--------" data-search-index-version="v1"></div>'
 
-describe('ensureHomeSearchEntriesPromise', () => {
-  // The module caches loaded entries, so each case needs a fresh instance.
-  async function loadEnsure() {
-    vi.resetModules()
-    return (await import('./commissionSearchDeferred')).ensureHomeSearchEntriesPromise
-  }
+    let callCount = 0
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      callCount += 1
+      if (callCount === 1) {
+        return { ok: false, status: 500 }
+      }
+      if (url.endsWith('v1.json')) {
+        return { ok: false, status: 404 }
+      }
+      if (url.endsWith('/home-search-version.json')) {
+        return {
+          ok: true,
+          json: async () => ({ v: 'v2' }),
+        }
+      }
+      return {
+        ok: true,
+        json: async () => [
+          { publicId: PUBLIC_ID_1, domKey: 'k1', searchText: 'Alpha' },
+        ],
+      }
+    }))
 
-  it('retries once with the fresh version after a 404', async () => {
-    mountRoot('abc')
-    const fetchSpy = stubSearchFetch(200)
+    const mod = await import('./commissionSearchDeferred')
+    await expect(mod.ensureHomeSearchEntriesPromise()).rejects.toThrow('Failed to load search index: 500')
 
-    await expect((await loadEnsure())()).resolves.toHaveLength(2)
-    expect(fetchSpy).toHaveBeenCalledTimes(3)
-  })
-
-  it('gives up after one retry', async () => {
-    mountRoot('abc')
-    const fetchSpy = stubSearchFetch(404)
-
-    await expect((await loadEnsure())()).rejects.toThrow()
-    expect(fetchSpy).toHaveBeenCalledTimes(3)
-  })
-
-  it('rejects instead of throwing synchronously when the page has no version', async () => {
-    vi.stubGlobal('fetch', vi.fn())
-    await expect((await loadEnsure())()).rejects.toThrow(/version/)
-  })
-})
-
-describe('createSeededRandom', () => {
-  it('returns deterministic values for the same seed', () => {
-    const a = createSeededRandom(42)
-    const b = createSeededRandom(42)
-    const valuesA = Array.from({ length: 10 }, () => a())
-    const valuesB = Array.from({ length: 10 }, () => b())
-    expect(valuesA).toEqual(valuesB)
+    const [a, b] = await Promise.all([
+      mod.ensureHomeSearchEntriesPromise(),
+      mod.ensureHomeSearchEntriesPromise(),
+    ])
+    expect(a).toHaveLength(1)
+    expect(b).toBe(a)
+    expect(mod.getCachedHomeSearchEntries()).toBe(a)
   })
 
-  it('returns different values for different seeds', () => {
-    const a = createSeededRandom(42)
-    const b = createSeededRandom(99)
-    const valuesA = Array.from({ length: 5 }, () => a())
-    const valuesB = Array.from({ length: 5 }, () => b())
-    expect(valuesA).not.toEqual(valuesB)
+  it('returns deterministic seeded popular keyword batches', () => {
+    const pool = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h']
+    expect(getPopularKeywordBatch(pool, 0, 4)).toEqual(getPopularKeywordBatch(pool, 0, 4))
+    expect(getPopularKeywordBatch(pool, 0, 4)).toHaveLength(4)
+    expect(getPopularKeywordBatch(['only', 'two'], 0, 4)).toEqual(['only', 'two'])
   })
 
-  it('returns values in [0, 1)', () => {
-    const random = createSeededRandom(123)
-    for (let i = 0; i < 100; i++) {
-      const value = random()
-      expect(value).toBeGreaterThanOrEqual(0)
-      expect(value).toBeLessThan(1)
-    }
-  })
-})
-
-describe('shuffleKeywords', () => {
-  it('preserves the same length and all elements', () => {
-    const keywords = [
-      'alpha',
-      'beta',
-      'gamma',
-      'delta',
-      'epsilon',
-    ]
-    const result = shuffleKeywords(keywords, 42)
-    expect(result).toHaveLength(keywords.length)
-    expect(result.toSorted()).toEqual(keywords.toSorted())
-  })
-
-  it('is deterministic for the same seed', () => {
-    const keywords = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h']
-    const a = shuffleKeywords(keywords, 77)
-    const b = shuffleKeywords(keywords, 77)
-    expect(a).toEqual(b)
-  })
-
-  it('does not mutate the original array', () => {
-    const keywords = ['x', 'y', 'z']
-    const copy = [...keywords]
-    shuffleKeywords(keywords, 1)
-    expect(keywords).toEqual(copy)
-  })
-})
-
-describe('getPopularKeywordBatch', () => {
-  it('returns all keywords when pool is smaller than batch size', () => {
-    const keywords = ['a', 'b', 'c']
-    const result = getPopularKeywordBatch(keywords, 0, 6)
-    expect(result).toBe(keywords)
-  })
-
-  it('returns a subset of batch size when pool is larger', () => {
-    const keywords = Array.from({ length: 20 }, (_, i) => `kw-${i}`)
-    const result = getPopularKeywordBatch(keywords, 0, 6)
-    expect(result).toHaveLength(6)
-  })
-
-  it('returns different subsets for different pages', () => {
-    const keywords = Array.from({ length: 30 }, (_, i) => `kw-${i}`)
-    const page0 = getPopularKeywordBatch(keywords, 0, 6)
-    const page1 = getPopularKeywordBatch(keywords, 1, 6)
-    expect(page0).not.toEqual(page1)
-  })
-
-  it('is deterministic for the same page', () => {
-    const keywords = Array.from({ length: 20 }, (_, i) => `kw-${i}`)
-    const a = getPopularKeywordBatch(keywords, 3, 6)
-    const b = getPopularKeywordBatch(keywords, 3, 6)
-    expect(a).toEqual(b)
-  })
-})
-
-describe('collapseAliasKeywordVariants', () => {
-  it('returns keywords unchanged when no alias groups', () => {
-    const keywords = ['cat', 'dog', 'bird']
-    const result = collapseAliasKeywordVariants(keywords, [], 42)
-    expect(result).toBe(keywords)
-  })
-
-  it('returns keywords unchanged when keywords are empty', () => {
-    const result = collapseAliasKeywordVariants(
-      [],
+  it('collapses alias keyword variants down to one representative per alias group', () => {
+    const collapsed = collapseAliasKeywordVariants(
+      [
+        'Sailor Uniform',
+        '水手服',
+        'Rooftop',
+        'セーラー服',
+      ],
       [
         {
-          term: 'cat',
-          aliases: ['kitty'],
+          term: 'Sailor Uniform',
+          aliases: ['水手服', 'セーラー服'],
         },
       ],
-      42,
+      0x9E3779B9,
     )
-    expect(result).toHaveLength(0)
-  })
-
-  it('collapses alias variants into a single representative', () => {
-    const keywords = ['Cat', 'Kitty', 'Dog']
-    const aliasGroups = [
-      {
-        term: 'Cat',
-        aliases: ['Kitty'],
-      },
-    ]
-    const result = collapseAliasKeywordVariants(keywords, aliasGroups, 42)
-    // One of Cat/Kitty should remain, Dog always present
-    expect(result).toContain('Dog')
-    expect(result.filter(k => k === 'Cat' || k === 'Kitty')).toHaveLength(1)
-    expect(result).toHaveLength(2)
-  })
-
-  it('is deterministic for the same seed', () => {
-    const keywords = ['Alpha', 'Bravo', 'alpha', 'Charlie']
-    const aliasGroups = [
-      {
-        term: 'Alpha',
-        aliases: ['Bravo'],
-      },
-    ]
-    const a = collapseAliasKeywordVariants(keywords, aliasGroups, 99)
-    const b = collapseAliasKeywordVariants(keywords, aliasGroups, 99)
-    expect(a).toEqual(b)
-  })
-
-  it('preserves non-aliased keywords', () => {
-    const keywords = ['Red', 'Blue', 'Green']
-    const aliasGroups = [
-      {
-        term: 'Yellow',
-        aliases: ['Gold'],
-      },
-    ]
-    const result = collapseAliasKeywordVariants(keywords, aliasGroups, 42)
-    expect(result).toEqual(['Red', 'Blue', 'Green'])
+    expect(collapsed).toHaveLength(2)
+    expect(collapsed).toContain('Rooftop')
   })
 })

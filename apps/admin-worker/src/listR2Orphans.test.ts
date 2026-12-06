@@ -4,8 +4,8 @@ import { parseReferencedObjectKeys, planOrphanCleanup } from '../scripts/listR2O
 const now = new Date('2026-11-11T12:00:00Z')
 const hoursAgo = (hours: number) => new Date(now.getTime() - hours * 3600_000).toISOString()
 
-describe('r2 orphan cleanup plan', () => {
-  it('only offers unreferenced objects older than 24 hours for deletion', () => {
+describe('r2 orphan cleanup', () => {
+  it('only deletes unreferenced objects >= 24h old with valid timestamps', () => {
     const plan = planOrphanCleanup({
       stored: [
         {
@@ -45,7 +45,7 @@ describe('r2 orphan cleanup plan', () => {
     expect(plan.deletable).toEqual(['source-images/old-orphan.jpg'])
   })
 
-  it('refuses any deletion when the reference set is empty', () => {
+  it('refuses deletion when the D1 reference set is empty', () => {
     const plan = planOrphanCleanup({
       stored: [
         {
@@ -57,15 +57,12 @@ describe('r2 orphan cleanup plan', () => {
       referenced: new Set(),
       now,
     })
-
     expect(plan.orphans).toEqual(['source-images/a.jpg'])
     expect(plan.deletable).toEqual([])
     expect(plan.refusal).toMatch(/no D1 references/)
   })
-})
 
-describe('d1 reference payload', () => {
-  it('reads object keys from the wrangler --json shape', () => {
+  it('parses valid wrangler --json reference payloads and rejects malformed shapes', () => {
     expect(parseReferencedObjectKeys([
       {
         results: [
@@ -73,31 +70,20 @@ describe('d1 reference payload', () => {
           { objectKey: 'b' },
         ],
       },
-    ]))
-      .toEqual(new Set(['a', 'b']))
-  })
-
-  it.each([
-    {
-      label: 'not an array',
-      payload: { results: [] },
-    },
-    { label: 'no first statement', payload: [] },
-    {
-      label: 'results missing',
-      payload: [{}],
-    },
-    {
-      label: 'a row without objectKey',
-      payload: [
+    ])).toEqual(new Set(['a', 'b']))
+    for (const payload of [
+      { results: [] },
+      [],
+      [{}],
+      [
         {
           results: [
             { object_key: 'a' },
           ],
         },
       ],
-    },
-  ])('rejects $label', ({ payload }) => {
-    expect(() => parseReferencedObjectKeys(payload)).toThrow('Unexpected D1 payload shape')
+    ]) {
+      expect(() => parseReferencedObjectKeys(payload)).toThrow('Unexpected D1 payload shape')
+    }
   })
 })

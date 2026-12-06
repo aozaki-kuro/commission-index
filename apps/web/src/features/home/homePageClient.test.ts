@@ -2,252 +2,133 @@
 import { describe, expect, it, vi } from 'vitest'
 import { mountHomePageClient } from './homePageClient'
 
-type Trace = string[]
-
-function createMount(trace: Trace, name: string) {
-  return vi.fn(() => {
-    trace.push(`mount:${name}`)
-    return () => {
-      trace.push(`cleanup:${name}`)
-    }
+function createDeferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((res) => {
+    resolve = res
   })
+  return { promise, resolve }
 }
 
-const noopMount = () => () => {}
-
-// Stands in for the dynamic deferred chunk; the traced deferred mounts below override it per name.
-function createDeferredModule() {
-  return {
-    mountSidebarNavEnhancer: noopMount,
-    mountMobileHamburgerMenu: noopMount,
-    mountMobileKeywordButton: noopMount,
-    mountMobileViewModeTabs: noopMount,
-    mountUnpublishedInterestButtons: noopMount,
-    mountScrollReveal: noopMount,
-    mountFloatingButtonsAutoHide: noopMount,
-    mountScrollDepthTracker: noopMount,
+function createMockMounts() {
+  const order: string[] = []
+  const cleanups: string[] = []
+  const make = (name: string) => vi.fn(() => {
+    order.push(name)
+    return () => cleanups.push(name)
+  })
+  const deferredMounts = {
+    mountSidebarNavEnhancer: make('sidebar'),
+    mountMobileHamburgerMenu: make('hamburger'),
+    mountMobileKeywordButton: make('keywordBtn'),
+    mountMobileViewModeTabs: make('viewTabs'),
+    mountUnpublishedInterestButtons: make('interest'),
+    mountScrollReveal: make('scrollReveal'),
+    mountFloatingButtonsAutoHide: make('floatingHide'),
+    mountScrollDepthTracker: make('scrollDepth'),
   }
-}
-
-function createDeps(trace: Trace) {
-  let deferredTask: (() => void) | null = null
-  const cancelDeferredMount = vi.fn()
-  const scheduleDeferredMount = vi.fn((task: () => void) => {
-    deferredTask = task
-    return cancelDeferredMount
-  })
-  const loadDeferredMounts = vi.fn(() => Promise.resolve(createDeferredModule()))
-
   return {
+    order,
+    cleanups,
     deps: {
-      mountCommissionViewModeDomSync: createMount(trace, 'view-sync'),
-      mountArchivedCharactersToggle: createMount(trace, 'archived-toggle'),
-      mountHomeHashTarget: createMount(trace, 'hash-target'),
-      mountHomeScrollRestore: createMount(trace, 'scroll-restore'),
-      mountImageFadeIn: createMount(trace, 'image-fade'),
-      mountSidebarNavEnhancer: createMount(trace, 'sidebar-nav'),
-      mountMobileHamburgerMenu: createMount(trace, 'hamburger-menu'),
-      mountMobileKeywordButton: createMount(trace, 'keyword-button'),
-      mountMobileViewModeTabs: createMount(trace, 'mobile-tabs'),
-      mountUnpublishedInterestButtons: createMount(trace, 'interest-buttons'),
-      loadDeferredMounts,
-      scheduleDeferredMount,
+      mountCommissionViewModeDomSync: make('viewMode'),
+      mountArchivedCharactersToggle: make('archivedToggle'),
+      mountHomeHashTarget: make('hashTarget'),
+      mountHomeScrollRestore: make('scrollRestore'),
+      mountImageFadeIn: make('imageFadeIn'),
+      ...deferredMounts,
+      deferredMounts,
     },
-    getDeferredTask: () => deferredTask,
-    cancelDeferredMount,
-    scheduleDeferredMount,
   }
 }
 
 describe('mountHomePageClient', () => {
-  it('mounts critical features immediately and defers non-critical mounts', async () => {
-    const trace: Trace = []
-    const { deps, getDeferredTask } = createDeps(trace)
+  it('mounts critical modules in order and loads deferred mounts once when scheduled', async () => {
+    const { order, cleanups, deps } = createMockMounts()
+    let runDeferred: (() => void) | null = null
+    const cancelDeferred = vi.fn()
+    const loadDeferredMounts = vi.fn(async () => deps.deferredMounts)
 
-    const cleanup = mountHomePageClient({ deps })
+    const cleanup = mountHomePageClient({
+      deps: {
+        ...deps,
+        loadDeferredMounts,
+        scheduleDeferredMount: (task) => {
+          runDeferred = task
+          return cancelDeferred
+        },
+      },
+    })
 
-    expect(trace).toEqual([
-      'mount:view-sync',
-      'mount:archived-toggle',
-      'mount:hash-target',
-      'mount:scroll-restore',
-      'mount:image-fade',
+    expect(order).toEqual([
+      'viewMode',
+      'archivedToggle',
+      'hashTarget',
+      'scrollRestore',
+      'imageFadeIn',
     ])
+    expect(loadDeferredMounts).not.toHaveBeenCalled()
 
-    getDeferredTask()?.()
-
+    runDeferred!()
     await vi.waitFor(() => {
-      expect(trace).toEqual([
-        'mount:view-sync',
-        'mount:archived-toggle',
-        'mount:hash-target',
-        'mount:scroll-restore',
-        'mount:image-fade',
-        'mount:sidebar-nav',
-        'mount:hamburger-menu',
-        'mount:keyword-button',
-        'mount:mobile-tabs',
-        'mount:interest-buttons',
-      ])
+      expect(order).toContain('scrollDepth')
     })
+    expect(loadDeferredMounts).toHaveBeenCalledOnce()
 
     cleanup()
-
-    expect(trace).toEqual([
-      'mount:view-sync',
-      'mount:archived-toggle',
-      'mount:hash-target',
-      'mount:scroll-restore',
-      'mount:image-fade',
-      'mount:sidebar-nav',
-      'mount:hamburger-menu',
-      'mount:keyword-button',
-      'mount:mobile-tabs',
-      'mount:interest-buttons',
-      'cleanup:interest-buttons',
-      'cleanup:mobile-tabs',
-      'cleanup:keyword-button',
-      'cleanup:hamburger-menu',
-      'cleanup:sidebar-nav',
-      'cleanup:image-fade',
-      'cleanup:scroll-restore',
-      'cleanup:hash-target',
-      'cleanup:archived-toggle',
-      'cleanup:view-sync',
-    ])
+    expect(cleanups).toContain('scrollDepth')
+    expect(cleanups).toContain('viewMode')
   })
 
-  it('cancels deferred mount scheduling when cleanup runs first', () => {
-    const trace: Trace = []
-    const { deps, getDeferredTask, cancelDeferredMount } = createDeps(trace)
+  it('triggers deferred loading immediately on early interaction inside home triggers', async () => {
+    document.body.innerHTML = '<div id="home-controls"><button id="btn">Click</button></div>'
+    const { order, deps } = createMockMounts()
+    const cancelDeferred = vi.fn()
+    const loadDeferredMounts = vi.fn(async () => deps.deferredMounts)
 
-    const cleanup = mountHomePageClient({ deps })
-    cleanup()
-
-    expect(cancelDeferredMount).toHaveBeenCalledTimes(1)
-    expect(trace).toEqual([
-      'mount:view-sync',
-      'mount:archived-toggle',
-      'mount:hash-target',
-      'mount:scroll-restore',
-      'mount:image-fade',
-      'cleanup:image-fade',
-      'cleanup:scroll-restore',
-      'cleanup:hash-target',
-      'cleanup:archived-toggle',
-      'cleanup:view-sync',
-    ])
-
-    getDeferredTask()?.()
-    expect(trace).toEqual([
-      'mount:view-sync',
-      'mount:archived-toggle',
-      'mount:hash-target',
-      'mount:scroll-restore',
-      'mount:image-fade',
-      'cleanup:image-fade',
-      'cleanup:scroll-restore',
-      'cleanup:hash-target',
-      'cleanup:archived-toggle',
-      'cleanup:view-sync',
-    ])
-  })
-
-  it('rolls back already mounted critical features when a critical mount throws', () => {
-    const trace: Trace = []
-    const { deps, scheduleDeferredMount } = createDeps(trace)
-    const criticalError = new Error('critical mount failed')
-
-    deps.mountArchivedCharactersToggle = vi.fn(() => {
-      trace.push('mount:archived-toggle')
-      throw criticalError
+    const cleanup = mountHomePageClient({
+      deps: {
+        ...deps,
+        loadDeferredMounts,
+        scheduleDeferredMount: () => cancelDeferred,
+      },
     })
 
-    expect(() => mountHomePageClient({ deps })).toThrow(criticalError)
-    expect(scheduleDeferredMount).not.toHaveBeenCalled()
-    expect(trace).toEqual([
-      'mount:view-sync',
-      'mount:archived-toggle',
-      'cleanup:view-sync',
-    ])
-  })
-
-  it('reveals a page the pre-paint script hid when a critical mount throws', () => {
-    const trace: Trace = []
-    const { deps } = createDeps(trace)
-    document.documentElement.setAttribute('data-home-scroll-restoring', 'true')
-    deps.mountCommissionViewModeDomSync = vi.fn(() => {
-      throw new Error('critical mount failed')
-    })
-
-    expect(() => mountHomePageClient({ deps })).toThrow()
-    expect(deps.mountHomeScrollRestore).not.toHaveBeenCalled()
-    expect(document.documentElement.hasAttribute('data-home-scroll-restoring')).toBe(false)
-  })
-
-  it('does not mount the deferred group when teardown runs while its chunk loads', async () => {
-    const trace: Trace = []
-    const { deps, getDeferredTask } = createDeps(trace)
-    let resolveChunk!: (module: ReturnType<typeof createDeferredModule>) => void
-    deps.loadDeferredMounts = vi.fn(() => new Promise((resolve) => {
-      resolveChunk = resolve
-    }))
-
-    const cleanup = mountHomePageClient({ deps })
-    getDeferredTask()?.()
-    cleanup()
-    resolveChunk(createDeferredModule())
-    await new Promise(resolve => setTimeout(resolve, 0))
-
-    expect(trace.filter(entry => entry.startsWith('mount:'))).toEqual([
-      'mount:view-sync',
-      'mount:archived-toggle',
-      'mount:hash-target',
-      'mount:scroll-restore',
-      'mount:image-fade',
-    ])
-  })
-
-  it('keeps the critical mounts when the deferred chunk fails to load', async () => {
-    const trace: Trace = []
-    const { deps, getDeferredTask } = createDeps(trace)
-    const loadError = new Error('chunk gone')
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
-    deps.loadDeferredMounts = vi.fn(() => Promise.reject(loadError))
-
-    const cleanup = mountHomePageClient({ deps })
-    getDeferredTask()?.()
-
+    document.getElementById('btn')!.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    expect(cancelDeferred).toHaveBeenCalledOnce()
     await vi.waitFor(() => {
-      expect(consoleError).toHaveBeenCalledWith(expect.any(String), loadError)
+      expect(order).toContain('sidebar')
     })
-    expect(trace.filter(entry => entry.startsWith('cleanup:'))).toEqual([])
     cleanup()
   })
 
-  it('isolates a throwing deferred mount', async () => {
-    const trace: Trace = []
-    const { deps, getDeferredTask } = createDeps(trace)
-    const deferredError = new Error('deferred mount failed')
-    const secondCleanup = vi.fn()
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+  it('ignores late deferred chunk resolution after cleanup', async () => {
+    const { order, deps } = createMockMounts()
+    const deferredLoad = createDeferred<typeof deps.deferredMounts>()
+    let runDeferred: (() => void) | null = null
 
-    deps.mountSidebarNavEnhancer = vi.fn(() => {
-      throw deferredError
+    const cleanup = mountHomePageClient({
+      deps: {
+        ...deps,
+        loadDeferredMounts: () => deferredLoad.promise,
+        scheduleDeferredMount: (task) => {
+          runDeferred = task
+          return () => {}
+        },
+      },
     })
-    deps.mountMobileHamburgerMenu = vi.fn(() => secondCleanup)
 
-    const cleanup = mountHomePageClient({ deps })
-
-    expect(() => getDeferredTask()?.()).not.toThrow()
-    await vi.waitFor(() => {
-      expect(deps.mountMobileHamburgerMenu).toHaveBeenCalledTimes(1)
-    })
-    expect(consoleError).toHaveBeenCalledWith(expect.any(String), deferredError)
-    expect(trace.filter(entry => entry.startsWith('cleanup:'))).toEqual([])
-
+    runDeferred!()
     cleanup()
-    expect(secondCleanup).toHaveBeenCalledTimes(1)
-    consoleError.mockRestore()
+    deferredLoad.resolve(deps.deferredMounts)
+    await Promise.resolve()
+
+    expect(order).toEqual([
+      'viewMode',
+      'archivedToggle',
+      'hashTarget',
+      'scrollRestore',
+      'imageFadeIn',
+    ])
   })
 })

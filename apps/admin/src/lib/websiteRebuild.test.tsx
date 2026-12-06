@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { FloatingNoticeProvider } from '../components/FloatingNotice'
 import { FloatingRebuildButton } from '../components/FloatingRebuildButton'
 import { AdminOverviewPage } from '../pages/AdminOverviewPage'
-import { clearPendingRebuild, isPendingRebuild, markPendingRebuild } from './pendingRebuildSignal'
+import { parseBuildInfo } from './liveBuildInfo'
+import { clearPendingRebuild, getPendingRebuildRevision, isPendingRebuild, markPendingRebuild } from './pendingRebuildSignal'
 import {
   dismissWebsiteRebuildNotice,
   getWebsiteRebuildState,
@@ -31,10 +32,14 @@ vi.mock('./adminApi', () => ({
   fetchAdminLinkClicks: async () => ({ since: '2026-01-01', until: '2026-10-31', clicks: [] }),
   AdminAnalyticsNotConfiguredError: class extends Error {},
 }))
-vi.mock('./liveBuildInfo', () => ({
-  fetchLiveBuildInfo: api.fetchBuildInfo,
-  isBuildConfirmed: (info: { dataExportedAt: string }, dispatchedAt: string) => Date.parse(info.dataExportedAt) >= Date.parse(dispatchedAt),
-}))
+vi.mock('./liveBuildInfo', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./liveBuildInfo')>()
+  return {
+    ...actual,
+    fetchLiveBuildInfo: api.fetchBuildInfo,
+    isBuildConfirmed: (info: { dataExportedAt: string }, dispatchedAt: string) => Date.parse(info.dataExportedAt) >= Date.parse(dispatchedAt),
+  }
+})
 
 const dispatchedAt = '2026-10-09T10:00:00.000Z'
 const staleBuild = {
@@ -44,19 +49,21 @@ const staleBuild = {
   builtAt: '2026-10-09T10:01:00.000Z',
 }
 const confirmedBuild = { ...staleBuild, dataRevision: 'new', dataExportedAt: '2026-10-09T10:00:01.000Z' }
-// The second poll fires 5 s after dispatch under the ramp-up backoff.
 const secondPollMs = 5000
 
 describe('shared website rebuild lifecycle', () => {
   let container: HTMLDivElement | undefined
   let root: ReturnType<typeof createRoot> | undefined
+
   beforeEach(() => {
     vi.useFakeTimers()
     api.trigger.mockReset().mockResolvedValue({ status: 'success', message: 'Queued', dispatchedAt })
     api.fetchBuildInfo.mockReset().mockResolvedValue(confirmedBuild)
     clearPendingRebuild()
+    sessionStorage.clear()
     dismissWebsiteRebuildNotice()
   })
+
   afterEach(async () => {
     await act(async () => root?.unmount())
     container?.remove()
@@ -64,91 +71,61 @@ describe('shared website rebuild lifecycle', () => {
     container = undefined
     dismissWebsiteRebuildNotice()
     clearPendingRebuild()
+    sessionStorage.clear()
     vi.useRealTimers()
   })
 
-  it('keeps newer saved changes pending after confirming only the dispatched revision snapshot', async () => {
+  it('validates live build-info payloads, 30s clock-skew bounds, and uncached fetch', async () => {
+    const realLive = await vi.importActual<typeof import('./liveBuildInfo')>('./liveBuildInfo')
+    const validInfo = {
+      dataRevision: 'a'.repeat(64),
+      dataExportedAt: '2026-10-09T10:00:05.000Z',
+      codeSha: null,
+      builtAt: '2026-10-09T10:03:00.000Z',
+    }
+    expect(realLive.isBuildConfirmed({ ...validInfo, dataExportedAt: dispatchedAt }, dispatchedAt)).toBe(true)
+    expect(realLive.isBuildConfirmed({ ...validInfo, dataExportedAt: '2026-10-09T09:59:30.000Z' }, dispatchedAt)).toBe(true)
+    expect(realLive.isBuildConfirmed({ ...validInfo, dataExportedAt: '2026-10-09T09:59:29.999Z' }, dispatchedAt)).toBe(false)
+    expect(realLive.isBuildConfirmed({ ...validInfo, dataExportedAt: 'not-a-date' }, dispatchedAt)).toBe(false)
+    expect(realLive.isBuildConfirmed(validInfo, 'not-a-date')).toBe(false)
+
+    expect(parseBuildInfo(validInfo)).toEqual(validInfo)
+    expect(() => parseBuildInfo({ ...validInfo, dataRevision: undefined })).toThrow()
+    expect(() => parseBuildInfo('<!doctype html>')).toThrow()
+
+    const fetchMock = vi.fn<typeof fetch>(async () => new Response(JSON.stringify(validInfo), { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+    await expect(realLive.fetchLiveBuildInfo()).resolves.toEqual(validInfo)
+    expect((fetchMock.mock.calls[0]?.[0] as URL).pathname).toBe('/build-info.json')
+    expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ cache: 'no-store' })
+
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('missing', { status: 404 })))
+    await expect(realLive.fetchLiveBuildInfo()).rejects.toThrow('HTTP 404')
+  })
+
+  it('dedupes single-flight queues, persists pending revision snapshots, and keeps newer edits pending', async () => {
     api.fetchBuildInfo.mockResolvedValueOnce(staleBuild).mockResolvedValueOnce(confirmedBuild)
     markPendingRebuild()
+    expect(sessionStorage.getItem('pending-rebuild')).toBe('1')
+    const initialRev = getPendingRebuildRevision()
+
     const first = queueWebsiteRebuild()
     expect(queueWebsiteRebuild()).toBe(first)
     expect(api.trigger).toHaveBeenCalledOnce()
     expect(getWebsiteRebuildState().status).toBe('pending')
+
     markPendingRebuild()
+    expect(getPendingRebuildRevision()).toBe(initialRev + 1)
     await vi.advanceTimersByTimeAsync(secondPollMs)
     await first
     await vi.waitFor(() => expect(getWebsiteRebuildState().status).toBe('success'))
     expect(isPendingRebuild()).toBe(true)
+
+    clearPendingRebuild()
+    expect(sessionStorage.getItem('pending-rebuild')).toBeNull()
   })
 
-  it('keeps pending on an older exported snapshot and clears when it is new enough', async () => {
-    api.fetchBuildInfo.mockResolvedValueOnce(staleBuild).mockResolvedValueOnce(confirmedBuild)
-    markPendingRebuild()
-    const request = queueWebsiteRebuild()
-    await vi.advanceTimersByTimeAsync(secondPollMs)
-    await request
-    await vi.waitFor(() => expect(getWebsiteRebuildState().status).toBe('success'))
-    expect(isPendingRebuild()).toBe(false)
-  })
-
-  it('reports an unconfirmed timeout and preserves pending state', async () => {
-    api.fetchBuildInfo.mockResolvedValue(staleBuild)
-    markPendingRebuild()
-    const request = queueWebsiteRebuild()
-    await vi.advanceTimersByTimeAsync(websiteRebuildPollTimeoutMs)
-    await request
-    await vi.waitFor(() => expect(getWebsiteRebuildState().status).toBe('unconfirmed'))
-    expect(getWebsiteRebuildState().message).toContain('not confirmed')
-    await vi.advanceTimersByTimeAsync(60000)
-    expect(getWebsiteRebuildState().status).toBe('unconfirmed')
-    expect(isPendingRebuild()).toBe(true)
-  })
-
-  it('does not clear pending when live build-info checks fail', async () => {
-    api.fetchBuildInfo.mockRejectedValue(new Error('Network down'))
-    markPendingRebuild()
-    const request = queueWebsiteRebuild()
-    await vi.advanceTimersByTimeAsync(websiteRebuildPollTimeoutMs)
-    await request
-    await vi.waitFor(() => expect(getWebsiteRebuildState().status).toBe('unconfirmed'))
-    expect(getWebsiteRebuildState().message).toContain('Last check failed: Network down')
-    expect(isPendingRebuild()).toBe(true)
-  })
-
-  it('treats a hung build-info request as a failed poll and still reaches unconfirmed', async () => {
-    api.fetchBuildInfo.mockImplementation((signal?: AbortSignal) => new Promise((_resolve, reject) => {
-      signal?.addEventListener('abort', () => reject(new Error('timed out')))
-    }))
-    markPendingRebuild()
-    const request = queueWebsiteRebuild()
-    await vi.advanceTimersByTimeAsync(websiteRebuildPollTimeoutMs + 60000)
-    await request
-    expect(getWebsiteRebuildState().status).toBe('unconfirmed')
-    expect(getWebsiteRebuildState().message).toContain('Last check failed: timed out')
-    expect(isPendingRebuild()).toBe(true)
-  })
-
-  it('retains the pending revision when dispatch fails and allows a successful retry', async () => {
-    markPendingRebuild()
-    api.trigger.mockRejectedValueOnce(new Error('Offline'))
-    await queueWebsiteRebuild()
-    expect(getWebsiteRebuildState()).toEqual({ status: 'error', message: 'Offline' })
-    expect(isPendingRebuild()).toBe(true)
-    await queueWebsiteRebuild()
-    await vi.waitFor(() => expect(getWebsiteRebuildState().status).toBe('success'))
-    expect(isPendingRebuild()).toBe(false)
-  })
-
-  it('expires success feedback without clearing subsequent saved changes', async () => {
-    await queueWebsiteRebuild()
-    expect(getWebsiteRebuildState().status).toBe('success')
-    markPendingRebuild()
-    await vi.advanceTimersByTimeAsync(4000)
-    expect(getWebsiteRebuildState().status).toBe('idle')
-    expect(isPendingRebuild()).toBe(true)
-  })
-
-  it('keeps both route-specific buttons disabled through unmount and remount', async () => {
+  it('keeps both route-specific buttons disabled through navigation and hides stale success on newer edits', async () => {
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
     let finish!: () => void
     api.trigger.mockImplementationOnce(() => new Promise((resolve) => {
@@ -165,38 +142,66 @@ describe('shared website rebuild lifecycle', () => {
           : <FloatingRebuildButton />}
       </FloatingNoticeProvider>,
     ))
+
     await render(false)
     await act(async () => container!.querySelector('button')!.click())
-    expect(api.trigger).toHaveBeenCalledOnce()
     await render(true)
-    const overviewButton = [
+    const overviewBtn = [
       ...container.querySelectorAll('button'),
-    ].find(button => button.textContent === 'Queueing…')!
-    expect(overviewButton.disabled).toBe(true)
+    ].find(b => b.textContent === 'Queueing…')!
+    expect(overviewBtn.disabled).toBe(true)
     await render(false)
     expect(container.querySelector<HTMLButtonElement>('button')!.disabled).toBe(true)
     await act(async () => {
       finish()
       await vi.waitFor(() => expect(container!.textContent).toContain('Website updated and confirmed live.'))
     })
-    expect(api.trigger).toHaveBeenCalledOnce()
-  })
 
-  it('hides stale success notice in AdminOverviewPage when newer edits mark pending rebuild', async () => {
-    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
-    container = document.createElement('div')
-    document.body.append(container)
-    root = createRoot(container)
-    await queueWebsiteRebuild()
-    markPendingRebuild()
-
-    await act(async () => root!.render(
-      <FloatingNoticeProvider>
-        <AdminOverviewPage onNavigate={() => {}} />
-      </FloatingNoticeProvider>,
-    ))
-
+    // Newer edit drops stale live confirmation notice on both Overview and FloatingRebuildButton.
+    await act(async () => markPendingRebuild())
+    await render(true)
     expect(container.textContent).toContain('Saved changes are waiting to be published.')
     expect(container.textContent).not.toContain('Website updated and confirmed live.')
+    await render(false)
+    expect(container.textContent).not.toContain('Website updated and confirmed live.')
+  })
+
+  it('reaches unconfirmed on poll timeout or hung AbortSignal while preserving pending state', async () => {
+    api.fetchBuildInfo.mockResolvedValue(staleBuild)
+    markPendingRebuild()
+    const timeoutReq = queueWebsiteRebuild()
+    await vi.advanceTimersByTimeAsync(websiteRebuildPollTimeoutMs)
+    await timeoutReq
+    await vi.waitFor(() => expect(getWebsiteRebuildState().status).toBe('unconfirmed'))
+    expect(getWebsiteRebuildState().message).toContain('not confirmed')
+    expect(isPendingRebuild()).toBe(true)
+
+    dismissWebsiteRebuildNotice()
+    api.fetchBuildInfo.mockImplementation((signal?: AbortSignal) => new Promise((_resolve, reject) => {
+      signal?.addEventListener('abort', () => reject(new Error('timed out')))
+    }))
+    const hungReq = queueWebsiteRebuild()
+    await vi.advanceTimersByTimeAsync(websiteRebuildPollTimeoutMs + 60_000)
+    await hungReq
+    expect(getWebsiteRebuildState().status).toBe('unconfirmed')
+    expect(getWebsiteRebuildState().message).toContain('Last check failed: timed out')
+    expect(isPendingRebuild()).toBe(true)
+  })
+
+  it('retains pending revision on dispatch error, allows retry, and expires success without clearing newer edits', async () => {
+    markPendingRebuild()
+    api.trigger.mockRejectedValueOnce(new Error('Offline'))
+    await queueWebsiteRebuild()
+    expect(getWebsiteRebuildState()).toEqual({ status: 'error', message: 'Offline' })
+    expect(isPendingRebuild()).toBe(true)
+
+    await queueWebsiteRebuild()
+    await vi.waitFor(() => expect(getWebsiteRebuildState().status).toBe('success'))
+    expect(isPendingRebuild()).toBe(false)
+
+    markPendingRebuild()
+    await vi.advanceTimersByTimeAsync(4000)
+    expect(getWebsiteRebuildState().status).toBe('idle')
+    expect(isPendingRebuild()).toBe(true)
   })
 })

@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
 import type { CharacterRow, CommissionRow } from '@commission-index/domain'
 import type { ReactNode } from 'react'
-import { act } from 'react'
+import type { DiscardGuard } from './CommissionEditDrawer'
+import { act, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { tryDirectPassthroughSourceImage } from '../../lib/imageCrop'
 import { FloatingNoticeProvider } from '../FloatingNotice'
+import { CommissionEditDrawer } from './CommissionEditDrawer'
 import { CommissionEditForm } from './CommissionEditForm'
 
 const api = vi.hoisted(() => ({
@@ -15,6 +17,7 @@ const api = vi.hoisted(() => ({
   saved: vi.fn(),
   deleted: vi.fn(),
   dirty: vi.fn(),
+  closed: vi.fn(),
 }))
 vi.mock('../../lib/adminActions', () => ({
   updateCommissionAction: api.save,
@@ -51,7 +54,7 @@ vi.mock('../create/CommissionSharedFields', () => ({
           ? ''
           : String(props.selectedCharacterId)}
       />
-      <input name="creatorName" value={props.creatorName} onChange={event => props.onCreatorNameChange(event.target.value)} />
+      <input name="creatorName" value={props.creatorName} onChange={e => props.onCreatorNameChange(e.target.value)} />
       <input name="commissionDate" value={props.commissionDate} readOnly />
       <input name="workGroupId" value={props.workGroupId} readOnly />
       <input name="partNumber" value={props.partNumber} readOnly />
@@ -64,14 +67,14 @@ vi.mock('../create/CommissionSharedFields', () => ({
       >
         New part group
       </button>
-      <button type="button" onClick={() => props.onPartNumberChange('01')}>
-        Set padded part
-      </button>
+      <button type="button" onClick={() => props.onPartNumberChange('01')}>Set padded part</button>
     </div>
   ),
 }))
 vi.mock('../image/ImageCropDialog', () => ({
-  ImageCropDialog: ({ file, onConfirm }: { file: File, onConfirm: (file: File) => void }) => <button type="button" onClick={() => onConfirm(file)}>Confirm crop</button>,
+  ImageCropDialog: ({ file, onConfirm }: { file: File, onConfirm: (file: File) => void }) => (
+    <button type="button" onClick={() => onConfirm(file)}>Confirm crop</button>
+  ),
 }))
 vi.mock('../../lib/imageCrop', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../lib/imageCrop')>()
@@ -104,14 +107,14 @@ const commission: CommissionRow = {
   links: [],
 }
 
-describe('edit form mutation lifecycle', () => {
+describe('commission edit form and drawer lifecycle', () => {
   let container: HTMLDivElement
   let root: ReturnType<typeof createRoot>
-  const success = { status: 'success' as const, message: 'Saved.' }
+
   beforeEach(async () => {
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
     vi.clearAllMocks()
-    api.save.mockResolvedValue(success)
+    api.save.mockResolvedValue({ status: 'success', message: 'Saved.' })
     container = document.createElement('div')
     document.body.append(container)
     root = createRoot(container)
@@ -121,86 +124,75 @@ describe('edit form mutation lifecycle', () => {
       </FloatingNoticeProvider>,
     ))
   })
+
   afterEach(async () => {
     await act(async () => root.unmount())
     container.remove()
     vi.useRealTimers()
   })
-  const button = (label: string) => [
-    ...container.querySelectorAll('button'),
-  ].find(element => element.textContent === label)!
-  const submit = () => act(async () => container.querySelector('form')!.requestSubmit())
+
+  const btn = (label: string) => [
+    ...document.querySelectorAll('button'),
+  ].find(el => el.textContent === label || el.getAttribute('aria-label') === label)!
+  const submit = () => act(async () => document.querySelector('form')!.requestSubmit())
   const typeCreator = (value: string) => act(async () => {
-    const input = container.querySelector('input[name="creatorName"]')!
+    const input = document.querySelector<HTMLInputElement>('input[name="creatorName"]')!
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
     input.dispatchEvent(new Event('input', { bubbles: true }))
   })
+  const unloadPrevented = () => {
+    const event = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(event)
+    return event.defaultPrevented
+  }
 
-  it('reports every successful submission and preserves the submitted snapshot', async () => {
-    let finish!: (value: typeof success) => void
+  it('preserves submitted snapshot during async save and reuses generated workGroupId UUID', async () => {
+    let finish!: (value: { status: 'success', message: string }) => void
     api.save.mockImplementationOnce(() => new Promise((resolve) => {
       finish = resolve
     }))
+
     await typeCreator('Submitted')
     await submit()
-    expect(button('Delete').disabled).toBe(true)
+    expect(btn('Delete').disabled).toBe(true)
     await typeCreator('Unsaved draft')
-    await act(async () => finish(success))
+    await act(async () => finish({ status: 'success', message: 'Saved.' }))
     expect(api.saved).toHaveBeenLastCalledWith(expect.objectContaining({ creatorName: 'Submitted' }))
+
+    await act(async () => btn('New part group').click())
     await submit()
-    expect(api.saved).toHaveBeenCalledTimes(2)
-    expect(api.saved).toHaveBeenLastCalledWith(expect.objectContaining({ creatorName: 'Unsaved draft' }))
+    const firstGroupId = api.save.mock.calls[1]![1].get('workGroupId') as string
+    expect(firstGroupId).toMatch(/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/)
+    await submit()
+    expect(api.save.mock.calls[2]![1].get('workGroupId')).toBe(firstGroupId)
   })
 
-  it('warns before unload only while the draft differs from the last saved values', async () => {
-    const unloadPrevented = () => {
-      const event = new Event('beforeunload', { cancelable: true })
-      window.dispatchEvent(event)
-      return event.defaultPrevented
-    }
+  it('tracks dirtiness and beforeunload guard across edits, revert, padded parts, failed saves, and crop picks', async () => {
     expect(unloadPrevented()).toBe(false)
+    expect(api.dirty).toHaveBeenLastCalledWith(false)
+
     await typeCreator('Changed')
     expect(unloadPrevented()).toBe(true)
+    expect(api.dirty).toHaveBeenLastCalledWith(true)
+
     await typeCreator('Original')
     expect(unloadPrevented()).toBe(false)
-    await typeCreator('Changed')
-    await submit()
-    expect(unloadPrevented()).toBe(false)
-  })
 
-  it('reports dirtiness to its container and is clean again after a successful save', async () => {
-    expect(api.dirty).toHaveBeenLastCalledWith(false)
-    await typeCreator('Changed')
-    expect(api.dirty).toHaveBeenLastCalledWith(true)
-    await submit()
-    expect(api.dirty).toHaveBeenLastCalledWith(false)
-    await typeCreator('Not saved')
-    api.save.mockResolvedValueOnce({ status: 'error', message: 'Nope' })
-    await submit()
-    expect(api.dirty).toHaveBeenLastCalledWith(true)
-  })
-
-  it('stays clean after saving a non-canonical part number', async () => {
-    const unloadPrevented = () => {
-      const event = new Event('beforeunload', { cancelable: true })
-      window.dispatchEvent(event)
-      return event.defaultPrevented
-    }
-    await act(async () => button('Set padded part').click())
+    await act(async () => btn('Set padded part').click())
     expect(unloadPrevented()).toBe(true)
     await submit()
     expect(api.saved).toHaveBeenLastCalledWith(expect.objectContaining({ partNumber: 1 }))
     expect(unloadPrevented()).toBe(false)
-  })
+    expect(api.dirty).toHaveBeenLastCalledWith(false)
 
-  it('warns before unload while a picked image is still being cropped', async () => {
-    const unloadPrevented = () => {
-      const event = new Event('beforeunload', { cancelable: true })
-      window.dispatchEvent(event)
-      return event.defaultPrevented
-    }
+    await typeCreator('Unsaved error')
+    api.save.mockResolvedValueOnce({ status: 'error', message: 'Nope' })
+    await submit()
+    expect(api.dirty).toHaveBeenLastCalledWith(true)
+
     const input = container.querySelector('input[type="file"]')!
     Object.defineProperty(input, 'files', {
+      configurable: true,
       value: [
         new File(['image'], 'art.png', { type: 'image/png' }),
       ],
@@ -209,90 +201,104 @@ describe('edit form mutation lifecycle', () => {
     expect(unloadPrevented()).toBe(true)
   })
 
-  it('creates a real group identity once and reuses it on subsequent saves', async () => {
-    await act(async () => button('New part group').click())
-    await submit()
-    const firstId = api.save.mock.calls[0]![1].get('workGroupId') as string
-    expect(firstId).toMatch(/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/)
-    expect(api.saved).toHaveBeenLastCalledWith(expect.objectContaining({ workGroupId: firstId, partNumber: 1 }))
-    await submit()
-    expect(api.save.mock.calls[1]![1].get('workGroupId')).toBe(firstId)
-    expect(container.querySelectorAll('input[name="hidden"]')).toHaveLength(1)
-  })
-
-  it('confirms delete in an alert dialog, keeps delete pending until completion and retains errors until dismissal', async () => {
+  it('confirms delete with pending lock, retains error until dismissed, and shows toast on delete success', async () => {
     let finish!: (value: { status: 'error', message: string }) => void
     api.remove.mockImplementationOnce(() => new Promise((resolve) => {
       finish = resolve
     }))
-    await act(async () => button('Delete').click())
-    const alertDialog = document.querySelector('[role="alertdialog"]')!
-    expect(alertDialog).not.toBeNull()
-    expect(alertDialog.textContent).toContain('Delete commission?')
+    await act(async () => btn('Delete').click())
+    const dialog = document.querySelector('[role="alertdialog"]')!
     expect(document.activeElement?.textContent).toBe('Cancel')
-    const confirmDelete = [
-      ...alertDialog.querySelectorAll('button'),
-    ].find(element => element.textContent === 'Delete')!
-    await act(async () => confirmDelete.click())
-    const deletingButton = [
-      ...alertDialog.querySelectorAll('button'),
-    ].find(element => element.textContent === 'Deleting…')!
-    expect(deletingButton.disabled).toBe(true)
-    expect(button('Save changes').disabled).toBe(true)
+    await act(async () => [
+      ...dialog.querySelectorAll('button'),
+    ].find(el => el.textContent === 'Delete')!.click())
+    expect(btn('Deleting…').disabled).toBe(true)
+    expect(btn('Save changes').disabled).toBe(true)
     vi.useFakeTimers()
     await act(async () => finish({ status: 'error', message: 'Offline' }))
-    expect(document.querySelector('[role="alertdialog"]')).toBeNull()
     await act(async () => vi.advanceTimersByTime(5000))
     expect(container.textContent).toContain('Offline')
     expect(api.deleted).not.toHaveBeenCalled()
-  })
+    vi.useRealTimers()
 
-  it('pushes a global toast on delete so feedback survives drawer unmount', async () => {
     api.remove.mockResolvedValueOnce({ status: 'success' })
-    await act(async () => button('Delete').click())
-    const alertDialog = document.querySelector('[role="alertdialog"]')!
-    const confirmDelete = [
-      ...alertDialog.querySelectorAll('button'),
-    ].find(element => element.textContent === 'Delete')!
-    await act(async () => confirmDelete.click())
+    await act(async () => btn('Delete').click())
+    await act(async () => [
+      ...document.querySelector('[role="alertdialog"]')!.querySelectorAll('button'),
+    ].find(el => el.textContent === 'Delete')!.click())
     expect(api.deleted).toHaveBeenCalledOnce()
     expect(container.querySelector('[data-notice-viewport="toast"]')?.textContent).toContain('Entry deleted.')
   })
 
-  it('keeps image replacement pending until the upload resolves', async () => {
-    let finish!: (value: typeof success) => void
+  it('locks replacement upload while pending and skips cropper for compliant 1280×525 uploads', async () => {
+    let finish!: (value: { status: 'success', message: string }) => void
     api.upload.mockImplementationOnce(() => new Promise((resolve) => {
       finish = resolve
     }))
     const input = container.querySelector('input[type="file"]')!
+    let files = [
+      new File(['image'], 'art.png', { type: 'image/png' }),
+    ]
     Object.defineProperty(input, 'files', {
-      value: [
-        new File(['image'], 'art.png', { type: 'image/png' }),
-      ],
+      configurable: true,
+      get: () => files,
     })
+
     await act(async () => input.dispatchEvent(new Event('change', { bubbles: true })))
-    await vi.waitFor(() => expect(button('Confirm crop')).toBeTruthy())
-    await act(async () => button('Confirm crop').click())
-    expect(button('Save changes').disabled).toBe(true)
-    expect(button('Delete').disabled).toBe(true)
+    await vi.waitFor(() => expect(btn('Confirm crop')).toBeTruthy())
+    await act(async () => btn('Confirm crop').click())
+    expect(btn('Save changes').disabled).toBe(true)
+    expect(btn('Delete').disabled).toBe(true)
     expect(container.querySelector<HTMLButtonElement>('[aria-label^="Reupload"]')!.disabled).toBe(true)
-    await act(async () => finish(success))
-    expect(button('Save changes').disabled).toBe(false)
+    await act(async () => finish({ status: 'success', message: 'Saved.' }))
     expect(container.querySelector('img')!.src).toContain('?v=')
+
+    const exact = new File(['exact-1280x525'], 'exact.jpg', { type: 'image/jpeg' })
+    files = [exact]
+    vi.mocked(tryDirectPassthroughSourceImage).mockResolvedValueOnce(exact)
+    api.upload.mockResolvedValueOnce({ status: 'success', message: 'Replaced.' })
+    await act(async () => input.dispatchEvent(new Event('change', { bubbles: true })))
+    await vi.waitFor(() => expect(api.upload).toHaveBeenCalledTimes(2))
+    expect(document.body.textContent).not.toContain('Confirm crop')
+    expect(container.querySelector('[data-notice-viewport="toast"]')?.textContent).toContain('Replaced.')
   })
 
-  it('skips cropper and uploads immediately when replacement image is already compliant 1280×525', async () => {
-    const exactFile = new File(['exact-1280x525'], 'exact.jpg', { type: 'image/jpeg' })
-    vi.mocked(tryDirectPassthroughSourceImage).mockResolvedValueOnce(exactFile)
-    api.upload.mockResolvedValueOnce(success)
+  it('guards Esc/Cancel/switch-record discard on CommissionEditDrawer with Keep editing default and closes clean immediately', async () => {
+    let guardRef!: React.RefObject<DiscardGuard | null>
+    function DrawerHarness() {
+      guardRef = useRef<DiscardGuard | null>(null)
+      return (
+        <FloatingNoticeProvider>
+          <CommissionEditDrawer open commission={commission} characters={characters} commissionSearchRows={[]} discardGuardRef={guardRef} onClose={api.closed} onDelete={vi.fn()} onSaveSuccess={vi.fn()} />
+        </FloatingNoticeProvider>
+      )
+    }
+    await act(async () => root.render(<DrawerHarness />))
 
-    const input = container.querySelector('input[type="file"]')!
-    Object.defineProperty(input, 'files', {
-      value: [exactFile],
-    })
-    await act(async () => input.dispatchEvent(new Event('change', { bubbles: true })))
-    await vi.waitFor(() => expect(api.upload).toHaveBeenCalledOnce())
-    expect(button('Confirm crop')).toBeUndefined()
-    expect(container.querySelector('[data-notice-viewport="toast"]')?.textContent).toContain('Saved.')
+    // Clean Esc closes immediately.
+    await act(async () => (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+    expect(api.closed).toHaveBeenCalledTimes(1)
+
+    // Dirty Esc prompts with Keep editing focused.
+    await typeCreator('Dirty')
+    await act(async () => (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+    expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain('Discard unsaved changes?')
+    expect(document.activeElement?.textContent).toBe('Keep editing')
+    await act(async () => btn('Keep editing').click())
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull()
+
+    // discardGuardRef protects record switch until Discard is confirmed.
+    const switchAction = vi.fn()
+    await act(async () => guardRef.current!(switchAction))
+    expect(switchAction).not.toHaveBeenCalled()
+    await act(async () => btn('Discard').click())
+    expect(switchAction).toHaveBeenCalledOnce()
+
+    // Cancel after saving closes immediately without prompt.
+    await typeCreator('Will save')
+    await submit()
+    await act(async () => btn('Close').click())
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull()
+    expect(api.closed).toHaveBeenCalledTimes(2)
   })
 })

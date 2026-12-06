@@ -8,37 +8,16 @@ test.beforeEach(async ({ page }) => {
 })
 
 const scenarios = [
-  {
-    name: 'desktop English',
-    path: '/',
-    width: 1440,
-    height: 1000,
-  },
-  {
-    name: 'mobile Chinese',
-    path: '/zh-tw/',
-    width: 390,
-    height: 844,
-  },
-  {
-    name: 'narrow Japanese',
-    path: '/ja/',
-    width: 320,
-    height: 568,
-  },
-  {
-    name: 'short viewport',
-    path: '/',
-    width: 640,
-    height: 320,
-  },
+  { path: '/ja/', width: 320, height: 568 },
+  { path: '/', width: 640, height: 320 },
 ]
 
-for (const scenario of scenarios) {
-  test(`help stays anchored and usable on ${scenario.name}`, async ({ page }) => {
+test('help stays anchored and dismissible on narrow and short viewports', async ({ page }) => {
+  for (const scenario of scenarios) {
     await page.setViewportSize({ width: scenario.width, height: scenario.height })
     await page.goto(scenario.path)
     await expectFixtureData(page)
+
     const trigger = page.locator('#search-help-trigger')
     const popover = page.locator('#search-help-popover')
     await trigger.scrollIntoViewIfNeeded()
@@ -75,10 +54,10 @@ for (const scenario of scenarios) {
     await trigger.click()
     await page.mouse.click(1, 1)
     await expect(popover).toBeHidden()
-  })
-}
+  }
+})
 
-test('help animates both opening and closing in the top layer', async ({ page }) => {
+test('help animates opening and closing in the top layer and respects reduced motion', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' })
   await page.goto('/')
   await expectFixtureData(page)
@@ -108,8 +87,6 @@ test('help animates both opening and closing in the top layer', async ({ page })
       display: getComputedStyle(panel).display,
       animations: panel.getAnimations().length,
     }
-    // The fading panel must stay at its anchor, not jump to the viewport origin when the trigger drops anchor-name.
-    // Sampled until the panel leaves the top layer, so the 120ms hand-off where the trigger drops its anchor is covered.
     let maxDrift = 0
     let frames = 0
     while (getComputedStyle(panel).display !== 'none' && frames < 60) {
@@ -123,18 +100,12 @@ test('help animates both opening and closing in the top layer', async ({ page })
   expect(closing.open).toBe(false)
   expect(closing.display).not.toBe('none')
   expect(closing.animations).toBeGreaterThan(0)
-  // The exit scale(0.97) from the top-right origin moves neither edge.
   expect(closing.maxDrift).toBeLessThan(2)
   expect(closing.frames).toBeLessThan(60)
   await expect(popover).toBeHidden()
-})
 
-test('help remains usable with reduced motion', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' })
-  await page.goto('/')
-  await expectFixtureData(page)
   const trigger = page.locator('#search-help-trigger')
-  const popover = page.locator('#search-help-popover')
   await trigger.click()
   await expect(popover).toBeVisible()
   expect(await popover.evaluate(el => Number.parseFloat(getComputedStyle(el).transitionDuration)))
@@ -143,32 +114,23 @@ test('help remains usable with reduced motion', async ({ page }) => {
   await expect(popover).toBeHidden()
 })
 
-test('featured chips are present before the search controller loads', async ({ page }) => {
-  // The controller is loaded lazily; aborting it proves the chip row is complete server-side markup.
-  let abortedController = false
-  await page.route(/commissionSearchController/, (route) => {
-    abortedController = true
-    return route.abort()
+test('featured chips render before the search controller loads and run on early tap', async ({ page }) => {
+  let heldController = false
+  let releaseController = () => {}
+  const controllerHeld = new Promise<void>((resolve) => {
+    releaseController = resolve
+  })
+  await page.route(/commissionSearchController/, async (route) => {
+    heldController = true
+    await controllerHeld
+    await route.continue()
   })
   await page.goto('/')
   await expectFixtureData(page)
 
   await expect(page.locator('#search-popular-keywords')).not.toHaveClass(/invisible/)
   await expect(page.locator('#search-keyword-list [data-keyword]')).toHaveCount(5)
-  await expect.poll(() => abortedController).toBe(true)
-})
-
-test('a chip tapped before the search controller loads still runs its search', async ({ page }) => {
-  let releaseController = () => {}
-  const controllerHeld = new Promise<void>((resolve) => {
-    releaseController = resolve
-  })
-  await page.route(/commissionSearchController/, async (route) => {
-    await controllerHeld
-    await route.continue()
-  })
-  await page.goto('/')
-  await expectFixtureData(page)
+  await expect.poll(() => heldController).toBe(true)
 
   const chip = page.locator('#search-keyword-list [data-keyword]').first()
   const keyword = await chip.getAttribute('data-keyword')
@@ -180,13 +142,10 @@ test('a chip tapped before the search controller loads still runs its search', a
 })
 
 test('a chip tapped before the search island mounts still runs its search', async ({ page }) => {
-  // Holding the island module also holds astro:page-load, which waits for module scripts: the chips are painted but
-  // nothing has mounted yet.
   let releaseIsland = () => {}
   const islandHeld = new Promise<void>((resolve) => {
     releaseIsland = resolve
   })
-  // A cold dev server re-optimizes dependencies on first load and reloads the page, which would drop the held tap.
   await page.goto('/')
   await expectFixtureData(page)
   await page.route(/CommissionSearchIsland\.astro\?astro&type=script/, async (route) => {

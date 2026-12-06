@@ -1,152 +1,174 @@
+import type { CharacterRecord, Commission } from '@commission-index/domain'
 import type { CommissionWithCharacter } from './index'
-import { hasGeneratedFactSourceContent } from '@data/generatedFactSource'
-import { describe, expect, it } from 'vitest'
-import { collectUniqueCommissions, flattenCommissions } from './index'
+import { buildCommissionData } from '@data/commissionData'
+import { buildHomeUpdateSummary, isMilestoneCommissionCount } from '@lib/home/updateSummary'
+import { describe, expect, it, vi } from 'vitest'
+import {
+  collectUniqueCommissions,
+  filterHiddenCommissions,
+  flattenCommissions,
+} from './index'
 
-const describeRealData = hasGeneratedFactSourceContent()
-  ? describe
-  : describe.skip
-const publicId = (id: number) => `00000000-0000-4000-8000-${String(id).padStart(12, '0')}`
+vi.mock('@data/commissionRecords', () => ({
+  getCharacterRecords: () => [],
+}))
 
-function makeCommission({ id, ...overrides }: Partial<CommissionWithCharacter> & Pick<CommissionWithCharacter, 'id'>): CommissionWithCharacter {
+function makeCommission(overrides: Partial<Commission> = {}): CommissionWithCharacter {
   return {
-    id,
-    publicId: publicId(id),
-    commissionDate: '2024-02-01',
+    id: 1,
+    publicId: '00000000-0000-4000-8000-000000000001',
+    character: 'Alpha',
+    fileName: '20260101_artist',
+    commissionDate: '2026-01-01',
     creatorName: 'Artist',
-    fileName: `asset-${id}`,
     workGroupId: null,
     partNumber: null,
     Links: [],
-    character: 'Alpha',
     ...overrides,
   }
 }
 
-describeRealData('commission identity', () => {
-  it('flattens records with a stable ID and structured metadata', async () => {
-    const { getCommissionData } = await import('@data/commissionData')
-    const data = getCommissionData()
-    const flattened = flattenCommissions(data)
-    const sourceCount = data.reduce((sum, character) => sum + character.Commissions.length, 0)
-
-    expect(flattened.length).toBe(sourceCount)
-    expect(flattened.every(entry => entry.character.length > 0)).toBe(true)
-    expect(flattened.every(entry => Number.isSafeInteger(entry.id) && entry.id > 0)).toBe(true)
-    expect(flattened.every(entry => entry.Hidden !== true)).toBe(true)
-  })
-})
-
-describe('collectUniqueCommissions', () => {
-  it('does not collapse legacy series members without a preview marker', () => {
-    const commissions = [
-      makeCommission({ id: 11, fileName: 'asset-one', seriesKey: 'legacy' }),
-      makeCommission({ id: 12, fileName: 'asset-two', seriesKey: 'legacy' }),
+describe('commissions aggregation and hidden filtering', () => {
+  it('excludes Hidden commissions when building public character data', () => {
+    const records: CharacterRecord[] = [
+      {
+        id: 1,
+        name: 'Alpha',
+        status: 'active',
+        sortOrder: 0,
+        commissions: [
+          {
+            id: 1,
+            publicId: '00000000-0000-4000-8000-000000000001',
+            fileName: 'visible',
+            commissionDate: '2026-01-02',
+            creatorName: 'Artist A',
+            workGroupId: null,
+            partNumber: null,
+            Links: [],
+          },
+          {
+            id: 2,
+            publicId: '00000000-0000-4000-8000-000000000002',
+            fileName: 'hidden',
+            commissionDate: '2026-01-03',
+            creatorName: 'Artist B',
+            workGroupId: null,
+            partNumber: null,
+            Links: [],
+            Hidden: true,
+          },
+        ],
+      },
     ]
 
-    expect(collectUniqueCommissions(commissions).map(item => item.id)).toEqual([12, 11])
+    const built = buildCommissionData(records)
+    expect(built).toHaveLength(1)
+    expect(built[0].Commissions.map(item => item.id)).toEqual([1])
+    expect(filterHiddenCommissions(built)[0].Commissions.map(item => item.id)).toEqual([1])
   })
 
-  it('folds legacy previews while retaining regular works and sorting by date then internal ID', () => {
+  it('keeps independent workGroupId parts separate while deduping legacy series and previews', () => {
     const unique = collectUniqueCommissions([
       makeCommission({
         id: 1,
-        fileName: 'asset-one',
-        seriesOrder: 'z-base',
-        seriesKey: 'legacy-a',
+        publicId: '00000000-0000-4000-8000-000000000001',
+        workGroupId: '11111111-1111-4111-8111-111111111111',
+        partNumber: 1,
+        commissionDate: '2026-01-01',
       }),
       makeCommission({
         id: 2,
-        fileName: 'preview-key',
-        seriesOrder: 'a-preview',
-        legacySeriesKind: 'preview',
-        seriesKey: 'legacy-a',
+        publicId: '00000000-0000-4000-8000-000000000002',
+        workGroupId: '11111111-1111-4111-8111-111111111111',
+        partNumber: 2,
+        commissionDate: '2026-01-02',
       }),
-      makeCommission({ id: 3, fileName: 'unrelated' }),
+      makeCommission({
+        id: 3,
+        publicId: '00000000-0000-4000-8000-000000000003',
+        seriesKey: '20250101_legacy',
+        legacySeriesKind: 'preview',
+        seriesOrder: '1',
+      }),
       makeCommission({
         id: 4,
-        commissionDate: null,
-        creatorName: null,
-        fileName: 'undated',
-      }),
-    ])
-
-    expect(unique.map(item => item.id)).toEqual([3, 1, 4])
-  })
-
-  it('prefers non-preview over legacy preview even when preview sorts lexicographically later', () => {
-    const unique = collectUniqueCommissions([
-      makeCommission({
-        id: 10,
-        fileName: 'published-asset',
-        seriesOrder: 'Artist',
-        seriesKey: 'legacy-b',
-      }),
-      makeCommission({
-        id: 11,
-        fileName: 'preview-asset',
-        seriesOrder: 'Artist (preview)',
-        legacySeriesKind: 'preview',
-        seriesKey: 'legacy-b',
-      }),
-    ])
-
-    expect(unique.map(item => item.id)).toEqual([10])
-  })
-
-  it('retains every legacy numbered part and folds its preview', () => {
-    const unique = collectUniqueCommissions([
-      makeCommission({
-        id: 7,
-        commissionDate: '2024-03-01',
-        fileName: 'part-two-key',
-        seriesKey: 'legacy',
-        seriesOrder: 'part-two',
-        workGroupId: publicId(70),
-        partNumber: 2,
-      }),
-      makeCommission({
-        id: 8,
-        commissionDate: '2024-03-01',
-        fileName: 'part-one-key',
-        seriesKey: 'legacy',
-        seriesOrder: 'part-one',
-        workGroupId: publicId(70),
+        publicId: '00000000-0000-4000-8000-000000000004',
+        seriesKey: '20250101_legacy',
         partNumber: 1,
+        commissionDate: '2025-01-01',
       }),
       makeCommission({
-        id: 9,
-        commissionDate: '2024-02-01',
-        fileName: 'preview-key',
-        seriesKey: 'legacy',
-        seriesOrder: 'preview',
+        id: 5,
+        publicId: '00000000-0000-4000-8000-000000000005',
+        seriesKey: '20240101_preview',
         legacySeriesKind: 'preview',
+        seriesOrder: '1',
+        commissionDate: '2024-01-01',
+      }),
+      makeCommission({
+        id: 6,
+        publicId: '00000000-0000-4000-8000-000000000006',
+        seriesKey: '20240101_preview',
+        legacySeriesKind: 'preview',
+        seriesOrder: '2',
+        commissionDate: '2024-01-01',
       }),
     ])
 
-    expect(unique.map(item => item.id)).toEqual([8, 7])
-    expect(unique.map(item => item.publicId)).toEqual([
-      publicId(8),
-      publicId(7),
-    ])
+    expect(unique.map(item => item.id)).toEqual([2, 1, 4, 6])
+    expect(flattenCommissions([
+      { Character: 'Alpha', Commissions: unique },
+    ])).toHaveLength(4)
   })
 
-  it('keeps two otherwise identical new commissions as separate entries', () => {
-    const commissions = [
-      makeCommission({
-        id: 20,
-        fileName: 'opaque-a',
-        workGroupId: publicId(200),
-        partNumber: 1,
-      }),
-      makeCommission({
-        id: 21,
-        fileName: 'opaque-b',
-        workGroupId: publicId(200),
-        partNumber: 2,
-      }),
+  it('builds home update summary using total count across all characters and top 3 active entries', () => {
+    const data = [
+      {
+        Character: 'Alpha',
+        Commissions: [
+          makeCommission({ id: 1, publicId: '00000000-0000-4000-8000-000000000001', commissionDate: '2026-03-01' }),
+          makeCommission({ id: 2, publicId: '00000000-0000-4000-8000-000000000002', commissionDate: '2026-01-15' }),
+        ],
+      },
+      {
+        Character: 'Beta',
+        Commissions: [
+          makeCommission({ id: 3, publicId: '00000000-0000-4000-8000-000000000003', commissionDate: '2026-02-20' }),
+          makeCommission({ id: 4, publicId: '00000000-0000-4000-8000-000000000004', commissionDate: '2026-02-10' }),
+        ],
+      },
+      {
+        Character: 'ArchivedChar',
+        Commissions: [
+          makeCommission({ id: 5, publicId: '00000000-0000-4000-8000-000000000005', commissionDate: '2026-04-01' }),
+        ],
+      },
     ]
 
-    expect(collectUniqueCommissions(commissions).map(item => item.id)).toEqual([21, 20])
+    const summary = buildHomeUpdateSummary(data, ['Alpha', 'Beta'])
+    expect(summary.totalCommissions).toBe(5)
+    expect(summary.entries).toEqual([
+      {
+        key: '00000000-0000-4000-8000-000000000001',
+        character: 'Alpha',
+        href: '#alpha-commission-00000000-0000-4000-8000-000000000001',
+        dateLabel: '2026/03/01',
+      },
+      {
+        key: '00000000-0000-4000-8000-000000000003',
+        character: 'Beta',
+        href: '#beta-commission-00000000-0000-4000-8000-000000000003',
+        dateLabel: '2026/02/20',
+      },
+      {
+        key: '00000000-0000-4000-8000-000000000004',
+        character: 'Beta',
+        href: '#beta-commission-00000000-0000-4000-8000-000000000004',
+        dateLabel: '2026/02/10',
+      },
+    ])
+    expect(isMilestoneCommissionCount(0)).toBe(false)
+    expect(isMilestoneCommissionCount(50)).toBe(true)
   })
 })

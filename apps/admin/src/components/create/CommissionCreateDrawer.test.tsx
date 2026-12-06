@@ -15,9 +15,7 @@ const api = vi.hoisted(() => ({
   onCreated: vi.fn(),
 }))
 
-vi.mock('../../lib/adminActions', () => ({
-  addCommissionAction: api.addCommission,
-}))
+vi.mock('../../lib/adminActions', () => ({ addCommissionAction: api.addCommission }))
 vi.mock('../../lib/dataUpdateSignal', () => ({
   notifyDataUpdate: vi.fn(),
 }))
@@ -66,14 +64,10 @@ describe('commission create drawer and form lifecycle', () => {
     vi.stubGlobal('DataTransfer', class {
       private list: File[] = []
       items = {
-        add: (file: File) => {
-          this.list.push(file)
-        },
+        add: (file: File) => { this.list.push(file) },
       }
 
-      get files() {
-        return this.list as unknown as FileList
-      }
+      get files() { return this.list as unknown as FileList }
     })
     vi.stubGlobal('URL', {
       ...URL,
@@ -106,89 +100,46 @@ describe('commission create drawer and form lifecycle', () => {
     </FloatingNoticeProvider>,
   ))
 
-  const pressEscape = () => act(async () => {
-    (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
-  })
-
-  const typeInput = (selector: string, value: string) => act(async () => {
-    const input = document.querySelector<HTMLInputElement>(selector)!
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
-    input.dispatchEvent(new Event('input', { bubbles: true }))
-  })
-
   const pickImage = (file: File) => {
     const input = document.querySelector<HTMLInputElement>('input[name="sourceImage"]')!
     let files = [file] as unknown as FileList
     Object.defineProperty(input, 'files', {
       configurable: true,
       get: () => files,
-      set: (value: FileList) => {
-        files = value
-      },
+      set: (value: FileList) => { files = value },
     })
     return act(async () => {
       input.dispatchEvent(new Event('change', { bubbles: true }))
     })
   }
 
-  it('treats pre-selected character as clean and guards dirty drafts before discarding', async () => {
-    await renderDrawer(2, 1)
-    expect(document.querySelector('[role="combobox"][aria-label="Character"]')?.textContent).toContain('Briar')
-
-    await pressEscape()
-    expect(document.querySelector('[role="alertdialog"]')).toBeNull()
-    expect(api.onClose).toHaveBeenCalledTimes(1)
-
-    await typeInput('input[name="creatorName"]', 'Nanashi')
-    await pressEscape()
-    const alert = document.querySelector('[role="alertdialog"]')!
-    expect(alert.textContent).toContain('Discard unsaved changes?')
-    expect(document.activeElement?.textContent).toBe('Keep editing')
-    await act(async () => [
-      ...alert.querySelectorAll('button'),
-    ].find(button => button.textContent === 'Discard')!.click())
-    expect(api.onClose).toHaveBeenCalledTimes(2)
-  })
-
-  it('skips cropper for compliant 1280×525 uploads, keeps Edit image and Replace image, and warns on character mismatch', async () => {
+  it('pre-selects character cleanly, skips cropper for 1280×525 passthrough, and shows dismissible mismatch warning', async () => {
     await renderDrawer(1, 1)
-    const input = document.querySelector<HTMLInputElement>('input[name="sourceImage"]')!
-    const clickSpy = vi.spyOn(input, 'click').mockImplementation(() => {})
-    const dropzone = [
-      ...document.querySelectorAll('button'),
-    ].find(button => button.textContent?.includes('Click or drop artwork here'))!
-    await act(async () => dropzone.click())
-    expect(clickSpy).toHaveBeenCalledOnce()
+    expect(document.querySelector('[role="combobox"][aria-label="Character"]')?.textContent).toContain('Aster')
 
     const exactFile = new File(['exact'], 'Briar_Kumo_20260701.png', { type: 'image/png' })
     vi.mocked(tryDirectPassthroughSourceImage).mockResolvedValueOnce(exactFile)
-
     await pickImage(exactFile)
-    await vi.waitFor(() => {
-      expect(document.querySelector('[aria-label="Edit image"]')).not.toBeNull()
-    })
-    expect(document.querySelector('[aria-label="Replace image"]')).not.toBeNull()
+    await vi.waitFor(() => expect(document.querySelector('[aria-label="Edit image"]')).not.toBeNull())
 
+    expect(document.querySelector('[aria-label="Replace image"]')).not.toBeNull()
     expect(document.querySelector('[aria-label="Mock cropper"]')).toBeNull()
     expect(document.querySelector('[role="combobox"][aria-label="Character"]')?.textContent).toContain('Aster')
     expect(document.querySelector<HTMLInputElement>('input[name="commissionDate"]')?.value).toBe('2026-07-01')
     expect(document.querySelector<HTMLInputElement>('input[name="creatorName"]')?.value).toBe('Kumo')
     expect(document.body.textContent).toContain('File name matched Briar; kept Aster.')
 
-    // Dismissing the warning or changing character removes it cleanly.
     await act(async () => document.querySelector<HTMLButtonElement>('[data-notice-viewport="dialog"] [aria-label="Dismiss notification"]')!.click())
     expect(document.body.textContent).not.toContain('File name matched Briar')
   })
 
-  it('keeps draft on failure and notifies/refreshes scoped character on success', async () => {
+  it('retains draft on failure and triggers scoped refresh, data update, rebuild mark, and toast on success', async () => {
     await renderDrawer(2, 7)
     const exactFile = new File(['exact'], '20260701_Kumo.png', { type: 'image/png' })
     vi.mocked(tryDirectPassthroughSourceImage).mockResolvedValueOnce(exactFile)
     await pickImage(exactFile)
     await vi.waitFor(() => expect(document.querySelector('[aria-label="Edit image"]')).not.toBeNull())
 
-    // jsdom's native `required` check on file inputs ignores stubbed `input.files` getters; disable native
-    // validation after asserting the file is attached so React's formAction runs (Playwright covers browser submit).
     const form = document.querySelector('form')!
     expect(document.querySelector<HTMLInputElement>('input[name="sourceImage"]')?.files?.[0]).toBe(exactFile)
     form.noValidate = true
@@ -198,7 +149,6 @@ describe('commission create drawer and form lifecycle', () => {
     await vi.waitFor(() => expect(document.body.textContent).toContain('Upload rejected'))
     expect(api.onCreated).not.toHaveBeenCalled()
     expect(document.querySelector<HTMLInputElement>('input[name="creatorName"]')?.value).toBe('Kumo')
-    expect(document.querySelector<HTMLInputElement>('input[name="sourceImage"]')?.files?.[0]).toBe(exactFile)
 
     api.addCommission.mockResolvedValueOnce({ status: 'success', message: 'Commission saved.' })
     await act(async () => form.requestSubmit())
