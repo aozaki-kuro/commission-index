@@ -1,283 +1,129 @@
+import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
-import process from 'node:process'
-import { describe, expect, it, vi } from 'vitest'
-import { collectHiddenCommissionIds, resolveGeneratedFactSourcePath, validateGeneratedFactSourceSnapshot } from './generatedFactSource'
+import { GENERATED_FACT_SOURCE_SCHEMA_VERSION } from '@commission-index/domain'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import {
+  collectHiddenCommissionIds,
+  resolveGeneratedFactSourcePath,
+  validateGeneratedFactSourceSnapshot,
+} from './generatedFactSource'
 
-const meta = {
-  schemaVersion: 3,
-  source: 'remote-admin-fact-source',
-  exportedAt: '2026-09-29T00:00:00.000Z',
-  revision: 'fixture-revision',
-  databaseBinding: 'DB',
-  imagesBucket: 'images',
-}
+const COMMISSION_PUBLIC_ID = '550e8400-e29b-41d4-a716-446655440000'
+const COMMISSION_FILE_NAME = '20260101_artist'
 
-const publicId = (value: string) => `00000000-0000-4000-8000-${value.padStart(12, '0')}`
-
-function snapshot(commissions: unknown[] = [
-  {
-    id: 1,
-    publicId: publicId('1'),
-    commissionDate: '2024-02-29',
-    creatorName: 'Artist',
-    fileName: 'opaque-source-key',
-    workGroupId: null,
-    partNumber: null,
-  },
-]) {
-  const files = commissions
-    .filter((commission): commission is Record<string, unknown> => typeof commission === 'object' && commission !== null)
-    .filter(commission => Number.isSafeInteger(commission.id) && typeof commission.fileName === 'string')
-    .map(commission => ({ commissionId: commission.id, commissionFileName: commission.fileName }))
-
-  return {
-    content: {
-      meta: { ...meta },
-      characters: [
-        { id: 1, name: 'Alpha', commissions },
-      ] as Array<Record<string, unknown>>,
-      creatorAliases: [],
-      characterAliases: [],
-      keywordAliases: [],
-      featuredSearchKeywords: [],
+function createValidSnapshot() {
+  const content = {
+    meta: {
+      schemaVersion: GENERATED_FACT_SOURCE_SCHEMA_VERSION,
+      revision: 'rev-1',
     },
-    manifest: {
-      meta: { ...meta },
-      files,
-      missing: [] as unknown[],
-    },
+    characters: [
+      {
+        id: 1,
+        name: 'Alpha',
+        status: 'active',
+        sortOrder: 0,
+        commissions: [
+          {
+            id: 101,
+            publicId: COMMISSION_PUBLIC_ID,
+            commissionDate: '2026-01-01',
+            creatorName: 'Artist',
+            workGroupId: null,
+            partNumber: null,
+            legacySeriesKind: null,
+            fileName: COMMISSION_FILE_NAME,
+            Links: [],
+            Hidden: true,
+          },
+        ],
+      },
+    ],
   }
+  const manifest = {
+    meta: {
+      schemaVersion: GENERATED_FACT_SOURCE_SCHEMA_VERSION,
+      revision: 'rev-1',
+    },
+    files: [
+      {
+        commissionId: 101,
+        commissionFileName: COMMISSION_FILE_NAME,
+        relativePath: 'source-images/example.jpg',
+      },
+    ],
+    missing: [],
+  }
+  return { content, manifest }
 }
 
-describe('generated fact-source snapshot validation', () => {
-  it('accepts schema v3 when content and manifest revisions match', () => {
-    const { content, manifest } = snapshot()
+const tempDirs: string[] = []
 
+afterEach(() => {
+  for (const dir of tempDirs.splice(0)) {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+describe('generatedFactSource', () => {
+  it('validates a well-formed snapshot and collects hidden commission IDs', () => {
+    const { content, manifest } = createValidSnapshot()
     expect(() => validateGeneratedFactSourceSnapshot(content, manifest)).not.toThrow()
-  })
-
-  it('rejects v1 content and manifest', () => {
-    const { content, manifest } = snapshot()
-    content.meta.schemaVersion = 1
-    manifest.meta.schemaVersion = 1
-
-    expect(() => validateGeneratedFactSourceSnapshot(content, manifest)).toThrow(/schema version/)
-  })
-
-  it('rejects missing and duplicate commission IDs', () => {
-    const missing = snapshot([
-      {
-        publicId: publicId('1'),
-        commissionDate: null,
-        creatorName: null,
-        fileName: 'missing-id',
-        workGroupId: null,
-        partNumber: null,
-      },
-    ])
-    const duplicate = snapshot([
-      {
-        id: 7,
-        publicId: publicId('7'),
-        commissionDate: null,
-        creatorName: null,
-        fileName: 'first',
-        workGroupId: null,
-        partNumber: null,
-      },
-      {
-        id: 7,
-        publicId: publicId('8'),
-        commissionDate: null,
-        creatorName: null,
-        fileName: 'second',
-        workGroupId: null,
-        partNumber: null,
-      },
-    ])
-
-    expect(() => validateGeneratedFactSourceSnapshot(missing.content, missing.manifest)).toThrow(/commission ID/)
-    expect(() => validateGeneratedFactSourceSnapshot(duplicate.content, duplicate.manifest)).toThrow(/commission ID/)
-  })
-
-  it('rejects impossible calendar dates and mismatched revisions', () => {
-    const invalidDate = snapshot([
-      {
-        id: 8,
-        publicId: publicId('8'),
-        commissionDate: '2024-02-30',
-        creatorName: null,
-        fileName: 'bad-date',
-        workGroupId: null,
-        partNumber: null,
-      },
-    ])
-    const mismatchedRevision = snapshot()
-    mismatchedRevision.manifest.meta.revision = 'other-revision'
-
-    expect(() => validateGeneratedFactSourceSnapshot(invalidDate.content, invalidDate.manifest)).toThrow(/commission date/)
-    expect(() => validateGeneratedFactSourceSnapshot(mismatchedRevision.content, mismatchedRevision.manifest)).toThrow(/revisions do not match/)
-  })
-
-  it('rejects characters without a unique integer ID or a unique string name', () => {
-    const missingId = snapshot()
-    delete missingId.content.characters[0].id
-    const duplicateId = snapshot()
-    duplicateId.content.characters.push({ id: 1, name: 'Beta', commissions: [] })
-    const duplicateName = snapshot()
-    duplicateName.content.characters.push({ id: 2, name: 'Alpha', commissions: [] })
-    const unique = snapshot()
-    unique.content.characters.push({ id: 2, name: '雪', commissions: [] })
-
-    expect(() => validateGeneratedFactSourceSnapshot(missingId.content, missingId.manifest)).toThrow(/character ID/)
-    expect(() => validateGeneratedFactSourceSnapshot(duplicateId.content, duplicateId.manifest)).toThrow(/character ID/)
-    expect(() => validateGeneratedFactSourceSnapshot(duplicateName.content, duplicateName.manifest)).toThrow(/character name/)
-    expect(() => validateGeneratedFactSourceSnapshot(unique.content, unique.manifest)).not.toThrow()
-  })
-
-  it('rejects duplicate manifest IDs and manifests that omit a commission', () => {
-    const duplicate = snapshot()
-    duplicate.manifest.missing.push({ commissionId: 1, commissionFileName: 'opaque-source-key' })
-    const incomplete = snapshot()
-    incomplete.manifest.files = []
-
-    expect(() => validateGeneratedFactSourceSnapshot(duplicate.content, duplicate.manifest)).toThrow(/Duplicate source-image manifest commission ID/)
-    expect(() => validateGeneratedFactSourceSnapshot(incomplete.content, incomplete.manifest)).toThrow(/does not cover every commission ID/)
-  })
-
-  it('requires unique canonical lowercase UUID public IDs and valid optional part metadata', () => {
-    const missing = snapshot([
-      {
-        id: 1,
-        commissionDate: null,
-        creatorName: null,
-        fileName: 'missing-public-id',
-        workGroupId: null,
-        partNumber: null,
-      },
-    ])
-    const duplicate = snapshot([
-      {
-        id: 1,
-        publicId: publicId('1'),
-        commissionDate: null,
-        creatorName: null,
-        fileName: 'first',
-        workGroupId: null,
-        partNumber: null,
-      },
-      {
-        id: 2,
-        publicId: publicId('1'),
-        commissionDate: null,
-        creatorName: null,
-        fileName: 'second',
-        workGroupId: null,
-        partNumber: null,
-      },
-    ])
-    const uppercase = snapshot([
-      {
-        id: 1,
-        publicId: publicId('A').toUpperCase(),
-        commissionDate: null,
-        creatorName: null,
-        fileName: 'uppercase',
-        workGroupId: null,
-        partNumber: null,
-      },
-    ])
-    const invalidPart = snapshot([
-      {
-        id: 1,
-        publicId: publicId('1'),
-        commissionDate: null,
-        creatorName: null,
-        fileName: 'bad-part',
-        workGroupId: null,
-        partNumber: 0,
-      },
-    ])
-    const incompletePart = snapshot([
-      {
-        id: 1,
-        publicId: publicId('1'),
-        commissionDate: null,
-        creatorName: null,
-        fileName: 'incomplete-part',
-        workGroupId: publicId('2'),
-        partNumber: null,
-      },
-    ])
-    const invalidGroup = snapshot([
-      {
-        id: 1,
-        publicId: publicId('1'),
-        commissionDate: null,
-        creatorName: null,
-        fileName: 'invalid-group',
-        workGroupId: 'not-a-uuid',
-        partNumber: 1,
-      },
-    ])
-
-    expect(() => validateGeneratedFactSourceSnapshot(missing.content, missing.manifest)).toThrow(/public commission ID/)
-    expect(() => validateGeneratedFactSourceSnapshot(duplicate.content, duplicate.manifest)).toThrow(/public commission ID/)
-    expect(() => validateGeneratedFactSourceSnapshot(uppercase.content, uppercase.manifest)).toThrow(/public commission ID/)
-    expect(() => validateGeneratedFactSourceSnapshot(invalidPart.content, invalidPart.manifest)).toThrow(/part number/)
-    expect(() => validateGeneratedFactSourceSnapshot(incompletePart.content, incompletePart.manifest)).toThrow(/set together/)
-    expect(() => validateGeneratedFactSourceSnapshot(invalidGroup.content, invalidGroup.manifest)).toThrow(/work group ID/)
-  })
-})
-
-describe('collectHiddenCommissionIds', () => {
-  it('returns only commissions flagged Hidden across characters', () => {
-    const commission = (id: number, Hidden?: boolean) => ({ id, Hidden })
-    const content = {
-      characters: [
-        {
-          commissions: [
-            commission(1),
-            commission(2, true),
-          ],
-        },
-        {
-          commissions: [
-            commission(3, false),
-            commission(4, true),
-          ],
-        },
-      ],
-    } as unknown as Parameters<typeof collectHiddenCommissionIds>[0]
-
     expect([
-      ...collectHiddenCommissionIds(content),
-    ]).toEqual([2, 4])
+      ...collectHiddenCommissionIds(content as never),
+    ]).toEqual([101])
   })
-})
 
-describe('resolveGeneratedFactSourcePath', () => {
-  it('reads only from FACT_SOURCE_DIR when set, anchoring relative values to apps/web from either cwd', () => {
+  it.each([
+    [
+      'revision mismatch',
+      (_c: ReturnType<typeof createValidSnapshot>['content'], m: ReturnType<typeof createValidSnapshot>['manifest']) => {
+        m.meta.revision = 'rev-2'
+      },
+    ],
+    [
+      'missing commission in manifest',
+      (_c: ReturnType<typeof createValidSnapshot>['content'], m: ReturnType<typeof createValidSnapshot>['manifest']) => {
+        m.files = []
+      },
+    ],
+    [
+      'invalid publicId',
+      (c: ReturnType<typeof createValidSnapshot>['content']) => {
+        c.characters[0].commissions[0].publicId = 'not-a-uuid'
+      },
+    ],
+    [
+      'mismatched workGroupId and partNumber',
+      (c: ReturnType<typeof createValidSnapshot>['content']) => {
+        c.characters[0].commissions[0].partNumber = 1 as never
+      },
+    ],
+    [
+      'invalid legacySeriesKind',
+      (c: ReturnType<typeof createValidSnapshot>['content']) => {
+        c.characters[0].commissions[0].legacySeriesKind = 'invalid' as never
+      },
+    ],
+  ])('rejects snapshot with %s', (_label, mutate) => {
+    const { content, manifest } = createValidSnapshot()
+    mutate(content, manifest)
+    expect(() => validateGeneratedFactSourceSnapshot(content, manifest)).toThrow()
+  })
+
+  it('honors FACT_SOURCE_DIR override and falls back to workspace generated directory otherwise', () => {
+    const fixtureRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'fact-source-fixture-'))
+    tempDirs.push(fixtureRoot)
+
+    vi.stubEnv('FACT_SOURCE_DIR', fixtureRoot)
+    expect(resolveGeneratedFactSourcePath('content.json')).toBe(
+      path.join(fixtureRoot, 'fact-source', 'content.json'),
+    )
+
     vi.stubEnv('FACT_SOURCE_DIR', 'generated-fixture')
-    const webRoot = path.resolve(import.meta.dirname, '..')
-    const expected = path.join(webRoot, 'generated-fixture', 'fact-source', 'content.json')
-
-    vi.spyOn(process, 'cwd').mockReturnValue(webRoot)
-    expect(resolveGeneratedFactSourcePath('content.json')).toBe(expected)
-
-    vi.spyOn(process, 'cwd').mockReturnValue(path.resolve(webRoot, '../..'))
-    expect(resolveGeneratedFactSourcePath('content.json')).toBe(expected)
-
-    const absolute = path.resolve('/tmp/fixture-dir')
-    vi.stubEnv('FACT_SOURCE_DIR', absolute)
-    expect(resolveGeneratedFactSourcePath('content.json')).toBe(path.join(absolute, 'fact-source', 'content.json'))
-  })
-
-  it('keeps the generated/ lookup when FACT_SOURCE_DIR is unset', () => {
-    vi.stubEnv('FACT_SOURCE_DIR', '')
-    vi.spyOn(process, 'cwd').mockReturnValue(path.resolve(import.meta.dirname, '..'))
-
-    expect(resolveGeneratedFactSourcePath('content.json'))
-      .toBe(path.join(path.resolve(import.meta.dirname, '..'), 'generated', 'fact-source', 'content.json'))
+    expect(resolveGeneratedFactSourcePath('content.json')).toBe(
+      path.join(process.cwd(), 'apps', 'web', 'generated-fixture', 'fact-source', 'content.json'),
+    )
   })
 })

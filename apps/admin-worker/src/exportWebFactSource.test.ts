@@ -2,10 +2,9 @@ import type { GeneratedFactSourceContent, GeneratedSourceImageManifest } from '@
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { EventEmitter } from 'node:events'
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
 import { PassThrough } from 'node:stream'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -17,6 +16,8 @@ import {
   resolveReusableSourceImageRecord,
   verifyExistingSnapshot,
 } from '../scripts/exportWebFactSource'
+import { resolveOfflineFactSourceTarget } from '../scripts/offlineFactSourceTarget'
+import { createSQLiteD1 } from '../test/sqliteD1'
 
 vi.mock('node:child_process', () => ({
   spawnSync: vi.fn(),
@@ -59,29 +60,56 @@ function saveFixture(directory: string, snapshot: ReturnType<typeof createSnapsh
 }
 
 function buildSnapshotRow({
-  characters,
-  imageRows,
-  commissions,
+  characters = [
+    {
+      id: 1,
+      name: 'fixture',
+      status: 'active',
+      sortOrder: 1,
+    },
+  ],
+  commissions = [
+    {
+      id: 1,
+      characterId: 1,
+      commissionDate: '2024-04-21',
+      creatorName: 'creator',
+      fileName: '20240421',
+      links: '[]',
+      hidden: 0,
+    },
+  ],
+  imageRows = [],
 }: {
   characters?: Array<Record<string, unknown>>
-  imageRows?: Array<Record<string, unknown>>
   commissions?: Array<Record<string, unknown>>
+  imageRows?: Array<Record<string, unknown>>
 } = {}) {
   const row = Object.fromEntries(Array.from({ length: 7 }, (_, index) => [`table${index}`, '[]']))
-  if (characters) {
-    row.table0 = JSON.stringify(characters)
-  }
-  if (commissions) {
-    row.table1 = JSON.stringify(commissions)
-  }
-  if (imageRows) {
-    row.table6 = JSON.stringify(imageRows)
-  }
+  row.table0 = JSON.stringify(characters)
+  row.table1 = JSON.stringify(commissions)
+  row.table6 = JSON.stringify(imageRows)
   return row
 }
 
-function mockD1Snapshot(row: Record<string, string>) {
-  vi.mocked(spawnSync).mockReturnValue({
+function singleImageRow(objectKey: string, mimeType: string, bytes: string) {
+  return buildSnapshotRow({
+    imageRows: [
+      {
+        commissionId: 1,
+        commissionFileName: '20240421',
+        objectKey,
+        mimeType,
+        byteSize: bytes.length,
+        sha256: createHash('sha256').update(bytes).digest('hex'),
+      },
+    ],
+  })
+}
+
+function mockD1Snapshot(...rows: Array<Record<string, string>>) {
+  const mock = vi.mocked(spawnSync)
+  const format = (row: Record<string, string>) => ({
     status: 0,
     stdout: JSON.stringify([
       {
@@ -93,6 +121,22 @@ function mockD1Snapshot(row: Record<string, string>) {
     signal: null,
     output: [],
   })
+  if (rows.length === 1) {
+    mock.mockReturnValue(format(rows[0]!))
+    return
+  }
+  for (const row of rows) mock.mockReturnValueOnce(format(row))
+}
+
+function mockR2Download(handle: (args: string[], child: EventEmitter & { stderr: PassThrough }) => void) {
+  vi.mocked(spawn).mockImplementation(((_command: string, args: string[]) => {
+    const child = Object.assign(new EventEmitter(), {
+      stdout: new PassThrough(),
+      stderr: new PassThrough(),
+    })
+    queueMicrotask(() => handle(args, child))
+    return child
+  }) as unknown as typeof spawn)
 }
 
 beforeEach(() => {
@@ -109,13 +153,14 @@ afterEach(() => {
 })
 
 describe('事实源快照导出', () => {
-  it('导出时间变化不影响 revision，业务内容和图片哈希变化会失效', () => {
+  it('revision 忽略导出时间且与缓存状态无关，业务内容或图片变化会使 revision 失效', async () => {
     const { content, manifest } = fixture()
     const first = createSnapshot(content, manifest)
     content.meta.exportedAt = '2026-02-01T00:00:00Z'
     const second = createSnapshot(content, manifest)
     expect(second.content.meta.revision).toBe(first.content.meta.revision)
     expect(second.content.meta.exportedAt).not.toBe(first.content.meta.exportedAt)
+
     content.featuredSearchKeywords = ['new']
     expect(createSnapshot(content, manifest).content.meta.revision).not.toBe(first.content.meta.revision)
     content.featuredSearchKeywords = ['old']
@@ -123,7 +168,7 @@ describe('事实源快照导出', () => {
       {
         commissionId: 1,
         commissionFileName: '20260101',
-        objectKey: 'source-images/20260101/hash-id.png',
+        objectKey: 'k.png',
         relativePath: 'source-images/20260101.png',
         mimeType: 'image/png',
         byteSize: 1,
@@ -131,22 +176,52 @@ describe('事实源快照导出', () => {
       },
     ]
     expect(createSnapshot(content, manifest).content.meta.revision).not.toBe(first.content.meta.revision)
+
+    // Downloaded and reused snapshots agree on D1 mimeType regardless of extension.
+    const directory = temporaryDirectory()
+    mockD1Snapshot(singleImageRow('source-images/hash-uuid.jpg', 'image/png', 'image'))
+    mockR2Download((args, child) => {
+      writeFileSync(args[args.indexOf('--file') + 1]!, 'image')
+      child.emit('close', 0)
+    })
+    const readManifest = () => JSON.parse(readFileSync(path.join(directory, 'fact-source/source-images-manifest.json'), 'utf8'))
+    await main(['--output-root', directory])
+    const downloaded = readManifest()
+    await main(['--output-root', directory])
+    const reused = readManifest()
+    expect(spawn).toHaveBeenCalledTimes(1)
+    expect(downloaded.files[0].mimeType).toBe('image/png')
+    expect(reused.meta.revision).toBe(downloaded.meta.revision)
   })
 
-  it.each([
-    '20260101.png',
-    'source-images/20260101/sha-uuid.png',
-    `source-images/${createHash('sha256').update('image').digest('hex')}-12345678-1234-4123-8123-123456789abc.png`,
-  ])('root/folder/flat R2 key maps to the same local canonical file: %s', (objectKey) => {
+  it('远端 key 映射为本地固定路径，拒绝路径穿越并在本地哈希不匹配时不复用缓存', () => {
     const directory = temporaryDirectory()
     const filePath = path.join(directory, '20260101.png')
     writeFileSync(filePath, 'image')
-    const record = buildSourceImageFileRecord('20260101', objectKey, filePath, 1)
-    expect(record.relativePath).toBe('source-images/20260101.png')
-    expect(record.objectKey).toBe(objectKey)
-    expect(resolveReusableSourceImageRecord(directory, { ...record, byteSize: 5 })).toEqual(record)
-    expect(getLocalImageName('20260101', objectKey)).toBe('20260101.png')
-    expect(() => getLocalImageName('../escape', objectKey)).toThrow('Unsafe')
+
+    for (const objectKey of [
+      '20260101.png',
+      'source-images/20260101/sha-uuid.png',
+      `source-images/${createHash('sha256').update('image').digest('hex')}-12345678-1234-4123-8123-123456789abc.png`,
+    ]) {
+      const record = buildSourceImageFileRecord('20260101', objectKey, filePath, 1)
+      expect(record.relativePath).toBe('source-images/20260101.png')
+      expect(record.objectKey).toBe(objectKey)
+      expect(resolveReusableSourceImageRecord(directory, { ...record, byteSize: 5 })).toEqual(record)
+      expect(getLocalImageName('20260101', objectKey)).toBe('20260101.png')
+    }
+    expect(() => getLocalImageName('../escape', 'source-images/a.png')).toThrow('Unsafe')
+
+    const staleRow = {
+      commissionId: 1,
+      commissionFileName: '20260101',
+      objectKey: 'source-images/20260101/new.png',
+      mimeType: 'image/png',
+      byteSize: 3,
+      sha256: createHash('sha256').update('new').digest('hex'),
+    }
+    writeFileSync(filePath, 'old')
+    expect(resolveReusableSourceImageRecord(directory, staleRow)).toBeNull()
   })
 
   it('快照复用校验两份 revision、期望版本和实际图片字节', async () => {
@@ -160,14 +235,17 @@ describe('事实源快照导出', () => {
     ]
     const snapshot = createSnapshot(content, manifest)
     saveFixture(directory, snapshot)
+
     const revision = snapshot.content.meta.revision
     expect(verifyExistingSnapshot(directory, revision)).toBe(revision)
     expect(() => verifyExistingSnapshot(directory, 'old-version')).toThrow('revision')
+
     vi.stubEnv('FACT_SOURCE_USE_EXISTING_SNAPSHOT', '1')
     vi.stubEnv('WEB_BUILD_CACHE_TOKEN', revision)
     await main(['--output-root', directory])
     expect(spawnSync).not.toHaveBeenCalled()
     expect(spawn).not.toHaveBeenCalled()
+
     writeFileSync(imagePath, 'changed-image')
     expect(() => verifyExistingSnapshot(directory, revision)).toThrow('图片校验失败')
     saveFixture(directory, {
@@ -180,123 +258,16 @@ describe('事实源快照导出', () => {
     expect(() => verifyExistingSnapshot(directory)).toThrow('revision')
   })
 
-  it('单个 SQLite SELECT 读取完整快照，普通导出没有 D1 写回或第二次读取', async () => {
-    const database = new DatabaseSync(':memory:')
-    try {
-      const migrationsDirectory = path.resolve(import.meta.dirname, '../migrations')
-      database.exec(readFileSync(path.join(migrationsDirectory, '0001_admin_fact_source.sql'), 'utf8'))
-      database.exec(readFileSync(path.join(migrationsDirectory, '0002_source_image_metadata.sql'), 'utf8'))
-      database.exec(readFileSync(path.join(migrationsDirectory, '0003_rename_stale_to_archived.sql'), 'utf8'))
-      database.exec(readFileSync(path.join(migrationsDirectory, '0004_commission_identity.sql'), 'utf8'))
-      database.exec('INSERT INTO characters(name, status, sort_order) VALUES (\'fixture\', \'active\', 1)')
-      const partNames = [
-        '20250930_Q (part 1)',
-        '20250930_Q (part 2)',
-        '20241230_Q (part 1)',
-        '20241230_Q (part 2)',
-        '20241027_Q (part 1)',
-        '20241027_Q (part 2)',
-        '20240819_Q (part 1)',
-        '20240819_Q (part 2)',
-        '20250302_Q (part 1)',
-        '20250302_Q (part 2)',
-        '20240421_Gisyu (part 1)',
-        '20240421_Gisyu (part 2)',
-      ]
-      const insertPart = database.prepare(`
-        INSERT INTO commissions(id, character_id, file_name, links, commission_date, creator_name)
-        VALUES (?, 1, ?, '[]', '2024-01-01', ?)
-      `)
-      partNames.forEach((fileName, index) => insertPart.run(100 + index, fileName, `${fileName.slice(9)}`))
-      database.exec(readFileSync(path.join(migrationsDirectory, '0005_public_commission_identity_and_parts.sql'), 'utf8'))
-      database.exec('INSERT INTO commissions(id, character_id, file_name, links, commission_date, creator_name) VALUES (1, 1, \'20260929_artist_fixture\', \'[]\', \'2026-09-29\', \'artist fixture\')')
-      database.exec('INSERT INTO source_images(commission_file_name, object_key, mime_type, byte_size, sha256, commission_id) VALUES (\'20260929_artist_fixture\', \'source-images/20260929/hash.png\', \'image/png\', 5, \'sha256\', 1)')
-      database.exec('INSERT INTO home_featured_search_keywords(keyword, sort_order) VALUES (\'new remote content\', 1)')
-      const row = database.prepare(factSourceSnapshotSql).get()
-      expect(JSON.parse(String(row?.table0))).toEqual([
-        {
-          id: 1,
-          name: 'fixture',
-          status: 'active',
-          sortOrder: 1,
-        },
-      ])
-      expect(JSON.parse(String(row?.table1)).find((commission: { fileName: string }) => commission.fileName === '20260929_artist_fixture')).toEqual({
-        id: 1,
-        publicId: expect.stringMatching(/^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/),
-        characterId: 1,
-        commissionDate: '2026-09-29',
-        creatorName: 'artist fixture',
-        workGroupId: null,
-        partNumber: null,
-        fileName: '20260929_artist_fixture',
-        links: '[]',
-        design: null,
-        description: null,
-        hidden: 0,
-        keyword: null,
-      })
-      expect(JSON.parse(String(row?.table6))).toEqual([
-        {
-          commissionId: 1,
-          commissionFileName: '20260929_artist_fixture',
-          objectKey: 'source-images/20260929/hash.png',
-          mimeType: 'image/png',
-          byteSize: 5,
-          sha256: 'sha256',
-        },
-      ])
-      vi.mocked(spawnSync).mockReturnValue({
-        status: 0,
-        stdout: JSON.stringify([
-          {
-            results: [
-              { ...row, table1: '[]', table6: '[]' },
-            ],
-          },
-        ]),
-        stderr: '',
-        pid: 0,
-        signal: null,
-        output: [],
-      })
-      const directory = temporaryDirectory()
-      const old = fixture()
-      saveFixture(directory, createSnapshot(old.content, old.manifest))
-      await main(['--output-root', directory])
-      expect(spawnSync).toHaveBeenCalledTimes(1)
-      expect(spawn).not.toHaveBeenCalled()
-      const call = vi.mocked(spawnSync).mock.calls[0]
-      const args = call[1] as string[]
-      expect(args[args.indexOf('--command') + 1]).toBe(factSourceSnapshotSql)
-      expect(factSourceSnapshotSql.trimStart()).toMatch(/^SELECT /)
-      const exported = JSON.parse(readFileSync(path.join(directory, 'fact-source/content.json'), 'utf8'))
-      expect(exported.featuredSearchKeywords).toEqual(['new remote content'])
-      expect(verifyExistingSnapshot(directory)).toBe(exported.meta.revision)
-    }
-    finally {
-      database.close()
-    }
-  })
-
-  it('图片本地哈希不同于 D1 元数据时不能从旧缓存复用', () => {
-    const directory = temporaryDirectory()
-    writeFileSync(path.join(directory, '20260101.png'), 'old')
-    const row = {
-      commissionId: 1,
-      commissionFileName: '20260101',
-      objectKey: 'source-images/20260101/new.png',
-      mimeType: 'image/png',
-      byteSize: 3,
-      sha256: createHash('sha256').update('new').digest('hex'),
-    }
-    expect(resolveReusableSourceImageRecord(directory, row)).toBeNull()
-  })
-
-  it('按 D1 object_key 下载图片，只写本地快照，不回写远端 D1', async () => {
-    const objectKey = 'source-images/20260101/hash-uuid.jpg'
-    const row = Object.fromEntries(Array.from({ length: 7 }, (_, index) => [`table${index}`, '[]']))
-    row.table0 = JSON.stringify([
+  it('单个 SQLite SELECT 读取完整快照并按 D1 object_key 下载图片，无 D1 写回', async () => {
+    const { database } = createSQLiteD1()
+    database.exec(`
+      INSERT INTO characters(id, name, status, sort_order) VALUES (1, 'fixture', 'active', 1);
+      INSERT INTO commissions(id, character_id, file_name, links, commission_date, creator_name) VALUES (1, 1, '20260929_artist_fixture', '[]', '2026-09-29', 'artist fixture');
+      INSERT INTO source_images(commission_file_name, object_key, mime_type, byte_size, sha256, commission_id) VALUES ('20260929_artist_fixture', 'source-images/20260929/hash.png', 'image/png', 5, 'sha256', 1);
+      INSERT INTO home_featured_search_keywords(keyword, sort_order) VALUES ('new remote content', 1);
+    `)
+    const sqlRow = database.prepare(factSourceSnapshotSql).get() as Record<string, string>
+    expect(JSON.parse(sqlRow.table0)).toEqual([
       {
         id: 1,
         name: 'fixture',
@@ -304,534 +275,248 @@ describe('事实源快照导出', () => {
         sortOrder: 1,
       },
     ])
-    row.table1 = JSON.stringify([
-      {
-        id: 1,
-        characterId: 1,
-        commissionDate: '2026-01-01',
-        creatorName: 'creator',
-        fileName: '20260101',
-        links: '[]',
-        hidden: 0,
-      },
-    ])
-    row.table6 = JSON.stringify([
+    expect(JSON.parse(sqlRow.table1)[0]).toMatchObject({
+      id: 1,
+      publicId: expect.stringMatching(/^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/),
+      commissionDate: '2026-09-29',
+      creatorName: 'artist fixture',
+      fileName: '20260929_artist_fixture',
+    })
+    expect(JSON.parse(sqlRow.table6)).toEqual([
       {
         commissionId: 1,
-        commissionFileName: '20260101',
-        objectKey,
-        mimeType: 'image/jpeg',
+        commissionFileName: '20260929_artist_fixture',
+        objectKey: 'source-images/20260929/hash.png',
+        mimeType: 'image/png',
         byteSize: 5,
-        sha256: createHash('sha256').update('image').digest('hex'),
+        sha256: 'sha256',
       },
     ])
-    vi.mocked(spawnSync).mockReturnValue({
-      status: 0,
-      stdout: JSON.stringify([
+
+    const objectKey = 'source-images/20260101/hash-uuid.jpg'
+    mockD1Snapshot({
+      ...sqlRow,
+      table1: JSON.stringify([
         {
-          results: [row],
+          id: 1,
+          characterId: 1,
+          commissionDate: '2026-01-01',
+          creatorName: 'creator',
+          fileName: '20260101',
+          links: '[]',
+          hidden: 0,
         },
       ]),
-      stderr: '',
-      pid: 0,
-      signal: null,
-      output: [],
+      table6: JSON.stringify([
+        {
+          commissionId: 1,
+          commissionFileName: '20260101',
+          objectKey,
+          mimeType: 'image/jpeg',
+          byteSize: 5,
+          sha256: createHash('sha256').update('image').digest('hex'),
+        },
+      ]),
     })
-    vi.mocked(spawn).mockImplementation(((_command: string, args: string[]) => {
-      const child = Object.assign(new EventEmitter(), {
-        stdout: new PassThrough(),
-        stderr: new PassThrough(),
-      })
-      queueMicrotask(() => {
-        writeFileSync(args[args.indexOf('--file') + 1], 'image')
-        child.emit('close', 0)
-      })
-      return child
-    }) as unknown as typeof spawn)
+    mockR2Download((args, child) => {
+      writeFileSync(args[args.indexOf('--file') + 1]!, 'image')
+      child.emit('close', 0)
+    })
+
     const directory = temporaryDirectory()
     await main(['--output-root', directory])
     expect(spawnSync).toHaveBeenCalledTimes(1)
-    expect(spawn).toHaveBeenCalledTimes(1)
-    const downloadArgs = vi.mocked(spawn).mock.calls[0][1] as string[]
-    expect(downloadArgs[3].endsWith(`/${objectKey}`)).toBe(true)
-    const manifest = JSON.parse(readFileSync(path.join(directory, 'fact-source/source-images-manifest.json'), 'utf8'))
-    expect(manifest.files[0].objectKey).toBe(objectKey)
-    expect(manifest.files[0].relativePath).toBe('source-images/20260101.jpg')
-    expect(manifest.missing).toEqual([])
-    expect(verifyExistingSnapshot(directory)).toBe(manifest.meta.revision)
+    const syncArgs = vi.mocked(spawnSync).mock.calls[0]![1] as string[]
+    expect(syncArgs[syncArgs.indexOf('--command') + 1]).toBe(factSourceSnapshotSql)
+    expect(factSourceSnapshotSql.trimStart()).toMatch(/^SELECT /)
+    expect((vi.mocked(spawn).mock.calls[0]![1] as string[])[3]?.endsWith(`/${objectKey}`)).toBe(true)
+
+    const exported = JSON.parse(readFileSync(path.join(directory, 'fact-source/content.json'), 'utf8'))
+    expect(exported.featuredSearchKeywords).toEqual(['new remote content'])
+    expect(verifyExistingSnapshot(directory)).toBe(exported.meta.revision)
   })
 
-  it('作品缺少 source_images 行时立即失败并指出作品，不按文件名猜测 R2 key', async () => {
+  it('缺少 source_images 行时按 ID 失败不泄密文件名，并上报 D1 spawnSync 错误', async () => {
     const directory = temporaryDirectory()
     const old = fixture()
     saveFixture(directory, createSnapshot(old.content, old.manifest))
     const oldManifest = readFileSync(path.join(directory, 'fact-source/source-images-manifest.json'), 'utf8')
-    const fileNames = ['20260101', '20260102_orphan', '20260103_orphan']
-    const row = Object.fromEntries(Array.from({ length: 7 }, (_, index) => [`table${index}`, '[]']))
-    row.table0 = JSON.stringify([
-      {
-        id: 1,
-        name: 'fixture',
-        status: 'active',
-        sortOrder: 1,
-      },
-    ])
-    row.table1 = JSON.stringify(fileNames.map((fileName, index) => ({
-      id: index + 1,
-      characterId: 1,
-      commissionDate: `2026-01-0${index + 1}`,
-      creatorName: 'creator',
-      fileName,
-      links: '[]',
-      hidden: 0,
-    })))
-    row.table6 = JSON.stringify([
-      {
-        commissionId: 1,
-        commissionFileName: '20260101',
-        objectKey: '20260101.jpg',
-        mimeType: 'image/jpeg',
-        byteSize: 5,
-        sha256: createHash('sha256').update('image').digest('hex'),
-      },
-    ])
-    vi.mocked(spawnSync).mockReturnValue({
-      status: 0,
-      stdout: JSON.stringify([
+
+    mockD1Snapshot(buildSnapshotRow({
+      commissions: ['20260101', '20260102_orphan', '20260103_orphan'].map((fileName, i) => ({
+        id: i + 1,
+        characterId: 1,
+        commissionDate: `2026-01-0${i + 1}`,
+        creatorName: 'creator',
+        fileName,
+        links: '[]',
+        hidden: 0,
+      })),
+      imageRows: [
         {
-          results: [row],
+          commissionId: 1,
+          commissionFileName: '20260101',
+          objectKey: '20260101.jpg',
+          mimeType: 'image/jpeg',
+          byteSize: 5,
+          sha256: createHash('sha256').update('image').digest('hex'),
         },
-      ]),
-      stderr: '',
-      pid: 0,
-      signal: null,
-      output: [],
-    })
-    // Works are named by integer id: build logs are public and asset names can carry a date and a creator.
+      ],
+    }))
     const failure = await main(['--output-root', directory]).then(() => null, (error: unknown) => String(error))
     expect(failure).toContain('#2, #3')
     expect(failure).not.toContain('orphan')
     expect(spawn).not.toHaveBeenCalled()
     expect(readFileSync(path.join(directory, 'fact-source/source-images-manifest.json'), 'utf8')).toBe(oldManifest)
-  })
 
-  it('surfaces the spawn error instead of truncated stdout when the D1 snapshot read fails', async () => {
-    const directory = temporaryDirectory()
-    const spawnError = Object.assign(new Error('spawnSync wrangler ENOBUFS'), { code: 'ENOBUFS' })
     vi.mocked(spawnSync).mockReturnValue({
       status: null,
-      stdout: '[{"results":[{"table0":"[{\\"id\\":1,',
+      stdout: '[{"results":[{"table0":"[',
       stderr: '',
       pid: 0,
       signal: 'SIGTERM',
       output: [],
-      error: spawnError,
+      error: Object.assign(new Error('spawnSync wrangler ENOBUFS'), { code: 'ENOBUFS' }),
     })
     await expect(main(['--output-root', directory])).rejects.toThrow('spawnSync wrangler ENOBUFS')
-    expect(vi.mocked(spawnSync).mock.calls[0][2]).toMatchObject({ maxBuffer: 64 * 1024 * 1024 })
+    expect(vi.mocked(spawnSync).mock.calls[0]![2]).toMatchObject({ maxBuffer: 64 * 1024 * 1024 })
   })
 
-  it('部分图片下载成功后另一张失败，旧快照及其全部图片仍可用', async () => {
+  it('部分图片失败及重取后仍缺失时中止导出并完整保留旧快照', async () => {
     const directory = temporaryDirectory()
     const imagesDirectory = path.join(directory, 'source-images')
     mkdirSync(imagesDirectory)
     const { content, manifest } = fixture()
-    const oldNames = ['20260101', '20260102', '20260103']
-    for (const name of oldNames) {
+    const oldNames = ['20260101', '20260102']
+    for (const [index, name] of oldNames.entries()) {
       const imagePath = path.join(imagesDirectory, `${name}.png`)
       writeFileSync(imagePath, `old-${name}`)
-      manifest.files.push(buildSourceImageFileRecord(name, `source-images/${name}/old.png`, imagePath, oldNames.indexOf(name) + 1))
+      manifest.files.push(buildSourceImageFileRecord(name, `source-images/${name}/old.png`, imagePath, index + 1))
     }
     const oldSnapshot = createSnapshot(content, manifest)
     saveFixture(directory, oldSnapshot)
     const oldContent = readFileSync(path.join(directory, 'fact-source/content.json'), 'utf8')
     const oldManifest = readFileSync(path.join(directory, 'fact-source/source-images-manifest.json'), 'utf8')
-    const row = Object.fromEntries(Array.from({ length: 7 }, (_, index) => [`table${index}`, '[]']))
-    row.table0 = JSON.stringify([
-      {
-        id: 1,
-        name: 'fixture',
-        status: 'active',
-        sortOrder: 1,
-      },
-    ])
-    row.table1 = JSON.stringify(oldNames.slice(0, 2).map((fileName, index) => ({
-      id: index + 1,
-      characterId: 1,
-      commissionDate: `2026-01-0${index + 1}`,
-      creatorName: 'creator',
-      fileName,
-      links: '[]',
-      hidden: 0,
-    })))
-    const imageRows = oldNames.slice(0, 2).map((commissionFileName, index) => ({
+
+    const imageRows = oldNames.map((commissionFileName, index) => ({
       commissionId: index + 1,
       commissionFileName,
-      objectKey: `source-images/${createHash('sha256').update(`new-${commissionFileName}`).digest('hex')}-12345678-1234-4123-8123-123456789abc.png`,
+      objectKey: `source-images/new-${commissionFileName}.png`,
       mimeType: 'image/png',
       byteSize: 12,
       sha256: createHash('sha256').update(`new-${commissionFileName}`).digest('hex'),
     }))
-    row.table6 = JSON.stringify(imageRows)
-    vi.mocked(spawnSync).mockReturnValue({
-      status: 0,
-      stdout: JSON.stringify([
-        {
-          results: [row],
-        },
-      ]),
-      stderr: '',
-      pid: 0,
-      signal: null,
-      output: [],
-    })
+    mockD1Snapshot(buildSnapshotRow({
+      commissions: oldNames.map((fileName, i) => ({
+        id: i + 1,
+        characterId: 1,
+        commissionDate: `2026-01-0${i + 1}`,
+        creatorName: 'c',
+        fileName,
+        links: '[]',
+        hidden: 0,
+      })),
+      imageRows,
+    }))
     vi.stubEnv('FACT_SOURCE_DOWNLOAD_CONCURRENCY', '1')
     vi.spyOn(console, 'error').mockImplementation(() => {})
-    vi.mocked(spawn).mockImplementation(((_command: string, args: string[]) => {
-      const child = Object.assign(new EventEmitter(), {
-        stdout: new PassThrough(),
-        stderr: new PassThrough(),
-      })
-      queueMicrotask(() => {
-        if (args[3].endsWith(`/${imageRows[0].objectKey}`)) {
-          writeFileSync(args[args.indexOf('--file') + 1], 'new-20260101')
-          child.emit('close', 0)
-        }
-        else {
-          child.stderr.write('NoSuchKey')
-          child.emit('close', 1)
-        }
-      })
-      return child
-    }) as unknown as typeof spawn)
+    mockR2Download((args, child) => {
+      if (args[3]?.endsWith(`/${imageRows[0]!.objectKey}`)) {
+        writeFileSync(args[args.indexOf('--file') + 1]!, 'new-20260101')
+        child.emit('close', 0)
+        return
+      }
+      child.stderr.write('NoSuchKey')
+      child.emit('close', 1)
+    })
+
     await expect(main(['--output-root', directory])).rejects.toThrow('图片导出失败')
-    // First pass downloads both, then the not-found triggers one bounded re-read + retry pass.
+    expect(spawnSync).toHaveBeenCalledTimes(2)
     expect(spawn).toHaveBeenCalledTimes(4)
     expect(readFileSync(path.join(directory, 'fact-source/content.json'), 'utf8')).toBe(oldContent)
     expect(readFileSync(path.join(directory, 'fact-source/source-images-manifest.json'), 'utf8')).toBe(oldManifest)
-    expect(readdirSync(imagesDirectory).toSorted()).toEqual(oldNames.map(name => `${name}.png`))
-    for (const name of oldNames) {
-      expect(readFileSync(path.join(imagesDirectory, `${name}.png`), 'utf8')).toBe(`old-${name}`)
-    }
+    expect(readdirSync(imagesDirectory).toSorted()).toEqual(['20260101.png', '20260102.png'])
     expect(verifyExistingSnapshot(directory)).toBe(oldSnapshot.content.meta.revision)
   })
 
-  it('图片被换图回收导致 not-found 时重取一次 D1 快照，再按新 object_key 下载并成功', async () => {
+  it('r2 not-found 时重取一次 D1 快照并成功，但哈希不匹配或 key 含 404 的瞬时错误直接中止', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
     const directory = temporaryDirectory()
-    const newObjectKey = 'source-images/new-object.jpg'
     const newBytes = 'new-bytes'
-    const oldObjectKey = 'source-images/old-object.jpg'
-    const settleRow = buildSnapshotRow({
-      characters: [
-        {
-          id: 1,
-          name: 'fixture',
-          status: 'active',
-          sortOrder: 1,
-        },
-      ],
-      commissions: [
-        {
-          id: 1,
-          characterId: 1,
-          commissionDate: '2026-01-01',
-          creatorName: 'creator',
-          fileName: '20260101',
-          links: '[]',
-          hidden: 0,
-        },
-      ],
-      imageRows: [
-        {
-          commissionId: 1,
-          commissionFileName: '20260101',
-          objectKey: newObjectKey,
-          mimeType: 'image/jpeg',
-          byteSize: newBytes.length,
-          sha256: createHash('sha256').update(newBytes).digest('hex'),
-        },
-      ],
+    mockD1Snapshot(
+      singleImageRow('source-images/old-object.jpg', 'image/jpeg', newBytes),
+      singleImageRow('source-images/new-object.jpg', 'image/jpeg', newBytes),
+    )
+    const missed: string[] = []
+    mockR2Download((args, child) => {
+      const requested = args[3]!
+      if (requested.endsWith('/source-images/new-object.jpg')) {
+        writeFileSync(args[args.indexOf('--file') + 1]!, newBytes)
+        child.emit('close', 0)
+        return
+      }
+      missed.push(requested)
+      child.stderr.write('NoSuchKey')
+      child.emit('close', 1)
     })
-    const initialRow = buildSnapshotRow({
-      characters: [
-        {
-          id: 1,
-          name: 'fixture',
-          status: 'active',
-          sortOrder: 1,
-        },
-      ],
-      commissions: [
-        {
-          id: 1,
-          characterId: 1,
-          commissionDate: '2026-01-01',
-          creatorName: 'creator',
-          fileName: '20260101',
-          links: '[]',
-          hidden: 0,
-        },
-      ],
-      imageRows: [
-        {
-          commissionId: 1,
-          commissionFileName: '20260101',
-          objectKey: oldObjectKey,
-          mimeType: 'image/jpeg',
-          byteSize: newBytes.length,
-          sha256: createHash('sha256').update(newBytes).digest('hex'),
-        },
-      ],
-    })
-    // First D1 read serves the pre-replacement snapshot, the retry read serves the committed one.
-    vi.mocked(spawnSync)
-      .mockReturnValueOnce({
-        status: 0,
-        stdout: JSON.stringify([
-          {
-            results: [initialRow],
-          },
-        ]),
-        stderr: '',
-        pid: 0,
-        signal: null,
-        output: [],
-      })
-      .mockReturnValueOnce({
-        status: 0,
-        stdout: JSON.stringify([
-          {
-            results: [settleRow],
-          },
-        ]),
-        stderr: '',
-        pid: 0,
-        signal: null,
-        output: [],
-      })
-    const downloadedKeys: string[] = []
-    vi.mocked(spawn).mockImplementation(((_command: string, args: string[]) => {
-      const child = Object.assign(new EventEmitter(), {
-        stdout: new PassThrough(),
-        stderr: new PassThrough(),
-      })
-      const requestedKey = args[3]
-      queueMicrotask(() => {
-        if (requestedKey.endsWith(`/${newObjectKey}`)) {
-          writeFileSync(args[args.indexOf('--file') + 1], newBytes)
-          child.emit('close', 0)
-          return
-        }
-        downloadedKeys.push(requestedKey)
-        child.stderr.write('NoSuchKey')
-        child.emit('close', 1)
-      })
-      return child
-    }) as unknown as typeof spawn)
 
     await main(['--output-root', directory])
-
     expect(spawnSync).toHaveBeenCalledTimes(2)
-    expect(downloadedKeys).toEqual([`commission-index-images/${oldObjectKey}`])
-    const manifest = JSON.parse(readFileSync(path.join(directory, 'fact-source/source-images-manifest.json'), 'utf8'))
-    expect(manifest.files[0].objectKey).toBe(newObjectKey)
-    expect(manifest.missing).toEqual([])
-    expect(verifyExistingSnapshot(directory)).toBe(manifest.meta.revision)
-  })
+    expect(missed).toEqual(['commission-index-images/source-images/old-object.jpg'])
+    expect(verifyExistingSnapshot(directory)).toBeTruthy()
 
-  it('重取快照后旧 key 仍缺失时按边界中止导出，只读取两次 D1', async () => {
-    const directory = temporaryDirectory()
-    const old = fixture()
-    saveFixture(directory, createSnapshot(old.content, old.manifest))
-    const oldManifest = readFileSync(path.join(directory, 'fact-source/source-images-manifest.json'), 'utf8')
-    const imageRows = [
-      {
-        commissionId: 1,
-        commissionFileName: '20260101',
-        objectKey: 'source-images/gone.jpg',
-        mimeType: 'image/jpeg',
-        byteSize: 5,
-        sha256: 'sha256',
-      },
-    ]
-    // Both reads return the same stale key, so the bounded retry must give up.
-    const staleRow = buildSnapshotRow({
-      characters: [
-        {
-          id: 1,
-          name: 'fixture',
-          status: 'active',
-          sortOrder: 1,
-        },
-      ],
-      commissions: [
-        {
-          id: 1,
-          characterId: 1,
-          commissionDate: '2026-01-01',
-          creatorName: 'creator',
-          fileName: '20260101',
-          links: '[]',
-          hidden: 0,
-        },
-      ],
-      imageRows,
-    })
-    mockD1Snapshot(staleRow)
+    // Hash mismatch must abort without re-reading D1.
+    vi.clearAllMocks()
     vi.spyOn(console, 'error').mockImplementation(() => {})
-    vi.mocked(spawn).mockImplementation(((_command: string, _args: string[]) => {
-      const child = Object.assign(new EventEmitter(), {
-        stdout: new PassThrough(),
-        stderr: new PassThrough(),
-      })
-      queueMicrotask(() => {
-        child.stderr.write('NoSuchKey')
-        child.emit('close', 1)
-      })
-      return child
-    }) as unknown as typeof spawn)
-
-    await expect(main(['--output-root', directory])).rejects.toThrow('图片导出失败')
-
-    expect(spawnSync).toHaveBeenCalledTimes(2)
-    expect(readFileSync(path.join(directory, 'fact-source/source-images-manifest.json'), 'utf8')).toBe(oldManifest)
-  })
-
-  it('下载对象的字节与读取的 D1 快照不一致时立即中止，不重取快照', async () => {
-    const directory = temporaryDirectory()
-    const staleRow = buildSnapshotRow({
-      characters: [
-        {
-          id: 1,
-          name: 'fixture',
-          status: 'active',
-          sortOrder: 1,
-        },
-      ],
-      commissions: [
-        {
-          id: 1,
-          characterId: 1,
-          commissionDate: '2026-01-01',
-          creatorName: 'creator',
-          fileName: '20260101',
-          links: '[]',
-          hidden: 0,
-        },
-      ],
-      imageRows: [
-        {
-          commissionId: 1,
-          commissionFileName: '20260101',
-          objectKey: 'source-images/hash.jpg',
-          mimeType: 'image/jpeg',
-          byteSize: 5,
-          sha256: createHash('sha256').update('expected').digest('hex'),
-        },
-      ],
+    mockD1Snapshot(singleImageRow('source-images/hash.jpg', 'image/jpeg', 'expected'))
+    mockR2Download((args, child) => {
+      writeFileSync(args[args.indexOf('--file') + 1]!, 'mismatch')
+      child.emit('close', 0)
     })
-    mockD1Snapshot(staleRow)
-    vi.spyOn(console, 'error').mockImplementation(() => {})
-    vi.mocked(spawn).mockImplementation(((_command: string, args: string[]) => {
-      const child = Object.assign(new EventEmitter(), {
-        stdout: new PassThrough(),
-        stderr: new PassThrough(),
-      })
-      queueMicrotask(() => {
-        writeFileSync(args[args.indexOf('--file') + 1], 'mismatch')
-        child.emit('close', 0)
-      })
-      return child
-    }) as unknown as typeof spawn)
-
     await expect(main(['--output-root', directory])).rejects.toThrow('图片导出失败')
-
     expect(spawnSync).toHaveBeenCalledTimes(1)
-  })
 
-  function singleImageRow(objectKey: string, mimeType: string, bytes: string) {
-    return buildSnapshotRow({
-      characters: [
-        {
-          id: 1,
-          name: 'fixture',
-          status: 'active',
-          sortOrder: 1,
-        },
-      ],
-      commissions: [
-        {
-          id: 1,
-          characterId: 1,
-          commissionDate: '2024-04-21',
-          creatorName: 'creator',
-          fileName: '20240421',
-          links: '[]',
-          hidden: 0,
-        },
-      ],
-      imageRows: [
-        {
-          commissionId: 1,
-          commissionFileName: '20240421',
-          objectKey,
-          mimeType,
-          byteSize: bytes.length,
-          sha256: createHash('sha256').update(bytes).digest('hex'),
-        },
-      ],
-    })
-  }
-
-  it('treats a transient failure as a hard failure even when the key and path contain "404"', async () => {
-    const directory = temporaryDirectory()
-    const objectKey = 'source-images/20240421-404.jpg'
-    mockD1Snapshot(singleImageRow(objectKey, 'image/jpeg', 'image'))
+    // Transient error with "404" in key/path retries 3 times and never re-reads D1.
+    vi.clearAllMocks()
     vi.spyOn(console, 'error').mockImplementation(() => {})
-    vi.mocked(spawn).mockImplementation(((_command: string, args: string[]) => {
-      const child = Object.assign(new EventEmitter(), {
-        stdout: new PassThrough(),
-        stderr: new PassThrough(),
-      })
-      queueMicrotask(() => {
-        child.stderr.write(`Downloading "${args[3]}" to "${args[args.indexOf('--file') + 1]}"\n✘ [ERROR] fetch failed: ECONNRESET`)
-        child.emit('close', 1)
-      })
-      return child
-    }) as unknown as typeof spawn)
-
+    mockD1Snapshot(singleImageRow('source-images/20240421-404.jpg', 'image/jpeg', 'image'))
+    mockR2Download((args, child) => {
+      child.stderr.write(`Downloading "${args[3]}" to "${args[args.indexOf('--file') + 1]}"\n✘ [ERROR] fetch failed: ECONNRESET`)
+      child.emit('close', 1)
+    })
     await expect(main(['--output-root', directory])).rejects.toThrow()
-
-    // Retried as a transient error, never re-read D1 as if the object had been replaced.
     expect(spawn).toHaveBeenCalledTimes(3)
     expect(spawnSync).toHaveBeenCalledTimes(1)
   })
 
-  it('records the D1 mime type for downloaded and reused images alike, so the revision ignores cache state', async () => {
-    const directory = temporaryDirectory()
-    // The row says PNG while the key ends in .jpg: both paths must agree on one value.
-    mockD1Snapshot(singleImageRow('source-images/hash-uuid.jpg', 'image/png', 'image'))
-    vi.mocked(spawn).mockImplementation(((_command: string, args: string[]) => {
-      const child = Object.assign(new EventEmitter(), {
-        stdout: new PassThrough(),
-        stderr: new PassThrough(),
-      })
-      queueMicrotask(() => {
-        writeFileSync(args[args.indexOf('--file') + 1], 'image')
-        child.emit('close', 0)
-      })
-      return child
-    }) as unknown as typeof spawn)
-    const readManifest = () => JSON.parse(readFileSync(path.join(directory, 'fact-source/source-images-manifest.json'), 'utf8'))
+  it('resolveOfflineFactSourceTarget 拒绝覆盖真实生成目录或非 fixture 快照', () => {
+    const webRoot = temporaryDirectory()
+    const writeContent = (dir: string, databaseBinding: string) => {
+      mkdirSync(path.join(dir, 'fact-source'), { recursive: true })
+      writeFileSync(path.join(dir, 'fact-source', 'content.json'), JSON.stringify({
+        meta: { databaseBinding },
+      }))
+    }
 
-    await main(['--output-root', directory])
-    const downloaded = readManifest()
-    await main(['--output-root', directory])
-    const reused = readManifest()
+    expect(resolveOfflineFactSourceTarget(webRoot, undefined).directory).toBe(path.join(webRoot, 'generated', 'fact-source'))
+    expect(resolveOfflineFactSourceTarget(webRoot, 'generated-fixture').directory).toBe(path.join(webRoot, 'generated-fixture', 'fact-source'))
 
-    expect(spawn).toHaveBeenCalledTimes(1)
-    expect(downloaded.files[0].mimeType).toBe('image/png')
-    expect(reused.files[0].mimeType).toBe('image/png')
-    expect(reused.meta.revision).toBe(downloaded.meta.revision)
+    mkdirSync(path.join(webRoot, 'generated'))
+    symlinkSync(path.join(webRoot, 'generated'), path.join(webRoot, 'alias'))
+    for (const value of [
+      'generated',
+      path.join(webRoot, 'generated'),
+      'alias',
+      'generated/../generated',
+    ]) {
+      expect(() => resolveOfflineFactSourceTarget(webRoot, value)).toThrow(/real export/)
+    }
+
+    writeContent(path.join(webRoot, 'generated'), 'DB')
+    expect(() => resolveOfflineFactSourceTarget(webRoot, undefined)).toThrow(/real snapshot/)
+    writeContent(path.join(webRoot, 'other'), 'DB')
+    expect(() => resolveOfflineFactSourceTarget(webRoot, 'other')).toThrow(/real snapshot/)
+    writeContent(path.join(webRoot, 'fx'), 'fixture')
+    expect(() => resolveOfflineFactSourceTarget(webRoot, 'fx')).not.toThrow()
   })
 })

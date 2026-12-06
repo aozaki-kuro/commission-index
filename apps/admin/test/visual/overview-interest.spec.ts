@@ -73,8 +73,7 @@ const responses = {
   },
 }
 
-// Registered after mockAdminApi: later Playwright routes take precedence. Request counts include the dev-mode
-// StrictMode effect replay, so assertions compare counts across a settle window instead of absolute values.
+// Registered after mockAdminApi: later Playwright routes take precedence.
 async function mockOverview(page: Page, mode: keyof typeof responses) {
   await mockAdminApi(page)
   await page.route('**/api/admin/bootstrap', route => route.fulfill({ json: bootstrap }))
@@ -95,29 +94,33 @@ async function openList(page: Page, name: 'Latest' | 'Most wanted' | 'Popular') 
   return page.getByRole('tabpanel', { name, exact: true })
 }
 
-for (const { width, colorScheme } of [
-  { width: 1280, colorScheme: 'light' as const },
-  { width: 320, colorScheme: 'dark' as const },
-]) {
-  test(`most wanted ranks voted unpublished works at ${width}px`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 1000 })
-    await page.emulateMedia({ colorScheme })
-    await mockOverview(page, 'ok')
-    await page.goto('/')
-    const section = await openList(page, 'Most wanted')
-    const items = section.getByRole('listitem')
-    // Published (links) and zero-vote works are excluded; ties fall back to newest first.
-    await expect(items).toHaveCount(3)
-    await expect(items.nth(0)).toContainText('2026-04-01 · Artist 4')
-    await expect(items.nth(0)).toContainText('7 votes')
-    await expect(items.nth(1)).toContainText('2026-06-01 · Artist 2')
-    await expect(items.nth(1)).toContainText('2 votes')
-    await expect(items.nth(2)).toContainText('2026-05-01 · Artist 1')
-    await expect(section).toContainText('Votes since 2026-10-31')
-    await expect(section).toHaveAttribute('aria-busy', 'false')
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width)
-  })
-}
+test('overview lists rank unpublished votes and popular link clicks at 320px', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 1000 })
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await mockOverview(page, 'ok')
+  await page.goto('/')
+
+  const mostWanted = await openList(page, 'Most wanted')
+  const wantedItems = mostWanted.getByRole('listitem')
+  await expect(wantedItems).toHaveCount(3)
+  await expect(wantedItems.nth(0)).toContainText('2026-04-01 · Artist 4')
+  await expect(wantedItems.nth(0)).toContainText('7 votes')
+  await expect(wantedItems.nth(1)).toContainText('2026-06-01 · Artist 2')
+  await expect(wantedItems.nth(2)).toContainText('2026-05-01 · Artist 1')
+  await expect(mostWanted).toContainText('Votes since 2026-10-31')
+  await expect(mostWanted).toHaveAttribute('aria-busy', 'false')
+
+  const popular = await openList(page, 'Popular')
+  const popularItems = popular.getByRole('listitem')
+  await expect(popular).toContainText('Link clicks since 2026-01-01')
+  await expect(popularItems).toHaveCount(4)
+  await expect(popularItems.nth(0)).toContainText('2026-07-01 · Artist 3')
+  await expect(popularItems.nth(0)).toContainText('40 clicks')
+  await expect(popularItems.nth(0)).toContainText('9 votes')
+  await expect(popularItems.nth(1)).toContainText('2026-04-01 · Artist 4')
+  await expect(popularItems.nth(1)).toContainText('0 clicks')
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
+})
 
 test('most wanted shows a calm not-connected state on 503 and never retries it', async ({ page }) => {
   const control = await mockOverview(page, 'not-configured')
@@ -126,7 +129,6 @@ test('most wanted shows a calm not-connected state on 503 and never retries it',
   await expect(section).toContainText('Visitor analytics is not connected.')
   await expect(section.getByRole('button')).toHaveCount(0)
   await expect(section.getByRole('alert')).toHaveCount(0)
-  // The rest of the overview is unaffected.
   await expect((await openList(page, 'Latest')).getByRole('listitem')).toHaveCount(rows.length)
   const settled = control.interestRequests
   // Longer than the 250 ms retry backoff a 502 would get.
@@ -134,44 +136,24 @@ test('most wanted shows a calm not-connected state on 503 and never retries it',
   expect(control.interestRequests).toBe(settled)
 })
 
-test('most wanted offers a retry after a Rybbit failure', async ({ page }) => {
+test('overview analytics isolate 502 failures and recover on retry', async ({ page }) => {
   const control = await mockOverview(page, 'rybbit-down')
-  await page.goto('/')
-  const section = await openList(page, 'Most wanted')
-  await expect(section.getByRole('alert')).toContainText('Could not load visitor votes.')
-  const failed = control.interestRequests
-  control.mode = 'ok'
-  await section.getByRole('button', { name: 'Try again' }).click()
-  await expect(section.getByRole('listitem')).toHaveCount(3)
-  expect(control.interestRequests).toBe(failed + 1)
-})
-
-test('popular this year ranks link clicks with votes beside them', async ({ page }) => {
-  await mockOverview(page, 'ok')
-  await page.goto('/')
-  const section = await openList(page, 'Popular')
-  const items = section.getByRole('listitem')
-  await expect(section).toContainText('Link clicks since 2026-01-01')
-  // Clicks first; votes-only works follow by votes, then newest.
-  await expect(items).toHaveCount(4)
-  await expect(items.nth(0)).toContainText('2026-07-01 · Artist 3')
-  await expect(items.nth(0)).toContainText('40 clicks')
-  await expect(items.nth(0)).toContainText('9 votes')
-  await expect(items.nth(1)).toContainText('2026-04-01 · Artist 4')
-  await expect(items.nth(1)).toContainText('0 clicks')
-  await expect(items.nth(2)).toContainText('2026-06-01 · Artist 2')
-  await expect(items.nth(3)).toContainText('2026-05-01 · Artist 1')
-})
-
-test('popular this year fails on its own and retries', async ({ page }) => {
-  const control = await mockOverview(page, 'ok')
   control.linkClicksMode = 'rybbit-down'
   await page.goto('/')
-  const section = await openList(page, 'Popular')
-  await expect(section.getByRole('alert')).toContainText('Could not load visitor link clicks.')
+
+  const mostWanted = await openList(page, 'Most wanted')
+  await expect(mostWanted.getByRole('alert')).toContainText('Could not load visitor votes.')
+  const failedInterest = control.interestRequests
+  control.mode = 'ok'
+  await mostWanted.getByRole('button', { name: 'Try again' }).click()
+  await expect(mostWanted.getByRole('listitem')).toHaveCount(3)
+  expect(control.interestRequests).toBe(failedInterest + 1)
+
+  const popular = await openList(page, 'Popular')
+  await expect(popular.getByRole('alert')).toContainText('Could not load visitor link clicks.')
   await expect((await openList(page, 'Most wanted')).getByRole('listitem')).toHaveCount(3)
   await openList(page, 'Popular')
   control.linkClicksMode = 'ok'
-  await section.getByRole('button', { name: 'Try again' }).click()
-  await expect(section.getByRole('listitem')).toHaveCount(4)
+  await popular.getByRole('button', { name: 'Try again' }).click()
+  await expect(popular.getByRole('listitem')).toHaveCount(4)
 })

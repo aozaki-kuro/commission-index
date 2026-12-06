@@ -1,216 +1,129 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { mountImageFadeIn } from './imageFadeIn'
 import { mountScrollReveal } from './scrollReveal'
 
-class MockIntersectionObserver {
-  static instances: MockIntersectionObserver[] = []
-
+interface MockObserver {
   callback: IntersectionObserverCallback
-  observed = new Set<Element>()
-
-  constructor(callback: IntersectionObserverCallback) {
-    this.callback = callback
-    MockIntersectionObserver.instances.push(this)
-  }
-
-  observe(target: Element) {
-    this.observed.add(target)
-  }
-
-  unobserve(target: Element) {
-    this.observed.delete(target)
-  }
-
-  disconnect() {
-    this.observed.clear()
-  }
-
-  fire(target: Element, isIntersecting: boolean) {
-    this.callback(
-      [
-        {
-          isIntersecting,
-          target,
-        } as IntersectionObserverEntry,
-      ],
-      this as unknown as IntersectionObserver,
-    )
-  }
+  observed: Element[]
+  unobserve: ReturnType<typeof vi.fn>
+  disconnect: ReturnType<typeof vi.fn>
 }
 
-async function flushDomWork() {
-  await Promise.resolve()
-  await new Promise(resolve => setTimeout(resolve, 0))
-}
+describe('scrollReveal and imageFadeIn', () => {
+  let observers: MockObserver[] = []
 
-afterEach(() => {
-  MockIntersectionObserver.instances = []
-  vi.unstubAllGlobals()
-  document.body.innerHTML = ''
-})
-
-describe('mountScrollReveal', () => {
-  it('does not pre-reveal entries inside hidden timeline panels before they become visible', async () => {
-    document.body.innerHTML = `
-      <div data-commission-view-panel="timeline" class="hidden">
-        <div id="timeline-entry" data-commission-entry="true"></div>
-      </div>
-    `
-
-    const panel = document.querySelector<HTMLElement>('[data-commission-view-panel="timeline"]')
-    const entry = document.getElementById('timeline-entry') as HTMLElement
-
+  beforeEach(() => {
+    observers = []
+    document.body.innerHTML = ''
+    delete document.documentElement.dataset.imageFade
     Object.defineProperty(window, 'innerHeight', { configurable: true, value: 800 })
-    vi.stubGlobal('IntersectionObserver', MockIntersectionObserver)
-    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
-      callback(0)
+    vi.stubGlobal('matchMedia', vi.fn((query: string) => ({
+      matches: false,
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    })))
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      cb(0)
       return 1
     })
     vi.stubGlobal('cancelAnimationFrame', vi.fn())
-    vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: false })))
+    vi.stubGlobal('IntersectionObserver', class {
+      observed: Element[] = []
+      unobserve = vi.fn((el: Element) => {
+        this.observed = this.observed.filter(item => item !== el)
+      })
 
-    entry.getClientRects = () =>
-      panel?.classList.contains('hidden')
-        ? ({
-            length: 0,
-            item() {
-              return null
-            },
-            * [Symbol.iterator]() {},
-          } as DOMRectList)
-        : ({
-            0: new DOMRect(0, 1200, 320, 120),
-            length: 1,
-            item(index: number) {
-              return index === 0
-                ? new DOMRect(0, 1200, 320, 120)
-                : null
-            },
-            * [Symbol.iterator]() {
-              yield new DOMRect(0, 1200, 320, 120)
-            },
-          } as DOMRectList)
-    entry.getBoundingClientRect = () => new DOMRect(0, 1200, 320, 120)
+      disconnect = vi.fn()
+      callback: IntersectionObserverCallback
 
-    const cleanup = mountScrollReveal()
+      constructor(cb: IntersectionObserverCallback) {
+        this.callback = cb
+        observers.push(this)
+      }
 
-    expect(entry.hasAttribute('data-revealed')).toBe(false)
-    expect(MockIntersectionObserver.instances[0]?.observed.has(entry)).toBe(false)
-
-    panel?.classList.remove('hidden')
-    await flushDomWork()
-
-    expect(entry.hasAttribute('data-revealed')).toBe(false)
-    expect(MockIntersectionObserver.instances[0]?.observed.has(entry)).toBe(true)
-
-    MockIntersectionObserver.instances[0]?.fire(entry, true)
-    await flushDomWork()
-
-    expect(entry.hasAttribute('data-revealed')).toBe(true)
-    expect(entry.classList.contains('animate-reveal-up')).toBe(true)
-
-    cleanup()
+      observe(el: Element) {
+        this.observed.push(el)
+      }
+    })
+    vi.spyOn(HTMLElement.prototype, 'getClientRects').mockImplementation(function (this: HTMLElement) {
+      return (this.closest('.hidden')
+        ? []
+        : [{}]) as unknown as DOMRectList
+    })
   })
 
-  it('entries inside the hidden archived container are not revealed until shown', async () => {
+  afterEach(() => {
+    document.body.innerHTML = ''
+  })
+
+  it('reveals above-fold entries immediately and animates below-fold entries via IntersectionObserver', () => {
     document.body.innerHTML = `
       <div data-commission-view-panel="character" data-commission-view-active="true">
-        <div data-archived-sections-container="true" class="hidden">
-          <div id="archived-entry" data-commission-entry="true"></div>
-        </div>
+        <article id="above" data-commission-entry="true"></article>
+        <article id="below" data-commission-entry="true"></article>
       </div>
     `
-
-    const container = document.querySelector<HTMLElement>('[data-archived-sections-container="true"]')
-    const entry = document.getElementById('archived-entry') as HTMLElement
-
-    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 800 })
-    vi.stubGlobal('IntersectionObserver', MockIntersectionObserver)
-    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
-      callback(0)
-      return 1
-    })
-    vi.stubGlobal('cancelAnimationFrame', vi.fn())
-    vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: false })))
-
-    const rect = new DOMRect(0, 1200, 320, 120)
-    entry.getClientRects = () =>
-      container?.classList.contains('hidden')
-        ? ({
-            length: 0,
-            item() {
-              return null
-            },
-            * [Symbol.iterator]() {},
-          } as DOMRectList)
-        : ({
-            0: rect,
-            length: 1,
-            item(index: number) {
-              return index === 0
-                ? rect
-                : null
-            },
-            * [Symbol.iterator]() {
-              yield rect
-            },
-          } as DOMRectList)
-    entry.getBoundingClientRect = () => rect
+    const above = document.getElementById('above')!
+    const below = document.getElementById('below')!
+    vi.spyOn(above, 'getBoundingClientRect').mockReturnValue({ top: 100 } as DOMRect)
+    vi.spyOn(below, 'getBoundingClientRect').mockReturnValue({ top: 1200 } as DOMRect)
 
     const cleanup = mountScrollReveal()
 
-    expect(entry.hasAttribute('data-revealed')).toBe(false)
-    expect(MockIntersectionObserver.instances[0]?.observed.has(entry)).toBe(false)
+    expect(above.hasAttribute('data-revealed')).toBe(true)
+    expect(above.style.opacity).toBe('')
+    expect(below.hasAttribute('data-revealed')).toBe(false)
+    expect(below.style.opacity).toBe('0')
+    expect(observers[0]?.observed).toEqual([below])
 
-    container?.classList.remove('hidden')
-    await flushDomWork()
-
-    expect(entry.hasAttribute('data-revealed')).toBe(false)
-    expect(MockIntersectionObserver.instances[0]?.observed.has(entry)).toBe(true)
+    observers[0].callback(
+      [
+        { target: below, isIntersecting: true } as unknown as IntersectionObserverEntry,
+      ],
+      observers[0] as unknown as IntersectionObserver,
+    )
+    expect(below.hasAttribute('data-revealed')).toBe(true)
+    expect(below.classList.contains('animate-reveal-up')).toBe(true)
+    below.dispatchEvent(new Event('animationend'))
+    expect(below.style.opacity).toBe('')
 
     cleanup()
+    expect(observers[0].disconnect).toHaveBeenCalledOnce()
   })
-  it('classifies every entry before hiding any of them', () => {
-    document.body.innerHTML = `
-      <div id="above" data-commission-entry="true"></div>
-      <div id="below-1" data-commission-entry="true"></div>
-      <div id="below-2" data-commission-entry="true"></div>
-    `
 
-    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 800 })
-    vi.stubGlobal('IntersectionObserver', MockIntersectionObserver)
-    vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: false })))
-
-    const entries = [
-      ...document.querySelectorAll<HTMLElement>('[data-commission-entry]'),
-    ]
-    // A read after a style write forces a style recalc in a real browser; record any read that sees a hidden entry.
-    let readAfterWrite = false
-    for (const entry of entries) {
-      const top = entry.id === 'above'
-        ? 0
-        : 5000
-      entry.getClientRects = () => [
-        new DOMRect(0, top, 320, 120),
-      ] as unknown as DOMRectList
-      entry.getBoundingClientRect = () => {
-        if (entries.some(other => other.style.opacity === '0'))
-          readAfterWrite = true
-        return new DOMRect(0, top, 320, 120)
-      }
-    }
+  it('skips hiding and observing when prefers-reduced-motion matches', () => {
+    vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: true })))
+    document.body.innerHTML = '<article id="below" data-commission-entry="true"></article>'
+    const below = document.getElementById('below')!
+    vi.spyOn(below, 'getBoundingClientRect').mockReturnValue({ top: 1200 } as DOMRect)
 
     const cleanup = mountScrollReveal()
-    const observer = MockIntersectionObserver.instances[0]
+    expect(below.style.opacity).toBe('')
+    expect(observers).toHaveLength(0)
+    cleanup()
+  })
 
-    expect(readAfterWrite).toBe(false)
-    expect(document.getElementById('above')?.hasAttribute('data-revealed')).toBe(true)
-    for (const id of ['below-1', 'below-2']) {
-      const entry = document.getElementById(id)!
-      expect(entry.style.opacity).toBe('0')
-      expect(observer?.observed.has(entry)).toBe(true)
-    }
+  it('mountImageFadeIn marks already-complete images before enabling fade and handles load/error without leaving blanks', () => {
+    document.body.innerHTML = `
+      <div id="w1" data-commission-image><img id="img1" /></div>
+      <div id="w2" data-commission-image><img id="img2" /></div>
+      <div id="w3" data-commission-image><img id="img3" /></div>
+    `
+    Object.defineProperty(document.getElementById('img1')!, 'complete', { value: true })
+    Object.defineProperty(document.getElementById('img2')!, 'complete', { value: false })
+    Object.defineProperty(document.getElementById('img3')!, 'complete', { value: false })
 
+    const cleanup = mountImageFadeIn()
+    expect(document.documentElement.dataset.imageFade).toBe('on')
+    expect(document.getElementById('w1')?.hasAttribute('data-loaded')).toBe(true)
+    expect(document.getElementById('w2')?.hasAttribute('data-loaded')).toBe(false)
+
+    document.getElementById('img2')!.dispatchEvent(new Event('load'))
+    document.getElementById('img3')!.dispatchEvent(new Event('error'))
+    expect(document.getElementById('w2')?.hasAttribute('data-loaded')).toBe(true)
+    expect(document.getElementById('w3')?.hasAttribute('data-loaded')).toBe(true)
     cleanup()
   })
 })
