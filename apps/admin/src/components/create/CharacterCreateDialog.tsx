@@ -33,7 +33,6 @@ export function CharacterCreateDialog({
       }}
     >
       <DialogContent
-        className="w-[calc(100%-2rem)]"
         aria-describedby={undefined}
         onEscapeKeyDown={(event) => {
           if (isSavingCharacter) {
@@ -53,7 +52,7 @@ export function CharacterCreateDialog({
         }}
       >
         <DialogHeader>
-          <DialogTitle className="text-lg font-semibold text-gray-800 dark:text-gray-100">New character</DialogTitle>
+          <DialogTitle className="text-base font-semibold text-gray-900 dark:text-gray-100">New character</DialogTitle>
           <DialogCloseButton disabled={isSavingCharacter} />
         </DialogHeader>
         <AddCharacterForm

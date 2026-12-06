@@ -98,7 +98,7 @@ function SelectItem({
       className={cn(
         `
           relative flex w-full items-center justify-between gap-3
-          rounded-md px-3 py-2 text-sm text-gray-700 transition outline-none
+          rounded-md px-3 py-2 text-sm text-gray-700 transition-colors outline-none
           select-none
           focus:bg-gray-900/5 focus:text-gray-900
           data-disabled:pointer-events-none data-disabled:opacity-50
