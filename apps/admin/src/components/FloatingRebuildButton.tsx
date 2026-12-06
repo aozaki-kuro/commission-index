@@ -29,8 +29,8 @@ export function FloatingRebuildButton() {
   const toneStyles = status === 'error' || status === 'unconfirmed'
     ? 'border-red-300 text-red-600 hover:border-red-400 dark:border-red-700 dark:text-red-300 dark:hover:border-red-600'
     : status === 'success'
-      ? 'border-emerald-300 text-emerald-600 dark:border-emerald-700 dark:text-emerald-300'
-      : 'border-amber-400 text-amber-600 hover:border-amber-500 hover:text-amber-700 dark:border-amber-500 dark:text-amber-300 dark:hover:border-amber-400 dark:hover:text-amber-200'
+      ? 'border-emerald-300 text-emerald-700 dark:border-emerald-700 dark:text-emerald-300'
+      : 'border-amber-400 text-amber-700 hover:border-amber-500 hover:text-amber-800 dark:border-amber-500 dark:text-amber-300 dark:hover:border-amber-400 dark:hover:text-amber-200'
 
   return (
     <FloatingNotice tone={status === 'error'

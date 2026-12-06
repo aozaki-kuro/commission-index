@@ -36,11 +36,11 @@ const hasDescription = Boolean(description)
 
 const displayLinks = selectDisplayLinks({ links, designLink })
 const hasPublishedLinks = displayLinks.mainLinks.length > 0
-const rootClass = `flex w-full flex-wrap items-center gap-y-2 font-mono text-xs text-gray-800 md:text-sm dark:text-gray-300 ${className}`.trim()
+const rootClass = `flex w-full flex-wrap items-center gap-y-2 font-mono text-caption text-gray-800 md:text-sm dark:text-gray-300 ${className}`.trim()
 ---
 
 <div class={rootClass}>
-  <div class="flex items-center">
+  <div class="flex flex-wrap items-center">
     {formattedDate
       ? (
           <a

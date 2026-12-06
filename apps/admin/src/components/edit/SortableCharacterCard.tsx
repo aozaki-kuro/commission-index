@@ -102,7 +102,7 @@ export function SortableCharacterCard({
       className={isDragging ? 'opacity-55' : ''}
     >
       <div className="
-        @container/thumbnails admin-surface overflow-hidden rounded-xl border border-gray-200 transition
+        @container/thumbnails admin-surface overflow-hidden rounded-xl border border-gray-200
         dark:border-gray-800
       "
       >
@@ -195,7 +195,7 @@ export function SortableCharacterCard({
           </div>
 
           <span className="
-            shrink-0 text-right text-xs tabular-nums font-normal text-gray-500
+            shrink-0 text-right text-caption tabular-nums font-normal text-gray-500
             dark:text-gray-300
           "
           >
@@ -347,7 +347,7 @@ export function SortableCharacterCard({
                         {' '}
                         {commissionLoadError}
                       </span>
-                      <button type="button" onClick={onRetryLoad} className="shrink-0 font-medium underline underline-offset-2">Try again</button>
+                      <button type="button" onClick={onRetryLoad} className="shrink-0 rounded-sm font-medium underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2">Try again</button>
                     </div>
                   )
                 : null}

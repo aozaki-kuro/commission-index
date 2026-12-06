@@ -16,7 +16,7 @@ export function SortableDivider({
       "
       />
       <span className="
-        shrink-0 text-xs font-medium text-gray-500
+        shrink-0 text-caption tabular-nums font-medium text-gray-500
         dark:text-gray-400
       "
       >

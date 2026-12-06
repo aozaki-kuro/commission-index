@@ -119,7 +119,7 @@ test.describe('home desktop shells', () => {
     )
   })
 
-  // Guards the two-column chip field: 12px chips, characters | artists, and the overhang past the page column.
+  // Guards the two-column chip field: 13px chips, characters | artists, and the overhang past the page column.
   test('desktop keyword browse popover stays visually stable when open', async ({ page }) => {
     await page.goto('/')
     const trigger = page.locator('#search-browse-trigger')
@@ -167,10 +167,17 @@ test.describe('home mobile floating menus', () => {
   // Guards the chip field's row rule: tinted name rows, a name chip leading its outlined terms, and their wraps.
   test('mobile keyword browse panel stays visually stable when open', async ({ page }) => {
     await page.goto('/')
-    const trigger = page.locator('[data-mobile-keyword-button-root="true"] button')
+    const keywordRoot = page.locator('[data-mobile-keyword-button-root="true"]')
+    const trigger = keywordRoot.locator('button')
     const panel = page.locator('#search-browse-popover')
     await trigger.waitFor()
     await prepareStablePage(page)
+    // The floating keyword button yields while #search-browse-trigger is on screen; scroll past it and nudge up to reveal.
+    await page.evaluate(() => window.scrollTo(0, 900))
+    await page.evaluate(() => new Promise(requestAnimationFrame))
+    await page.evaluate(() => window.scrollTo(0, 880))
+    await expect(keywordRoot).not.toHaveAttribute('data-floating-search-visible', '')
+    await expect(keywordRoot).not.toHaveAttribute('data-floating-hidden', '')
     await trigger.click()
     await expect(panel).toBeVisible()
 

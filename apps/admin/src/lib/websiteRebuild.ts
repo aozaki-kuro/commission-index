@@ -103,7 +103,7 @@ export function queueWebsiteRebuild(): Promise<void> {
       const detail = lastPollError instanceof Error
         ? ` Last check failed: ${lastPollError.message}`
         : ''
-      publishState({ status: 'unconfirmed', message: `Website update not confirmed — check the workflow.${detail}` })
+      publishState({ status: 'unconfirmed', message: `Website update not confirmed. Check the workflow.${detail}` })
     })
     .catch((error) => {
       publishState({

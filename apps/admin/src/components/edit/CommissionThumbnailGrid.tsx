@@ -112,8 +112,8 @@ export function CommissionThumbnail({
       {errorSrc === imageSrc
         ? (
             <div className="
-              flex size-full items-center justify-center text-xs text-gray-400
-              dark:text-gray-500
+              flex size-full items-center justify-center text-xs text-gray-500
+              dark:text-gray-300
             "
             >
               No image
@@ -208,7 +208,7 @@ function ThumbnailCard({
       `}
       >
         <p className={`
-          truncate text-sm font-medium
+          truncate text-sm font-medium tabular-nums
           ${isSelected
       ? `
               text-blue-700
@@ -223,7 +223,7 @@ function ThumbnailCard({
           {displayLabel}
         </p>
         <p className="
-          flex items-center justify-between gap-2 text-xs text-gray-500
+          flex items-center justify-between gap-2 text-xs tabular-nums text-gray-500
           dark:text-gray-400
         "
         >
@@ -285,7 +285,7 @@ export function CommissionThumbnailGridSkeleton({ count }: { count: number }) {
   return (
     <div className={gridStyles}>
       {Array.from({ length: count }, (_, i) => (
-        <div key={i} className="overflow-hidden rounded-lg border border-gray-200 dark:border-gray-800">
+        <div key={i} className="overflow-hidden rounded-lg border border-transparent bg-gray-100/70 dark:bg-gray-800/60">
           <div className="
             aspect-1280/525 w-full motion-safe:animate-pulse bg-gray-200/80
             dark:bg-gray-800

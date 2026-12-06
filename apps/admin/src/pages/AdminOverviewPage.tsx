@@ -286,9 +286,9 @@ export function AdminOverviewPage({ onNavigate }: { onNavigate: (path: string) =
         <dl className="grid grid-cols-2 gap-x-6 gap-y-4 @min-[34rem]/workspace:grid-cols-4">
           {metrics.map(metric => (
             <div key={metric.label} className="min-w-0">
-              <dt className="text-xs text-gray-500 dark:text-gray-400">{metric.label}</dt>
+              <dt className="text-caption text-gray-500 dark:text-gray-400">{metric.label}</dt>
               <dd className="mt-1 text-lg/6 font-medium tabular-nums text-gray-900 dark:text-gray-100">{metric.value}</dd>
-              <dd className="mt-0.5 text-xs leading-4 text-gray-500 dark:text-gray-400">{metric.detail}</dd>
+              <dd className="mt-0.5 text-caption leading-snug tabular-nums text-gray-500 dark:text-gray-400">{metric.detail}</dd>
             </div>
           ))}
         </dl>
@@ -304,7 +304,7 @@ export function AdminOverviewPage({ onNavigate }: { onNavigate: (path: string) =
                 role={visibleRebuildStatus === 'error' || visibleRebuildStatus === 'unconfirmed'
                   ? 'alert'
                   : 'status'}
-                className="text-xs text-gray-600 dark:text-gray-400"
+                className="text-caption text-gray-600 dark:text-gray-400"
               >
                 {rebuild.message ?? (visibleRebuildStatus === 'pending'
                   ? 'Waiting for the public site to confirm the update.'
@@ -316,7 +316,7 @@ export function AdminOverviewPage({ onNavigate }: { onNavigate: (path: string) =
             {isDispatching ? 'Queueing…' : 'Rebuild website'}
           </button>
         </div>
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-gray-200 pt-4 text-xs dark:border-gray-800">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-gray-200 pt-4 text-caption dark:border-gray-800">
           <p className={hasPending ? 'text-amber-700 dark:text-amber-300' : 'text-gray-500 dark:text-gray-400'}>{hasPending ? 'Saved changes are waiting to be published.' : 'You can rebuild at any time.'}</p>
           <details className="group w-full">
             <summary className="cursor-pointer rounded text-gray-500 focus-visible:outline-2 focus-visible:outline-offset-2 dark:text-gray-400">Connection details</summary>
@@ -357,7 +357,7 @@ export function AdminOverviewPage({ onNavigate }: { onNavigate: (path: string) =
             role="tablist"
             aria-label="Commission lists"
             onKeyDown={handleTabKeyDown}
-            className="grid grid-cols-3 gap-1 rounded-lg bg-gray-100/80 p-1 dark:bg-gray-950/50"
+            className="grid grid-cols-3 gap-1 rounded-lg bg-gray-100/80 p-1 dark:bg-gray-900"
           >
             {rankingTabs.map(tab => (
               <button
@@ -372,7 +372,7 @@ export function AdminOverviewPage({ onNavigate }: { onNavigate: (path: string) =
                   : -1}
                 onClick={() => setActiveRanking(tab.key)}
                 className={`
-                  inline-flex min-h-11 min-w-0 items-center justify-center rounded-md px-2 py-2 text-xs font-medium transition
+                  inline-flex min-h-11 min-w-0 items-center justify-center rounded-md px-2 py-2 text-caption font-medium transition
                   focus-visible:outline-2 focus-visible:outline-offset-2 sm:px-4 sm:text-sm
                   ${activeRanking === tab.key
                 ? 'bg-white text-gray-900 dark:bg-gray-800 dark:text-gray-100'
@@ -395,7 +395,7 @@ export function AdminOverviewPage({ onNavigate }: { onNavigate: (path: string) =
             hidden={activeRanking !== tab.key}
             className="min-w-0 space-y-3"
           >
-            {panels[tab.key].caption && <p className="text-xs tabular-nums text-gray-500 dark:text-gray-400">{panels[tab.key].caption}</p>}
+            {panels[tab.key].caption && <p className="text-caption tabular-nums text-gray-500 dark:text-gray-400">{panels[tab.key].caption}</p>}
             {panels[tab.key].content}
           </div>
         ))}
@@ -463,10 +463,10 @@ function CommissionCard({ item, metrics = [], onEdit }: {
           className="aspect-1280/525 w-full rounded-md bg-gray-100 object-cover dark:bg-gray-800"
         />
         <span className="mt-2.5 flex min-w-0 items-center justify-between gap-3">
-          <span className="min-w-0 truncate text-sm font-medium text-gray-800 dark:text-gray-100" title={title}>{title}</span>
+          <span className="min-w-0 truncate text-sm font-medium tabular-nums text-gray-800 dark:text-gray-100" title={title}>{title}</span>
           <IconPencil className="size-4 shrink-0 text-gray-400 transition group-hover:text-gray-900 dark:text-gray-500 dark:group-hover:text-gray-100" stroke={1.8} aria-hidden="true" />
         </span>
-        <span className="mt-1 flex min-w-0 items-center justify-between gap-3 text-xs text-gray-500 dark:text-gray-400">
+        <span className="mt-1 flex min-w-0 items-center justify-between gap-3 text-caption text-gray-500 dark:text-gray-400">
           <span className="min-w-0 truncate">{item.characterName}</span>
           {/* The short ID stays flush right on every card; metrics sit to its left. */}
           <span className="flex shrink-0 items-center gap-3 tabular-nums">

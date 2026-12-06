@@ -115,13 +115,13 @@ function TabButton({ activeTab, count, label, onSelect, tab }: TabButtonProps) {
       {label}
       <span className={`
         inline-flex min-w-5 items-center justify-center
-        tabular-nums text-2xs leading-none
+        tabular-nums text-caption leading-none
         ${isActive
       ? `text-gray-600 dark:text-gray-300`
       : `text-gray-500 dark:text-gray-400`}
       `}
       >
-        {count ?? '–'}
+        {count ?? '—'}
       </span>
     </button>
   )
@@ -238,7 +238,7 @@ export function AdminAliasesDashboard({
           onKeyDown={handleTabKeyDown}
           className="
             grid grid-cols-3 gap-1 rounded-lg bg-gray-100/80 p-1 sm:w-fit sm:min-w-96
-            dark:bg-gray-950/50
+            dark:bg-gray-900
           "
         >
           {tabs.map(({ label, rows, tab }) => (

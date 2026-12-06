@@ -46,9 +46,9 @@ export function AdminSectionNav({ current, onNavigate, publicSiteUrl }: AdminSec
             <img src="/favicon.svg" alt="" width={16} height={16} className="size-4 shrink-0" />
             Commission Index
           </p>
-          <p className="mt-0.5 pl-6 text-xs text-gray-500 dark:text-gray-400">Private collection</p>
+          <p className="mt-0.5 pl-6 text-caption text-gray-500 dark:text-gray-400">Private collection</p>
         </div>
-        <a href={publicSiteUrl} className="inline-flex min-h-11 items-center gap-1 text-xs no-underline lg:hidden">
+        <a href={publicSiteUrl} className="inline-flex min-h-11 items-center gap-1 rounded-sm text-caption text-gray-600 no-underline focus-visible:outline-2 focus-visible:outline-offset-2 lg:hidden dark:text-gray-400">
           Public Site
           <IconArrowUpRight className="size-3.5" stroke={1.8} aria-hidden="true" />
         </a>
@@ -78,7 +78,7 @@ export function AdminSectionNav({ current, onNavigate, publicSiteUrl }: AdminSec
                     key={item.key}
                     href={item.path}
                     onNavigate={onNavigate}
-                    className="flex min-h-14 min-w-0 flex-col items-center justify-center gap-1 rounded-md px-1 text-2xs font-normal text-gray-600 no-underline transition-colors hover:bg-gray-200/40 hover:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 sm:text-xs lg:min-h-11 lg:flex-row lg:justify-start lg:gap-3 lg:px-3 lg:text-sm dark:text-gray-400 dark:hover:bg-gray-800"
+                    className="flex min-h-14 min-w-0 flex-col items-center justify-center gap-1 rounded-md px-1 text-2xs font-normal text-gray-600 no-underline transition-colors hover:bg-gray-200/40 hover:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 sm:text-xs lg:min-h-11 lg:flex-row lg:justify-start lg:gap-3 lg:px-3 lg:text-sm dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-100"
                   >
                     {content}
                   </AdminInternalLink>
@@ -89,7 +89,7 @@ export function AdminSectionNav({ current, onNavigate, publicSiteUrl }: AdminSec
 
       <div className="mt-auto hidden shrink-0 border-t border-gray-200 pt-5 lg:block dark:border-gray-800">
         <LiveBuildVersion />
-        <a href={publicSiteUrl} className="flex min-h-11 items-center justify-between px-3 text-sm text-gray-600 no-underline dark:text-gray-400">
+        <a href={publicSiteUrl} className="flex min-h-11 items-center justify-between rounded-sm px-3 text-sm text-gray-600 no-underline focus-visible:outline-2 focus-visible:outline-offset-2 dark:text-gray-400">
           Public Site
           <IconArrowUpRight className="size-4" stroke={1.8} aria-hidden="true" />
         </a>

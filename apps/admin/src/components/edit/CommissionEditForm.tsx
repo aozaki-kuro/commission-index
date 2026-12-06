@@ -380,7 +380,7 @@ export function CommissionEditForm({
           {errorSrc === imageSrc
             ? (
                 <div className="
-                  flex size-full items-center justify-center text-xs text-gray-500
+                  flex size-full items-center justify-center text-caption text-gray-500
                   dark:text-gray-300
                 "
                 >
@@ -414,7 +414,7 @@ export function CommissionEditForm({
             className="
               absolute right-3 bottom-3 inline-flex size-11 items-center
               justify-center rounded-full border border-white/20 bg-black/55
-              text-white transition
+              text-white transition-colors
               hover:bg-black/70
               focus-visible:outline-2 focus-visible:outline-offset-2
               focus-visible:outline-white
@@ -547,7 +547,7 @@ export function CommissionEditForm({
             }
           }}
         >
-          <DialogTitle className="text-lg font-bold text-gray-900 dark:text-gray-100">
+          <DialogTitle className="text-base font-semibold text-gray-900 dark:text-gray-100">
             Delete commission?
           </DialogTitle>
           <div className="mt-2 space-y-2">

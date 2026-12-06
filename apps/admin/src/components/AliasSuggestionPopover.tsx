@@ -84,7 +84,7 @@ export function AliasSuggestionPopover({
                   disabled={disabled || isSuggesting}
                   aria-label={`Regenerate suggestion for ${term}`}
                   title={`Regenerate suggestion for ${term}`}
-                  className={`${buttonStyles.icon} -mr-1.5 size-8 pointer-coarse:size-11`}
+                  className={`${buttonStyles.icon} -mr-1.5 size-8 pointer-coarse:-my-1.5 pointer-coarse:-mr-2.5 pointer-coarse:size-11`}
                 >
                   <IconRefresh
                     className={`size-4 ${isSuggesting

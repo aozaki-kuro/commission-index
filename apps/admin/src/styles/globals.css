@@ -14,9 +14,10 @@
   --color-gray-900: #171717;
   --color-gray-950: #0a0a0a;
 
-  /* Between text-xs (12px) and the 14px body; replaces ad-hoc text-[11px]. Kept in px, not rem: the mobile section nav
+  /* One step below text-xs (12px); replaces ad-hoc text-[11px]. Kept in px, not rem: the mobile section nav
      only fits 320px at 200% root text because its labels do not scale. */
   --text-2xs: 11px;
+  --text-caption: 0.8125rem;
 }
 
 @keyframes tabFade {

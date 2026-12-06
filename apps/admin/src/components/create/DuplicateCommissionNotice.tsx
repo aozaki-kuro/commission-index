@@ -8,11 +8,11 @@ interface DuplicateCommissionNoticeProps {
 
 function DuplicateDetails({ hints }: DuplicateCommissionNoticeProps) {
   return (
-    <ol className="max-h-[min(50dvh,24rem)] space-y-2 overflow-y-auto p-3">
+    <ol className="max-h-[min(50dvh,24rem)] divide-y divide-amber-200/70 overflow-y-auto px-3 py-2 dark:divide-amber-300/20">
       {hints.map(hint => (
         <li
           key={hint.commissionId}
-          className="rounded-lg border border-amber-200/70 bg-white/80 px-3 py-2 dark:border-amber-300/20 dark:bg-gray-950/30"
+          className="py-2 first:pt-0 last:pb-0"
         >
           <div className="flex min-w-0 items-center justify-between gap-3">
             <span
@@ -45,7 +45,7 @@ export function DuplicateCommissionNotice({ hints }: DuplicateCommissionNoticePr
   return (
     <FloatingNotice tone="warning" onDismiss={() => setDismissedSignature(signature)}>
       <details>
-        <summary className="cursor-pointer font-medium">
+        <summary className="cursor-pointer rounded-sm tabular-nums font-medium focus-visible:outline-2 focus-visible:outline-offset-2">
           {`${hints.length} possible duplicate ${hints.length === 1
             ? 'entry'
             : 'entries'}`}

@@ -13,12 +13,16 @@ const { label } = Astro.props as MobileKeywordButtonProps
     language (~1% of mobile sessions) lives at the end of the hamburger menu. */}
 <div
   data-mobile-keyword-button-root="true"
+  data-floating-search-visible
   class="
     pointer-events-none fixed right-8 bottom-8 z-80 size-10 opacity-100
     transition-[opacity,translate] duration-200
     data-[floating-hidden]:translate-y-[calc(100%+2rem)] data-[floating-hidden]:opacity-0
     data-[floating-hidden]:*:pointer-events-none
     motion-reduce:data-[floating-hidden]:translate-y-0
+    data-[floating-search-visible]:translate-y-[calc(100%+2rem)] data-[floating-search-visible]:opacity-0
+    data-[floating-search-visible]:*:pointer-events-none
+    motion-reduce:data-[floating-search-visible]:translate-y-0
     lg:hidden
   "
 >

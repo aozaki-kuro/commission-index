@@ -161,9 +161,8 @@ export function AdminSuggestionDashboard({ featuredKeywords, keywordOptions, isR
   return (
     <form action={formAction} className={`${adminSurfaceStyles} min-w-0`}>
       <input type="hidden" name="keywordsJson" value={JSON.stringify(selectedKeywords)} />
-      <header className="flex flex-wrap items-baseline justify-between gap-2 border-b border-gray-200 pb-5 dark:border-gray-800">
-        <p className="max-w-xl text-sm text-gray-600 dark:text-gray-300">Choose up to six keywords to help visitors explore the home page.</p>
-        <span className="tabular-nums text-xs text-gray-500 dark:text-gray-400">
+      <header className="flex items-baseline justify-end border-b border-gray-200 pb-4 dark:border-gray-800">
+        <span className="tabular-nums text-caption text-gray-500 dark:text-gray-400">
           {isReady
             ? `${selectedKeywords.length} / ${MAX_FEATURED_KEYWORDS} selected`
             : '— / 6 selected'}
@@ -174,7 +173,7 @@ export function AdminSuggestionDashboard({ featuredKeywords, keywordOptions, isR
           <section className="min-w-0 space-y-3" aria-labelledby="suggestion-order-title">
             <div className="flex items-center justify-between gap-3">
               <h3 id="suggestion-order-title" className={labelStyles}>Display order</h3>
-              <span className="text-xs text-gray-500 dark:text-gray-400">First to last</span>
+              <span className="text-caption text-gray-500 dark:text-gray-400">First to last</span>
             </div>
             <div ref={orderListRef} className="h-80 overflow-y-auto border-y border-gray-200 dark:border-gray-800">
               {!isReady
@@ -194,7 +193,7 @@ export function AdminSuggestionDashboard({ featuredKeywords, keywordOptions, isR
                     )}
             </div>
             <p className="sr-only" aria-live="polite" data-keyword-order-status>{orderAnnouncement}</p>
-            <p className="text-xs text-gray-500 dark:text-gray-400">
+            <p className="text-caption text-gray-500 dark:text-gray-400">
               <span className="hidden sm:inline">Drag to reorder, or use the arrow buttons.</span>
               <span className="sm:hidden">Use the arrow buttons to reorder.</span>
             </p>
@@ -232,7 +231,7 @@ export function AdminSuggestionDashboard({ featuredKeywords, keywordOptions, isR
                                   ? removeKeyword(keyword)
                                   : addKeyword(keyword)}
                                 disabled={!isSelected && !canAddMore}
-                                className={`max-w-full rounded-md border px-3 py-2 text-left text-sm break-words transition focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-50 ${isSelected ? 'border-gray-900 bg-gray-900 text-white dark:border-gray-100 dark:bg-gray-100 dark:text-gray-900' : 'border-gray-300 bg-transparent text-gray-600 hover:border-gray-400 hover:text-gray-900 dark:border-gray-700 dark:text-gray-300 dark:hover:text-gray-100'}`}
+                                className={`max-w-full rounded-md border px-3 py-2 pointer-coarse:min-h-11 text-left text-sm break-words transition focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-50 ${isSelected ? 'border-gray-900 bg-gray-900 text-white dark:border-gray-100 dark:bg-gray-100 dark:text-gray-900' : 'border-gray-300 bg-transparent text-gray-600 hover:border-gray-400 hover:text-gray-900 dark:border-gray-700 dark:text-gray-300 dark:hover:text-gray-100'}`}
                               >
                                 {keyword}
                               </button>
@@ -242,7 +241,7 @@ export function AdminSuggestionDashboard({ featuredKeywords, keywordOptions, isR
                       )}
               </div>
             </div>
-            <p className="text-xs text-gray-500 dark:text-gray-400">Select to add; select again to remove.</p>
+            <p className="text-caption text-gray-500 dark:text-gray-400">Select to add; select again to remove.</p>
             <div className="space-y-2 border-t border-gray-200 pt-5 dark:border-gray-800">
               <label htmlFor="suggestion-manual" className={labelStyles}>Add a keyword</label>
               <div className="flex min-w-0 gap-3">
@@ -269,7 +268,7 @@ export function AdminSuggestionDashboard({ featuredKeywords, keywordOptions, isR
       <footer className="flex flex-wrap items-center justify-between gap-4 border-t border-gray-200 pt-5 dark:border-gray-800">
         <div className="space-y-1">
           <p className="text-sm font-medium text-gray-700 dark:text-gray-200" aria-live="polite">{selection.dirty ? 'Unsaved changes' : 'Saved selection'}</p>
-          <p className="text-xs text-gray-500 dark:text-gray-400">Save, then publish to update the home page.</p>
+          <p className="text-caption text-gray-500 dark:text-gray-400">Save, then publish to update the home page.</p>
         </div>
         <SubmitButton disabled={!isReady}>Save suggestions</SubmitButton>
       </footer>
