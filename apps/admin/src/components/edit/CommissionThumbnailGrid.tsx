@@ -59,6 +59,7 @@ export function CommissionThumbnail({
   isEnabled,
   className = '',
   retryKey,
+  sourceImageHash,
 }: {
   commissionId: number
   alt: string
@@ -67,9 +68,10 @@ export function CommissionThumbnail({
   className?: string
   /** A new value lets a failed placeholder try again; a healthy image is left alone. */
   retryKey?: unknown
+  sourceImageHash?: string | null
 }) {
   const [errorSrc, setErrorSrc] = useState<string | null>(null)
-  const imageSrc = useMemo(() => getCommissionSourceImageUrl(commissionId), [commissionId])
+  const imageSrc = useMemo(() => getCommissionSourceImageUrl(commissionId, 0, sourceImageHash), [commissionId, sourceImageHash])
   const [cardRef, isNearViewport] = useNearViewport<HTMLDivElement>(isEnabled)
 
   const [imageVersion, setImageVersion] = useState(() => readPreviewImageVersion(commissionId))
@@ -79,7 +81,7 @@ export function CommissionThumbnail({
     setImageVersion(version)
   }), [commissionId])
 
-  const previewSrc = getCommissionSourceImageUrl(commissionId, imageVersion)
+  const previewSrc = getCommissionSourceImageUrl(commissionId, imageVersion, sourceImageHash)
 
   // Retry the same URL once by remounting the image, then show the fallback.
   const [retriedSrc, setRetriedSrc] = useState<string | null>(null)
@@ -190,6 +192,7 @@ function ThumbnailCard({
         alt={`Source image for ${accessibleLabel}`}
         isEnabled={hasBeenExpanded}
         retryKey={retryKey}
+        sourceImageHash={commission.sourceImageHash}
       />
 
       <div className={`

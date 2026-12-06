@@ -12,11 +12,19 @@ function getPreviewImageVersionStorageKey(commissionId: number) {
   return `admin-preview-image-version:${commissionId}`
 }
 
-export function getCommissionSourceImageUrl(commissionId: number, version = 0) {
+export function getCommissionSourceImageUrl(
+  commissionId: number,
+  version = 0,
+  sourceImageHash?: string | null,
+) {
   const url = getAdminApiUrl(`/api/admin/commissions/${commissionId}/source-image`)
-  return version > 0
-    ? `${url}?v=${version}`
-    : url
+  if (version > 0) {
+    return `${url}?v=${version}`
+  }
+  if (sourceImageHash) {
+    return `${url}?v=${encodeURIComponent(sourceImageHash)}`
+  }
+  return url
 }
 
 export function readPreviewImageVersion(commissionId: number) {

@@ -20,7 +20,7 @@ Standalone admin Cloudflare Worker: API router, D1/R2 CRUD, asset serving. Produ
 - Contract docs: `docs/api-reference.md`, `docs/ai-agent-guide.md` (sync rule lives in root `AGENTS.md`).
 - Missing `DB` / `IMAGES` bindings return 503 via `createMissingBindingResponses` in `adminApi.ts`.
 - `GET /api/admin/interest` (`adminInterest.ts`) proxies Rybbit vote counts by `commission` publicId; it is matched before any D1/R2 access, needs only the `RYBBIT_API_KEY` secret (503 if missing, 502 on Rybbit failure, single attempt) and must never echo the key. `GET /api/admin/link-clicks` follows the same contract and returns
-  raw outbound `{ url, count }` for the calendar year to date (UTC); matching URLs to commissions is admin's job.
+  raw outbound `{ url, count }` for the calendar year to date (UTC); matching URLs to commissions is admin's job. Both return `Cache-Control: private, max-age=60` on `200 OK` (errors stay `no-store`).
 - CORS: same-origin on every method; `localhost`, `*.localhost`, or `127.0.0.1` `Origin`s receive CORS headers (`getAllowedCorsOrigin`) and pass non-GET write checks (`isForgedWrite`) only when `ALLOW_LOCAL_ORIGINS=1` (`dev` `--var`; never add it to `wrangler.jsonc`). Do not infer "local" from `request.url`: `wrangler dev` reports the route host there.
 - Reads and writes (`adminData.ts`, `adminApi.ts`) require `Number.isSafeInteger(id) && id > 0` for numeric path/body IDs.
 - JSON mutation bodies are capped at 1 MiB (`readJsonBody` checks both `Content-Length` and decoded UTF-8 byte length -> `413`; invalid JSON -> `400`). Text/array bounds enforced before writes: character/creator names <= 200, descriptions/keywords <= 1000, links <= 20, URLs <= 2048, alias batches <= 1000 rows / <= 100 aliases per row / <= 200 chars per term, featured keyword inputs <= 200 items / <= 200 chars.
@@ -48,12 +48,12 @@ Standalone admin Cloudflare Worker: API router, D1/R2 CRUD, asset serving. Produ
   other upstream faults return `502`. Outbound requests never include images, character names/aliases, descriptions, or
   non-allowlisted URLs.
 - D1 allows at most 100 bound parameters per statement (the sqlite test double enforces it); never bind one
-  parameter per row of an unbounded list. A `db.batch()` counts as one query toward the per-invocation limit.
+  parameter per row of an unbounded list. A `db.batch()` counts as one query toward the per-invocation limit. Read endpoints (`/api/admin/bootstrap`, `/api/admin/aliases/bootstrap`, `/api/admin/suggestion`) batch their read queries in a single `queryBatch()` call (`adminPersistence.ts`), and `/bootstrap` + `/characters/:id/commissions` project `sourceImageHash` (`source_images.sha256`).
 - Renaming a character re-homes its `character_aliases` row in the same atomic batch (the table is keyed by the exact
   name); an existing row under the new name is merged, not replaced.
 - Editing date/creator only updates D1; it never renames, copies, moves, or deletes R2 objects. Replacing an image is a separate explicit operation.
 - `commissionDate` may not be later than today in UTC+14 (`isFutureCommissionDate` in `packages/domain/src/commissionDate.ts`, applied by `validateCommissionDate` in `commissionValidation.ts`, which both `adminApi.ts` and `adminPersistence.ts` call). The UTC+14 zone is an owner-approved assumption; tighten it in that one helper if needed.
-- Source-image GET (`/api/admin/commissions/:id/source-image`) resolves the key from `source_images` (by `commission_id`, falling back to `commission_file_name = c.file_name` for legacy rows). No row means 404; never probe the bucket by filename. `If-None-Match` accepts optional `W/` / `w/` weak ETag prefixes.
+- Source-image GET (`/api/admin/commissions/:id/source-image`) resolves the key and `sha256` from `source_images` (by `commission_id`, falling back to `commission_file_name = c.file_name` for legacy rows). No row means 404; never probe the bucket by filename. `If-None-Match` accepts optional `W/` / `w/` weak ETag prefixes and forwards `{ onlyIf: requestHeaders }` to R2; a matching `?v=<sha256>` returns `Cache-Control: private, max-age=31536000, immutable` (otherwise `private, no-cache`).
 - `DELETE /characters/:id` also deletes that character's commissions and their `source_images` rows; after the D1 batch commits it deletes the character's R2 objects (best effort — a cleanup failure leaves orphans, reclaimed via `r2:list-orphans`). Requires `IMAGES`; treat a cascade as data loss.
 
 ## D1 migrations

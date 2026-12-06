@@ -12,9 +12,18 @@ const api = vi.hoisted(() => ({
   refresh: vi.fn(),
   rename: vi.fn(),
   saveOrder: vi.fn(),
+  hydrateSearch: vi.fn(),
   pendingSave: null as (() => void) | null,
   deferredDiscard: null as (() => void) | null,
 }))
+vi.mock('@commission-index/domain', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@commission-index/domain')>()
+  api.hydrateSearch.mockImplementation(actual.hydrateSearchIndexFuse)
+  return {
+    ...actual,
+    hydrateSearchIndexFuse: api.hydrateSearch,
+  }
+})
 vi.mock('../../lib/adminActions', () => ({
   fetchCharacterCommissionsAction: api.load,
   deleteCharacterAction: vi.fn(),
@@ -108,6 +117,7 @@ describe('commission manager search and disclosure lifecycle', () => {
     api.refresh.mockReset()
     api.rename.mockReset().mockResolvedValue({ status: 'success' })
     api.saveOrder.mockReset().mockResolvedValue({ status: 'success' })
+    api.hydrateSearch.mockClear()
     api.pendingSave = null
     api.deferredDiscard = null
   })
@@ -351,5 +361,20 @@ describe('commission manager search and disclosure lifecycle', () => {
       ...container.querySelectorAll('button'),
     ].find(b => b.textContent === 'Retry opening commission')!.click())
     expect(container.querySelector('[role="dialog"]')?.getAttribute('data-keyword')).toBe('After replacement')
+  })
+
+  it('defers search indexing and fuse.js hydration until search is focused or receives a query', async () => {
+    await render()
+    expect(api.hydrateSearch).not.toHaveBeenCalled()
+
+    const input = container.querySelector<HTMLInputElement>('input[aria-label="Search commissions"]')!
+    await act(async () => {
+      input.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+      input.dispatchEvent(new Event('focus'))
+    })
+    await vi.waitFor(() => expect(api.hydrateSearch).toHaveBeenCalledOnce())
+
+    await search('Second')
+    expect(container.querySelector('[aria-label="Search results"]')?.textContent).toContain('Second')
   })
 })

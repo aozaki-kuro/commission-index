@@ -1,6 +1,13 @@
 <script>
   import { mountHomePageClient } from '@features/home/homePageClient'
+  import { mountAgeGate } from '@features/home/warning/ageGateMount'
   import { bindSoftNavMount } from '@lib/astro/softNavMount'
+
+  // Keep AgeGate in the main home module bundle so the page doesn't pay for an extra script request.
+  bindSoftNavMount(() =>
+    document.querySelector('[data-age-gate-root]')
+      ? mountAgeGate()
+      : null)
 
   // Only mount on home pages — the shell element only exists there
   bindSoftNavMount(() =>

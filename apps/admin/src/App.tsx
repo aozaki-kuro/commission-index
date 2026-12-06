@@ -1,5 +1,6 @@
 import type { ErrorInfo, ReactNode } from 'react'
 import { Component, lazy, startTransition, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { loadAliasesPage, loadEditPage, loadOverviewPage, loadSuggestionPage } from './app/routePreload'
 import { adminSections, getAdminSectionForPath, normalizeAdminPath } from './app/sections'
 import { adminActionLinkStyles, adminSurfaceStyles, buttonStyles } from './app/ui'
 import { AdminInternalLink } from './components/AdminInternalLink'
@@ -10,10 +11,10 @@ import { fetchLiveBuildInfo } from './lib/liveBuildInfo'
 import { getWindowScrollTop } from './lib/navigation'
 import { getPublicSiteUrl } from './lib/publicSiteUrl'
 
-const AdminOverviewPage = lazy(() => import('./pages/AdminOverviewPage').then(m => ({ default: m.AdminOverviewPage })))
-const AdminEditPage = lazy(() => import('./pages/AdminEditPage').then(m => ({ default: m.AdminEditPage })))
-const AdminAliasesPage = lazy(() => import('./pages/AdminAliasesPage').then(m => ({ default: m.AdminAliasesPage })))
-const AdminSuggestionPage = lazy(() => import('./pages/AdminSuggestionPage').then(m => ({ default: m.AdminSuggestionPage })))
+const AdminOverviewPage = lazy(loadOverviewPage)
+const AdminEditPage = lazy(loadEditPage)
+const AdminAliasesPage = lazy(loadAliasesPage)
+const AdminSuggestionPage = lazy(loadSuggestionPage)
 
 const LEGACY_CREATE_PATH = '/create'
 const MERGED_EDIT_PATH = '/edit'

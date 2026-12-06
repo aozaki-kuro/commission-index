@@ -95,7 +95,10 @@ export function buildVersionedSourceImageKey(
 // Only these two types are ever written, so a stored value outside them is untrusted metadata, not a format.
 const SOURCE_IMAGE_MIME_TYPES = new Set(['image/jpeg', 'image/png'])
 
-export function getSourceImageMimeType(key: string, object?: R2ObjectBodyLike | null): 'image/jpeg' | 'image/png' | null {
+export function getSourceImageMimeType(
+  key: string,
+  object?: { httpMetadata?: R2HttpMetadataLike } | null,
+): 'image/jpeg' | 'image/png' | null {
   const contentType = object?.httpMetadata?.contentType?.trim().toLowerCase()
   if (contentType && SOURCE_IMAGE_MIME_TYPES.has(contentType)) {
     return contentType as 'image/jpeg' | 'image/png'

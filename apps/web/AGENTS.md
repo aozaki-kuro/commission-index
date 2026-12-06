@@ -26,7 +26,12 @@ product context is `PRODUCT.md`.
 ## Home Page Architecture (Astro-first)
 
 Static markup is Astro templates. All client-side behavior uses Astro script components
-(`HomeClientScript.astro`) and vanilla TS modules.
+(`HomeClientScript.astro`, which also mounts the age gate) and vanilla TS modules.
+`astro.config.ts` sets `build.inlineStylesheets: 'always'` to eliminate render-blocking CSS requests,
+`BaseLayout.astro` emits the LCP `<link rel="preload" as="image" ... fetchpriority="high">` immediately after
+`<meta name="viewport">` ahead of `<Font>` preloads, and `server/assetsPipelineAstro.ts` (`server/modulePreload.ts`)
+injects `<link rel="modulepreload">` tags at build time (`astro:build:done`) only for external `/_astro/*.js` entry
+scripts and their static imports (never lazy `import(...)` / `__vite__mapDeps` chunks).
 
 - **Static listing:** every character and timeline section is server-rendered; there is no deferred batch, manifest
   or section fetch. Archived sections sit in `[data-archived-sections-container]` (`hidden` until shown).
@@ -185,7 +190,7 @@ Static markup is Astro templates. All client-side behavior uses Astro script com
 - **Unpublished interest:** the "want this" button keys its localStorage flag and `i_want_to_see_it { commission }`
   on `commission.publicId`; admin joins vote counts on that id (`GET /api/admin/interest`). Never key it on
   character name or date — same-day works collided and renames orphaned the votes.
-- **Age gate first frame:** an inline head script in `HomePage.astro` sets `html[data-age-gate-initial=open]` (and `data-age-gate-open`) before paint when `warning/ageGate.ts` says the gate must show; CSS in `AgeGateScript.astro` renders it opaque with no animation. `mountAgeGate` removes the attribute and suppresses the entrance animation inline until the next state change. ClientRouter's `swapRootAttributes` resets `<html>` attributes from the server HTML on every swap, so the attribute cannot go stale. The root is server-rendered without `aria-hidden` (closed it is `display: none`, which already hides it from assistive tech), so a gate the pre-paint script shows is never aria-hidden; `mountAgeGate` (`warning/ageGateMount.ts`) owns `aria-hidden` afterwards. While open it sets `inert` on every sibling along the gate's ancestor chain up to `<body>` (the gate sits inside `<main>`, so no single container works), skips elements that were already inert, and removes only its own on close and teardown, alongside the Tab trap
+- **Age gate first frame:** an inline head script in `HomePage.astro` sets `html[data-age-gate-initial=open]` (and `data-age-gate-open`) before paint when `warning/ageGate.ts` says the gate must show; CSS in `AgeGateScript.astro` renders it opaque with no animation (its crystal mark is an inline `<svg>` so no extra image request fires while open). `mountAgeGate` removes the attribute and suppresses the entrance animation inline until the next state change. ClientRouter's `swapRootAttributes` resets `<html>` attributes from the server HTML on every swap, so the attribute cannot go stale. The root is server-rendered without `aria-hidden` (closed it is `display: none`, which already hides it from assistive tech), so a gate the pre-paint script shows is never aria-hidden; `mountAgeGate` (`warning/ageGateMount.ts`, registered in `HomeClientScript.astro`) owns `aria-hidden` afterwards. While open it sets `inert` on every sibling along the gate's ancestor chain up to `<body>` (the gate sits inside `<main>`, so no single container works), skips elements that were already inert, and removes only its own on close and teardown, alongside the Tab trap
 - **Age gate persistence is best-effort:** unreadable or unwritable `localStorage` shows the gate on every full load (the inline head script and the module agree). A confirmation that cannot be persisted is remembered in memory via the `window[CONFIRMED_IN_MEMORY_FLAG]` flag (`warning/ageGate.ts`), which survives ClientRouter soft navigations (language switches) and resets on a full load. ClientRouter does not re-run an identical inline head script on swap, and the flag keeps the first frame closed even if it did
 - **Hidden DOM + observers:** sections rendered with `display: none` must not be marked "entered viewport"
   by reveal/lazy observers; toggling visibility must re-scan. A scan that hides entries reads every entry's geometry first and

@@ -1,11 +1,14 @@
 import type { AstroIntegration, ViteUserConfig } from 'astro'
+import fs from 'node:fs/promises'
 import path from 'node:path'
 import process from 'node:process'
+import { fileURLToPath } from 'node:url'
 import {
   collectHiddenCommissionIds,
   getGeneratedFactSourceContent,
   getGeneratedSourceImageManifest,
 } from '../data/generatedFactSource'
+import { collectStaticModuleImports, injectModulePreloadsIntoHtml } from './modulePreload'
 
 const GENERATED_SOURCE_IMAGE_PATH_PATTERN = /(?:^|\/)(generated\/source-images\/.+\.(?:jpe?g|png))$/
 const GENERATED_FACT_SOURCE_PATH_PATTERN = /(?:^|\/)generated\/fact-source\/.+\.json$/
@@ -71,6 +74,30 @@ function hiddenSourceImagePlugin(): { plugin: VitePlugin, invalidate: () => void
   }
 }
 
+async function collectFilesByExtension(rootDir: string, extension: string): Promise<string[]> {
+  const matchedFiles: string[] = []
+  const queue = [rootDir]
+
+  for (let i = 0; i < queue.length; i++) {
+    const currentDir = queue[i]
+    if (!currentDir) {
+      continue
+    }
+    const entries = await fs.readdir(currentDir, { withFileTypes: true }).catch(() => [])
+    for (const entry of entries) {
+      const fullPath = path.join(currentDir, entry.name)
+      if (entry.isDirectory()) {
+        queue.push(fullPath)
+      }
+      else if (entry.isFile() && entry.name.endsWith(extension)) {
+        matchedFiles.push(fullPath)
+      }
+    }
+  }
+
+  return matchedFiles
+}
+
 export function assetsPipelineIntegration(): AstroIntegration {
   const hiddenImages = hiddenSourceImagePlugin()
 
@@ -103,6 +130,33 @@ export function assetsPipelineIntegration(): AstroIntegration {
         server.watcher.on('add', triggerReload)
         server.watcher.on('change', triggerReload)
         server.watcher.on('unlink', triggerReload)
+      },
+      'astro:build:done': async ({ dir }) => {
+        const outDir = fileURLToPath(dir)
+        const htmlFiles = await collectFilesByExtension(outDir, '.html')
+        if (htmlFiles.length === 0) {
+          return
+        }
+
+        const jsFiles = await collectFilesByExtension(path.join(outDir, '_astro'), '.js')
+        const importsByAsset = new Map<string, string[]>()
+        await Promise.all(
+          jsFiles.map(async (filePath) => {
+            const assetUrlPath = `/${path.relative(outDir, filePath).split(path.sep).join('/')}`
+            const code = await fs.readFile(filePath, 'utf8')
+            importsByAsset.set(assetUrlPath, collectStaticModuleImports(code))
+          }),
+        )
+
+        await Promise.all(
+          htmlFiles.map(async (htmlPath) => {
+            const html = await fs.readFile(htmlPath, 'utf8')
+            const updated = injectModulePreloadsIntoHtml(html, assetUrlPath => importsByAsset.get(assetUrlPath) ?? [])
+            if (updated !== html) {
+              await fs.writeFile(htmlPath, updated, 'utf8')
+            }
+          }),
+        )
       },
     },
   }

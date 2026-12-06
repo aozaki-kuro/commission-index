@@ -6,11 +6,12 @@ import { useCallback, useEffect, useReducer, useRef, useState, useSyncExternalSt
 import { buttonStyles } from '../app/ui'
 import { AdminBootstrapStatus } from '../components/AdminBootstrapStatus'
 import { FloatingNotice } from '../components/FloatingNotice'
-import { AdminAnalyticsNotConfiguredError, fetchAdminInterest, fetchAdminLinkClicks, fetchAdminOverviewPayload, getAdminApiBaseUrl, getAdminApiUrl, readCachedAdminJson } from '../lib/adminApi'
+import { AdminAnalyticsNotConfiguredError, fetchAdminInterest, fetchAdminLinkClicks, fetchAdminOverviewPayload, getAdminApiBaseUrl, readCachedAdminJson } from '../lib/adminApi'
 import { compareCommissionsByDate, formatCommissionPublicId, getCommissionAccessibleLabel, getCommissionTitle } from '../lib/commissionPresentation'
 import { requestCommissionEdit } from '../lib/editIntent'
 import { isPendingRebuild, subscribeToPendingRebuild } from '../lib/pendingRebuildSignal'
 import { rankPopularCommissions } from '../lib/popularCommissions'
+import { getCommissionSourceImageUrl, readPreviewImageVersion, subscribePreviewImageVersion } from '../lib/sourceImagePreview'
 import { rankUnpublishedInterest } from '../lib/unpublishedInterest'
 import { dismissWebsiteRebuildNotice, getServerWebsiteRebuildState, getWebsiteRebuildState, queueWebsiteRebuild, subscribeToWebsiteRebuild } from '../lib/websiteRebuild'
 
@@ -18,22 +19,41 @@ interface OverviewState {
   errorMessage: string | null
   isLoading: boolean
   payload: AdminOverviewPayload | null
+  partialPayload: Partial<AdminOverviewPayload>
 }
 
 type OverviewAction
   = { type: 'loading' }
+    | { type: 'partial', partial: Partial<AdminOverviewPayload> }
     | { type: 'loaded', payload: AdminOverviewPayload }
     | { type: 'failed', message: string }
 
 function createInitialOverviewState(): OverviewState {
   const payload = readCachedAdminJson<AdminOverviewPayload>('/api/admin/overview')
-  return { payload, errorMessage: null, isLoading: payload === null }
+  return {
+    payload,
+    partialPayload: payload ?? {},
+    errorMessage: null,
+    isLoading: payload === null,
+  }
 }
 
 function overviewReducer(state: OverviewState, action: OverviewAction): OverviewState {
   switch (action.type) {
     case 'loading': return { ...state, isLoading: true, errorMessage: null }
-    case 'loaded': return { payload: action.payload, isLoading: false, errorMessage: null }
+    case 'partial': return {
+      ...state,
+      partialPayload: {
+        ...state.partialPayload,
+        ...action.partial,
+      },
+    }
+    case 'loaded': return {
+      payload: action.payload,
+      partialPayload: action.payload,
+      isLoading: false,
+      errorMessage: null,
+    }
     case 'failed': return { ...state, errorMessage: action.message, isLoading: false }
   }
 }
@@ -62,7 +82,11 @@ function analyticsReducer<T>(state: AnalyticsState<T>, action: AnalyticsAction<T
 }
 
 // Independent of the overview payload: a missing analytics key or a Rybbit outage must not fail the page.
-function useAnalyticsFeed<T>(pathname: string, load: (signal: AbortSignal) => Promise<T>, reloadToken: number) {
+function useAnalyticsFeed<T>(
+  pathname: string,
+  load: (options: { signal: AbortSignal, preferPreloaded: boolean, bypassCache: boolean }) => Promise<T>,
+  reloadToken: number,
+) {
   const [state, dispatch] = useReducer(analyticsReducer<T>, pathname, (cachePath): AnalyticsState<T> => {
     const payload = readCachedAdminJson<T>(cachePath)
     return {
@@ -74,8 +98,13 @@ function useAnalyticsFeed<T>(pathname: string, load: (signal: AbortSignal) => Pr
 
   useEffect(() => {
     const controller = new AbortController()
+    const isInitialLoad = reloadToken === 0 && retryToken === 0
     dispatch({ type: 'loading' })
-    void load(controller.signal)
+    void load({
+      signal: controller.signal,
+      preferPreloaded: isInitialLoad,
+      bypassCache: !isInitialLoad,
+    })
       .then((payload) => {
         if (!controller.signal.aborted)
           dispatch({ type: 'loaded', payload })
@@ -129,7 +158,14 @@ export function AdminOverviewPage({ onNavigate }: { onNavigate: (path: string) =
   useEffect(() => {
     const controller = new AbortController()
     dispatch({ type: 'loading' })
-    void fetchAdminOverviewPayload({ signal: controller.signal })
+    void fetchAdminOverviewPayload({
+      signal: controller.signal,
+      preferPreloaded: reloadToken === 0,
+      onPartial: (partial) => {
+        if (!controller.signal.aborted)
+          dispatch({ type: 'partial', partial })
+      },
+    })
       .then((payload) => {
         if (!controller.signal.aborted)
           dispatch({ type: 'loaded', payload })
@@ -147,8 +183,12 @@ export function AdminOverviewPage({ onNavigate }: { onNavigate: (path: string) =
     return () => controller.abort()
   }, [reloadToken])
 
-  const { payload } = state
-  const characters = payload?.bootstrap.characters
+  const { payload, partialPayload } = state
+  const resolvedBootstrap = payload?.bootstrap ?? partialPayload.bootstrap ?? null
+  const resolvedAliases = payload?.aliases ?? partialPayload.aliases ?? null
+  const resolvedSuggestion = payload?.suggestion ?? partialPayload.suggestion ?? null
+  const resolvedHealth = payload?.health ?? partialPayload.health ?? null
+  const characters = resolvedBootstrap?.characters
   const count = (value: number | undefined) => value === undefined
     ? '—'
     : String(value)
@@ -165,34 +205,41 @@ export function AdminOverviewPage({ onNavigate }: { onNavigate: (path: string) =
     },
     {
       label: 'Aliases',
-      value: payload
-        ? String(payload.aliases.characterAliases.length + payload.aliases.creatorAliases.length + payload.aliases.keywordAliases.length)
+      value: resolvedAliases
+        ? String(resolvedAliases.characterAliases.length + resolvedAliases.creatorAliases.length + resolvedAliases.keywordAliases.length)
         : '—',
       // A fixed caption: one that changed length when data arrived would move the Publish card below it.
       detail: 'Character, creator & keyword',
     },
     {
       label: 'Featured keywords',
-      value: count(payload?.suggestion.featuredKeywords.length),
+      value: count(resolvedSuggestion?.featuredKeywords.length),
       detail: 'Shown as search suggestions',
     },
   ]
-  const latest = payload?.bootstrap.commissionSearchRows.toSorted(compareCommissionsByDate).slice(0, rankingLimit) ?? []
-  const mostWanted = payload && interest.payload
-    ? rankUnpublishedInterest(payload.bootstrap.commissionSearchRows, interest.payload.counts, rankingLimit)
+  const latest = resolvedBootstrap?.commissionSearchRows.toSorted(compareCommissionsByDate).slice(0, rankingLimit) ?? []
+  const mostWanted = resolvedBootstrap && interest.payload
+    ? rankUnpublishedInterest(resolvedBootstrap.commissionSearchRows, interest.payload.counts, rankingLimit)
     : []
-  const popular = payload && linkClicks.payload
-    ? rankPopularCommissions(payload.bootstrap.commissionSearchRows, linkClicks.payload.clicks, interest.payload?.counts ?? {}, rankingLimit)
+  const popular = resolvedBootstrap && linkClicks.payload
+    ? rankPopularCommissions(resolvedBootstrap.commissionSearchRows, linkClicks.payload.clicks, interest.payload?.counts ?? {}, rankingLimit)
     : []
   const overviewLoading = !payload && state.isLoading
   const openInEdit = (item: AdminCommissionSearchRow) => {
     requestCommissionEdit({ commissionId: item.id, characterId: item.characterId })
     onNavigate('/edit')
   }
-  const renderItems = (items: Array<{ row: AdminCommissionSearchRow, metrics?: ListMetric[] }>) => (
+  const renderItems = (items: Array<{ row: AdminCommissionSearchRow, metrics?: ListMetric[] }>, isVisiblePanel: boolean) => (
     <ol className={galleryStyles}>
-      {items.map(({ row, metrics: itemMetrics }) => (
-        <CommissionCard key={row.id} item={row} metrics={itemMetrics} onEdit={openInEdit} />
+      {items.map(({ row, metrics: itemMetrics }, index) => (
+        <CommissionCard
+          key={row.id}
+          item={row}
+          metrics={itemMetrics}
+          onEdit={openInEdit}
+          isVisiblePanel={isVisiblePanel}
+          priority={isVisiblePanel && index < 3}
+        />
       ))}
     </ol>
   )
@@ -221,10 +268,10 @@ export function AdminOverviewPage({ onNavigate }: { onNavigate: (path: string) =
       busy: overviewLoading,
       caption: 'Newest by delivery date',
       content: latest.length > 0
-        ? renderItems(latest.map(row => ({ row })))
+        ? renderItems(latest.map(row => ({ row })), activeRanking === 'latest')
         : (
             <p className={placeholderStyles}>
-              {payload
+              {resolvedBootstrap
                 ? 'No commissions yet.'
                 : state.isLoading ? 'Loading commissions…' : 'Commissions are unavailable. Retry loading the overview.'}
             </p>
@@ -241,8 +288,8 @@ export function AdminOverviewPage({ onNavigate }: { onNavigate: (path: string) =
             metrics: [
               { label: 'vote', value: entry.votes },
             ],
-          })))
-        : <AnalyticsPlaceholder status={interest.status} hasOverview={payload !== null} overviewLoading={overviewLoading} noun="votes" onRetry={retryInterest} />,
+          })), activeRanking === 'wanted')
+        : <AnalyticsPlaceholder status={interest.status} hasOverview={resolvedBootstrap !== null} overviewLoading={overviewLoading} noun="votes" onRetry={retryInterest} />,
     },
     popular: {
       busy: linkClicks.status === 'loading' || overviewLoading,
@@ -260,8 +307,8 @@ export function AdminOverviewPage({ onNavigate }: { onNavigate: (path: string) =
                 value: interest.payload ? entry.votes : null,
               },
             ],
-          })))
-        : <AnalyticsPlaceholder status={linkClicks.status} hasOverview={payload !== null} overviewLoading={overviewLoading} noun="link clicks" onRetry={retryLinkClicks} />,
+          })), activeRanking === 'popular')
+        : <AnalyticsPlaceholder status={linkClicks.status} hasOverview={resolvedBootstrap !== null} overviewLoading={overviewLoading} noun="link clicks" onRetry={retryLinkClicks} />,
     },
   }
 
@@ -326,8 +373,8 @@ export function AdminOverviewPage({ onNavigate }: { onNavigate: (path: string) =
                 <dd>
                   {state.errorMessage
                     ? 'Could not refresh data'
-                    : payload
-                      ? payload.health.status === 'ok'
+                    : resolvedHealth
+                      ? resolvedHealth.status === 'ok'
                         ? 'Connected'
                         : 'Unavailable'
                       : state.isLoading ? 'Checking…' : 'Unavailable'}
@@ -337,10 +384,10 @@ export function AdminOverviewPage({ onNavigate }: { onNavigate: (path: string) =
                 <dt>API origin:</dt>
                 <dd className="min-w-0 break-all tabular-nums">{getAdminApiBaseUrl() || 'same-origin'}</dd>
               </div>
-              {payload?.health.message && (
+              {resolvedHealth?.message && (
                 <div>
                   <dt className="sr-only">Health response</dt>
-                  <dd>{payload.health.message}</dd>
+                  <dd>{resolvedHealth.message}</dd>
                 </div>
               )}
             </dl>
@@ -439,12 +486,17 @@ interface ListMetric {
 }
 
 // The whole card opens the commission in the edit drawer; the pencil only marks it as editable.
-function CommissionCard({ item, metrics = [], onEdit }: {
+function CommissionCard({ item, metrics = [], onEdit, isVisiblePanel = true, priority = false }: {
   item: AdminCommissionSearchRow
   metrics?: ListMetric[]
   onEdit: (item: AdminCommissionSearchRow) => void
+  isVisiblePanel?: boolean
+  priority?: boolean
 }) {
   const title = getCommissionTitle(item)
+  const [imageVersion, setImageVersion] = useState(() => readPreviewImageVersion(item.id))
+
+  useEffect(() => subscribePreviewImageVersion(item.id, setImageVersion), [item.id])
 
   return (
     <li className="min-w-0">
@@ -455,9 +507,11 @@ function CommissionCard({ item, metrics = [], onEdit }: {
         className="group block w-full min-w-0 rounded-md text-left focus-visible:outline-2 focus-visible:outline-offset-4"
       >
         <img
-          src={getAdminApiUrl(`/api/admin/commissions/${item.id}/source-image`)}
+          src={getCommissionSourceImageUrl(item.id, imageVersion, item.sourceImageHash)}
           alt=""
-          loading="lazy"
+          loading={isVisiblePanel ? 'eager' : 'lazy'}
+          decoding="async"
+          fetchPriority={priority ? 'high' : undefined}
           width={1280}
           height={525}
           className="aspect-1280/525 w-full rounded-md bg-gray-100 object-cover dark:bg-gray-800"

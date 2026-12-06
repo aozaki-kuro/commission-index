@@ -8,6 +8,8 @@ import type { DataUpdateScope } from '../../lib/dataUpdateSignal'
 import type { DiscardGuard } from './CommissionSheetDrawer'
 import { IconArrowsSort, IconCheck, IconPlus, IconReplace, IconSearch, IconUserPlus, IconX } from '@tabler/icons-react'
 import {
+  lazy,
+  Suspense,
   useCallback,
   useDeferredValue,
   useEffect,
@@ -20,23 +22,31 @@ import { buttonStyles, formControlStyles } from '../../app/ui'
 import { useAdminCommissionSearch } from '../../hooks/useAdminCommissionSearch'
 import { useCharacterCommissionGroups } from '../../hooks/useCharacterCommissionGroups'
 import { useCommissionManager } from '../../hooks/useCommissionManager'
+import { useHasOpened } from '../../hooks/useHasOpened'
 import { arrayMove, useNativeDragReorder } from '../../hooks/useNativeDragReorder'
 import { compareCommissionsByDate, formatCommissionPublicId, getCommissionAccessibleLabel } from '../../lib/commissionPresentation'
 import { notifyDataUpdate } from '../../lib/dataUpdateSignal'
 import { consumeCommissionEditRequest } from '../../lib/editIntent'
 import { markPendingRebuild } from '../../lib/pendingRebuildSignal'
 import { normalizeAdminSearchQuery } from '../../lib/search/adminCommissionSearch'
-import { CharacterCreateDialog } from '../create/CharacterCreateDialog'
-import { CommissionCreateDrawer } from '../create/CommissionCreateDrawer'
 import { DropIndicator } from '../DropIndicator'
 import { FloatingNotice } from '../FloatingNotice'
 import { ActionMenuPopover } from '../ui/action-menu'
-import { CharacterDeleteDialog } from './CharacterDeleteDialog'
-import { CommissionEditDrawer } from './CommissionEditDrawer'
 import { CommissionThumbnail } from './CommissionThumbnailGrid'
-import { KeywordReplacePopover } from './KeywordReplacePopover'
 import { CharacterCardSkeleton, SortableCharacterCard } from './SortableCharacterCard'
 import { SortableDivider } from './SortableDivider'
+
+const loadCharacterCreateDialog = () => import('../create/CharacterCreateDialog').then(m => ({ default: m.CharacterCreateDialog }))
+const loadCommissionCreateDrawer = () => import('../create/CommissionCreateDrawer').then(m => ({ default: m.CommissionCreateDrawer }))
+const loadCharacterDeleteDialog = () => import('./CharacterDeleteDialog').then(m => ({ default: m.CharacterDeleteDialog }))
+const loadCommissionEditDrawer = () => import('./CommissionEditDrawer').then(m => ({ default: m.CommissionEditDrawer }))
+const loadKeywordReplacePopover = () => import('./KeywordReplacePopover').then(m => ({ default: m.KeywordReplacePopover }))
+
+const CharacterCreateDialog = lazy(loadCharacterCreateDialog)
+const CommissionCreateDrawer = lazy(loadCommissionCreateDrawer)
+const CharacterDeleteDialog = lazy(loadCharacterDeleteDialog)
+const CommissionEditDrawer = lazy(loadCommissionEditDrawer)
+const KeywordReplacePopover = lazy(loadKeywordReplacePopover)
 
 type MoveDirection = 'down' | 'up'
 
@@ -92,9 +102,14 @@ export function CommissionManager({
   const [selectionError, setSelectionError] = useState<{ commissionId: number, characterId: number } | null>(null)
   const pendingCommissionIdRef = useRef<number | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
+  const [isSearchActive, setIsSearchActive] = useState(false)
   const [isReorderMode, setIsReorderMode] = useState(false)
   const [isCharacterCreateOpen, setIsCharacterCreateOpen] = useState(false)
   const [isKeywordReplaceOpen, setIsKeywordReplaceOpen] = useState(false)
+  const hasOpenedCharacterCreate = useHasOpened(isCharacterCreateOpen)
+  const hasOpenedKeywordReplace = useHasOpened(isKeywordReplaceOpen)
+  const hasOpenedCreateDrawer = useHasOpened(drawer.mode === 'create')
+  const hasOpenedEditDrawer = useHasOpened(drawer.mode === 'edit')
   const toolbarMoreButtonRef = useRef<HTMLButtonElement | null>(null)
   const deferredSearchQuery = useDeferredValue(searchQuery)
   const cancelDeleteButtonRef = useRef<HTMLButtonElement | null>(null)
@@ -128,6 +143,7 @@ export function CommissionManager({
     isDataReady: !isInitialLoading && !isInitialError,
     onDataChanged: onRefresh,
   })
+  const hasOpenedDeleteDialog = useHasOpened(Boolean(confirmingCharacter))
 
   const resolvedBootstrapState = bootstrapState ?? (
     isInitialLoading
@@ -143,7 +159,12 @@ export function CommissionManager({
     matchedCommissionIds,
     matchedSearchRows,
     updateSearchRow,
-  } = useAdminCommissionSearch({ commissionSearchRows, creatorAliases, query: deferredSearchQuery })
+  } = useAdminCommissionSearch({
+    commissionSearchRows,
+    creatorAliases,
+    query: deferredSearchQuery,
+    enabled: isSearchActive,
+  })
   const sortedLoadedCommissionsByCharacter = useMemo(() => {
     const next = new Map<number, CommissionRow[]>()
     for (const [characterId, rows] of commissionMap) {
@@ -329,6 +350,7 @@ export function CommissionManager({
     }
     const request = consumeCommissionEditRequest()
     if (request && !isInitialError) {
+      void loadCommissionEditDrawer()
       // Deferred so the selection is an event-like update, not a state write during the effect.
       queueMicrotask(() => handleSearchResultSelect(request.commissionId, request.characterId))
     }
@@ -468,6 +490,7 @@ export function CommissionManager({
               type="search"
               aria-label="Search commissions"
               value={searchQuery}
+              onFocus={() => setIsSearchActive(true)}
               onChange={event => handleSearchChange(event.target.value)}
               placeholder="Search commissions"
               className={`
@@ -510,6 +533,8 @@ export function CommissionManager({
                 <>
                   <button
                     type="button"
+                    onMouseEnter={() => void loadCommissionCreateDrawer()}
+                    onFocus={() => void loadCommissionCreateDrawer()}
                     onClick={() => requestOpenCreateDrawer(null)}
                     disabled={isToolbarBusy || orderedCharacters.length === 0}
                     className={`${buttonStyles.primary} shrink-0`}
@@ -571,6 +596,8 @@ export function CommissionManager({
                   title={`Public ID: ${row.publicId}`}
                   aria-label={`${row.characterName} · ${getCommissionAccessibleLabel(row)}`}
                   aria-busy={pendingCommissionId === row.id && loadingCharacterIds.has(row.characterId)}
+                  onMouseEnter={() => void loadCommissionEditDrawer()}
+                  onFocus={() => void loadCommissionEditDrawer()}
                   onClick={() => requestSearchResultSelect(row.id, row.characterId)}
                   className="group flex min-h-16 w-full min-w-0 items-center gap-3 admin-surface rounded-xl border border-gray-200 p-2 text-left transition hover:border-gray-300 hover:bg-gray-50 focus-visible:outline-2 focus-visible:outline-offset-2 dark:border-gray-800 dark:hover:bg-gray-800"
                 >
@@ -580,6 +607,7 @@ export function CommissionManager({
                       alt={`Source image for ${row.characterName} · ${getCommissionAccessibleLabel(row)}`}
                       isEnabled
                       retryKey={row}
+                      sourceImageHash={row.sourceImageHash}
                     />
                   </span>
                   <span className="flex min-w-0 flex-1 flex-col gap-1">
@@ -660,7 +688,16 @@ export function CommissionManager({
                           ? true
                           : index < dividerIndex
                         return (
-                          <div key={character.id} className="relative" {...dragItemAttr(index)}>
+                          <div
+                            key={character.id}
+                            className="relative"
+                            onPointerEnter={() => {
+                              if (openIds.has(character.id)) {
+                                void loadCommissionEditDrawer()
+                              }
+                            }}
+                            {...dragItemAttr(index)}
+                          >
                             {dropIndicatorIndex === index && <DropIndicator />}
                             <SortableCharacterCard
                               character={character}
@@ -709,63 +746,83 @@ export function CommissionManager({
                   </div>
                 )}
 
-      <CharacterDeleteDialog
-        isOpen={Boolean(confirmingCharacter)}
-        characterName={confirmingCharacter?.name ?? ''}
-        commissionCount={confirmingCharacter?.commissionCount ?? 0}
-        cancelButtonRef={cancelDeleteButtonRef}
-        returnFocusRef={deleteReturnFocusRef}
-        isDeletePending={isDeletePending}
-        onClose={closeConfirmDialog}
-        onConfirm={() => {
-          if (confirmingCharacter) {
-            performDeleteCharacter(confirmingCharacter)
-          }
-        }}
-      />
+      {hasOpenedDeleteDialog && (
+        <Suspense fallback={null}>
+          <CharacterDeleteDialog
+            isOpen={Boolean(confirmingCharacter)}
+            characterName={confirmingCharacter?.name ?? ''}
+            commissionCount={confirmingCharacter?.commissionCount ?? 0}
+            cancelButtonRef={cancelDeleteButtonRef}
+            returnFocusRef={deleteReturnFocusRef}
+            isDeletePending={isDeletePending}
+            onClose={closeConfirmDialog}
+            onConfirm={() => {
+              if (confirmingCharacter) {
+                performDeleteCharacter(confirmingCharacter)
+              }
+            }}
+          />
+        </Suspense>
+      )}
 
-      <CharacterCreateDialog
-        open={isCharacterCreateOpen}
-        onOpenChange={setIsCharacterCreateOpen}
-        onSaved={handleCharacterCreated}
-        returnFocusRef={toolbarMoreButtonRef}
-      />
+      {hasOpenedCharacterCreate && (
+        <Suspense fallback={null}>
+          <CharacterCreateDialog
+            open={isCharacterCreateOpen}
+            onOpenChange={setIsCharacterCreateOpen}
+            onSaved={handleCharacterCreated}
+            returnFocusRef={toolbarMoreButtonRef}
+          />
+        </Suspense>
+      )}
 
-      <KeywordReplacePopover
-        open={isKeywordReplaceOpen}
-        onOpenChange={setIsKeywordReplaceOpen}
-        commissionSearchRows={currentSearchRows}
-        onComplete={handleKeywordReplaceComplete}
-        returnFocusRef={toolbarMoreButtonRef}
-      />
+      {hasOpenedKeywordReplace && (
+        <Suspense fallback={null}>
+          <KeywordReplacePopover
+            open={isKeywordReplaceOpen}
+            onOpenChange={setIsKeywordReplaceOpen}
+            commissionSearchRows={currentSearchRows}
+            onComplete={handleKeywordReplaceComplete}
+            returnFocusRef={toolbarMoreButtonRef}
+          />
+        </Suspense>
+      )}
 
-      <CommissionCreateDrawer
-        open={drawer.mode === 'create'}
-        bootstrapState={resolvedBootstrapState}
-        characters={orderedCharacters}
-        commissionSearchRows={currentSearchRows}
-        creatorAliases={creatorAliases}
-        discardGuardRef={drawerDiscardGuardRef}
-        initialCharacterId={drawer.mode === 'create'
-          ? drawer.initialCharacterId
-          : null}
-        sessionId={drawer.mode === 'create'
-          ? drawer.sessionId
-          : 0}
-        onClose={handleCloseDrawer}
-        onCreated={handleCommissionCreated}
-      />
+      {hasOpenedCreateDrawer && (
+        <Suspense fallback={null}>
+          <CommissionCreateDrawer
+            open={drawer.mode === 'create'}
+            bootstrapState={resolvedBootstrapState}
+            characters={orderedCharacters}
+            commissionSearchRows={currentSearchRows}
+            creatorAliases={creatorAliases}
+            discardGuardRef={drawerDiscardGuardRef}
+            initialCharacterId={drawer.mode === 'create'
+              ? drawer.initialCharacterId
+              : null}
+            sessionId={drawer.mode === 'create'
+              ? drawer.sessionId
+              : 0}
+            onClose={handleCloseDrawer}
+            onCreated={handleCommissionCreated}
+          />
+        </Suspense>
+      )}
 
-      <CommissionEditDrawer
-        open={drawer.mode === 'edit'}
-        commission={selectedEditCommission}
-        characters={orderedCharacters}
-        commissionSearchRows={currentSearchRows}
-        discardGuardRef={drawerDiscardGuardRef}
-        onClose={handleCloseDrawer}
-        onDelete={handleDrawerDelete}
-        onSaveSuccess={handleDrawerSaveSuccess}
-      />
+      {hasOpenedEditDrawer && (
+        <Suspense fallback={null}>
+          <CommissionEditDrawer
+            open={drawer.mode === 'edit'}
+            commission={selectedEditCommission}
+            characters={orderedCharacters}
+            commissionSearchRows={currentSearchRows}
+            discardGuardRef={drawerDiscardGuardRef}
+            onClose={handleCloseDrawer}
+            onDelete={handleDrawerDelete}
+            onSaveSuccess={handleDrawerSaveSuccess}
+          />
+        </Suspense>
+      )}
     </section>
   )
 }

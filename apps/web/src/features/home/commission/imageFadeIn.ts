@@ -15,10 +15,9 @@ interface MountImageFadeInOptions {
 }
 
 export function mountImageFadeIn({ doc = document }: MountImageFadeInOptions = {}): () => void {
-  for (const wrapper of doc.querySelectorAll<HTMLElement>(WRAPPER_SELECTOR)) {
-    const img = wrapper.querySelector('img')
-    if (img?.complete) {
-      wrapper.setAttribute(LOADED_ATTR, '')
+  for (const img of doc.querySelectorAll<HTMLImageElement>(`${WRAPPER_SELECTOR}:not([${LOADED_ATTR}]) > img`)) {
+    if (img.complete) {
+      img.parentElement?.setAttribute(LOADED_ATTR, '')
     }
   }
   doc.documentElement.dataset.imageFade = 'on'

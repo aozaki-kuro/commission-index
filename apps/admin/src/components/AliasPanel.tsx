@@ -1,19 +1,22 @@
 import type { AliasSuggestionItem, AliasSuggestionKind } from '@commission-index/domain'
 import type { FormState } from '../lib/formState'
 import { IconSparkles } from '@tabler/icons-react'
-import { useActionState, useEffect, useId, useRef, useState } from 'react'
+import { lazy, Suspense, useActionState, useEffect, useId, useRef, useState } from 'react'
 import { buttonStyles, formControlStyles } from '../app/ui'
+import { useHasOpened } from '../hooks/useHasOpened'
 import { useToast } from '../hooks/useToast'
 import { suggestAdminAliases } from '../lib/adminApi'
 import { notifyDataUpdate } from '../lib/dataUpdateSignal'
 import { INITIAL_FORM_STATE } from '../lib/formState'
 import { markPendingRebuild } from '../lib/pendingRebuildSignal'
 import { AliasSuggestionPopover } from './AliasSuggestionPopover'
-import { AliasSuggestionsDialog } from './AliasSuggestionsDialog'
 import { hasNewSuggestedAliases, mergeSuggestedAliases } from './aliasSuggestionUtils'
 import { FloatingNotice } from './FloatingNotice'
 import { FormStatusIndicator } from './FormStatusIndicator'
 import { SubmitButton } from './SubmitButton'
+
+const loadAliasSuggestionsDialog = () => import('./AliasSuggestionsDialog').then(m => ({ default: m.AliasSuggestionsDialog }))
+const AliasSuggestionsDialog = lazy(loadAliasSuggestionsDialog)
 
 export interface AliasRow {
   key: string
@@ -64,6 +67,7 @@ export function AliasPanel({
   const [openPopoverKey, setOpenPopoverKey] = useState<string | null>(null)
   const [suggestingKeys, setSuggestingKeys] = useState<Record<string, boolean>>({})
   const [batchDialogOpen, setBatchDialogOpen] = useState(false)
+  const hasOpenedBatchDialog = useHasOpened(batchDialogOpen)
   const [batchSession, setBatchSession] = useState<{
     id: number
     targets: string[]
@@ -351,6 +355,8 @@ export function AliasPanel({
             <button
               ref={suggestMissingButtonRef}
               type="button"
+              onMouseEnter={() => void loadAliasSuggestionsDialog()}
+              onFocus={() => void loadAliasSuggestionsDialog()}
               onClick={() => {
                 batchSessionIdRef.current += 1
                 setBatchSession({
@@ -464,15 +470,17 @@ export function AliasPanel({
                 )}
       </div>
 
-      {suggestionKind && batchSession && (
-        <AliasSuggestionsDialog
-          open={batchDialogOpen}
-          onOpenChange={setBatchDialogOpen}
-          kind={suggestionKind}
-          session={batchSession}
-          onApply={handleApplyBatchSuggestions}
-          returnFocusRef={suggestMissingButtonRef}
-        />
+      {suggestionKind && batchSession && hasOpenedBatchDialog && (
+        <Suspense fallback={null}>
+          <AliasSuggestionsDialog
+            open={batchDialogOpen}
+            onOpenChange={setBatchDialogOpen}
+            kind={suggestionKind}
+            session={batchSession}
+            onApply={handleApplyBatchSuggestions}
+            returnFocusRef={suggestMissingButtonRef}
+          />
+        </Suspense>
       )}
 
       {suggestError && (

@@ -936,6 +936,8 @@ async function handleBatchWriteRequest(request: Request, env: Env) {
   }
 }
 
+const ANALYTICS_CACHE_CONTROL = 'private, max-age=60'
+
 export async function handleAdminApiRequest(
   request: Request,
   env: Env,
@@ -957,7 +959,7 @@ export async function handleAdminApiRequest(
     }
     const result = await loadInterestCounts(env.RYBBIT_API_KEY)
     return result.ok
-      ? json({ since: INTEREST_SINCE, counts: result.counts })
+      ? json({ since: INTEREST_SINCE, counts: result.counts }, 200, ANALYTICS_CACHE_CONTROL)
       : failure(result.message, 502)
   }
 
@@ -967,7 +969,7 @@ export async function handleAdminApiRequest(
     }
     const result = await loadLinkClicks(env.RYBBIT_API_KEY)
     return result.ok
-      ? json({ since: result.since, until: result.until, clicks: result.clicks })
+      ? json({ since: result.since, until: result.until, clicks: result.clicks }, 200, ANALYTICS_CACHE_CONTROL)
       : failure(result.message, 502)
   }
 
