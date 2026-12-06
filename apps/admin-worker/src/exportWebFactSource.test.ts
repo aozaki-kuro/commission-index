@@ -97,6 +97,8 @@ function mockD1Snapshot(row: Record<string, string>) {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  vi.stubEnv('CLOUDFLARE_API_TOKEN', '')
+  vi.stubEnv('CLOUDFLARE_ACCOUNT_ID', '')
   vi.stubEnv('FACT_SOURCE_USE_EXISTING_SNAPSHOT', '')
   vi.stubEnv('WEB_BUILD_CACHE_TOKEN', '')
   vi.spyOn(console, 'log').mockImplementation(() => {})

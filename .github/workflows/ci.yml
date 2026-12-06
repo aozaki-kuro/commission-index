@@ -17,33 +17,31 @@ env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
 
 jobs:
-  build:
-    name: Validate & Build
+  lint:
+    name: Lint
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
-
-      # PR 不读取生产数据、不接收生产凭证；测试先验证无 generated 的干净检出。
       - name: Lint
         run: pnpm run lint
+
+  typecheck-build:
+    name: Typecheck & Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          save-cache: 'false'
       - name: Typecheck all workspaces
         run: pnpm run typecheck
-      - name: Unit tests
-        run: pnpm run test
-      # Admin UI 测试全部拦截 /api/admin/**，不需要生产数据或凭证；CI 下 Playwright 总是自启 Vite。
-      # 只在 PR 上跑：master push 的合并组合由 lint/typecheck/单测覆盖，省下约 80s 发布等待。
-      - name: Install Playwright Chromium
-        if: github.event_name == 'pull_request'
-        # --with-deps pulls font packages through apt. When the runner cannot reach the Ubuntu mirrors, install the
-        # browser alone: the image already carries Chromium's shared libraries and the admin specs use bundled web fonts.
-        run: pnpm exec playwright install --with-deps chromium || pnpm exec playwright install chromium
-      - name: Admin UI tests (API fixtures)
-        if: github.event_name == 'pull_request'
-        run: pnpm run test:admin-ui
       # pnpm 不会把 workspace 包链接到根 node_modules，必须在声明了 domain 依赖的包内执行。
       # 写入与视觉测试相同的 fixture；check 通过同一个 FACT_SOURCE_DIR 读取，不碰 apps/web/generated。
       - name: Prepare offline Astro fixture
@@ -109,6 +107,73 @@ jobs:
       - name: Build admin
         run: pnpm run build:admin
 
+  unit-tests:
+    name: Unit Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          save-cache: 'false'
+      - name: Unit tests
+        run: pnpm run test
+
+  # Admin UI 测试全部拦截 /api/admin/**，不需要生产数据或凭证；CI 下 Playwright 总是自启 Vite。
+  # 只在 PR 上跑：master push 的合并组合由 lint/typecheck/单测覆盖，省下发布等待。
+  admin-ui:
+    name: Admin UI Tests
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          save-cache: 'false'
+      - name: Resolve Playwright version
+        id: playwright-version
+        run: echo "version=$(node -p "require('./node_modules/@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+      - name: Cache Playwright Chromium
+        id: playwright-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}-${{ steps.playwright-version.outputs.version }}
+      - name: Install Playwright Chromium
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        # ubuntu-latest already carries Chromium's shared libraries and the admin specs use bundled web fonts,
+        # so skipping `--with-deps` avoids slow apt-get installs on cache miss.
+        run: pnpm exec playwright install chromium
+      - name: Admin UI tests (API fixtures)
+        run: pnpm run test:admin-ui
+
+  build:
+    name: Validate & Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: [lint, typecheck-build, unit-tests, admin-ui]
+    if: ${{ always() && !cancelled() }}
+    steps:
+      - name: Verify required validation jobs
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          LINT_RESULT: ${{ needs.lint.result }}
+          TYPECHECK_BUILD_RESULT: ${{ needs.typecheck-build.result }}
+          UNIT_TESTS_RESULT: ${{ needs.unit-tests.result }}
+          ADMIN_UI_RESULT: ${{ needs.admin-ui.result }}
+        run: |
+          for status in "$LINT_RESULT" "$TYPECHECK_BUILD_RESULT" "$UNIT_TESTS_RESULT"; do
+            [ "$status" = "success" ] || exit 1
+          done
+          if [ "$EVENT_NAME" = "pull_request" ] && [ "$ADMIN_UI_RESULT" != "success" ]; then
+            exit 1
+          fi
+
   web:
     name: Web — Snapshot & Deploy
     runs-on: ubuntu-latest
@@ -146,6 +211,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
+        with:
+          save-cache: 'false'
       - name: Deploy current admin candidate
         env:
           GH_TOKEN: ${{ github.token }}

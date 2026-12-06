@@ -8,7 +8,10 @@ export default defineConfig({
   testMatch: '*.spec.ts',
   testIgnore: 'admin-*.spec.ts',
   outputDir: '../../test-results/admin-ui',
-  workers: 1,
+  fullyParallel: true,
+  workers: process.env.CI
+    ? 4
+    : undefined,
   reporter: 'list',
   use: {
     baseURL: 'http://127.0.0.1:4174',
