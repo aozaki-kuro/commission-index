@@ -10,7 +10,7 @@ export default defineConfig({
   outputDir: '../../test-results/admin-ui',
   fullyParallel: true,
   workers: process.env.CI
-    ? 4
+    ? 2
     : undefined,
   reporter: 'list',
   use: {
@@ -22,7 +22,9 @@ export default defineConfig({
     trace: 'retain-on-failure',
   },
   webServer: {
-    command: 'node node_modules/vite/bin/vite.js --host 127.0.0.1 --port 4174 --strictPort',
+    command: process.env.CI
+      ? 'node node_modules/vite/bin/vite.js build && node node_modules/vite/bin/vite.js preview --host 127.0.0.1 --port 4174 --strictPort'
+      : 'node node_modules/vite/bin/vite.js --host 127.0.0.1 --port 4174 --strictPort',
     cwd: import.meta.dirname,
     url: 'http://127.0.0.1:4174',
     reuseExistingServer: !process.env.CI,
