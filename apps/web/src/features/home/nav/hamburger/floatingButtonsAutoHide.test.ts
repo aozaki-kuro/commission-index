@@ -235,4 +235,42 @@ describe('floatingButtonsAutoHide', () => {
     await new Promise(resolve => setTimeout(resolve, 30))
     expect(isHidden(hamburger())).toBe(false)
   })
+
+  it('hides the floating keyword button while the inline browse trigger is in the viewport', async () => {
+    const trigger = document.createElement('button')
+    trigger.id = 'search-browse-trigger'
+    document.body.appendChild(trigger)
+    keywordRoot().setAttribute('data-floating-search-visible', '')
+
+    let triggerTop = 680
+    vi.spyOn(trigger, 'getBoundingClientRect').mockImplementation(() => ({
+      x: 317,
+      y: triggerTop,
+      top: triggerTop,
+      bottom: triggerTop + 32,
+      left: 317,
+      right: 366,
+      width: 49,
+      height: 32,
+      toJSON: () => ({}),
+    }))
+
+    scrollY = 0
+    const dispose = mountFloatingButtonsAutoHide()
+    expect(keywordRoot().hasAttribute('data-floating-search-visible')).toBe(true)
+
+    triggerTop = -40
+    await scrollTo(720)
+    await vi.waitFor(() => {
+      expect(keywordRoot().hasAttribute('data-floating-search-visible')).toBe(false)
+    })
+
+    triggerTop = 400
+    await scrollTo(300)
+    await vi.waitFor(() => {
+      expect(keywordRoot().hasAttribute('data-floating-search-visible')).toBe(true)
+    })
+
+    dispose()
+  })
 })

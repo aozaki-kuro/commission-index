@@ -16,7 +16,7 @@ type IdleWindow = Window & {
 const HOME_DEFERRED_MOUNT_TIMEOUT_MS = 1200
 const HOME_DEFERRED_MOUNT_FALLBACK_DELAY_MS = 180
 const EARLY_DEFERRED_TRIGGER_SELECTOR
-  = '#home-controls, #character-list, [data-mobile-hamburger], [data-mobile-view-mode-tabs], [data-commission-interest-button]'
+  = '#home-controls, #character-list, [data-mobile-hamburger], [data-mobile-view-tabs], [data-commission-interest-key]'
 
 type DeferredMountName = keyof DeferredMounts
 

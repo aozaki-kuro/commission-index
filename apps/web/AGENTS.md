@@ -71,7 +71,7 @@ Static markup is Astro templates. All client-side behavior uses Astro script com
   scroll depth) from `homePageDeferredMounts.ts` through one `import()` at idle, so they stay out of the eager entry
   chunk. A teardown before the chunk resolves skips the mounts; order lives in `DEFERRED_MOUNT_ORDER`. Do not import
   a deferred module statically from a critical one, or the chunk split is lost.
-- **Floating buttons auto-hide:** below `lg` the hamburger and keyword-button roots get `data-floating-hidden` (one controller, `nav/hamburger/floatingButtonsAutoHide.ts`, mounted from `homePageClient.ts`) while scrolling down; never hidden near the top/bottom, while a menu is open, keyboard focus is inside, or the age gate is open. CSS-only hide (no `aria-hidden`/`inert`).
+- **Floating buttons auto-hide:** below `lg` the hamburger and keyword-button roots get `data-floating-hidden` (one controller, `nav/hamburger/floatingButtonsAutoHide.ts`, mounted from `homePageClient.ts`) while scrolling down; never hidden near the top/bottom, while a menu is open, keyboard focus is inside, or the age gate is open. CSS-only hide (no `aria-hidden`/`inert`). The keyword button root (`MobileKeywordButton.astro`) also sets `data-floating-search-visible` while `#search-browse-trigger` is in the viewport (clearing once scrolled out or focused via keyboard) so it never collides with `All ▾` on the first screen.
   They stay hidden while the reader pauses and return on ~8px of upward travel, like iOS Safari's toolbar (owner ruled
   2026-11-02): a pause is when the reader is looking at the artwork under them, and scroll-pause-scroll reading would
   flash an idle reveal in and out. Do not add a show-on-idle timer.
@@ -101,7 +101,7 @@ Static markup is Astro templates. All client-side behavior uses Astro script com
   (every 40px round button, icons `size-5`, dark surface `gray-900/80` like the menus). Its hairline ring plus a tight
   and a wide shadow keep the buttons apart from artwork behind them; do not soften them back. Only `listItem` belongs
   to this menu.
-- **Desktop sidebars:** landmark section ids are `#home-controls` and `#character-list`. Every link and toggle is one ink, `gray-700`/`gray-200` (the selected view toggle
+- **Desktop sidebars:** landmark section ids are `#home-controls` and `#character-list`. Both sidebars are left-aligned, so `#character-list` (and its back-to-top wrapper) keep `pl-[clamp(1rem,calc(50vw-31rem),3rem)]` to preserve the `4rem` (`64px`) optical gap from `<main>` at `>= 1088px` while scaling down to `1rem` at `1024px` without clipping. Every link and toggle is one ink, `gray-700`/`gray-200` (the selected view toggle
   `gray-900`/white, kept in sync by `sidebarNavEnhancer.ts`), hovered only by the site link opacity; same no-color-hover
   rule as the hamburger. The ink sits on each `li` (or wrapper), because the base `p, li` rule beats an inherited
   color; anchors inherit it. The base link rule sets no color of its own (`dark:text-inherit`), so never restate a
@@ -122,7 +122,7 @@ Static markup is Astro templates. All client-side behavior uses Astro script com
   kept ~90 infinite animations running behind loaded images). Light-mode screenshots cannot see palette drift (it is under the
   pixel threshold); check dark mode by eye.
 - **Type and stacking tokens:** 11px text is `text-2xs` (`--text-2xs` in `globals.css` `@theme`, font size only, so
-  line-height still comes from the element); do not write `text-[11px]`. The token is `11px`, not rem, in both apps so
+  line-height still comes from the element), and 13px auxiliary text is `text-caption` (`--text-caption: 0.8125rem`); do not write `text-[11px]`. The `2xs` token is `11px`, not rem, in both apps so
   it means one thing (admin's mobile nav relies on it not scaling). z-index uses bare Tailwind steps (`z-70`), never
   `z-[70]`; current layers: page 10–30 (image overlay, suggestion list, sidebars, back-to-top), image notice 50,
   hamburger backdrop/panel/toggle 60/65/70, floating button roots 80, age gate 90.

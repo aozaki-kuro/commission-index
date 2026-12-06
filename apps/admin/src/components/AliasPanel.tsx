@@ -2,7 +2,7 @@ import type { AliasSuggestionItem, AliasSuggestionKind } from '@commission-index
 import type { FormState } from '../lib/formState'
 import { IconSparkles } from '@tabler/icons-react'
 import { useActionState, useEffect, useId, useRef, useState } from 'react'
-import { adminSurfaceStyles, buttonStyles, formControlStyles } from '../app/ui'
+import { buttonStyles, formControlStyles } from '../app/ui'
 import { useToast } from '../hooks/useToast'
 import { suggestAdminAliases } from '../lib/adminApi'
 import { notifyDataUpdate } from '../lib/dataUpdateSignal'
@@ -289,11 +289,11 @@ export function AliasPanel({
   }
 
   return (
-    <form action={action} className={`${adminSurfaceStyles} space-y-4 min-w-0`} aria-busy={isLoading || pending}>
+    <form action={action} className="admin-surface min-w-0 rounded-xl border border-gray-200 text-sm dark:border-gray-800" aria-busy={isLoading || pending}>
       <input type="hidden" name="rowsJson" value={buildPayload(changedRows, values)} />
       <h2 className="sr-only">{title}</h2>
 
-      <div className="admin-glass sticky top-3 z-10 flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-gray-200 px-3.5 py-2.5 shadow-sm dark:border-gray-800">
+      <div className="admin-glass sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2.5 rounded-t-xl border-b border-gray-200 px-4 py-3 sm:px-6 dark:border-gray-800">
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
           <label htmlFor={`${id}-filter`} className="sr-only">
             {`Filter ${title.toLowerCase()}`}
@@ -307,13 +307,17 @@ export function AliasPanel({
             placeholder={`Filter ${columnHeader.toLowerCase()} or alias`}
             className={`${formControlStyles} min-w-0 sm:w-56`}
           />
-          <div role="group" aria-label="Filter entries" className="inline-flex flex-wrap items-center gap-1">
+          <div role="group" aria-label="Filter entries" className="inline-flex flex-wrap items-center gap-1 rounded-lg bg-gray-100/80 p-1 dark:bg-gray-900">
             <button
               type="button"
               aria-pressed={!missingOnly}
               disabled={isLoading || isUnavailable}
               onClick={() => setMissingOnly(false)}
-              className={buttonStyles.ghostToggle}
+              className={`inline-flex min-h-9 pointer-coarse:min-h-11 items-center justify-center rounded-md px-3 text-sm font-medium transition focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-50 ${
+                !missingOnly
+                  ? 'bg-white text-gray-900 dark:bg-gray-800 dark:text-gray-100'
+                  : 'text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-100'
+              }`}
             >
               All
             </button>
@@ -322,14 +326,18 @@ export function AliasPanel({
               aria-pressed={missingOnly}
               disabled={isLoading || isUnavailable}
               onClick={() => setMissingOnly(true)}
-              className={`${buttonStyles.ghostToggle} tabular-nums`}
+              className={`inline-flex min-h-9 pointer-coarse:min-h-11 items-center justify-center rounded-md px-3 text-sm font-medium tabular-nums transition focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-50 ${
+                missingOnly
+                  ? 'bg-white text-gray-900 dark:bg-gray-800 dark:text-gray-100'
+                  : 'text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-100'
+              }`}
             >
               {isLoading || isUnavailable
                 ? 'Missing'
                 : `Missing (${missingBaselineCount})`}
             </button>
           </div>
-          <span className="tabular-nums text-xs text-gray-500 dark:text-gray-400" aria-live="polite">
+          <span className="tabular-nums text-caption text-gray-500 dark:text-gray-400" aria-live="polite">
             {changedRows.length > 0
               ? `${changedRows.length} unsaved`
               : isLoading || isUnavailable
@@ -365,7 +373,7 @@ export function AliasPanel({
         </div>
       </div>
 
-      <div className="@container/aliases">
+      <div className="@container/aliases p-4 sm:p-6">
         {isLoading
           ? (
               <div aria-hidden="true" className={ALIAS_GRID_CLASSES}>
@@ -404,7 +412,7 @@ export function AliasPanel({
                               {row.key}
                               <span className="sr-only"> aliases</span>
                             </label>
-                            <span className="shrink-0 tabular-nums text-xs text-gray-500 dark:text-gray-400">
+                            <span className="shrink-0 tabular-nums text-caption text-gray-500 dark:text-gray-400">
                               {row.count}
                               {' '}
                               {row.count === 1
@@ -420,12 +428,15 @@ export function AliasPanel({
                                 type="text"
                                 value={values[row.key]}
                                 disabled={pending}
+                                title={isDirty
+                                  ? 'Unsaved change'
+                                  : undefined}
                                 onChange={event => setDrafts(current => ({ ...current, [row.key]: event.target.value }))}
                                 className={`${formControlStyles} min-w-0 scroll-mt-48 pr-8 md:scroll-mt-28`}
                                 placeholder={placeholder}
                               />
                               {isDirty && (
-                                <span className="pointer-events-none absolute top-1/2 right-3 size-1.5 -translate-y-1/2 rounded-full bg-amber-600 dark:bg-amber-400" title="Unsaved change">
+                                <span className="pointer-events-none absolute top-1/2 right-3 size-1.5 -translate-y-1/2 rounded-full bg-amber-600 dark:bg-amber-400">
                                   <span className="sr-only">Unsaved change</span>
                                 </span>
                               )}

@@ -215,7 +215,7 @@ export function App() {
         >
           <header className="space-y-2">
             <h1 className="
-              text-2xl/tight font-semibold text-gray-900
+              text-[1.75rem]/9 font-medium tracking-tight text-gray-900
               dark:text-gray-100
             "
             >
@@ -258,8 +258,8 @@ export function App() {
             <a
               href={publicSiteUrl}
               className="
-                inline-flex items-center gap-2 text-xs text-gray-600
-                hover:text-gray-900
+                inline-flex items-center gap-2 rounded-sm text-xs text-gray-600
+                hover:text-gray-900 focus-visible:outline-2 focus-visible:outline-offset-2
                 dark:text-gray-300
                 dark:hover:text-gray-100
               "

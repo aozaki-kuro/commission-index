@@ -88,7 +88,7 @@ const browseTermClass = `
               peer m-0 flex h-10 w-[calc(100%/0.875)] origin-left
               scale-[0.875] appearance-none bg-transparent p-0 pr-28 text-base/5
               outline-none
-              placeholder:text-gray-400
+              placeholder:text-gray-500 dark:placeholder:text-gray-400
             "
           />
 
@@ -132,7 +132,6 @@ const browseTermClass = `
           popover
           class="
             menu-glass m-auto w-[min(calc(100vw-1rem),26rem)] overflow-auto p-0 text-gray-700
-            md:text-base
             dark:text-gray-300
           "
         >
@@ -186,9 +185,8 @@ const browseTermClass = `
                     <tr class="align-top">
                       <td class="w-20 px-3 py-2.5">
                         <code class="
-                          rounded-sm bg-gray-100 px-1.5 py-0.5 font-mono text-2xs
+                          rounded-sm bg-gray-100 px-1.5 py-0.5 font-mono text-xs
                           text-gray-700
-                          md:text-xs
                           dark:bg-gray-800 dark:text-gray-200
                         "
                         >
@@ -196,8 +194,7 @@ const browseTermClass = `
                         </code>
                       </td>
                       <td class="
-                        px-3 py-2.5 text-2xs
-                        sm:text-xs
+                        px-3 py-2.5 text-xs
                         md:text-sm
                       "
                       >
@@ -211,8 +208,7 @@ const browseTermClass = `
                           {' '}
                           <code class="
                             rounded-sm bg-gray-100 px-1.5 py-0.5 font-mono
-                            text-2xs text-gray-600
-                            md:text-xs
+                            text-xs text-gray-600
                             dark:bg-gray-800 dark:text-gray-300
                           "
                           >
@@ -227,8 +223,7 @@ const browseTermClass = `
             </div>
 
             <p class="
-              text-2xs wrap-break-word text-gray-500
-              sm:text-xs
+              text-xs wrap-break-word text-gray-500
               md:text-sm
               dark:text-gray-400
             "
@@ -236,9 +231,8 @@ const browseTermClass = `
               {controls.searchHelpCombinedExampleLabel}:
               {' '}
               <code class="
-                rounded-sm bg-gray-100 px-1.5 py-0.5 font-mono text-2xs
+                rounded-sm bg-gray-100 px-1.5 py-0.5 font-mono text-xs
                 text-gray-600
-                md:text-xs
                 dark:bg-gray-800 dark:text-gray-300
               "
               >
@@ -246,8 +240,7 @@ const browseTermClass = `
               </code>
             </p>
             <p class="
-              text-2xs wrap-break-word text-gray-500
-              sm:text-xs
+              text-xs wrap-break-word text-gray-500
               md:text-sm
               dark:text-gray-400
             "
@@ -259,7 +252,7 @@ const browseTermClass = `
                 type="button"
                 class="
                   rounded-md border border-gray-300/80 bg-white/85 px-3 py-1.5
-                  text-xs font-semibold text-gray-700 transition-colors
+                  text-caption font-semibold text-gray-700 transition-colors
                   hover:bg-gray-900/6
                   focus-visible:outline-2 focus-visible:outline-offset-2
                   focus-visible:outline-gray-500
@@ -348,7 +341,7 @@ const browseTermClass = `
 ? 'shrink-0 hidden lg:block'
 : 'shrink-0'}
         >
-          <button type="button" data-keyword={keyword} class={`${KEYWORD_CHIP_SURFACE_CLASS} px-2.5 py-1`}>
+          <button type="button" data-keyword={keyword} class={`${KEYWORD_CHIP_SURFACE_CLASS} inline-flex h-8 items-center px-3`}>
             {keyword}
           </button>
         </li>
@@ -372,7 +365,7 @@ document.getElementById('search-keyword-list')?.addEventListener('click', (event
           id="search-browse-trigger"
           type="button"
           popovertarget="search-browse-popover"
-          class={`${KEYWORD_CHIP_SURFACE_CLASS} inline-flex h-7 shrink-0 items-center gap-0.5 pr-2 pl-2.5`}
+          class={`${KEYWORD_CHIP_SURFACE_CLASS} inline-flex h-8 shrink-0 items-center gap-0.5 pr-2.5 pl-3`}
         >
           {controls.browseKeywordsLabel}
           <Icon name="tabler:chevron-down" class="size-3.5" aria-hidden="true" />
@@ -412,7 +405,7 @@ document.getElementById('search-keyword-list')?.addEventListener('click', (event
             data-browse-title="true"
             aria-hidden="true"
             class="
-              text-[28px]/tight font-semibold tracking-[0.007em] text-gray-800
+              text-[28px]/tight font-semibold text-gray-800
               md:hidden
               dark:text-gray-100
             "
@@ -793,7 +786,7 @@ document.getElementById('search-keyword-list')?.addEventListener('click', (event
   /* The Artists category chip is a heading, not a filter: same tint, quieter type and no pointer. */
   h2[data-browse-name] {
     cursor: default;
-    font-weight: 500;
+    font-weight: 400;
     color: var(--color-gray-600);
   }
 
@@ -840,15 +833,19 @@ document.getElementById('search-keyword-list')?.addEventListener('click', (event
       border-color: var(--color-gray-500);
       color: var(--color-gray-100);
     }
+
+    [data-browse-keyword] > span {
+      color: var(--color-gray-400);
+    }
   }
 
-  /* Between the featured row's 11px chips and the panel's 14px touch chips; it must follow the base chip rule. */
+  /* Matches the featured row's 13px chips at desktop widths; below md chips stay 14px for touch. */
   @media (width >= 48rem) {
     [data-browse-name],
     [data-browse-keyword] {
       padding: 0.25rem 0.75rem;
-      font-size: 0.75rem;
-      line-height: 1.125rem;
+      font-size: 0.8125rem;
+      line-height: 1.25rem;
     }
   }
 

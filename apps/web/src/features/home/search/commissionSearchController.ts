@@ -93,7 +93,7 @@ function renderPopularKeywords(listEl: HTMLElement, keywords: string[]) {
 
     const btn = document.createElement('button')
     btn.type = 'button'
-    btn.className = `${KEYWORD_CHIP_SURFACE_CLASS} px-2.5 py-1`
+    btn.className = `${KEYWORD_CHIP_SURFACE_CLASS} inline-flex h-8 items-center px-3`
     btn.dataset.keyword = keyword
     btn.textContent = keyword
 

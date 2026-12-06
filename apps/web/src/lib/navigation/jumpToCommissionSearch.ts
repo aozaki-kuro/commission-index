@@ -24,9 +24,13 @@ export function jumpToCommissionSearch({
   if (!searchSection)
     return
 
+  const prefersReducedMotion = typeof window !== 'undefined'
+    && (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false)
   const getTargetTop = () =>
     Math.max(0, window.scrollY + searchSection.getBoundingClientRect().top - topGap)
-  const scrollToTarget = (behavior: ScrollBehavior = 'smooth') => {
+  const scrollToTarget = (behavior: ScrollBehavior = prefersReducedMotion
+    ? 'auto'
+    : 'smooth') => {
     window.scrollTo({
       top: getTargetTop(),
       behavior,
