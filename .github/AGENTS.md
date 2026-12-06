@@ -4,7 +4,7 @@ CI and release workflows. Workspace, build-script and Cloudflare deploy rules li
 
 ## CI（PR 校验；master 发布）
 
-1. PR/master 并行执行四个校验 job（`Lint`、`Typecheck & Build`、`Unit Tests`，以及仅 PR 运行的 `Admin UI Tests`），再由轻量聚合 job `Validate & Build` 门禁。`Admin UI Tests` 走 `apps/admin/playwright.ui.config.ts`（API fixture，无生产数据或凭证），在 CI 下分 2 个 matrix shard 并行（每 shard `fullyParallel: true`、`workers: 2`，构建后通过 `vite preview` 托管避免 Vite dev server 与浏览器争抢 CPU），并按 `@playwright/test` 版本缓存 `~/.cache/ms-playwright`（由 `shard == 1` 独占保存缓存；跳过 `apt-get --with-deps`，因 `ubuntu-latest` 已带 Chromium 共享库且 spec 使用内置 Web 字体）。只在 PR 上跑：master push 的合并组合由 lint/typecheck/单测覆盖，省下发布等待
+1. PR/master 并行执行四个校验 job（`Lint`、`Typecheck & Build`、`Unit Tests`，以及仅 PR 运行的 `Admin UI Tests`），再由轻量聚合 job `Validate & Build` 门禁。`Admin UI Tests` 走 `apps/admin/playwright.ui.config.ts`（API fixture，无生产数据或凭证），在 CI 下分 2 个 matrix shard 并行（每 shard `fullyParallel: true`、`workers: 1`，按单用例均衡分片同时避免同 runner 多浏览器竞争，构建后通过 `vite preview` 托管避免 Vite dev server 争抢 CPU），并按 `@playwright/test` 版本缓存 `~/.cache/ms-playwright`（由 `shard == 1` 独占保存缓存；跳过 `apt-get --with-deps`，因 `ubuntu-latest` 已带 Chromium 共享库且 spec 使用内置 Web 字体）。只在 PR 上跑：master push 的合并组合由 lint/typecheck/单测覆盖，省下发布等待
 2. 四个并行校验 job 与发布 job 共用 `.github/actions/setup`（`actions/setup-node` + `pnpm/setup@v3`；`node-version-file: false`、`cache: true`、`require-lockfile: true`）；并行的 sibling job 传入 `save-cache: 'false'`（仅 `Lint` 与未显式关闭者写 store cache），避免多 job 同时竞争 cache save
 3. `Typecheck & Build` 用 `writeOfflineFactSource.ts` 把与视觉测试相同的离线 fixture 写入 `FACT_SOURCE_DIR=generated-fixture`（无生产凭证），
    Astro check 通过同一变量读取，再执行 admin build。PR 上另以 `FACT_SOURCE_PLACEHOLDER_IMAGES=1` 重写同一 fixture，

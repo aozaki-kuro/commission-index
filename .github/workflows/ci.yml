@@ -161,6 +161,14 @@ jobs:
           key: playwright-chromium-${{ runner.os }}-${{ steps.playwright-version.outputs.version }}
       - name: Admin UI tests (API fixtures)
         run: pnpm run test:admin-ui --shard=${{ matrix.shard }}/2
+      - name: Print Playwright failure context
+        if: failure()
+        run: |
+          shopt -s globstar nullglob
+          for file in test-results/admin-ui/**/error-context.md; do
+            echo "=== ${file} ==="
+            cat "$file"
+          done
 
   build:
     name: Validate & Build

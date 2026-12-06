@@ -10,7 +10,7 @@ export default defineConfig({
   outputDir: '../../test-results/admin-ui',
   fullyParallel: true,
   workers: process.env.CI
-    ? 2
+    ? 1
     : undefined,
   reporter: 'list',
   use: {
