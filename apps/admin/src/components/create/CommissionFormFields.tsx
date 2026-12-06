@@ -238,7 +238,7 @@ export function CommissionDateField({
               getCommissionDateValidityMessage(event.currentTarget.value),
             )
           }}
-          className={`${formControlStyles} min-w-0 rounded-r-none border-r-0`}
+          className={`${formControlStyles} min-w-0 rounded-r-none border-r-0 tabular-nums`}
           aria-describedby="create-commission-date-hint"
         />
         <CommissionDatePicker
@@ -412,7 +412,7 @@ function CommissionCalendarGrid({
             key={day}
             role="columnheader"
             aria-label={day}
-            className="py-1 text-center text-[0.65rem] font-medium text-gray-400"
+            className="py-1 text-center text-xs font-medium text-gray-500 dark:text-gray-400"
           >
             {day.slice(0, 1)}
           </div>
@@ -488,9 +488,9 @@ function CalendarDay({
           : -1}
         className={`
           mx-auto flex size-9 items-center justify-center rounded-full
-          text-sm transition hover:bg-gray-100 focus-visible:outline-2
+          text-sm tabular-nums transition hover:bg-gray-100 focus-visible:outline-2
           focus-visible:outline-offset-2 dark:hover:bg-gray-800
-          ${isCurrentMonth ? 'text-gray-800 dark:text-gray-100' : 'text-gray-400 dark:text-gray-600'}
+          ${isCurrentMonth ? 'text-gray-800 dark:text-gray-100' : 'text-gray-500 dark:text-gray-400'}
           ${isSelected ? 'bg-gray-900 font-semibold text-white hover:bg-gray-800 dark:bg-white dark:text-gray-900 dark:hover:bg-gray-200' : ''}
         `}
       >
@@ -555,7 +555,7 @@ export function CommissionWorkGroupField({
               onChange(nextValue)
               onPartNumberChange(previousSelectionRef.current.partNumber || partNumber || getDefaultPartNumber(nextValue, options))
             }}
-            className="size-4 shrink-0 accent-gray-900 dark:accent-gray-100"
+            className="size-4 shrink-0 accent-gray-900 focus-visible:outline-2 focus-visible:outline-offset-2 dark:accent-gray-100"
           />
           Part of a multi-part work
         </label>
@@ -612,10 +612,10 @@ export function CommissionWorkGroupField({
                   required
                   value={partNumber}
                   onChange={event => onPartNumberChange(event.target.value)}
-                  className={formControlStyles}
+                  className={`${formControlStyles} tabular-nums`}
                   aria-label="Part number"
                 />
-                <p className={fieldDescriptionStyles}>
+                <p className={`${fieldDescriptionStyles} tabular-nums`}>
                   {selectedGroup
                     ? `Next available: ${selectedGroup.highestPartNumber + 1}.`
                     : 'Use a positive whole number.'}
@@ -750,8 +750,8 @@ export function CommissionHiddenSwitch({
         onChange={event => onChange(event.target.checked)}
         aria-label="Hide commission from public list"
         className="
-          size-4 shrink-0 accent-gray-900
-          dark:accent-gray-100
+          size-4 shrink-0 accent-gray-900 focus-visible:outline-2
+          focus-visible:outline-offset-2 dark:accent-gray-100
         "
       />
       Hidden

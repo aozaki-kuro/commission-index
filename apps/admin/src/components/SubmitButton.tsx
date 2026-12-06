@@ -19,7 +19,7 @@ export function SubmitButton({
       disabled={pending || disabled}
       className={`${buttonStyles.primary} min-w-[150px] shrink-0 whitespace-nowrap`}
     >
-      {pending ? 'Saving...' : children}
+      {pending ? 'Saving…' : children}
     </button>
   )
 }

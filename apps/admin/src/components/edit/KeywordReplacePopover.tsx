@@ -197,7 +197,7 @@ export function KeywordReplacePopover({
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent
-        className="h-[min(42rem,calc(100dvh-2rem))] max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)]"
+        className="h-[min(42rem,calc(100dvh-2rem))] max-h-[calc(100dvh-2rem)]"
         onCloseAutoFocus={(event) => {
           if (returnFocusRef?.current) {
             event.preventDefault()
@@ -206,7 +206,7 @@ export function KeywordReplacePopover({
         }}
       >
         <DialogHeader>
-          <DialogTitle className="text-lg font-semibold text-gray-900 dark:text-gray-100">Replace keywords</DialogTitle>
+          <DialogTitle className="text-base font-semibold text-gray-900 dark:text-gray-100">Replace keywords</DialogTitle>
           <DialogCloseButton disabled={isPending} />
         </DialogHeader>
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain">
@@ -250,7 +250,7 @@ export function KeywordReplacePopover({
             </div>
           </div>
           <section aria-label="Replacement preview" className="min-h-24 flex-1 space-y-3 border-t border-gray-200 px-5 py-5 dark:border-gray-800">
-            <p className="text-sm font-medium text-gray-700 dark:text-gray-200" aria-live="polite">
+            <p className="text-sm font-medium tabular-nums text-gray-700 dark:text-gray-200" aria-live="polite">
               {!findTerm.trim()
                 ? 'Enter text to preview the affected commissions.'
                 : matchesWithPreview.length === 0
@@ -264,7 +264,7 @@ export function KeywordReplacePopover({
                 <article key={match.id} className="min-w-0 py-4 first:pt-0 last:pb-0">
                   <p className="truncate text-sm font-medium text-gray-800 dark:text-gray-100">{match.characterName}</p>
                   <p
-                    className="mt-1 truncate text-xs text-gray-500 dark:text-gray-400"
+                    className="mt-1 truncate text-xs tabular-nums text-gray-500 dark:text-gray-400"
                     title={`Public ID: ${match.publicId}`}
                     aria-label={getCommissionAccessibleLabel(match)}
                   >

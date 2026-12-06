@@ -46,7 +46,7 @@ export function AliasSuggestionsDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        className="h-[min(42rem,calc(100dvh-2rem))] max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)]"
+        className="h-[min(42rem,calc(100dvh-2rem))] max-h-[calc(100dvh-2rem)]"
         onCloseAutoFocus={(event) => {
           if (returnFocusRef?.current) {
             event.preventDefault()
@@ -255,7 +255,7 @@ function AliasSuggestionsDialogBody({
   return (
     <>
       <DialogHeader>
-        <DialogTitle className="text-lg font-semibold text-gray-900 dark:text-gray-100">
+        <DialogTitle className="text-base font-semibold text-gray-900 dark:text-gray-100">
           {dialogTitle}
         </DialogTitle>
         <DialogCloseButton />
@@ -315,7 +315,7 @@ function AliasSuggestionsDialogBody({
                         type="checkbox"
                         checked={selectedTerms.has(term)}
                         onChange={() => handleToggleTerm(term)}
-                        className="mt-1 size-4 shrink-0 rounded border-gray-300 accent-gray-900 dark:border-gray-700 dark:accent-gray-100"
+                        className="mt-1 size-4 shrink-0 rounded border-gray-300 accent-gray-900 focus-visible:outline-2 focus-visible:outline-offset-2 dark:border-gray-700 dark:accent-gray-100"
                       />
                       <span className="min-w-0 flex-1 space-y-0.5">
                         <span className="block text-sm font-medium [overflow-wrap:anywhere] text-gray-900 dark:text-gray-100">

@@ -65,7 +65,7 @@ export function CharacterDeleteDialog({
         }}
       >
         <DialogTitle
-          className="text-lg font-bold text-gray-900 dark:text-gray-100"
+          className="text-base font-semibold text-gray-900 dark:text-gray-100"
         >
           Delete character?
         </DialogTitle>

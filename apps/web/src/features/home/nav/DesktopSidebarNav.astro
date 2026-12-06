@@ -26,7 +26,6 @@ const activeCharacterNavItems = buildCharacterNavItems(active)
 const archivedCharacterNavItems = buildCharacterNavItems(archived)
 const sidebarLeadSlotClass = 'flex h-5 w-4 shrink-0 items-center justify-center'
 const sidebarIconClass = 'h-3.5 w-3.5'
-const sidebarLeadOffsetStyle = '--sidebar-lead-offset:1.125rem;'
 // Sidebar links and toggles share one ink and hover only through the site link opacity (`a`/`data-link-style`); a
 // color hover or transition-colors on them would stack on that fade. Anchors inherit the ink from their `li` or
 // wrapper (the link rule only inherits color), and the `li` sets it because the base `p, li` rule would win otherwise.
@@ -41,11 +40,9 @@ const sidebarNavLinkClass
   id="home-controls"
   class="
     hidden
-    md:top-52 md:right-[calc(50%+22rem)] md:bottom-0 md:w-full
-    md:max-w-[calc(10rem+var(--sidebar-lead-offset))]
-    lg:fixed lg:z-20 lg:block
+    lg:fixed lg:top-52 lg:right-[calc(50%+22rem)] lg:bottom-0 lg:z-20 lg:block
+    lg:w-[min(calc(50vw-22.5rem),11.125rem)]
   "
-  style={sidebarLeadOffsetStyle}
 >
   <div class="sticky top-4 space-y-2">
     <div class="space-y-4 pb-2">
@@ -133,7 +130,7 @@ const sidebarNavLinkClass
           "
         >
           <span class={sidebarLeadSlotClass} aria-hidden="true">
-            <Icon data-sidebar-view-mode-indicator name="tabler:arrow-badge-right-filled" class="size-4 scale-100 text-gray-400 opacity-100 transition-[opacity,scale] duration-300" aria-hidden="true" />
+            <Icon data-sidebar-view-mode-indicator name="tabler:arrow-badge-right-filled" class="size-4 scale-100 text-gray-500 opacity-100 transition-[opacity,scale] duration-300 dark:text-gray-400" aria-hidden="true" />
           </span>
           <span class={sidebarLabelClass}>
             {controls.byCharacter}
@@ -155,7 +152,7 @@ const sidebarNavLinkClass
           "
         >
           <span class={sidebarLeadSlotClass} aria-hidden="true">
-            <Icon data-sidebar-view-mode-indicator name="tabler:arrow-badge-right-filled" class="size-4 scale-95 text-gray-400 opacity-0 transition-[opacity,scale] duration-300" aria-hidden="true" />
+            <Icon data-sidebar-view-mode-indicator name="tabler:arrow-badge-right-filled" class="size-4 scale-95 text-gray-500 opacity-0 transition-[opacity,scale] duration-300 dark:text-gray-400" aria-hidden="true" />
           </span>
           <span class={sidebarLabelClass}>
             {controls.byDate}
@@ -168,17 +165,16 @@ const sidebarNavLinkClass
   </div>
 </aside>
 
+{/* Both sidebars are left-aligned, so the right sidebar uses clamp padding to restore the 4rem optical gap from <main> at >=1088px while shrinking smoothly to 1rem (32px gap, matching the left side) at 1024px. */}
 <aside
   id="character-list"
   class="
     hidden
-    md:top-52 md:left-[calc(50%+22rem)] md:bottom-0 md:w-full
-    md:max-w-[calc(12.5rem+var(--sidebar-lead-offset))]
-    lg:fixed lg:z-20 lg:block
+    lg:fixed lg:top-52 lg:left-[calc(50%+22rem)] lg:bottom-0 lg:z-20 lg:block
+    lg:w-[min(calc(50vw-22.5rem),13.625rem)]
   "
-  style={sidebarLeadOffsetStyle}
 >
-  <div class="sticky top-4 space-y-2 pl-12">
+  <div class="sticky top-4 space-y-2 pl-[clamp(1rem,calc(50vw-31rem),3rem)]">
     <nav>
       <ul data-sidebar-nav-panel="character" class="space-y-2">
         {
@@ -218,8 +214,9 @@ const sidebarNavLinkClass
                   <span
                     data-sidebar-dot-for={titleId}
                     class="
-                      size-1.5 scale-95 rounded-full bg-gray-400 opacity-0
+                      size-1.5 scale-95 rounded-full bg-gray-500 opacity-0
                       transition-[opacity,scale] duration-300
+                      dark:bg-gray-400
                     "
                   />
                 </span>
@@ -270,8 +267,9 @@ const sidebarNavLinkClass
                               <span
                                 data-sidebar-dot-for={titleId}
                                 class="
-                                  size-1.5 scale-95 rounded-full bg-gray-400
+                                  size-1.5 scale-95 rounded-full bg-gray-500
                                   opacity-0 transition-[opacity,scale] duration-300
+                                  dark:bg-gray-400
                                 "
                               />
                             </span>
@@ -321,8 +319,9 @@ const sidebarNavLinkClass
                   <span
                     data-sidebar-dot-for={titleId}
                     class="
-                      size-1.5 scale-95 rounded-full bg-gray-400 opacity-0
+                      size-1.5 scale-95 rounded-full bg-gray-500 opacity-0
                       transition-[opacity,scale] duration-300
+                      dark:bg-gray-400
                     "
                   />
                 </span>
@@ -337,13 +336,12 @@ const sidebarNavLinkClass
 
   <div
     class="
-      pointer-events-none fixed bottom-8 left-[calc(50%+22rem)] z-30 hidden
-      w-full max-w-[calc(12.5rem+var(--sidebar-lead-offset))]
+      pointer-events-none fixed bottom-8 left-[calc(50%+22rem)] z-20 hidden
+      w-[min(calc(50vw-22.5rem),13.625rem)]
       lg:block
     "
-    style={sidebarLeadOffsetStyle}
   >
-    <div class="pl-12">
+    <div class="pl-[clamp(1rem,calc(50vw-31rem),3rem)]">
       <button
         type="button"
         data-sidebar-back-to-top-button="true"

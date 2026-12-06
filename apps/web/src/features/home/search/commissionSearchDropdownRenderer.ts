@@ -175,7 +175,7 @@ function createArchivedNoticeItem(
   content.className = 'min-w-0 flex-1'
 
   const msgP = document.createElement('p')
-  msgP.className = 'text-[12px]/4 wrap-break-word whitespace-normal'
+  msgP.className = 'text-xs/4 wrap-break-word whitespace-normal'
   msgP.textContent = message
 
   const statusP = document.createElement('p')

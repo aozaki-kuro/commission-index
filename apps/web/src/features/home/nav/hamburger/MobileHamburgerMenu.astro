@@ -34,7 +34,7 @@ const archivedNavItems = buildCharacterNavItems(archived)
 const focusOutlineClassName = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gray-500 dark:focus-visible:outline-gray-400 rounded-sm'
 const utilityActionButtonClassName
   = `inline-flex items-center gap-3 py-(--menu-pad) text-gray-800 dark:text-gray-100 ${focusOutlineClassName}`
-const utilityActionTextClassName = 'text-(length:--menu-font) leading-[1.15] font-semibold tracking-[0.007em] no-underline'
+const utilityActionTextClassName = 'text-(length:--menu-font) leading-[1.15] font-semibold no-underline'
 // Group labels are the quiet sentence-case label shared with the browse panel; they stay unhovered like other labels.
 const sectionToggleClassName = `mt-(--menu-gap) mb-1 flex items-center gap-1.5 text-left text-sm font-normal text-gray-500 dark:text-gray-400 ${focusOutlineClassName}`
 // Rows fade in top to bottom on open; `--i` drives the stagger delay in the scoped CSS below.
@@ -124,7 +124,7 @@ const languageRow = archivedToggleRow + 1
           class={`${utilityActionButtonClassName} appearance-none border-0 bg-transparent p-0 text-left text-gray-900 no-underline dark:text-white`}
         >
           <span class={utilityActionTextClassName}>{controls.byCharacter}</span>
-          <Icon data-mobile-hamburger-view-mode-indicator="true" name="tabler:arrow-badge-left-filled" class="size-5 scale-100 text-gray-400 opacity-100 transition-[opacity,scale] duration-300" aria-hidden="true" />
+          <Icon data-mobile-hamburger-view-mode-indicator="true" name="tabler:arrow-badge-left-filled" class="size-5 scale-100 text-gray-500 opacity-100 transition-[opacity,scale] duration-300 dark:text-gray-400" aria-hidden="true" />
         </button>
       </li>
 
@@ -138,7 +138,7 @@ const languageRow = archivedToggleRow + 1
           class={`${utilityActionButtonClassName} appearance-none border-0 bg-transparent p-0 text-left no-underline`}
         >
           <span class={utilityActionTextClassName}>{controls.byDate}</span>
-          <Icon data-mobile-hamburger-view-mode-indicator="true" name="tabler:arrow-badge-left-filled" class="size-5 scale-95 text-gray-400 opacity-0 transition-[opacity,scale] duration-300" aria-hidden="true" />
+          <Icon data-mobile-hamburger-view-mode-indicator="true" name="tabler:arrow-badge-left-filled" class="size-5 scale-95 text-gray-500 opacity-0 transition-[opacity,scale] duration-300 dark:text-gray-400" aria-hidden="true" />
         </button>
       </li>
     </ul>
@@ -354,6 +354,7 @@ const languageRow = archivedToggleRow + 1
   @media (prefers-reduced-motion: reduce) {
     [data-mobile-hamburger-row] {
       transform: none;
+      transition-delay: 0ms !important;
     }
   }
 </style>

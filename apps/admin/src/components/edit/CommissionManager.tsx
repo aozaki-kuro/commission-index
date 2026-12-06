@@ -442,14 +442,14 @@ export function CommissionManager({
       {selectionError && !hasAppliedSearchQuery && (
         <FloatingNotice tone="error" onDismiss={() => setSelectionError(null)}>
           <p className="text-inherit">Could not load the latest commission. Try again before editing.</p>
-          <button type="button" onClick={() => requestSearchResultSelect(selectionError.commissionId, selectionError.characterId)} className="mt-2 font-medium underline underline-offset-2">Retry opening commission</button>
+          <button type="button" onClick={() => requestSearchResultSelect(selectionError.commissionId, selectionError.characterId)} className="mt-2 rounded-sm font-medium underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2">Retry opening commission</button>
         </FloatingNotice>
       )}
       {refreshError && (
         <FloatingNotice tone="error" onDismiss={dismissRefreshError}>
           <p className="text-inherit">Could not refresh commissions. Showing saved data.</p>
           <p className="mt-1 text-xs text-inherit">{refreshError}</p>
-          <button type="button" onClick={() => refreshLoadedGroups()} className="mt-2 font-medium underline underline-offset-2">Try again</button>
+          <button type="button" onClick={() => refreshLoadedGroups()} className="mt-2 rounded-sm font-medium underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2">Try again</button>
         </FloatingNotice>
       )}
 
@@ -488,7 +488,7 @@ export function CommissionManager({
                 )
               : null}
             {hasAppliedSearchQuery && (
-              <span aria-live="polite" className="pointer-events-none absolute top-1/2 right-11 -translate-y-1/2 text-xs tabular-nums text-gray-500 dark:text-gray-400">
+              <span aria-live="polite" className="pointer-events-none absolute top-1/2 right-11 -translate-y-1/2 text-caption tabular-nums text-gray-500 dark:text-gray-400">
                 {matchedCommissionIds.size}
                 <span className="sr-only"> matching commission entries</span>
               </span>
@@ -550,11 +550,11 @@ export function CommissionManager({
               )}
         </div>
 
-        <p className="text-xs leading-5 text-gray-500 dark:text-gray-400">
+        <p className="text-caption leading-5 text-gray-500 dark:text-gray-400">
           Active characters appear first on the public site. Archived characters are folded by default.
         </p>
         {isReorderMode && !hasAppliedSearchQuery && (
-          <p className="text-xs leading-5 text-gray-500 dark:text-gray-400">
+          <p className="text-caption leading-5 text-gray-500 dark:text-gray-400">
             Use the arrows or drag to reorder. Move below the divider to archive; move above to make active.
           </p>
         )}
@@ -583,18 +583,18 @@ export function CommissionManager({
                     />
                   </span>
                   <span className="flex min-w-0 flex-1 flex-col gap-1">
-                    <span className="w-full truncate text-sm font-medium text-gray-800 dark:text-gray-100">
+                    <span className="w-full truncate text-sm font-medium tabular-nums text-gray-800 dark:text-gray-100">
                       {row.characterName}
                       {' · '}
                       {row.commissionDate || 'Undated'}
                       {' · '}
                       {row.creatorName?.trim() || 'Anon'}
                     </span>
-                    <span className="w-full truncate text-xs tabular-nums text-gray-500 dark:text-gray-400">
+                    <span className="w-full truncate text-caption tabular-nums text-gray-500 dark:text-gray-400">
                       {pendingCommissionId === row.id && loadingCharacterIds.has(row.characterId)
                         ? 'Loading commission…'
                         : pendingCommissionId === row.id && loadErrors.has(row.characterId)
-                          ? `Could not load: ${loadErrors.get(row.characterId)} — select to retry`
+                          ? `Could not load: ${loadErrors.get(row.characterId)}. Select to retry.`
                           : `#${formatCommissionPublicId(row.publicId)}`}
                       {row.partNumber
                         ? ` · Part ${row.partNumber}`

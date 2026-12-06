@@ -31,7 +31,7 @@ function DialogOverlay({
               variant === 'crop'
                 ? 'z-75'
                 : 'z-60',
-              'motion-safe:data-[state=open]:animate-[dialog-overlay-in_150ms_ease-out] motion-safe:data-[state=closed]:animate-[dialog-overlay-out_150ms_ease-in]',
+              'motion-safe:data-[state=open]:animate-[dialog-overlay-in_150ms_cubic-bezier(0.22,1,0.36,1)] motion-safe:data-[state=closed]:animate-[dialog-overlay-out_150ms_ease-out]',
             ),
         variant === 'crop'
           ? 'bg-gray-200/[0.18] backdrop-blur-[20px] backdrop-saturate-150 dark:bg-gray-900/[0.18]'
@@ -61,34 +61,33 @@ const dialogContentBase = {
   // crop：移动端全屏、桌面端大尺寸工作区；不做 scale 动画，避免破坏裁剪器测量。
   // 层级高于 sheet / default（z-70），但低于 alert（z-80）与 toast（z-90）。
   crop: `
-    fixed inset-0 z-75 flex flex-col overflow-hidden border-white/45
+    fixed inset-0 z-75 flex flex-col overflow-hidden border-gray-200
     bg-white dark:border-white/12 dark:bg-[#1c1c1e]
-    motion-safe:data-[state=open]:animate-[dialog-crop-content-in_200ms_ease-out]
-    motion-safe:data-[state=closed]:animate-[dialog-crop-content-out_150ms_ease-in]
+    motion-safe:data-[state=open]:animate-[dialog-crop-content-in_200ms_cubic-bezier(0.22,1,0.36,1)]
+    motion-safe:data-[state=closed]:animate-[dialog-crop-content-out_150ms_ease-out]
     sm:inset-auto sm:top-1/2 sm:left-1/2 sm:h-[min(90dvh,52rem)]
     sm:w-[min(92vw,64rem)] sm:-translate-x-1/2 sm:-translate-y-1/2
-    sm:rounded-2xl sm:border sm:shadow-[0_24px_80px_rgb(0_0_0_/_0.22)]
-    sm:ring-1 sm:ring-black/8 dark:sm:shadow-[0_28px_90px_rgb(0_0_0_/_0.52)]
-    dark:sm:ring-white/10
+    sm:rounded-2xl sm:border sm:shadow-xl
+    sm:ring-1 sm:ring-black/8 dark:sm:ring-white/10
   `,
   // 默认：始终居中浮层
   default: `
-    fixed top-1/2 left-1/2 z-70 flex max-h-[85dvh] w-full max-w-2xl
+    fixed top-1/2 left-1/2 z-70 flex max-h-[85dvh] w-[calc(100%-2rem)] max-w-2xl
     -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden
     rounded-2xl admin-surface shadow-xl ring-1 ring-black/10
     dark:ring-white/10
-    motion-safe:data-[state=open]:animate-[dialog-content-in_200ms_ease-out]
-    motion-safe:data-[state=closed]:animate-[dialog-content-out_150ms_ease-in]
+    motion-safe:data-[state=open]:animate-[dialog-content-in_200ms_cubic-bezier(0.22,1,0.36,1)]
+    motion-safe:data-[state=closed]:animate-[dialog-content-out_150ms_ease-out]
   `,
   // sheet：移动端全屏，>=sm 退化为居中浮层；避免 vaul 那种 fixed+transform 触发的键盘异常。
   // 详情保持聚焦工作区，宽度独立于页面的侧栏与内容网格。
   sheet: `
     fixed inset-0 z-70 flex flex-col overflow-hidden admin-surface
-    motion-safe:data-[state=open]:animate-[dialog-content-in_200ms_ease-out]
-    motion-safe:data-[state=closed]:animate-[dialog-content-out_150ms_ease-in]
-    sm:inset-auto sm:top-1/2 sm:left-1/2 sm:max-h-[85dvh] sm:w-full sm:max-w-3xl
+    motion-safe:data-[state=open]:animate-[dialog-content-in_200ms_cubic-bezier(0.22,1,0.36,1)]
+    motion-safe:data-[state=closed]:animate-[dialog-content-out_150ms_ease-out]
+    sm:inset-auto sm:top-1/2 sm:left-1/2 sm:max-h-[85dvh] sm:w-[calc(100%-2rem)] sm:max-w-3xl
     sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-2xl
-    sm:shadow-xl
+    sm:shadow-xl sm:ring-1 sm:ring-black/10 dark:sm:ring-white/10
   `,
 } as const satisfies Record<DialogContentVariant, string>
 

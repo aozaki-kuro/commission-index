@@ -568,15 +568,14 @@ export function AddCommissionForm({
                     flex aspect-1280/525 w-full cursor-pointer flex-col items-center
                     justify-center gap-2 rounded-xl px-4 text-center transition
                     focus-visible:outline-2 focus-visible:outline-offset-2
-                    focus-visible:outline-gray-900 disabled:cursor-not-allowed
-                    disabled:opacity-50 dark:focus-visible:outline-gray-100
+                    disabled:cursor-not-allowed disabled:opacity-50
                     ${isDropTarget
                   ? 'border-2 border-dashed border-gray-500 bg-gray-100 text-gray-900 dark:border-gray-400 dark:bg-gray-800/80 dark:text-gray-100'
                   : 'border border-dashed border-gray-300 bg-gray-50/90 text-gray-600 hover:border-gray-400 hover:bg-gray-100/80 hover:text-gray-900 dark:border-gray-700 dark:bg-gray-900/40 dark:text-gray-300 dark:hover:border-gray-500 dark:hover:bg-gray-800/60 dark:hover:text-gray-100'}
                   `}
                 >
-                  <span className="inline-flex size-10 items-center justify-center rounded-full bg-white text-gray-600 shadow-xs ring-1 ring-gray-900/8 dark:bg-gray-800 dark:text-gray-300 dark:ring-white/10">
-                    <IconPhotoUp className="size-5" stroke={1.7} aria-hidden="true" />
+                  <span className="admin-surface inline-flex size-10 items-center justify-center rounded-full border border-gray-200 text-gray-600 dark:border-gray-800 dark:text-gray-300">
+                    <IconPhotoUp className="size-5" stroke={1.8} aria-hidden="true" />
                   </span>
                   <span className="text-sm font-medium">
                     {isDropTarget
@@ -585,7 +584,7 @@ export function AddCommissionForm({
                         ? 'Checking image…'
                         : 'Click or drop artwork here'}
                   </span>
-                  <span className="text-xs text-gray-500 dark:text-gray-400">
+                  <span className="text-xs tabular-nums text-gray-500 dark:text-gray-400">
                     JPG or PNG · 1280 × 525
                   </span>
                 </button>

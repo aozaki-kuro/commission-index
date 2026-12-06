@@ -76,7 +76,7 @@ export function CommissionSheetDrawer({
         }}
       >
         <DialogContent variant="sheet" aria-describedby={undefined} onOverlayClick={handleRequestClose}>
-          <DialogHeader>
+          <DialogHeader className="pt-[max(1rem,env(safe-area-inset-top))] sm:pt-4">
             <DialogTitle
               aria-label={titleAriaLabel}
               title={titleAttr}
@@ -108,7 +108,7 @@ export function CommissionSheetDrawer({
             keepEditingButtonRef.current?.focus()
           }}
         >
-          <DialogTitle className="text-lg font-bold text-gray-900 dark:text-gray-100">
+          <DialogTitle className="text-base font-semibold text-gray-900 dark:text-gray-100">
             Discard unsaved changes?
           </DialogTitle>
           <DialogDescription className="mt-2">

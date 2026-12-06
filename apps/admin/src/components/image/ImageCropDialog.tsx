@@ -190,7 +190,7 @@ export function ImageCropDialog({
             <span className="block text-base font-semibold text-gray-900 dark:text-gray-100">
               Crop source image
             </span>
-            <span className="mt-0.5 block text-xs font-normal text-gray-500 dark:text-gray-400">
+            <span className="mt-0.5 block text-xs font-normal tabular-nums text-gray-500 dark:text-gray-400">
               {`${SOURCE_IMAGE_WIDTH}×${SOURCE_IMAGE_HEIGHT} JPG · ${SOURCE_IMAGE_JPEG_QUALITY * 100}% quality`}
             </span>
           </DialogTitle>
@@ -221,7 +221,7 @@ export function ImageCropDialog({
         </div>
 
         {/* Fixed px gutters below sm prevent 200% root text from doubling padding and crushing the canvas. */}
-        <div className="shrink-0 border-t border-white/45 bg-white px-[12px] pt-[12px] pb-[max(12px,env(safe-area-inset-bottom))] dark:border-white/10 dark:bg-[#1c1c1e] sm:px-6 sm:pt-4 sm:pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+        <div className="shrink-0 border-t border-gray-200 bg-white px-[12px] pt-[12px] pb-[max(12px,env(safe-area-inset-bottom))] dark:border-white/10 dark:bg-[#1c1c1e] sm:px-6 sm:pt-4 sm:pb-[max(0.75rem,env(safe-area-inset-bottom))]">
           <div className="flex flex-wrap items-center gap-[6px] sm:gap-1.5">
             <button
               type="button"
@@ -232,7 +232,7 @@ export function ImageCropDialog({
               className={buttonStyles.ghost}
             >
               <IconRotate2 className="size-4" stroke={1.8} aria-hidden="true" />
-              <span className="hidden sm:inline">−90°</span>
+              <span className="hidden tabular-nums sm:inline">−90°</span>
             </button>
             <button
               type="button"
@@ -243,7 +243,7 @@ export function ImageCropDialog({
               className={buttonStyles.ghost}
             >
               <IconRotateClockwise2 className="size-4" stroke={1.8} aria-hidden="true" />
-              <span className="hidden sm:inline">+90°</span>
+              <span className="hidden tabular-nums sm:inline">+90°</span>
             </button>
             <button
               type="button"
@@ -337,7 +337,7 @@ export function ImageCropDialog({
               ? <p className="text-xs text-red-600 dark:text-red-400">{error}</p>
               : isUpscaling
                 ? (
-                    <p className="flex items-center gap-1.5 text-xs text-amber-700 dark:text-amber-300">
+                    <p className="flex items-center gap-1.5 text-xs tabular-nums text-amber-700 dark:text-amber-300">
                       <IconAlertTriangle className="size-4 shrink-0" stroke={1.8} aria-hidden="true" />
                       {`This crop will be enlarged ${upscaleFactor.toFixed(2)}× and may look softer.`}
                     </p>

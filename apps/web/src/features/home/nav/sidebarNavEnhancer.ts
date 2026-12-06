@@ -488,9 +488,12 @@ export function mountSidebarNavEnhancer({
 
   const onBackToTopClick = (event: MouseEvent) => {
     event.preventDefault()
+    const prefersReducedMotion = win.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
     win.scrollTo({
       top: 0,
-      behavior: 'smooth',
+      behavior: prefersReducedMotion
+        ? 'auto'
+        : 'smooth',
     })
   }
 
