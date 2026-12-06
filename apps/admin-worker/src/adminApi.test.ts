@@ -877,8 +877,8 @@ describe('admin worker native CRUD and R2 lifecycle', () => {
 })
 
 describe('admin worker reads, source-image serving, writes, and proxies', () => {
-  it('serves bootstrap, aliases, suggestion (excl. hidden), and character commissions with fixed query counts', async () => {
-    const { database, db } = createSQLiteD1()
+  it('serves bootstrap, aliases, suggestion (excl. hidden), and character commissions in single batches with sourceImageHash', async () => {
+    const { database, db, batchCallCount } = createSQLiteD1()
     seedAdminReadFixture(database)
     const statements: string[] = []
     const countingDb = {
@@ -890,21 +890,25 @@ describe('admin worker reads, source-image serving, writes, and proxies', () => 
     }
 
     const expectedCounts: Array<[string, number]> = [
-      ['/api/admin/bootstrap', 4],
-      ['/api/admin/aliases/bootstrap', 6],
+      ['/api/admin/bootstrap', 3],
+      ['/api/admin/aliases/bootstrap', 5],
       ['/api/admin/suggestion', 5],
     ]
     const payloads: Record<string, Record<string, unknown>> = {}
+    let previousBatches = batchCallCount()
     for (const [path, count] of expectedCounts) {
       statements.length = 0
       const res = await handleAdminReadRequest(new Request(`${baseUrl}${path}`), { DB: countingDb })
       expect(res?.status).toBe(200)
       expect(statements).toHaveLength(count)
+      expect(batchCallCount()).toBe(previousBatches + 1)
+      previousBatches = batchCallCount()
       payloads[path] = await res!.json() as Record<string, unknown>
     }
 
     expect(payloads['/api/admin/bootstrap']!.characters).toHaveLength(2)
     expect((payloads['/api/admin/bootstrap']!.commissionSearchRows as Array<{ keyword: string }>).map(r => r.keyword)).toEqual(['maid, cafe', 'armor'])
+    expect((payloads['/api/admin/bootstrap']!.commissionSearchRows as Array<{ sourceImageHash: string | null }>).map(r => r.sourceImageHash)).toEqual(['hash', null])
     expect(payloads['/api/admin/aliases/bootstrap']!.characterAliases).toContainEqual({
       characterName: 'Alice',
       aliases: ['Alicia'],
@@ -924,9 +928,10 @@ describe('admin worker reads, source-image serving, writes, and proxies', () => 
 
     const charRes = await handleAdminApiRequest(new Request(`${baseUrl}/api/admin/characters/1/commissions`), { DB: db })
     expect(charRes.status).toBe(200)
-    expect((await charRes.json() as { commissions: Array<{ id: number, links: string[] }> }).commissions[0]).toMatchObject({
+    expect((await charRes.json() as { commissions: Array<{ id: number, links: string[], sourceImageHash: string | null }> }).commissions[0]).toMatchObject({
       id: 10,
       links: ['https://alice.example/a', 'https://alice.example/b'],
+      sourceImageHash: 'hash',
     })
 
     // Normalized-key character count summing and tied sort_order contiguity.
@@ -950,7 +955,7 @@ describe('admin worker reads, source-image serving, writes, and proxies', () => 
     seedAdminReadFixture(database)
     const body = new Uint8Array([1, 2, 3]).buffer
 
-    // 200 GET
+    // 200 GET (unversioned and wrong ?v= must revalidate; matching ?v=<sha256> is immutable)
     const get = vi.fn(async (key: string) => key === 'source-images/commission-opaque-key/hash.jpg'
       ? createR2Object(body, { contentType: 'image/jpeg', httpEtag: '"hash-etag"' })
       : null)
@@ -962,12 +967,54 @@ describe('admin worker reads, source-image serving, writes, and proxies', () => 
     expect(res200.headers.get('ETag')).toBe('"hash-etag"')
     expect(res200.headers.get('Cache-Control')).toBe('private, no-cache')
     expect(await res200.arrayBuffer()).toEqual(body)
+    expect(get).toHaveBeenLastCalledWith('source-images/commission-opaque-key/hash.jpg')
 
-    // 304 with weak/strong ETag match + body cancellation
+    const immutableRes = await handleAdminApiRequest(new Request(`${baseUrl}/api/admin/commissions/10/source-image?v=hash`), {
+      DB: db,
+      IMAGES: { get },
+    })
+    expect(immutableRes.status).toBe(200)
+    expect(immutableRes.headers.get('Cache-Control')).toBe('private, max-age=31536000, immutable')
+
+    const wrongVersionRes = await handleAdminApiRequest(new Request(`${baseUrl}/api/admin/commissions/10/source-image?v=wrong`), {
+      DB: db,
+      IMAGES: { get },
+    })
+    expect(wrongVersionRes.status).toBe(200)
+    expect(wrongVersionRes.headers.get('Cache-Control')).toBe('private, no-cache')
+
+    // 304 with weak/strong ETag match + body cancellation, plus body-less R2 onlyIf hit
     let cancelled = false
+    const conditionalGet = vi.fn(async () => ({
+      httpMetadata: { contentType: 'image/jpeg' },
+      httpEtag: '"hash-etag"',
+      size: 3,
+      body: new ReadableStream({
+        cancel() { cancelled = true },
+      }),
+      async arrayBuffer() { return body },
+    }))
     const weakRes = await handleAdminApiRequest(
       new Request(`${baseUrl}/api/admin/commissions/10/source-image`, {
         headers: { 'If-None-Match': 'W/"hash-etag"' },
+      }),
+      {
+        DB: db,
+        IMAGES: { get: conditionalGet },
+      },
+    )
+    expect(weakRes.status).toBe(304)
+    expect(cancelled).toBe(true)
+    expect(conditionalGet).toHaveBeenCalledWith(
+      'source-images/commission-opaque-key/hash.jpg',
+      expect.objectContaining({
+        onlyIf: expect.any(Headers),
+      }),
+    )
+
+    const bodylessR2Hit = await handleAdminApiRequest(
+      new Request(`${baseUrl}/api/admin/commissions/10/source-image`, {
+        headers: { 'If-None-Match': '"hash-etag"' },
       }),
       {
         DB: db,
@@ -976,16 +1023,12 @@ describe('admin worker reads, source-image serving, writes, and proxies', () => 
             httpMetadata: { contentType: 'image/jpeg' },
             httpEtag: '"hash-etag"',
             size: 3,
-            body: new ReadableStream({
-              cancel() { cancelled = true },
-            }),
-            async arrayBuffer() { return body },
           }),
         },
       },
     )
-    expect(weakRes.status).toBe(304)
-    expect(cancelled).toBe(true)
+    expect(bodylessR2Hit.status).toBe(304)
+
     const strongClientWeakStored = await handleAdminApiRequest(
       new Request(`${baseUrl}/api/admin/commissions/10/source-image`, {
         headers: { 'If-None-Match': '"hash-etag"' },
@@ -1118,6 +1161,7 @@ describe('admin worker reads, source-image serving, writes, and proxies', () => 
     })))
     const interestOk = await handleAdminApiRequest(new Request(`${baseUrl}/api/admin/interest`), { RYBBIT_API_KEY: 'rybbit-key' }, createCrudBackend())
     expect(interestOk.status).toBe(200)
+    expect(interestOk.headers.get('Cache-Control')).toBe('private, max-age=60')
     expect(await interestOk.json()).toEqual({
       since: '2026-10-31',
       counts: { [id1]: 5 },
@@ -1132,14 +1176,18 @@ describe('admin worker reads, source-image serving, writes, and proxies', () => 
     })))
     const clicksOk = await handleAdminApiRequest(new Request(`${baseUrl}/api/admin/link-clicks`), { RYBBIT_API_KEY: 'rybbit-key' }, createCrudBackend())
     expect(clicksOk.status).toBe(200)
+    expect(clicksOk.headers.get('Cache-Control')).toBe('private, max-age=60')
     expect((await clicksOk.json() as { clicks: unknown }).clicks).toEqual([
       { url: 'https://www.pixiv.net/artworks/1', count: 12 },
     ])
 
-    expect((await handleAdminApiRequest(new Request(`${baseUrl}/api/admin/interest`), {}, createCrudBackend())).status).toBe(503)
+    const interestMissing = await handleAdminApiRequest(new Request(`${baseUrl}/api/admin/interest`), {}, createCrudBackend())
+    expect(interestMissing.status).toBe(503)
+    expect(interestMissing.headers.get('Cache-Control')).toBe('no-store')
     vi.stubGlobal('fetch', vi.fn(async () => Promise.reject(new Error('boom secret-key'))))
     const rybbitErr = await handleAdminApiRequest(new Request(`${baseUrl}/api/admin/link-clicks`), { RYBBIT_API_KEY: 'secret-key' }, createCrudBackend())
     expect(rybbitErr.status).toBe(502)
+    expect(rybbitErr.headers.get('Cache-Control')).toBe('no-store')
     expect(JSON.stringify(await rybbitErr.json())).not.toContain('secret-key')
 
     // /api/admin/aliases/suggest validation, DB binding, deterministic mode, and 502 mapping

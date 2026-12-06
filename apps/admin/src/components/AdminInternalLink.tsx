@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { preloadAdminRoute, preloadAdminRouteChunk } from '../app/routePreload'
 import { shouldHandleInternalNavigation } from '../lib/navigation'
 
 interface AdminInternalLinkProps {
@@ -24,7 +25,14 @@ export function AdminInternalLink({
   }
 
   return (
-    <a href={href} className={className} onClick={handleClick}>
+    <a
+      href={href}
+      className={className}
+      onMouseEnter={() => preloadAdminRouteChunk(href)}
+      onFocus={() => preloadAdminRouteChunk(href)}
+      onPointerDown={() => preloadAdminRoute(href)}
+      onClick={handleClick}
+    >
       {children}
     </a>
   )

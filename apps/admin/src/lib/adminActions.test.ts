@@ -7,7 +7,16 @@ import {
   saveKeywordAliasesBatchAction,
   updateCommissionAction,
 } from './adminActions'
-import { triggerRebuildDeploy } from './adminApi'
+import {
+  clearAdminPreloadsForTest,
+  fetchAdminInterest,
+  fetchAdminJsonWithRetry,
+  getAdminApiUrl,
+  preloadAdminAnalytics,
+  preloadAdminJson,
+  triggerRebuildDeploy,
+} from './adminApi'
+import { getCommissionSourceImageUrl } from './sourceImagePreview'
 
 function successResponse() {
   return new Response(JSON.stringify({ status: 'success', message: 'Saved.' }), {
@@ -94,5 +103,56 @@ describe('commission admin actions and API boundary', () => {
 
     vi.stubGlobal('fetch', vi.fn(async () => new Response('<html>Bad gateway</html>', { status: 502 })))
     await expect(triggerRebuildDeploy()).rejects.toThrow('Rebuild request failed (HTTP 502).')
+  })
+
+  it('consumes preloaded admin JSON once, lets explicit reloads bypass, and caches analytics unless retrying', async () => {
+    clearAdminPreloadsForTest()
+    const fetchMock = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input)
+      if (url.endsWith('/api/admin/interest')) {
+        return new Response(JSON.stringify({
+          since: '2026-10-31',
+          counts: { a: 1 },
+        }), { status: 200 })
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    preloadAdminJson('/api/admin/suggestion')
+    await expect(fetchAdminJsonWithRetry('/api/admin/suggestion', { preferPreloaded: true })).resolves.toEqual({ ok: true })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    await expect(fetchAdminJsonWithRetry('/api/admin/suggestion', { preferPreloaded: false })).resolves.toEqual({ ok: true })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+
+    preloadAdminAnalytics('/api/admin/interest')
+    await expect(fetchAdminInterest({ preferPreloaded: true })).resolves.toEqual({
+      since: '2026-10-31',
+      counts: { a: 1 },
+    })
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+    expect(fetchMock.mock.calls[2]![1]).not.toHaveProperty('cache')
+
+    fetchMock
+      .mockResolvedValueOnce(new Response(JSON.stringify({ message: 'upstream error' }), { status: 502 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        since: '2026-10-31',
+        counts: { a: 2 },
+      }), { status: 200 }))
+    await expect(fetchAdminInterest({ bypassCache: true })).resolves.toEqual({
+      since: '2026-10-31',
+      counts: { a: 2 },
+    })
+    expect(fetchMock).toHaveBeenCalledTimes(5)
+    expect(fetchMock.mock.calls[3]![1]).toMatchObject({ cache: 'no-store' })
+    expect(fetchMock.mock.calls[4]![1]).toMatchObject({ cache: 'no-store' })
+  })
+
+  it('builds source image preview URLs prioritizing tab replacement version over sha256 hash', () => {
+    const base = getAdminApiUrl('/api/admin/commissions/42/source-image')
+    expect(getCommissionSourceImageUrl(42, 0, null)).toBe(base)
+    expect(getCommissionSourceImageUrl(42, 0, 'abc123')).toBe(`${base}?v=abc123`)
+    expect(getCommissionSourceImageUrl(42, 999, 'abc123')).toBe(`${base}?v=999`)
   })
 })

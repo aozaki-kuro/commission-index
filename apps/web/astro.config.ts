@@ -6,6 +6,10 @@ import { DEFAULT_WEB_LOCALE, WEB_LOCALES } from './src/config/locales'
 
 export default defineConfig({
   output: 'static',
+  // Inline small Tailwind/scoped CSS bundles to remove render-blocking stylesheet RTTs.
+  build: {
+    inlineStylesheets: 'always',
+  },
   // Persist image cache outside node_modules so it survives dependency reinstalls
   cacheDir: '.astro',
   image: {

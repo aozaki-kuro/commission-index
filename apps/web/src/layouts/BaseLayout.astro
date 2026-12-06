@@ -34,6 +34,22 @@ const socialImageUrl = new URL(SiteMeta.socialImage, SiteMeta.canonicalUrl).toSt
 <html lang={lang} class="font-sans">
   <head>
     <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    {
+      priorityImage
+? (
+        <link
+          rel="preload"
+          as="image"
+          type="image/webp"
+          href={priorityImage.src}
+          imagesrcset={priorityImage.srcSet}
+          imagesizes={priorityImage.sizes}
+          fetchpriority="high"
+        />
+      )
+: null
+    }
     <Font
       cssVariable="--font-ibm-plex-sans"
       preload={[
@@ -49,7 +65,6 @@ const socialImageUrl = new URL(SiteMeta.socialImage, SiteMeta.canonicalUrl).toSt
         { weight: 400, style: 'normal' },
       ]}
     />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="robots" content="noindex" />
     <meta name="application-name" content={SiteMeta.site} />
     <meta name="description" content={description} />
@@ -121,21 +136,6 @@ const socialImageUrl = new URL(SiteMeta.socialImage, SiteMeta.canonicalUrl).toSt
     <meta name="msapplication-TileColor" content={SiteMeta.themeColor} />
     <meta name="msapplication-config" content="/favicon/browserconfig.xml" />
     <link rel="manifest" href="/favicon/site.webmanifest" />
-    {
-      priorityImage
-? (
-        <link
-          rel="preload"
-          as="image"
-          type="image/webp"
-          href={priorityImage.src}
-          imagesrcset={priorityImage.srcSet}
-          imagesizes={priorityImage.sizes}
-          fetchpriority="high"
-        />
-      )
-: null
-    }
     <ClientRouter />
     <slot name="head" />
     <title>{pageTitle}</title>

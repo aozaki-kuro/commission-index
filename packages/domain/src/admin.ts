@@ -24,6 +24,7 @@ export interface CommissionRow {
   description?: string | null
   keyword?: string | null
   hidden: boolean
+  sourceImageHash?: string | null
 }
 
 export interface AdminCommissionSearchRow {
@@ -41,6 +42,7 @@ export interface AdminCommissionSearchRow {
   description?: string | null
   keyword?: string | null
   hidden: boolean
+  sourceImageHash?: string | null
 }
 
 export interface AdminBootstrapData {

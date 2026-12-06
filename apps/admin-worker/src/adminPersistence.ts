@@ -21,6 +21,10 @@ interface D1ResultLike {
   success?: boolean
 }
 
+export interface D1BatchResultLike<TRow = Record<string, unknown>> extends D1ResultLike {
+  results?: TRow[]
+}
+
 export interface D1ResultSetLike<TRow = Record<string, unknown>> {
   results?: TRow[]
 }
@@ -35,7 +39,7 @@ export interface D1PreparedStatementLike extends D1BoundStatementLike {
 }
 
 export interface D1DatabaseLike {
-  batch?: (statements: D1PreparedStatementLike[]) => Promise<D1ResultLike[]>
+  batch?: (statements: D1PreparedStatementLike[]) => Promise<D1BatchResultLike[]>
   prepare: (query: string) => D1PreparedStatementLike
 }
 
@@ -255,6 +259,39 @@ export async function queryFirstRow<TRow>(
 ): Promise<TRow | null> {
   const rows = await queryRows<TRow>(db, query, values)
   return rows[0] ?? null
+}
+
+/** Execute multiple read queries in a single D1 `batch()` round trip when available. */
+export async function queryBatch(
+  db: D1DatabaseLike,
+  operations: Array<{ query: string, values?: unknown[] }>,
+): Promise<unknown[][]> {
+  if (operations.length === 0) {
+    return []
+  }
+
+  const statements = operations.map(({ query, values = [] }) => {
+    const statement = db.prepare(query)
+    return values.length > 0
+      ? statement.bind(...values)
+      : statement
+  })
+
+  if (db.batch) {
+    const results = await db.batch(statements)
+    return results.map(result => (
+      Array.isArray(result?.results)
+        ? result.results
+        : []
+    ))
+  }
+
+  return Promise.all(statements.map(async (statement) => {
+    const result = await statement.all()
+    return Array.isArray(result.results)
+      ? result.results
+      : []
+  }))
 }
 
 async function ensureCreatorAliasesTable(db: D1DatabaseLike) {

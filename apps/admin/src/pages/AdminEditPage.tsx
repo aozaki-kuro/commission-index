@@ -217,6 +217,7 @@ export function AdminEditPage({ onReady }: { onReady?: () => void }) {
 
     void fetchAdminJsonWithRetry<AdminBootstrapData>(bootstrapCacheKey, {
       signal: controller.signal,
+      preferPreloaded: reloadToken === 0,
     })
       .then((payload) => {
         if (isDisposed) {

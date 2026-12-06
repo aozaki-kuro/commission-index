@@ -1,7 +1,6 @@
 import type {
   AdminAliasesData,
   AdminBootstrapData,
-  AdminCommissionSearchRow,
   CharacterAliasRow,
   CharacterRow,
   CharacterStatus,
@@ -28,7 +27,7 @@ import {
   parseKeywordAliasesJson,
   splitKeywordTerms,
 } from '../../../packages/domain/src/index'
-import { dedupeKeywords, MAX_FEATURED_SEARCH_KEYWORDS, queryFirstRow, queryRows, resolveD1Database } from './adminPersistence'
+import { dedupeKeywords, MAX_FEATURED_SEARCH_KEYWORDS, queryBatch, queryRows, resolveD1Database } from './adminPersistence'
 import { getSourceImageMimeType } from './adminSourceImages'
 
 export interface ApiState {
@@ -59,10 +58,12 @@ interface BootstrapCommissionRow {
   description?: string | null
   keyword?: string | null
   hidden: number
+  sourceImageHash: string | null
 }
 
-interface SourceImageObjectKeyRow {
+interface SourceImageLookupRow {
   objectKey: string | null
+  sha256: string | null
 }
 
 interface AliasJsonRow {
@@ -79,10 +80,6 @@ interface CharacterAliasJsonRow extends AliasJsonRow {
 
 interface KeywordAliasJsonRow extends AliasJsonRow {
   baseKeyword: string
-}
-
-interface KeywordCountRow {
-  keyword?: string | null
 }
 
 interface SuggestionCommissionRow {
@@ -104,9 +101,9 @@ interface R2HttpMetadataLike {
 }
 
 interface R2ObjectBodyLike {
-  arrayBuffer: () => Promise<ArrayBuffer>
+  arrayBuffer?: () => Promise<ArrayBuffer>
   // Streaming and revalidation metadata mirror the Cloudflare R2ObjectBody surface;
-  // optional here so existing metadata-only test fakes stay valid.
+  // optional here so existing metadata-only test fakes and conditional R2Object hits stay valid.
   body?: ReadableStream | null
   size?: number
   httpEtag?: string
@@ -114,19 +111,19 @@ interface R2ObjectBodyLike {
 }
 
 export interface R2BucketLike {
-  get: (key: string) => Promise<R2ObjectBodyLike | null>
+  get: (key: string, options?: { onlyIf?: Headers }) => Promise<R2ObjectBodyLike | null>
 }
 
 const CHARACTER_COMMISSIONS_PATH_PATTERN = /^\/api\/admin\/characters\/\d+\/commissions$/
 const CHARACTER_COMMISSIONS_ID_PATTERN = /^\/api\/admin\/characters\/(\d+)\/commissions$/
 const MAX_POPULAR_KEYWORDS = 240
 
-export function json(payload: unknown, status = 200) {
+export function json(payload: unknown, status = 200, cacheControl = 'no-store') {
   return new Response(JSON.stringify(payload), {
     status,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
-      'Cache-Control': 'no-store',
+      'Cache-Control': cacheControl,
     },
   })
 }
@@ -190,59 +187,8 @@ function resolveImagesBucket(value: unknown): R2BucketLike | null {
   return value as R2BucketLike
 }
 
-async function loadCharacters(db: D1DatabaseLike): Promise<CharacterRow[]> {
-  const rows = await queryRows<CharacterCountRow>(
-    db,
-    `
-      SELECT
-        characters.id as id,
-        characters.name as name,
-        characters.status as status,
-        characters.sort_order as sortOrder,
-        COUNT(commissions.id) as commissionCount
-      FROM characters
-      LEFT JOIN commissions ON commissions.character_id = characters.id
-      GROUP BY characters.id
-      ORDER BY characters.sort_order ASC, characters.id ASC
-    `,
-  )
-
-  return rows.map(row => ({
-    id: Number(row.id),
-    name: row.name,
-    status: row.status,
-    sortOrder: Number(row.sortOrder),
-    commissionCount: Number(row.commissionCount ?? 0),
-  }))
-}
-
-async function loadCreatorAliasesAdminDataFromDatabase(db: D1DatabaseLike): Promise<CreatorAliasRow[]> {
-  const rawCreatorNames = await queryRows<{ creatorName: string | null }>(
-    db,
-    'SELECT creator_name as creatorName FROM commissions WHERE creator_name IS NOT NULL',
-  )
-
-  const creatorCounts = new Map<string, number>()
-  rawCreatorNames.forEach(({ creatorName: rawCreatorName }) => {
-    const creatorName = normalizeCreatorName(rawCreatorName ?? '')
-    if (!creatorName) {
-      return
-    }
-
-    creatorCounts.set(creatorName, (creatorCounts.get(creatorName) ?? 0) + 1)
-  })
-
+function buildCreatorAliasesMapFromRows(aliasRows: CreatorAliasJsonRow[]) {
   const aliasMap = new Map<string, string[]>()
-  const aliasRows = await queryRows<CreatorAliasJsonRow>(
-    db,
-    `
-      SELECT
-        creator_name as creatorName,
-        aliases as aliasesJson
-      FROM creator_aliases
-      ORDER BY creator_name ASC
-    `,
-  )
 
   aliasRows.forEach((row) => {
     const creatorName = normalizeCreatorName(row.creatorName)
@@ -258,6 +204,14 @@ async function loadCreatorAliasesAdminDataFromDatabase(db: D1DatabaseLike): Prom
     aliasMap.set(creatorName, mergedAliases)
   })
 
+  return aliasMap
+}
+
+function buildCreatorAliasesAdminDataFromCounts(
+  creatorCounts: Map<string, number>,
+  aliasRows: CreatorAliasJsonRow[],
+): CreatorAliasRow[] {
+  const aliasMap = buildCreatorAliasesMapFromRows(aliasRows)
   const allCreatorNames = new Set<string>([
     ...creatorCounts.keys(),
     ...aliasMap.keys(),
@@ -271,18 +225,8 @@ async function loadCreatorAliasesAdminDataFromDatabase(db: D1DatabaseLike): Prom
     .sort((left, right) => left.creatorName.localeCompare(right.creatorName, 'ja'))
 }
 
-async function getCharacterAliasesMapFromDatabase(db: D1DatabaseLike) {
+function buildCharacterAliasesMapFromRows(aliasRows: CharacterAliasJsonRow[]) {
   const aliasesByCharacter = new Map<string, { characterName: string, aliases: string[] }>()
-  const aliasRows = await queryRows<CharacterAliasJsonRow>(
-    db,
-    `
-      SELECT
-        character_name as characterName,
-        aliases as aliasesJson
-      FROM character_aliases
-      ORDER BY character_name ASC
-    `,
-  )
 
   aliasRows.forEach((row) => {
     const characterName = normalizeCharacterAliasName(row.characterName)
@@ -308,70 +252,8 @@ async function getCharacterAliasesMapFromDatabase(db: D1DatabaseLike) {
   return aliasesByCharacter
 }
 
-async function loadCharacterAliasesAdminDataFromDatabase(db: D1DatabaseLike): Promise<CharacterAliasRow[]> {
-  const characterRows = await queryRows<{
-    characterName: string
-    commissionCount: number
-  }>(
-    db,
-    `
-      SELECT
-        characters.name as characterName,
-        COUNT(commissions.id) as commissionCount
-      FROM characters
-      LEFT JOIN commissions ON commissions.character_id = characters.id
-      GROUP BY characters.id
-      ORDER BY characters.sort_order ASC, characters.id ASC
-    `,
-  )
-
-  const characterCounts = new Map<string, { characterName: string, commissionCount: number }>()
-  characterRows.forEach((row) => {
-    const characterName = normalizeCharacterAliasName(row.characterName)
-    if (!characterName) {
-      return
-    }
-
-    const key = normalizeCharacterAliasKey(characterName)
-    if (!key) {
-      return
-    }
-
-    const previous = characterCounts.get(key)
-    characterCounts.set(key, {
-      characterName: previous?.characterName ?? characterName,
-      commissionCount: (previous?.commissionCount ?? 0) + Number(row.commissionCount ?? 0),
-    })
-  })
-
-  const aliasMap = await getCharacterAliasesMapFromDatabase(db)
-  const allKeys = new Set<string>([
-    ...characterCounts.keys(),
-    ...aliasMap.keys(),
-  ])
-
-  return Array.from(allKeys, key => ({
-    characterName:
-      aliasMap.get(key)?.characterName ?? characterCounts.get(key)?.characterName ?? '',
-    aliases: aliasMap.get(key)?.aliases ?? [],
-    commissionCount: characterCounts.get(key)?.commissionCount ?? 0,
-  }))
-    .filter(row => Boolean(row.characterName))
-    .sort((left, right) => left.characterName.localeCompare(right.characterName, 'ja'))
-}
-
-async function getKeywordAliasesMapFromDatabase(db: D1DatabaseLike) {
+function buildKeywordAliasesMapFromRows(aliasRows: KeywordAliasJsonRow[]) {
   const aliasesByKeyword = new Map<string, { baseKeyword: string, aliases: string[] }>()
-  const aliasRows = await queryRows<KeywordAliasJsonRow>(
-    db,
-    `
-      SELECT
-        base_keyword as baseKeyword,
-        aliases as aliasesJson
-      FROM keyword_aliases
-      ORDER BY base_keyword ASC
-    `,
-  )
 
   aliasRows.forEach((row) => {
     const baseKeyword = normalizeKeywordBaseTerm(row.baseKeyword)
@@ -397,46 +279,6 @@ async function getKeywordAliasesMapFromDatabase(db: D1DatabaseLike) {
   return aliasesByKeyword
 }
 
-async function loadKeywordAliasesAdminDataFromDatabase(db: D1DatabaseLike): Promise<KeywordAliasRow[]> {
-  const keywordCounts = new Map<string, { baseKeyword: string, commissionCount: number }>()
-
-  const keywordRows = await queryRows<KeywordCountRow>(
-    db,
-    'SELECT keyword FROM commissions',
-  )
-
-  keywordRows.forEach((row) => {
-    const uniqueTerms = new Set(splitKeywordTerms(row.keyword))
-    uniqueTerms.forEach((term) => {
-      const key = normalizeKeywordAliasKey(term)
-      if (!key) {
-        return
-      }
-
-      const previous = keywordCounts.get(key)
-      keywordCounts.set(key, {
-        baseKeyword: previous?.baseKeyword ?? term,
-        commissionCount: (previous?.commissionCount ?? 0) + 1,
-      })
-    })
-  })
-
-  const aliasMap = await getKeywordAliasesMapFromDatabase(db)
-  const allKeys = new Set<string>([
-    ...keywordCounts.keys(),
-    ...aliasMap.keys(),
-  ])
-
-  return Array.from(allKeys, keywordKey => ({
-    baseKeyword:
-      aliasMap.get(keywordKey)?.baseKeyword ?? keywordCounts.get(keywordKey)?.baseKeyword ?? '',
-    aliases: aliasMap.get(keywordKey)?.aliases ?? [],
-    commissionCount: keywordCounts.get(keywordKey)?.commissionCount ?? 0,
-  }))
-    .filter(row => Boolean(row.baseKeyword))
-    .sort((left, right) => left.baseKeyword.localeCompare(right.baseKeyword, 'ja'))
-}
-
 function normalizeAliasPriorityKey(value: string) {
   return normalizeCharacterAliasKey(value) ?? value.trim().toLowerCase()
 }
@@ -459,48 +301,232 @@ function mapCommissionRow(row: BootstrapCommissionRow) {
     description: row.description ?? null,
     keyword: row.keyword ?? null,
     hidden: Boolean(row.hidden),
+    sourceImageHash: row.sourceImageHash ?? null,
   }
 }
 
 async function loadAdminBootstrapData(db: D1DatabaseLike): Promise<AdminBootstrapData> {
-  const characters = await loadCharacters(db)
-  const rawRows = await queryRows<BootstrapCommissionRow>(
-    db,
-    `
-      SELECT
-        commissions.id as id,
-        commissions.public_id as publicId,
-        commissions.character_id as characterId,
-        characters.name as characterName,
-        commissions.commission_date as commissionDate,
-        commissions.creator_name as creatorName,
-        commissions.work_group_id as workGroupId,
-        commissions.part_number as partNumber,
-        commissions.file_name as fileName,
-        commissions.links as links,
-        commissions.design as design,
-        commissions.description as description,
-        commissions.keyword as keyword,
-        commissions.hidden as hidden
-      FROM commissions
-      JOIN characters ON characters.id = commissions.character_id
-      ORDER BY characters.sort_order ASC, characters.id ASC, commissions.commission_date DESC, commissions.id DESC
-    `,
-  )
+  const [characterRows, rawRows, creatorAliasRows] = await queryBatch(db, [
+    {
+      query: `
+        SELECT
+          id,
+          name,
+          status,
+          sort_order as sortOrder
+        FROM characters
+        ORDER BY sort_order ASC, id ASC
+      `,
+    },
+    {
+      query: `
+        SELECT
+          commissions.id as id,
+          commissions.public_id as publicId,
+          commissions.character_id as characterId,
+          characters.name as characterName,
+          commissions.commission_date as commissionDate,
+          commissions.creator_name as creatorName,
+          commissions.work_group_id as workGroupId,
+          commissions.part_number as partNumber,
+          commissions.file_name as fileName,
+          commissions.links as links,
+          commissions.design as design,
+          commissions.description as description,
+          commissions.keyword as keyword,
+          commissions.hidden as hidden,
+          COALESCE(si_id.sha256, si_fn.sha256) as sourceImageHash
+        FROM commissions
+        JOIN characters ON characters.id = commissions.character_id
+        LEFT JOIN source_images si_id ON si_id.commission_id = commissions.id
+        LEFT JOIN source_images si_fn ON si_id.commission_id IS NULL AND si_fn.commission_file_name = commissions.file_name
+        ORDER BY characters.sort_order ASC, characters.id ASC, commissions.commission_date DESC, commissions.id DESC
+      `,
+    },
+    {
+      query: `
+        SELECT
+          creator_name as creatorName,
+          aliases as aliasesJson
+        FROM creator_aliases
+        ORDER BY creator_name ASC
+      `,
+    },
+  ]) as [
+    Array<Omit<CharacterCountRow, 'commissionCount'>>,
+    BootstrapCommissionRow[],
+    CreatorAliasJsonRow[],
+  ]
 
-  const commissionSearchRows: AdminCommissionSearchRow[] = rawRows.map(mapCommissionRow)
+  const characterCommissionCounts = new Map<number, number>()
+  const creatorCounts = new Map<string, number>()
+
+  for (const row of rawRows) {
+    const characterId = Number(row.characterId)
+    characterCommissionCounts.set(characterId, (characterCommissionCounts.get(characterId) ?? 0) + 1)
+
+    if (row.creatorName) {
+      const creatorName = normalizeCreatorName(row.creatorName)
+      if (creatorName) {
+        creatorCounts.set(creatorName, (creatorCounts.get(creatorName) ?? 0) + 1)
+      }
+    }
+  }
+
+  const characters: CharacterRow[] = characterRows.map((row) => {
+    const id = Number(row.id)
+    return {
+      id,
+      name: row.name,
+      status: row.status,
+      sortOrder: Number(row.sortOrder),
+      commissionCount: characterCommissionCounts.get(id) ?? 0,
+    }
+  })
 
   return {
     characters,
-    creatorAliases: await loadCreatorAliasesAdminDataFromDatabase(db),
-    commissionSearchRows,
+    creatorAliases: buildCreatorAliasesAdminDataFromCounts(creatorCounts, creatorAliasRows),
+    commissionSearchRows: rawRows.map(mapCommissionRow),
   }
 }
 
 async function loadAdminAliasesData(db: D1DatabaseLike): Promise<AdminAliasesData> {
-  const characterAliases = await loadCharacterAliasesAdminDataFromDatabase(db)
-  const creatorAliases = await loadCreatorAliasesAdminDataFromDatabase(db)
-  const keywordAliases = await loadKeywordAliasesAdminDataFromDatabase(db)
+  const [characterRows, commissionRows, characterAliasRows, creatorAliasRows, keywordAliasRows] = await queryBatch(db, [
+    {
+      query: `
+        SELECT
+          id,
+          name
+        FROM characters
+        ORDER BY sort_order ASC, id ASC
+      `,
+    },
+    {
+      query: `
+        SELECT
+          character_id as characterId,
+          creator_name as creatorName,
+          keyword
+        FROM commissions
+      `,
+    },
+    {
+      query: `
+        SELECT
+          character_name as characterName,
+          aliases as aliasesJson
+        FROM character_aliases
+        ORDER BY character_name ASC
+      `,
+    },
+    {
+      query: `
+        SELECT
+          creator_name as creatorName,
+          aliases as aliasesJson
+        FROM creator_aliases
+        ORDER BY creator_name ASC
+      `,
+    },
+    {
+      query: `
+        SELECT
+          base_keyword as baseKeyword,
+          aliases as aliasesJson
+        FROM keyword_aliases
+        ORDER BY base_keyword ASC
+      `,
+    },
+  ]) as [
+    Array<{ id: number, name: string }>,
+    Array<{ characterId: number, creatorName: string | null, keyword?: string | null }>,
+    CharacterAliasJsonRow[],
+    CreatorAliasJsonRow[],
+    KeywordAliasJsonRow[],
+  ]
+
+  const characterCountsById = new Map<number, number>()
+  const creatorCounts = new Map<string, number>()
+  const keywordCounts = new Map<string, { baseKeyword: string, commissionCount: number }>()
+
+  for (const row of commissionRows) {
+    const characterId = Number(row.characterId)
+    characterCountsById.set(characterId, (characterCountsById.get(characterId) ?? 0) + 1)
+
+    if (row.creatorName) {
+      const creatorName = normalizeCreatorName(row.creatorName)
+      if (creatorName) {
+        creatorCounts.set(creatorName, (creatorCounts.get(creatorName) ?? 0) + 1)
+      }
+    }
+
+    const uniqueTerms = new Set(splitKeywordTerms(row.keyword))
+    uniqueTerms.forEach((term) => {
+      const key = normalizeKeywordAliasKey(term)
+      if (!key) {
+        return
+      }
+
+      const previous = keywordCounts.get(key)
+      keywordCounts.set(key, {
+        baseKeyword: previous?.baseKeyword ?? term,
+        commissionCount: (previous?.commissionCount ?? 0) + 1,
+      })
+    })
+  }
+
+  const characterCounts = new Map<string, { characterName: string, commissionCount: number }>()
+  for (const row of characterRows) {
+    const characterName = normalizeCharacterAliasName(row.name)
+    if (!characterName) {
+      continue
+    }
+
+    const key = normalizeCharacterAliasKey(characterName)
+    if (!key) {
+      continue
+    }
+
+    const previous = characterCounts.get(key)
+    characterCounts.set(key, {
+      characterName: previous?.characterName ?? characterName,
+      commissionCount: (previous?.commissionCount ?? 0) + (characterCountsById.get(Number(row.id)) ?? 0),
+    })
+  }
+
+  const characterAliasMap = buildCharacterAliasesMapFromRows(characterAliasRows)
+  const characterAliases: CharacterAliasRow[] = Array.from(
+    new Set<string>([
+      ...characterCounts.keys(),
+      ...characterAliasMap.keys(),
+    ]),
+    key => ({
+      characterName: characterAliasMap.get(key)?.characterName ?? characterCounts.get(key)?.characterName ?? '',
+      aliases: characterAliasMap.get(key)?.aliases ?? [],
+      commissionCount: characterCounts.get(key)?.commissionCount ?? 0,
+    }),
+  )
+    .filter(row => Boolean(row.characterName))
+    .sort((left, right) => left.characterName.localeCompare(right.characterName, 'ja'))
+
+  const creatorAliases = buildCreatorAliasesAdminDataFromCounts(creatorCounts, creatorAliasRows)
+
+  const keywordAliasMap = buildKeywordAliasesMapFromRows(keywordAliasRows)
+  const keywordAliases: KeywordAliasRow[] = Array.from(
+    new Set<string>([
+      ...keywordCounts.keys(),
+      ...keywordAliasMap.keys(),
+    ]),
+    keywordKey => ({
+      baseKeyword: keywordAliasMap.get(keywordKey)?.baseKeyword ?? keywordCounts.get(keywordKey)?.baseKeyword ?? '',
+      aliases: keywordAliasMap.get(keywordKey)?.aliases ?? [],
+      commissionCount: keywordCounts.get(keywordKey)?.commissionCount ?? 0,
+    }),
+  )
+    .filter(row => Boolean(row.baseKeyword))
+    .sort((left, right) => left.baseKeyword.localeCompare(right.baseKeyword, 'ja'))
+
   const usedKeys = new Set(
     characterAliases
       .map(row => normalizeAliasPriorityKey(row.characterName))
@@ -534,84 +560,77 @@ async function loadAdminAliasesData(db: D1DatabaseLike): Promise<AdminAliasesDat
   }
 }
 
-async function loadHomeFeaturedSearchKeywordsFromDatabase(
-  db: D1DatabaseLike,
-  limit = MAX_FEATURED_SEARCH_KEYWORDS,
-) {
-  if (limit <= 0) {
-    return []
-  }
+async function loadHomeSuggestionAdminData(db: D1DatabaseLike): Promise<HomeSuggestionAdminData> {
+  const [featuredRows, commissionRows, creatorAliasRows, characterAliasRows, keywordAliasRows] = await queryBatch(db, [
+    {
+      query: `
+        SELECT keyword
+        FROM home_featured_search_keywords
+        ORDER BY sort_order ASC
+        LIMIT ?
+      `,
+      values: [MAX_FEATURED_SEARCH_KEYWORDS],
+    },
+    {
+      query: `
+        SELECT
+          characters.name as characterName,
+          commissions.commission_date as commissionDate,
+          commissions.creator_name as creatorName,
+          commissions.file_name as fileName,
+          commissions.design as design,
+          commissions.description as description,
+          commissions.keyword as keyword
+        FROM commissions
+        JOIN characters ON characters.id = commissions.character_id
+        WHERE commissions.hidden = 0
+      `,
+    },
+    {
+      query: `
+        SELECT
+          creator_name as creatorName,
+          aliases as aliasesJson
+        FROM creator_aliases
+      `,
+    },
+    {
+      query: `
+        SELECT
+          character_name as characterName,
+          aliases as aliasesJson
+        FROM character_aliases
+        ORDER BY character_name ASC
+      `,
+    },
+    {
+      query: `
+        SELECT
+          base_keyword as baseKeyword,
+          aliases as aliasesJson
+        FROM keyword_aliases
+        ORDER BY base_keyword ASC
+      `,
+    },
+  ]) as [
+    FeaturedKeywordRow[],
+    SuggestionCommissionRow[],
+    CreatorAliasJsonRow[],
+    CharacterAliasJsonRow[],
+    KeywordAliasJsonRow[],
+  ]
 
-  const rows = await queryRows<FeaturedKeywordRow>(
-    db,
-    `
-      SELECT keyword
-      FROM home_featured_search_keywords
-      ORDER BY sort_order ASC
-      LIMIT ?
-    `,
-    [limit],
+  const featuredKeywords = dedupeKeywords(
+    featuredRows.map(row => row.keyword),
+    MAX_FEATURED_SEARCH_KEYWORDS,
   )
 
-  return dedupeKeywords(
-    rows.map(row => row.keyword),
-    limit,
-  )
-}
-
-async function getCreatorAliasesMapFromDatabase(db: D1DatabaseLike) {
-  const aliasesByCreator = new Map<string, string[]>()
-  const aliasRows = await queryRows<CreatorAliasJsonRow>(
-    db,
-    `
-      SELECT
-        creator_name as creatorName,
-        aliases as aliasesJson
-      FROM creator_aliases
-    `,
-  )
-
-  aliasRows.forEach((row) => {
-    const creatorName = normalizeCreatorName(row.creatorName)
-    if (!creatorName) {
-      return
-    }
-
-    const mergedAliases = normalizeAliases([
-      ...(aliasesByCreator.get(creatorName) ?? []),
-      ...parseAliasesJson(row.aliasesJson),
-    ])
-
-    aliasesByCreator.set(creatorName, mergedAliases)
-  })
-
-  return aliasesByCreator
-}
-
-async function loadPopularKeywordOptions(db: D1DatabaseLike) {
-  const commissionRows = await queryRows<SuggestionCommissionRow>(
-    db,
-    `
-      SELECT
-        characters.name as characterName,
-        commissions.commission_date as commissionDate,
-        commissions.creator_name as creatorName,
-        commissions.file_name as fileName,
-        commissions.design as design,
-        commissions.description as description,
-        commissions.keyword as keyword
-      FROM commissions
-      JOIN characters ON characters.id = commissions.character_id
-      WHERE commissions.hidden = 0
-    `,
-  )
-
-  const creatorAliasesMap = await getCreatorAliasesMapFromDatabase(db)
+  const creatorAliasesMap = buildCreatorAliasesMapFromRows(creatorAliasRows)
   const characterAliasesMap = new Map(
-    Array.from((await getCharacterAliasesMapFromDatabase(db)).entries(), ([key, row]) => [key, row.aliases]),
+    Array.from(buildCharacterAliasesMapFromRows(characterAliasRows).entries(), ([key, row]) => [key, row.aliases]),
   )
   const keywordAliasesMap = new Map(
-    Array.from((await getKeywordAliasesMapFromDatabase(db)).entries(), ([key, row]) => [key, row.aliases]),
+    Array.from(buildKeywordAliasesMapFromRows(keywordAliasRows).entries(), ([key, row]) => [key, row.aliases]),
   )
 
   const suggestTexts = commissionRows.map(row => (
@@ -631,13 +650,9 @@ async function loadPopularKeywordOptions(db: D1DatabaseLike) {
     }).searchSuggestionText
   ))
 
-  return buildPopularKeywordPoolFromSuggestTexts(suggestTexts, MAX_POPULAR_KEYWORDS)
-}
-
-async function loadHomeSuggestionAdminData(db: D1DatabaseLike): Promise<HomeSuggestionAdminData> {
   return {
-    featuredKeywords: await loadHomeFeaturedSearchKeywordsFromDatabase(db, MAX_FEATURED_SEARCH_KEYWORDS),
-    keywordOptions: await loadPopularKeywordOptions(db),
+    featuredKeywords,
+    keywordOptions: buildPopularKeywordPoolFromSuggestTexts(suggestTexts, MAX_POPULAR_KEYWORDS),
   }
 }
 
@@ -662,9 +677,12 @@ async function loadCharacterCommissions(
         commissions.design as design,
         commissions.description as description,
         commissions.keyword as keyword,
-        commissions.hidden as hidden
+        commissions.hidden as hidden,
+        COALESCE(si_id.sha256, si_fn.sha256) as sourceImageHash
       FROM commissions
       JOIN characters ON characters.id = commissions.character_id
+      LEFT JOIN source_images si_id ON si_id.commission_id = commissions.id
+      LEFT JOIN source_images si_fn ON si_id.commission_id IS NULL AND si_fn.commission_file_name = commissions.file_name
       WHERE commissions.character_id = ?
       ORDER BY commissions.commission_date DESC, commissions.id DESC
     `,
@@ -681,35 +699,38 @@ async function loadCommissionSourceImageResponse(
   bucket: R2BucketLike,
   db: D1DatabaseLike | null,
   commissionId: number,
+  requestUrl: string,
   requestHeaders: Headers,
 ) {
   if (!db) {
     return missingDbBinding()
   }
-  // Resolve the object key by commission id first, then fall back to the legacy filename
-  // relationship. The OR join previously had undefined priority when an id-mapped row and a
-  // filename row with a NULL commission_id both matched; COALESCE pins id-first precedence.
-  const source = await queryFirstRow<SourceImageObjectKeyRow>(
+  // Resolve the object key and sha256 from the same winning source_images row (id-first precedence).
+  const [sourceRow] = await queryRows<SourceImageLookupRow>(
     db,
     `
       SELECT
-        COALESCE(
-          (SELECT object_key FROM source_images WHERE commission_id = c.id LIMIT 1),
-          (SELECT object_key FROM source_images WHERE commission_file_name = c.file_name LIMIT 1)
-        ) AS objectKey
+        COALESCE(si_id.object_key, si_fn.object_key) AS objectKey,
+        COALESCE(si_id.sha256, si_fn.sha256) AS sha256
       FROM commissions c
+      LEFT JOIN source_images si_id ON si_id.commission_id = c.id
+      LEFT JOIN source_images si_fn ON si_id.commission_id IS NULL AND si_fn.commission_file_name = c.file_name
       WHERE c.id = ?
+      LIMIT 1
     `,
     [commissionId],
   )
   // 对象身份只来自 D1 的 object_key：没有 source_images 行的作品视为无图，
   // 不再按 `<file_name>.<ext>` 探测桶根目录的旧 key。
-  const key = source?.objectKey
+  const key = sourceRow?.objectKey
   if (!key) {
     return notFound()
   }
 
-  const object = await bucket.get(key)
+  const ifNoneMatch = requestHeaders.get('If-None-Match')
+  const object = ifNoneMatch
+    ? await bucket.get(key, { onlyIf: requestHeaders })
+    : await bucket.get(key)
   if (!object) {
     return notFound()
   }
@@ -720,23 +741,35 @@ async function loadCommissionSourceImageResponse(
     return failure('Stored source image is not a JPEG or PNG.', 500)
   }
 
+  const requestedVersion = new URL(requestUrl).searchParams.get('v')?.trim() ?? ''
+  const isImmutableVersion = Boolean(requestedVersion && sourceRow?.sha256 && requestedVersion === sourceRow.sha256)
   const headers = new Headers({
     'Content-Type': contentType,
-    // Browser may cache the bytes but must revalidate, so a replaced image is never stale.
-    'Cache-Control': 'private, no-cache',
+    // Hash-verified `?v=<sha256>` requests are immutable for that image version; unversioned or mismatched
+    // queries must revalidate so a replaced image is never stale.
+    'Cache-Control': isImmutableVersion
+      ? 'private, max-age=31536000, immutable'
+      : 'private, no-cache',
   })
   if (object.httpEtag) {
     headers.set('ETag', object.httpEtag)
   }
-  if (object.httpEtag && matchesIfNoneMatch(requestHeaders.get('If-None-Match'), object.httpEtag)) {
-    // Release the fetched body; the client reuses its cached copy.
+  const isConditionalNotModified = Boolean(
+    (object.httpEtag && matchesIfNoneMatch(ifNoneMatch, object.httpEtag))
+    || (ifNoneMatch && object.body === undefined && typeof object.arrayBuffer !== 'function'),
+  )
+  if (isConditionalNotModified) {
+    // Release any fetched body; the client reuses its cached copy.
     await object.body?.cancel()
     return new Response(null, { status: 304, headers })
   }
   if (object.size !== undefined) {
     headers.set('Content-Length', String(object.size))
   }
-  return new Response(object.body ?? await object.arrayBuffer(), { status: 200, headers })
+  const body = object.body ?? (object.arrayBuffer
+    ? await object.arrayBuffer()
+    : null)
+  return new Response(body, { status: 200, headers })
 }
 
 function stripWeakEtagPrefix(value: string) {
@@ -783,7 +816,7 @@ export async function handleAdminReadRequest(request: Request, env: AdminReadEnv
       return failure('Invalid commission identifier.')
     }
     try {
-      return await loadCommissionSourceImageResponse(bucket, db, commissionId, request.headers)
+      return await loadCommissionSourceImageResponse(bucket, db, commissionId, request.url, request.headers)
     }
     catch (error) {
       return failureFrom(error, 'Failed to load source image.', 500)

@@ -48,16 +48,11 @@ const messages = getHomeLocaleMessages(normalizeHomeLocale(locale))
     data-state="closed"
   >
     <div class="flex items-center justify-center">
-      <img
-        src="/favicon-transparent.svg"
-        alt=""
-        aria-hidden="true"
-        loading="eager"
-        decoding="async"
-        width="88"
-        height="88"
-        class="select-none"
-      />
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="88" height="88" aria-hidden="true" class="select-none">
+        <path fill="#9D3757" d="M32 9L52 24L44 47H20L12 24L32 9Z" />
+        <path fill="#C15779" d="M32 9L44 24H20L32 9Z" />
+        <path fill="#F7EEF1" d="M20 24H44L32 39L20 24Z" />
+      </svg>
     </div>
 
     <h2
@@ -145,10 +140,3 @@ const messages = getHomeLocaleMessages(normalizeHomeLocale(locale))
     visibility: hidden;
   }
 </style>
-
-<script>
-import { bindSoftNavMount } from '@lib/astro/softNavMount'
-import { mountAgeGate } from './ageGateMount'
-
-bindSoftNavMount(mountAgeGate)
-</script>

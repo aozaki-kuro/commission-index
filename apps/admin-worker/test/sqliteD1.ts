@@ -16,7 +16,11 @@ export function createSQLiteD1({ failAtBatchStatement }: { failAtBatchStatement?
   }
 
   let batchCalls = 0
-  function prepare(query: string, values: unknown[] = []): D1PreparedStatementLike {
+  interface SqlitePreparedStatement extends D1PreparedStatementLike {
+    _executeInBatch: () => { success: boolean, results?: Record<string, unknown>[] }
+  }
+
+  function prepare(query: string, values: unknown[] = []): SqlitePreparedStatement {
     return {
       // SQLite accepts far more variables, so enforce D1's per-statement limit here or tests cannot catch it.
       bind: (...nextValues) => {
@@ -33,6 +37,17 @@ export function createSQLiteD1({ failAtBatchStatement }: { failAtBatchStatement?
         database.prepare(query).run(...values as never[])
         return { success: true }
       },
+      _executeInBatch() {
+        const statement = database.prepare(query)
+        if (statement.columns().length > 0) {
+          return {
+            success: true,
+            results: statement.all(...values as never[]) as Record<string, unknown>[],
+          }
+        }
+        statement.run(...values as never[])
+        return { success: true }
+      },
     }
   }
 
@@ -46,7 +61,10 @@ export function createSQLiteD1({ failAtBatchStatement }: { failAtBatchStatement?
         for (const [index, statement] of statements.entries()) {
           if (index + 1 === failAtBatchStatement)
             throw new Error('Injected batch statement failure.')
-          results.push(await statement.run())
+          const sqliteStatement = statement as Partial<SqlitePreparedStatement>
+          results.push(sqliteStatement._executeInBatch
+            ? sqliteStatement._executeInBatch()
+            : await statement.run())
         }
         database.exec('COMMIT')
         return results

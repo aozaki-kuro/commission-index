@@ -29,7 +29,9 @@ GET, POST, PUT, PATCH, DELETE, OPTIONS`, `Access-Control-Allow-Headers` (echoes
 ```
 
 Every successful mutation is `200 OK` (no `201`/`204`). `GET` endpoints return their payload
-directly. All JSON responses send `Cache-Control: no-store`. Every `/api/admin/*` response (including
+directly. All JSON responses send `Cache-Control: no-store`, except `200 OK` on
+`GET /api/admin/interest` and `GET /api/admin/link-clicks`, which send
+`Cache-Control: private, max-age=60` (errors stay `no-store`). Every `/api/admin/*` response (including
 `OPTIONS`, `403`, and the source image) sends `X-Content-Type-Options: nosniff`.
 
 **Status codes.**
@@ -101,7 +103,7 @@ curl -X POST https://admin.crystallize.cc/api/admin/rebuild
 Read-only proxy of Rybbit's `i_want_to_see_it` event properties: how many visitors asked to see each
 unpublished commission. No `DB` / `IMAGES` required. Requires the `RYBBIT_API_KEY` worker secret.
 
-**`200`:** `{ "since": "2026-10-31", "counts": { "<publicId>": 12 } }` — counts of events whose `commission`
+**`200`:** `{ "since": "2026-10-31", "counts": { "<publicId>": 12 } }` (`Cache-Control: private, max-age=60`) — counts of events whose `commission`
 property equals the commission's `publicId`, from `since` through today (UTC). Works with no votes are absent.
 
 **Errors:** `503` key not configured (`RYBBIT_API_KEY is not configured on the worker.`); `502` Rybbit
@@ -117,7 +119,7 @@ curl https://admin.crystallize.cc/api/admin/interest
 Read-only proxy of Rybbit's automatic outbound-link clicks for the current calendar year to date (UTC). No `DB` / `IMAGES`
 required. Requires the `RYBBIT_API_KEY` worker secret.
 
-**`200`:** `{ "since": "2026-01-01", "until": "2026-10-31", "clicks": [{ "url": "https://…", "count": 42 }] }` —
+**`200`:** `{ "since": "2026-01-01", "until": "2026-10-31", "clicks": [{ "url": "https://…", "count": 42 }] }` (`Cache-Control: private, max-age=60`) —
 raw href and click count, most clicked first, at most 1000 URLs (Rybbit's limit). URLs are not matched to
 commissions here; the admin overview joins them to commission `links`.
 
@@ -158,6 +160,7 @@ All characters, a flat commission row list for admin search, and creator alias d
     workGroupId: string | null
     partNumber: number | null
     fileName: string // internal asset key; do not parse or use as identity
+    sourceImageHash?: string | null // current source_images.sha256 for immutable ?v= cache-busting, when present
     links: string // RAW stored JSON string (e.g. '["https://a"]'), not an array
     design: string | null
     description: string | null
@@ -224,6 +227,7 @@ All commissions of one character (hidden ones included), ordered by `commissionD
     workGroupId: string | null
     partNumber: number | null
     fileName: string // internal asset key; do not parse or use as identity
+    sourceImageHash?: string | null // current source_images.sha256 for immutable ?v= cache-busting, when present
     links: string[] // parsed array (contrast with /bootstrap, which returns a raw string)
     design: string | null
     description: string | null
@@ -244,19 +248,22 @@ curl https://admin.crystallize.cc/api/admin/characters/3/commissions
 
 Streams the source image from R2. Requires `DB` + `IMAGES`.
 
-The object key is resolved from `source_images` by `commission_id`; if no row has that
+The object key (and stored `sha256`) is resolved from `source_images` by `commission_id`; if no row has that
 `commission_id`, it falls back to the row whose `commission_file_name` equals the commission's
 internal `file_name` (`COALESCE` in `adminData.ts`). The stored `object_key` is opaque and read
 as-is. A commission with no `source_images` row has no image; the bucket is never probed by
-file name.
+file name. Optional query parameter `?v=<sha256>` opts into immutable caching when `v` matches the
+resolved `source_images.sha256`; a missing or mismatched `v` falls back to `no-cache`.
 
 **`200`:** image bytes. `Content-Type` is always `image/jpeg` or `image/png`: the R2 object's stored
 content type when it is one of those two, otherwise derived from the key's extension (`.png` ->
 `image/png`, `.jpg`/`.jpeg` -> `image/jpeg`). Also sends `Content-Length` (when known),
-`ETag` (when R2 provides one), and `Cache-Control: private, no-cache`.
+`ETag` (when R2 provides one), and `Cache-Control: private, max-age=31536000, immutable` when `?v=<sha256>`
+matches `source_images.sha256` (otherwise `Cache-Control: private, no-cache`).
 
-**`304`:** empty body when `If-None-Match` (comma-separated list or `*`, ignoring optional `W/` weak prefixes) matches the `ETag`;
-`ETag` and `Cache-Control` are still sent. Clients may cache bytes but must revalidate.
+**`304`:** empty body when `If-None-Match` (comma-separated list or `*`, ignoring optional `W/` weak prefixes,
+forwarded to R2 via `onlyIf`) matches the `ETag`; `ETag` and `Cache-Control` are still sent. Clients may
+cache bytes but must revalidate unless a matching `?v=<sha256>` was given.
 
 **Errors** (checked in this order):
 
