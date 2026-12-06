@@ -196,7 +196,8 @@ jobs:
     name: Web — Snapshot & Deploy
     runs-on: ubuntu-latest
     needs: [build]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    # `admin-ui` is skipped on `push: master`, so GitHub's implicit transitive `success()` would otherwise skip deploy jobs too.
+    if: ${{ always() && !cancelled() && needs.build.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/master' }}
     # A cold image cache downloads every source image; the bound keeps a hung step from holding the lock for 6 h.
     timeout-minutes: 30
     concurrency:
@@ -219,7 +220,7 @@ jobs:
     name: Admin — Deploy
     runs-on: ubuntu-latest
     needs: [build]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    if: ${{ always() && !cancelled() && needs.build.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/master' }}
     timeout-minutes: 10
     concurrency:
       group: release-admin-production
