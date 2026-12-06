@@ -1,4 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import { readdirSync, readFileSync } from 'node:fs'
+import path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { describe, expect, it, onTestFinished } from 'vitest'
 import { createSQLiteD1 } from '../test/sqliteD1'
 import {
   createCharacter,
@@ -319,5 +322,59 @@ describe('admin persistence and D1 transactions', () => {
     expect(() => database.exec('UPDATE commissions SET public_id = \'b1d30840-d212-4f3b-a814-7cab2f443ac1\' WHERE file_name = \'legacy-writer\'')).toThrow()
     expect(() => database.exec(`UPDATE commissions SET work_group_id = '${groupId}' WHERE file_name = 'legacy-writer'`)).toThrow()
     expect(() => database.exec(`DELETE FROM commission_groups WHERE id = '${groupId}'`)).toThrow()
+
+    // Populated database upgrade across migration 0005: conserves rows, backfills distinct UUIDs, and groups 6 known part pairs.
+    const upgradeDb = new DatabaseSync(':memory:')
+    onTestFinished(() => upgradeDb.close())
+    upgradeDb.exec('PRAGMA foreign_keys = ON')
+    const migrationsDir = path.resolve(import.meta.dirname, '../migrations')
+    const migrationFiles = readdirSync(migrationsDir).filter(name => name.endsWith('.sql')).sort()
+    for (const name of migrationFiles.filter(file => !file.startsWith('0005'))) {
+      upgradeDb.exec(readFileSync(path.join(migrationsDir, name), 'utf8'))
+    }
+    upgradeDb.exec('INSERT INTO characters (id, name, status, sort_order) VALUES (1, \'Fixture\', \'active\', 1)')
+    const seedCommission = upgradeDb.prepare('INSERT INTO commissions (character_id, file_name, links, commission_date, creator_name) VALUES (1, ?, \'[]\', ?, ?)')
+    const seedImage = upgradeDb.prepare('INSERT INTO source_images (commission_file_name, object_key, mime_type, byte_size, sha256, commission_id) VALUES (?, ?, \'image/jpeg\', 12, \'hash\', ?)')
+    const insertCommission = (fileName: string, date: string, creator: string, key: string) => {
+      const result = seedCommission.run(fileName, date, creator)
+      seedImage.run(fileName, key, Number(result.lastInsertRowid))
+    }
+    insertCommission('20250101_Alpha', '2025-01-01', 'Alpha', 'source-images/alpha.jpg')
+    const partPairs: Array<[string, string]> = [
+      ['20250930', 'Q'],
+      ['20241230', 'Q'],
+      ['20241027', 'Q'],
+      ['20240819', 'Q'],
+      ['20250302', 'Q'],
+      ['20240421', 'Gisyu'],
+    ]
+    for (const [date, creator] of partPairs) {
+      for (const part of [1, 2]) {
+        insertCommission(`${date}_${creator} (part ${part})`, `${date.slice(0, 4)}-${date.slice(4, 6)}-${date.slice(6, 8)}`, `${creator} (part ${part})`, `source-images/${date}-${part}.jpg`)
+      }
+    }
+
+    upgradeDb.exec(readFileSync(path.join(migrationsDir, '0005_public_commission_identity_and_parts.sql'), 'utf8'))
+
+    expect(upgradeDb.prepare('PRAGMA foreign_key_check').all()).toEqual([])
+    const upgradedRows = upgradeDb.prepare('SELECT file_name, public_id, creator_name, work_group_id, part_number FROM commissions').all() as Array<{
+      file_name: string
+      public_id: string
+      creator_name: string
+      work_group_id: string | null
+      part_number: number | null
+    }>
+    expect(upgradedRows).toHaveLength(13)
+    expect(upgradeDb.prepare('SELECT COUNT(*) AS count FROM source_images').get()).toEqual({ count: 13 })
+    expect(new Set(upgradedRows.map(r => r.public_id)).size).toBe(13)
+    for (const row of upgradedRows) {
+      expect(row.public_id).toMatch(/^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/)
+    }
+    expect(upgradedRows.find(r => r.file_name === '20250101_Alpha')).toMatchObject({
+      work_group_id: null,
+      part_number: null,
+    })
+    expect(upgradeDb.prepare('SELECT COUNT(*) AS count FROM commission_groups').get()).toEqual({ count: 6 })
+    expect(upgradedRows.filter(r => r.work_group_id !== null && ['Q', 'Gisyu'].includes(r.creator_name))).toHaveLength(12)
   })
 })

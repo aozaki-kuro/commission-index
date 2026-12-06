@@ -141,15 +141,28 @@ Read both before calling or modifying any `/api/admin/*` endpoint (in `apps/admi
 - Vitest 使用根配置收集各 workspace 的 `*.test.ts(x)`，默认 Node；需要 DOM 的测试按文件声明
   `@vitest-environment jsdom`，不设置全局 cwd 或加载 matcher 扩展。
 - 保留领域规则、API 输入/输出、数据守恒/回滚和异步竞态测试；不以源码字符串、Tailwind 拼写或当前生产数据中的
-  特定记录代替行为断言。不保留尺寸×主题×数量的截图笛卡尔积，同一规则的多个用例合并。
+  特定记录代替行为断言。
+- 不写防御性样板与过度测试：不为纯 re-export、样式/文案映射表、已被 DB/schema 约束排除的不可达分支或“断言
+  mock 返回刚写死的值”编写用例；不要按单个 helper 拆出仅 1–3 条用例的碎文件，合并到所属模块的行为测试中。
+- Playwright 不做 `viewport × theme × motion × action` 笛卡尔积；每条规则只在最严视口验证一次（如 `320px` 验溢出、
+  `1280/2560px` 验多列），保留严格超集用例（如阻断图片加载后再走完裁图）并删除弱化重复项；需复用的额外断言放到
+  `toHaveScreenshot` 之后，避免污染基线。
+- 精简测试不可删丢核心回归面：不能用“cleanup 后事件监听”替代“在途 Promise 在 soft-nav 换页后才 resolve 的竞态测试”，
+  也不能只用空库 `createSQLiteD1()` 替代带存量数据的表升级/回填守恒测试（须保留升级前数据播种与前后行数、约束核对）。
 - Worker API/persistence 共用 `apps/admin-worker/test/sqliteD1.ts` 执行真实 SQL 与事务回滚；R2 保留边界 mock。
   不要用 SQL 字符串匹配再实现一套数据库。
 - 异步 DOM 测试使用 `vi.waitFor` 等待可观察结果，不以固定次数的 Promise/timer 循环猜测完成时间；真实布局、
   滚动和动画交给 Playwright。
 - 根配置在每个测试前自动还原 `vi.spyOn` 间谍、`vi.stubGlobal` 与 `vi.stubEnv`，测试里不要手写这些还原；跨用例共享的
   间谍在 `beforeEach` 中创建，不放在模块顶层或 `beforeAll`。
+- 合并测试与 jsdom 常见陷阱：同一文件既 `vi.mock('./sibling')` 又要测真实 `./sibling` 时用 `await vi.importActual(...)`；
+  jsdom 默认无 `HTMLElement.prototype.animate` / `scrollIntoView`，需 `Object.defineProperty` 并在 `afterEach` 清理而非
+  `vi.spyOn`；mock `ensureHomeSearchEntriesPromise` 返回 `[]` 会把 `externalEntries` 设为非空并屏蔽 DOM 索引，测试 DOM 过滤
+  需返回对应条目或 reject。
 - Tests depending on `apps/web/generated/*` must guard behind an existence check and lazy import — CI may
-  collect tests before export.
+  collect tests before export. Note that importing `apps/web/data/commissionData.ts` transitively loads
+  `commissionRecords.ts` and reads the snapshot at module evaluation time (passing locally when exported, failing in CI):
+  mock `@data/commissionRecords` in synthetic unit tests and verify with `FACT_SOURCE_DIR=/tmp/nonexistent pnpm run test`.
 - Visual baselines live under `test/visual/`; never replace them with `playwright-report/` or `test-results/`
   output. Confirm visual deltas on both desktop and mobile before updating snapshots.
 

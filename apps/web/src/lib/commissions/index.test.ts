@@ -2,13 +2,16 @@ import type { CharacterRecord, Commission } from '@commission-index/domain'
 import type { CommissionWithCharacter } from './index'
 import { buildCommissionData } from '@data/commissionData'
 import { buildHomeUpdateSummary, isMilestoneCommissionCount } from '@lib/home/updateSummary'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   collectUniqueCommissions,
-
   filterHiddenCommissions,
   flattenCommissions,
 } from './index'
+
+vi.mock('@data/commissionRecords', () => ({
+  getCharacterRecords: () => [],
+}))
 
 function makeCommission(overrides: Partial<Commission> = {}): CommissionWithCharacter {
   return {

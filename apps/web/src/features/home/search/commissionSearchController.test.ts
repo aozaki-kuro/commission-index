@@ -295,7 +295,7 @@ describe('commissionSearchController', () => {
     cleanup()
   })
 
-  it('detaches listeners and cancels pending frames on cleanup', async () => {
+  it('detaches listeners, cancels pending frames, and ignores late index resolution after soft-nav cleanup', async () => {
     const root = mountControllerDom()
     const cleanup = initSearchController(root)!
     await flushSearchFrames()
@@ -305,7 +305,25 @@ describe('commissionSearchController', () => {
     input.value = 'Summer'
     input.dispatchEvent(new Event('input', { bubbles: true }))
     await flushSearchFrames()
-
     expect(window.location.search).toBe('')
+
+    let resolvePendingIndex!: (value: typeof fixtureExternalEntries) => void
+    searchEntriesMock.ensure.mockImplementationOnce(() => new Promise((resolve) => {
+      resolvePendingIndex = resolve
+    }))
+
+    const raceCleanup = initSearchController(mountControllerDom())!
+    const raceInput = document.getElementById('commission-search-input') as HTMLInputElement
+    raceInput.value = 'Summer'
+    raceInput.dispatchEvent(new Event('input', { bubbles: true }))
+
+    raceCleanup()
+    mountControllerDom()
+    history.replaceState(null, '', '/')
+
+    resolvePendingIndex(fixtureExternalEntries)
+    await flushSearchFrames()
+    expect(window.location.search).toBe('')
+    expect(document.getElementById('c2')?.classList.contains('hidden')).toBe(false)
   })
 })
