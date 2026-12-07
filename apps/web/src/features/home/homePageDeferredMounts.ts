@@ -1,6 +1,5 @@
 import { mountMobileViewModeTabs } from '@features/home/commission/mobileViewModeTabs'
 import { mountScrollDepthTracker } from '@features/home/commission/scrollDepthTracker'
-import { mountScrollReveal } from '@features/home/commission/scrollReveal'
 import { mountUnpublishedInterestButtons } from '@features/home/commission/unpublishedInterestClient'
 import { mountFloatingButtonsAutoHide } from '@features/home/nav/hamburger/floatingButtonsAutoHide'
 import { mountMobileHamburgerMenu } from '@features/home/nav/hamburger/mobileHamburgerMenu'
@@ -24,7 +23,6 @@ export const deferredMounts = {
         })
       },
     }),
-  mountScrollReveal: () => mountScrollReveal(),
   mountFloatingButtonsAutoHide: () => mountFloatingButtonsAutoHide(),
   mountScrollDepthTracker: () =>
     mountScrollDepthTracker({
