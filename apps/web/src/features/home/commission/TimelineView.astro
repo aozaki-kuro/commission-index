@@ -16,7 +16,7 @@ const { locale, groups, characterAliasesMap, creatorAliasesMap, keywordAliasesMa
 ---
 
 {
-  groups.map((group, groupIndex) => (
+  groups.map(group => (
     <section
       id={group.sectionId}
       data-character-section="true"
@@ -49,7 +49,6 @@ const { locale, groups, characterAliasesMap, creatorAliasesMap, keywordAliasesMa
         characterAliasesMap={characterAliasesMap}
         creatorAliasesMap={creatorAliasesMap}
         keywordAliasesMap={keywordAliasesMap}
-        firstVisibleSection={groupIndex === 0}
       />
     </section>
   ))
