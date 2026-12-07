@@ -26,7 +26,6 @@ interface CommissionEntriesProps {
   keywordAliasesMap: Map<string, string[]> | null
   embedSearchMetadata?: boolean
   priorityFirstImage?: boolean
-  firstVisibleSection?: boolean
 }
 
 const {
@@ -37,7 +36,6 @@ const {
   keywordAliasesMap,
   embedSearchMetadata,
   priorityFirstImage = false,
-  firstVisibleSection = priorityFirstImage,
 } = Astro.props as CommissionEntriesProps
 
 const resolvedLocale = normalizeHomeLocale(locale)
@@ -100,10 +98,6 @@ const legacyAnchorIds = new Set<string>()
         })()
       : {}
 
-    const scrollSettle = firstVisibleSection && entryIndex === 0
-      ? 'off'
-      : undefined
-
     return (
       <>
         {shouldRenderLegacyAnchor && <span id={legacyAnchorId} class="sr-only" aria-hidden="true" />}
@@ -111,7 +105,6 @@ const legacyAnchorIds = new Set<string>()
           id={elementId}
           class="pt-6"
           data-commission-entry="true"
-          data-scroll-settle={scrollSettle}
           data-character-section-id={sectionId}
           data-commission-search-key={searchKey}
           {...searchAttributes}
