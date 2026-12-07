@@ -21,9 +21,8 @@ const { altText, imageAlt, sourceImage, priority = false, eager = false } = Astr
 const loading = priority || eager
   ? 'eager'
   : 'lazy'
-// Static neutral matte matches missing-image placeholders with zero shimmer or pulse; overflow-clip clips
-// the inner scale transitions without creating a scroll container that would trap `animation-timeline: view()`.
-// Class strings stay on one line per entry.
+// Static neutral matte matches missing-image placeholders with zero shimmer or pulse; overflow-hidden clips
+// the subtle scale settle on reveal. Class strings stay on one line per entry.
 
 ---
 
@@ -31,7 +30,7 @@ const loading = priority || eager
   data-commission-image="true"
   data-commission-alt={altText}
   data-loaded={priority ? '' : undefined}
-  class="relative overflow-clip bg-gray-100 dark:bg-gray-800"
+  class="relative overflow-hidden bg-gray-100 dark:bg-gray-800"
 >
   <Image
     src={sourceImage}
