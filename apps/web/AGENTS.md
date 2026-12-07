@@ -59,20 +59,15 @@ scripts and their static imports (never lazy `import(...)` / `__vite__mapDeps` c
 - **Soft navigation lifecycle:** `<ClientRouter />` never fires `pagehide` and runs bundled module scripts once.
   Client islands mount via `bindSoftNavMount` (`@lib/astro/softNavMount`) on `astro:page-load` and dispose on
   `astro:before-swap`; never mount from top-level module code
-- **No hero load animation:** the intro block and desktop sidebars render static (owner ruled 2026-11-16; only entries
-  keep the scroll-driven `.animate-reveal-up`). The removed 200ms hero fade never showed on iOS Safari, because WebKit
-  starts a CSS animation's clock when the element is styled during parsing, not at first paint (~190 of 200ms gone by
-  the first frame), while in Chrome it pushed the LCP of the intro paragraph from 1.1 s to 2.0–3.8 s (Chrome counts
-  text fading in from opacity 0 only once the fade ends). Do not reintroduce a load-time entrance animation on
-  above-the-fold content
-- **Image fade-in:** `commission/imageFadeIn.ts` (mounted in `criticalMounts`) fades `[data-commission-image] > img` in on `load`. Fail open: CSS hides images only under `html[data-image-fade=on]`, which the mount sets after marking already-`complete` images `data-loaded`, so no-JS and cached reloads never flash. The LCP image (`priority`) is server-rendered with `data-loaded`: Chrome ignores `opacity: 0` paints for LCP. `load`/`error` do not bubble, so the listeners are document-level capture; `error` also marks loaded so a broken image never stays invisible. Dispose leaves the attribute; ClientRouter resets `<html>` attributes on swap and the next mount sets it again
+- **No load or scroll-reveal hiding:** the intro block, desktop sidebars and commission entries all render at full opacity (hero fade dropped 2026-11-16; entry `.animate-reveal-up` dropped 2026-12-07 because hiding entries to `opacity: 0` with `-40px` rootMargin, stagger and `12px` upward shift flashed against fast scrolling and doubled up with image fade-in). The removed 200ms hero fade never showed on iOS Safari, because WebKit starts a CSS animation's clock when the element is styled during parsing, not at first paint (~190 of 200ms gone by the first frame), while in Chrome it pushed the LCP of the intro paragraph from 1.1 s to 2.0–3.8 s (Chrome counts text fading in from opacity 0 only once the fade ends). Do not reintroduce load-time or scroll-hiding entrance animations on the hero or commission entries
+- **Image fade-in:** `commission/imageFadeIn.ts` (mounted in `criticalMounts`) reveals `[data-commission-image] > img` over `340ms var(--ease-enter)` (`opacity: 0 → 1` and `scale(1.015 → 1)` clipped inside `overflow-hidden`, scale disabled under `prefers-reduced-motion`) after `load` + `img.decode()` (so `decoding="async"` bitmaps never pop mid-fade; rejected `decode()` and `error` still mark `data-loaded` so broken images never stay invisible). Fail open: CSS hides images only under `html[data-image-fade=on]`, which the mount sets after marking already-`complete` images `data-loaded`, so no-JS and cached reloads never flash. The LCP image (`priority`) is server-rendered with `data-loaded` and `fetchpriority="high"`: Chrome ignores `opacity: 0` paints for LCP. The second visible entry sets `loading="eager"` (`eager`) without `fetchpriority="high"` so the first scroll past the fold avoids a gray flash. `load`/`error` do not bubble, so the listeners are document-level capture. Dispose removes listeners, guards pending `decode()` callbacks, and leaves `data-image-fade`; ClientRouter resets `<html>` attributes on swap and the next mount sets it again
 - **Shared nav clicks:** the sidebar and the hamburger share the view-mode toggle, the character-link click (archived
   reveal, `aria-disabled`, timeline intercept) and `sidebar_nav_used` tracking through `nav/homeNavClick.ts`; only the
   hash-clear frame (sidebar) and `closeMenu()` (hamburger) stay at the call sites.
 - **Generated-data getters:** `data/cachedOutsideDev.ts` is the one "re-read in dev, cache in a build" wrapper; use it
   for a plain getter and keep bespoke caches (per-limit, path/mtime keyed) as they are.
 - **Deferred mounts:** `homePageClient.ts` mounts the critical group statically and loads every other mount
-  (sidebar, hamburger, keyword button, mobile tabs, interest buttons, scroll reveal, floating-button auto-hide,
+  (sidebar, hamburger, keyword button, mobile tabs, interest buttons, floating-button auto-hide,
   scroll depth) from `homePageDeferredMounts.ts` through one `import()` at idle, so they stay out of the eager entry
   chunk. A teardown before the chunk resolves skips the mounts; order lives in `DEFERRED_MOUNT_ORDER`. Do not import
   a deferred module statically from a critical one, or the chunk split is lost.
@@ -122,10 +117,8 @@ scripts and their static imports (never lazy `import(...)` / `__vite__mapDeps` c
 - **Palette:** `gray-*` is aliased to Tailwind's achromatic neutral scale in `globals.css` `@theme` so it matches
   the `#171717` page. Write `gray-*`; never reintroduce blue-tinted grays, Apple system greys (`rgb(29 29 31)`) or
   `backdrop-saturate-*` on frosted surfaces, and no other hue family (`stone`, `zinc`, `slate`) for neutral UI. Image
-  placeholders share one fill, `gray-100`/`gray-800`; the loading one adds only `animate-pulse`, as
-  `not-data-loaded:before:animate-pulse` so it stops once `imageFadeIn.ts` marks the wrapper (an unconditional pulse
-  kept ~90 infinite animations running behind loaded images). Light-mode screenshots cannot see palette drift (it is under the
-  pixel threshold); check dark mode by eye.
+  placeholders share one static matte fill, `gray-100`/`gray-800`, with no pulse or shimmer sweep. Light-mode
+  screenshots cannot see palette drift (it is under the pixel threshold); check dark mode by eye.
 - **Type and stacking tokens:** 11px text is `text-2xs` (`--text-2xs` in `globals.css` `@theme`, font size only, so
   line-height still comes from the element), and 13px auxiliary text is `text-caption` (`--text-caption: 0.8125rem`); do not write `text-[11px]`. The `2xs` token is `11px`, not rem, in both apps so
   it means one thing (admin's mobile nav relies on it not scaling). z-index uses bare Tailwind steps (`z-70`), never
@@ -193,8 +186,8 @@ scripts and their static imports (never lazy `import(...)` / `__vite__mapDeps` c
 - **Age gate first frame:** an inline head script in `HomePage.astro` sets `html[data-age-gate-initial=open]` (and `data-age-gate-open`) before paint when `warning/ageGate.ts` says the gate must show; CSS in `AgeGateScript.astro` renders it opaque with no animation (its crystal mark is an inline `<svg>` so no extra image request fires while open). `mountAgeGate` removes the attribute and suppresses the entrance animation inline until the next state change. ClientRouter's `swapRootAttributes` resets `<html>` attributes from the server HTML on every swap, so the attribute cannot go stale. The root is server-rendered without `aria-hidden` (closed it is `display: none`, which already hides it from assistive tech), so a gate the pre-paint script shows is never aria-hidden; `mountAgeGate` (`warning/ageGateMount.ts`, registered in `HomeClientScript.astro`) owns `aria-hidden` afterwards. While open it sets `inert` on every sibling along the gate's ancestor chain up to `<body>` (the gate sits inside `<main>`, so no single container works), skips elements that were already inert, and removes only its own on close and teardown, alongside the Tab trap
 - **Age gate persistence is best-effort:** unreadable or unwritable `localStorage` shows the gate on every full load (the inline head script and the module agree). A confirmation that cannot be persisted is remembered in memory via the `window[CONFIRMED_IN_MEMORY_FLAG]` flag (`warning/ageGate.ts`), which survives ClientRouter soft navigations (language switches) and resets on a full load. ClientRouter does not re-run an identical inline head script on swap, and the flag keeps the first frame closed even if it did
 - **Hidden DOM + observers:** sections rendered with `display: none` must not be marked "entered viewport"
-  by reveal/lazy observers; toggling visibility must re-scan. A scan that hides entries reads every entry's geometry first and
-  writes after (`scrollReveal.ts` `observeAll`): interleaving cost 93 forced layouts (~27 ms at 4x CPU) on mount
+  by visibility observers; toggling visibility must let observers pick up newly laid-out elements without
+  interleaving per-element geometry reads and style writes.
 - **Scroll stability:** never lazy-load content above an anchor target on the navigation path — browser
   scroll restoration and lazy injection fight each other. Verify scroll position after expand/inject, not
   just visibility

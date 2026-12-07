@@ -23,7 +23,6 @@ function createMockMounts() {
     mountMobileKeywordButton: make('keywordBtn'),
     mountMobileViewModeTabs: make('viewTabs'),
     mountUnpublishedInterestButtons: make('interest'),
-    mountScrollReveal: make('scrollReveal'),
     mountFloatingButtonsAutoHide: make('floatingHide'),
     mountScrollDepthTracker: make('scrollDepth'),
   }

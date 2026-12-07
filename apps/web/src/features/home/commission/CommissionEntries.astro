@@ -112,7 +112,13 @@ const legacyAnchorIds = new Set<string>()
         {
           sourceImage
 ? (
-            <ProtectedCommissionImage altText={altText} imageAlt={imageAlt} sourceImage={sourceImage} priority={priorityFirstImage && entryIndex === 0} />
+            <ProtectedCommissionImage
+              altText={altText}
+              imageAlt={imageAlt}
+              sourceImage={sourceImage}
+              priority={priorityFirstImage && entryIndex === 0}
+              eager={priorityFirstImage && entryIndex === 1}
+            />
           )
 : (
             <div
