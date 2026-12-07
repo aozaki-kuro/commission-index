@@ -26,7 +26,6 @@ const DEFERRED_MOUNT_ORDER: readonly DeferredMountName[] = [
   'mountMobileKeywordButton',
   'mountMobileViewModeTabs',
   'mountUnpublishedInterestButtons',
-  'mountScrollReveal',
   'mountFloatingButtonsAutoHide',
   'mountScrollDepthTracker',
 ]
