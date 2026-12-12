@@ -28,6 +28,29 @@ jobs:
       - uses: ./.github/actions/setup
       - name: Lint
         run: pnpm run lint
+      # `admin-ui` only runs on PRs, so a new PR branch cannot read caches saved by sibling PRs.
+      # Seeding the headless-shell cache on master (lookup-only when already warm) lets every PR hit cache.
+      - name: Resolve Playwright version
+        id: playwright-version
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        run: echo "version=$(node -p "require('./node_modules/@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+      - name: Check Playwright Chromium cache
+        id: playwright-cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-shell-${{ runner.os }}-${{ steps.playwright-version.outputs.version }}
+          lookup-only: true
+      - name: Install Playwright Chromium
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.playwright-cache.outputs.cache-hit != 'true'
+        run: pnpm exec playwright install chromium --only-shell
+      - name: Save Playwright Chromium
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.playwright-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-shell-${{ runner.os }}-${{ steps.playwright-version.outputs.version }}
 
   typecheck-build:
     name: Typecheck & Build
@@ -121,17 +144,17 @@ jobs:
       - name: Unit tests
         run: pnpm run test
 
-  # Admin UI 测试全部拦截 /api/admin/**，不需要生产数据或凭证；CI 下构建后以 vite preview 启动，分 2 个 shard 并行。
+  # Admin UI 测试全部拦截 /api/admin/**，不需要生产数据或凭证；CI 下构建后以 vite preview 启动，分 3 个 shard 并行。
   # 只在 PR 上跑：master push 的合并组合由 lint/typecheck/单测覆盖，省下发布等待。
   admin-ui:
-    name: Admin UI Tests (${{ matrix.shard }}/2)
+    name: Admin UI Tests (${{ matrix.shard }}/3)
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -147,20 +170,20 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-chromium-${{ runner.os }}-${{ steps.playwright-version.outputs.version }}
+          key: playwright-chromium-shell-${{ runner.os }}-${{ steps.playwright-version.outputs.version }}
       - name: Install Playwright Chromium
         if: steps.playwright-cache.outputs.cache-hit != 'true'
         # ubuntu-latest already carries Chromium's shared libraries and the admin specs use bundled web fonts,
         # so skipping `--with-deps` avoids slow apt-get installs on cache miss.
-        run: pnpm exec playwright install chromium
+        run: pnpm exec playwright install chromium --only-shell
       - name: Save Playwright Chromium
         if: matrix.shard == 1 && steps.playwright-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-chromium-${{ runner.os }}-${{ steps.playwright-version.outputs.version }}
+          key: playwright-chromium-shell-${{ runner.os }}-${{ steps.playwright-version.outputs.version }}
       - name: Admin UI tests (API fixtures)
-        run: pnpm run test:admin-ui --shard=${{ matrix.shard }}/2
+        run: pnpm run test:admin-ui --shard=${{ matrix.shard }}/3
       - name: Print Playwright failure context
         if: failure()
         run: |
@@ -195,9 +218,10 @@ jobs:
   web:
     name: Web — Snapshot & Deploy
     runs-on: ubuntu-latest
-    needs: [build]
-    # `admin-ui` is skipped on `push: master`, so GitHub's implicit transitive `success()` would otherwise skip deploy jobs too.
-    if: ${{ always() && !cancelled() && needs.build.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/master' }}
+    # Depend directly on the master validation jobs so deploy starts without waiting for the `build` aggregator VM.
+    # `build` (`Validate & Build`) still runs in parallel for PR branch protection and `rebuild.yml` check-run reuse.
+    needs: [lint, typecheck-build, unit-tests]
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}
     # A cold image cache downloads every source image; the bound keeps a hung step from holding the lock for 6 h.
     timeout-minutes: 30
     concurrency:
@@ -219,8 +243,8 @@ jobs:
   admin:
     name: Admin — Deploy
     runs-on: ubuntu-latest
-    needs: [build]
-    if: ${{ always() && !cancelled() && needs.build.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/master' }}
+    needs: [lint, typecheck-build, unit-tests]
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}
     timeout-minutes: 10
     concurrency:
       group: release-admin-production
