@@ -4,13 +4,13 @@ CI and release workflows. Workspace, build-script and Cloudflare deploy rules li
 
 ## CI（PR 校验；master 发布）
 
-1. PR/master 并行执行四个校验 job（`Lint`、`Typecheck & Build`、`Unit Tests`，以及仅 PR 运行的 `Admin UI Tests`），再由轻量聚合 job `Validate & Build` 门禁。`Admin UI Tests` 走 `apps/admin/playwright.ui.config.ts`（API fixture，无生产数据或凭证），在 CI 下分 2 个 matrix shard 并行（每 shard `fullyParallel: true`、`workers: 1`，按单用例均衡分片同时避免同 runner 多浏览器竞争，构建后通过 `vite preview` 托管避免 Vite dev server 争抢 CPU），并按 `@playwright/test` 版本缓存 `~/.cache/ms-playwright`（由 `shard == 1` 独占保存缓存；跳过 `apt-get --with-deps`，因 `ubuntu-latest` 已带 Chromium 共享库且 spec 使用内置 Web 字体）。只在 PR 上跑：master push 的合并组合由 lint/typecheck/单测覆盖，省下发布等待
+1. PR/master 并行执行四个校验 job（`Lint`、`Typecheck & Build`、`Unit Tests`，以及仅 PR 运行的 `Admin UI Tests`），再由轻量聚合 job `Validate & Build` 门禁。`Admin UI Tests` 走 `apps/admin/playwright.ui.config.ts`（API fixture，无生产数据或凭证），在 CI 下分 3 个 matrix shard 并行（每 shard `fullyParallel: true`、`workers: 1`，按单用例均衡分片同时避免同 runner 多浏览器竞争，构建后通过 `vite preview` 托管避免 Vite dev server 争抢 CPU），只安装 headless shell（`playwright install chromium --only-shell`）并按 `@playwright/test` 版本缓存 `~/.cache/ms-playwright`（key 为 `playwright-chromium-shell-${{ runner.os }}-<version>`；`push: master` 在 `Lint` 末尾先用 `lookup-only: true` 查缓存，miss 时预热写入 `master` 供所有新 PR 命中，PR 侧仍由 `shard == 1` 在版本升级未合入前兜底保存；跳过 `apt-get --with-deps`，因 `ubuntu-latest` 已带 Chromium 共享库且 spec 使用内置 Web 字体）。只在 PR 上跑：master push 的合并组合由 lint/typecheck/单测覆盖，省下发布等待
 2. 四个并行校验 job 与发布 job 共用 `.github/actions/setup`（`actions/setup-node` + `pnpm/setup@v3`；`node-version-file: false`、`cache: true`、`require-lockfile: true`）；并行的 sibling job 传入 `save-cache: 'false'`（仅 `Lint` 与未显式关闭者写 store cache），避免多 job 同时竞争 cache save
 3. `Typecheck & Build` 用 `writeOfflineFactSource.ts` 把与视觉测试相同的离线 fixture 写入 `FACT_SOURCE_DIR=generated-fixture`（无生产凭证），
    Astro check 通过同一变量读取，再执行 admin build。PR 上另以 `FACT_SOURCE_PLACEHOLDER_IMAGES=1` 重写同一 fixture，
    附带确定性占位 PNG（写入干净检出中不存在的 `apps/web/generated/source-images/`，因为 registry 只从那里 glob；
    该目录已有其他文件时脚本拒绝写入），然后 `astro build`，再断言 `apps/web/dist` 不含 HEAD / PR head 的 commit SHA，并断言 fixture 里 Hidden 作品的图片和 publicId 都不出现在产物中（同时要求至少一张公开图已产出，避免空过）
-4. master 部署依赖 `Validate & Build` 聚合门禁；Web 获得共享环境锁后只导出一次，记录 SHA/revision 与公开图片内容哈希（`WEB_VISIBLE_IMAGES_HASH`）
+4. master 部署 job（`web` / `admin`）直接依赖 `lint` / `typecheck-build` / `unit-tests`，避免等待 `Validate & Build` 聚合 runner 冷启动（`Validate & Build` 仍并行运行以维持 PR 门禁与 `rebuild.yml` 校验复用）；Web 获得共享环境锁后只导出一次，记录 SHA/revision 与公开图片内容哈希（`WEB_VISIBLE_IMAGES_HASH`）
 5. Astro check 与 Wrangler custom build 使用相同快照；当 `validate-code == 'true'` 且上游 `Validate & Build` 尚未复用通过时才在锁内跑 `check:astro`（因 `generatedFactSource.ts` 通过 `fs.readFileSync` 读 JSON、`sourceImageRegistry.ts` 用类型化 `import.meta.glob`，同 SHA 的 `Validate & Build` 已覆盖完全相同的 TS/Astro 输入）。部署前核对当前 master SHA，过期候选跳过。跳过不算失败（job 仍为
    success），但每处跳过（composite 的候选检查与部署前复核、`ci.yml` admin 部署）都必须写 step summary 并发
    `::notice::`，注明候选被哪个 master SHA 取代、未部署任何内容
@@ -62,4 +62,4 @@ GitHub 仓库设置（Settings → Rules，id 24860148），不随代码版本�
   缓存。改变缓存内容规则时同时升级 key 前缀，否则旧 revision key 会精确命中而跳过 save
 - Astro 优化图产物缓存（`web-astro-assets-v1-<pipeline-hash>-<assets-hash>`）缓存 `apps/web/.astro/assets`：Astro 自身按源图与变换参数哈希命名，不会因 `astro.config.ts` 的 Sharp 参数或 `astro`/`sharp` 版本升级而失效，因此先对这三项算 `pipeline-hash` 隔离缓存；部署后按 `apps/web/dist/_astro/` 实际产出的文件名裁剪 `.astro/assets`（确保已删除或 `Hidden: true` 作品以及废弃宽度的 WebP 不会留在缓存中），并以裁剪后文件名列表哈希作为精确 save key，未变化则跳过 save
 - 不要在 `push: master` 上按 `before..sha` 路径 diff 跳过 `web` 或 `admin` 部署：与过期候选跳过机制叠加时，若前一个修改了 web 的提交被紧随其后的仅改 admin 的提交取代，后者按单次 diff 跳过 web 部署会导致前一提交的 web 改动丢失
-- `web` 与 `admin` 部署 job 必须在 `if:` 中显式写 `always() && !cancelled() && needs.build.result == 'success'`：由于 `admin-ui` 在 `push: master` 时会被跳过且是 `build` 的上游，未带状态函数的 `if:` 会被 GitHub Actions 隐式套上传递 `success()`，导致即使 `Validate & Build` 通过也会把下游部署 job 连带跳过
+- `web` 与 `admin` 部署 job 直接依赖 `lint` / `typecheck-build` / `unit-tests`（三者在 `push: master` 上均无条件执行，不受跳过的 `admin-ui` 影响）；不要在未补回 `always() && !cancelled() && needs.build.result == 'success'` 时改回依赖 `build`（否则 GitHub Actions 会因 `admin-ui` 被跳过而传递跳过部署），同时保持 `build`（`Validate & Build`）在 `push: master` 运行以供 `rebuild.yml` 复用校验结果
