@@ -19,6 +19,7 @@ import {
   filterSuggestions,
   getMatchedEntryIds,
   hydrateSearchIndexFuse,
+  isExactSuggestionMatch,
   normalizeQuery,
   parseSuggestionInputState,
   resolveSuggestionContextMatchedIds,
@@ -93,7 +94,7 @@ let cachedIndexExternalEntries: CommissionSearchEntrySource[] | undefined
 let cachedHydratedIndex: SearchIndex | null = null
 let pendingHydration: { index: SearchIndex, promise: Promise<SearchIndex> } | null = null
 
-let didAutoShowArchived = false
+let autoShownArchivedQuery: string | null = null
 let hasTrackedSearchUsage = false
 
 // Output memoization — skip full pipeline when inputs are unchanged
@@ -112,9 +113,9 @@ export function setFuseHydrationCallback(fn: (() => void) | null) {
   fuseHydrationCallback = fn
 }
 
-/** Mark auto-show archived as done so it doesn't re-trigger */
-export function markAutoShowArchivedDone() {
-  didAutoShowArchived = true
+/** Mark auto-show archived as done for the given query so it doesn't re-trigger */
+export function markAutoShowArchivedDone(query: string) {
+  autoShownArchivedQuery = normalizeQuery(query)
 }
 
 /** Reset all module-level mutable state. Call in tests or on re-init. */
@@ -124,7 +125,7 @@ export function resetModelState() {
   cachedIndexExternalEntries = undefined
   cachedHydratedIndex = null
   pendingHydration = null
-  didAutoShowArchived = false
+  autoShownArchivedQuery = null
   hasTrackedSearchUsage = false
   cachedOutputKey = ''
   cachedOutput = null
@@ -262,7 +263,7 @@ export function computeSearchModel(input: SearchModelInput): SearchModelOutput {
   }
 
   // Fast-path after resolving the memoized index/Fuse pair so outputKey tracks actual entry identity and Fuse readiness.
-  const outputKey = `${query}\0${mode}\0${isIndexReady}\0${shouldWarmFuse}\0${isSuggestionPanelDismissed}\0${archivedVisible}\0${externalEntries?.length ?? -1}\0${Boolean(resolvedIndex.fuse)}`
+  const outputKey = `${query}\0${mode}\0${querySource}\0${isIndexReady}\0${shouldWarmFuse}\0${isSuggestionPanelDismissed}\0${archivedVisible}\0${autoShownArchivedQuery === normalizedQuery}\0${externalEntries?.length ?? -1}\0${Boolean(resolvedIndex.fuse)}`
   if (
     cachedOutput
     && cachedOutputKey === outputKey
@@ -300,7 +301,7 @@ export function computeSearchModel(input: SearchModelInput): SearchModelOutput {
   // The controller requests the reveal when `shouldAutoShowArchived` is set; this only resets the
   // once-per-query guard.
   if (!hasQuery || visibleMatchedCount > 0) {
-    didAutoShowArchived = false
+    autoShownArchivedQuery = null
   }
 
   // ---- Suggestion filtering and view models ----
@@ -323,14 +324,16 @@ export function computeSearchModel(input: SearchModelInput): SearchModelOutput {
   })
 
   // ---- Auto-show archived: only when query looks "complete" ----
-  // - Ends with a space (user finished typing a keyword and moved on)
-  // - Or exactly matches a suggestion term (e.g. "AZKi" matches perfectly)
+  // - Ends with a space (user finished typing a keyword, clicked a chip, or picked a suggestion)
+  // - Came from a shared `?q=` URL
+  // - Or exactly matches a suggestion term (including masked character names like "nayuta" -> "n*yuta")
   const queryLooksComplete
     = query.endsWith(' ')
-      || filteredSuggestions.some(s => s.term.toLowerCase() === normalizedQuery.toLowerCase())
+      || querySource === 'url_query'
+      || filteredSuggestions.some(s => isExactSuggestionMatch(s.term, normalizedQuery))
 
   const shouldAutoShowArchived
-    = !didAutoShowArchived
+    = autoShownArchivedQuery !== normalizedQuery
       && mode === 'character'
       && !archivedVisible
       && hasQuery

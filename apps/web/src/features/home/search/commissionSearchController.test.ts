@@ -253,20 +253,44 @@ describe('commissionSearchController', () => {
     cleanup()
   })
 
-  it('requests archived visibility when typing a query matching only collapsed archived entries', async () => {
+  it('auto-expands archived only for complete archived-only queries and never scrolls on typed input', async () => {
+    const scrollToSpy = window.scrollTo as ReturnType<typeof vi.fn>
     const cleanup = initSearchController(mountControllerDom())!
     const input = document.getElementById('commission-search-input') as HTMLInputElement
 
+    // Partial archived-only query must NOT auto-expand archived or scroll the page
+    input.value = 'Rai'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    await flushSearchFrames()
+
+    expect(requestArchivedMock).not.toHaveBeenCalled()
+    expect(new URLSearchParams(window.location.search).get('q')).toBe('Rai')
+    expect(scrollToSpy).not.toHaveBeenCalled()
+
+    // Completing the exact archived-only query reveals archived, still without scrolling the page
     input.value = 'Rain'
     input.dispatchEvent(new Event('input', { bubbles: true }))
     await flushSearchFrames()
 
     expect(requestArchivedMock).toHaveBeenCalledWith(window, 'visible')
+    expect(scrollToSpy).not.toHaveBeenCalled()
+
     archivedVisibleState.value = true
     window.dispatchEvent(new CustomEvent(ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT, {
       detail: { visibility: 'visible' },
     }))
     await flushSearchFrames()
+    expect(scrollToSpy).not.toHaveBeenCalled()
+    cleanup()
+  })
+
+  it('auto-jumps once when landing on a page with an initial ?q= URL parameter', async () => {
+    const scrollToSpy = window.scrollTo as ReturnType<typeof vi.fn>
+    history.replaceState(null, '', '/?q=Summer')
+    const cleanup = initSearchController(mountControllerDom())!
+    await flushSearchFrames()
+
+    expect(scrollToSpy).toHaveBeenCalledTimes(1)
     cleanup()
   })
 

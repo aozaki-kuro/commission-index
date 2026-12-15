@@ -161,8 +161,9 @@ export function initSearchController(
   let copyResetTimer: ReturnType<typeof setTimeout> | null = null
   let mode: CommissionViewMode = readViewMode()
   let panelState: PanelLoadedState = readPanelLoadedState()
-  let didAutoJump = false
-  let requestedArchivedForSearch = false
+  // Only auto-jump to the search section when the page landed with an initial `?q=` query;
+  // never hijack scroll later when scheduleAddressSync() mirrors typed input into `?q=`.
+  let didAutoJump = !initialUrlQuery
   // Teardown runs on astro:before-swap; anything resolving later would read and write the next page.
   let disposed = false
 
@@ -310,26 +311,6 @@ export function initSearchController(
     return indexStatus === 'loading' && !externalEntries && Boolean(normalizeQuery(query))
   }
 
-  // An archived-only match reveals archived instead of filtering the viewport down to nothing; this pass
-  // still sees the collapsed index, so filtering waits for the recompute the visibility change triggers.
-  function shouldSuspendDomFilteringForArchivedReveal(model: {
-    hiddenArchivedMatchedCount: number
-    visibleMatchedCount: number
-  }) {
-    return mode === 'character'
-      && Boolean(normalizeQuery(query))
-      && model.visibleMatchedCount === 0
-      && model.hiddenArchivedMatchedCount > 0
-      && !panelState.archivedVisible
-  }
-
-  function revealArchivedBeforeFiltering() {
-    if (requestedArchivedForSearch)
-      return
-    requestedArchivedForSearch = true
-    requestArchivedCharactersVisibility(window, 'visible')
-  }
-
   // ==================== Core recompute ====================
   // Split into two paths:
   // - Immediate (rAF): cheap UI updates (button visibility, ARIA)
@@ -411,7 +392,7 @@ export function initSearchController(
     }
 
     // Auto-jump on initial URL query (once)
-    if (!didAutoJump && urlQuery) {
+    if (!didAutoJump && initialUrlQuery) {
       didAutoJump = true
       autoJumpRafId = requestAnimationFrame(() => {
         autoJumpRafId = 0
@@ -443,18 +424,17 @@ export function initSearchController(
       querySource,
     })
 
-    const shouldSuspendArchivedFiltering = shouldSuspendDomFilteringForArchivedReveal(model)
-    if (model.shouldAutoShowArchived) {
-      markAutoShowArchivedDone()
+    // When a complete archived-only query triggers an auto-reveal, suspend DOM filtering for this
+    // pass so the synchronous visibility-change rerun filters the revealed archived list before paint.
+    const shouldAutoRevealArchived = model.shouldAutoShowArchived
+    if (shouldAutoRevealArchived) {
+      markAutoShowArchivedDone(query)
       requestArchivedCharactersVisibility(window, 'visible')
-    }
-    if (shouldSuspendArchivedFiltering) {
-      revealArchivedBeforeFiltering()
     }
 
     // Sync DOM filtering
     syncDom({
-      disableDomFiltering: shouldSuspendArchivedFiltering,
+      disableDomFiltering: shouldAutoRevealArchived,
       hasQuery: model.hasQuery,
       hiddenArchivedMatchedCount: model.hiddenArchivedMatchedCount,
       matchedIds: model.matchedIds,
@@ -798,14 +778,11 @@ export function initSearchController(
   // 7. External subscriptions
   const unsubViewMode = subscribeViewMode((nextMode) => {
     mode = nextMode
-    requestedArchivedForSearch = panelState.archivedVisible
     scheduleRecompute({ immediate: true })
   })
 
   const unsubPanelState = subscribePanelState((nextState) => {
     panelState = nextState
-    // Collapsed again (e.g. from the sidebar): a later archived-only query must be able to reveal it once more.
-    requestedArchivedForSearch = nextState.archivedVisible
     scheduleRecompute({ immediate: true })
   })
 
