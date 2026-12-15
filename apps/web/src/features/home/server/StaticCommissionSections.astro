@@ -55,7 +55,11 @@ const archivedCommissionCount = archivedChars.reduce(
 )
 ---
 
-<div id="--------Commissions--------" data-search-index-version={buildHomeSearchEntriesArtifact().version}>
+<div
+  id="--------Commissions--------"
+  data-search-index-version={buildHomeSearchEntriesArtifact().version}
+  class="[overflow-anchor:none] data-[search-active=true]:min-h-dvh"
+>
   <div
     data-commission-view-panel="character"
     data-commission-view-active="true"
