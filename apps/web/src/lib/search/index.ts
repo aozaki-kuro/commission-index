@@ -26,6 +26,7 @@ export {
   getMatchedEntryIds,
   getPopularKeywordBatch,
   hydrateSearchIndexFuse,
+  isExactSuggestionMatch,
   MAX_FEATURED_KEYWORDS,
   MAX_VISIBLE_POPULAR_KEYWORDS,
   normalizeQuery,

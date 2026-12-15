@@ -93,5 +93,8 @@ Vanilla TS search for the home page. Goals: stable first paint, precise filterin
   an archived-only keyword filtered on its first painted frame; do not reintroduce a second scheduling call for it.
   Every suggestion-panel close clears the listbox's active option (`listboxCtrl.clear()`, not `reset()`: the closing
   options stay in the DOM until the transition ends) and again when the closed list empties.
-  `requestedArchivedForSearch` follows archived visibility: collapsing archived (e.g. from the sidebar) re-arms the
-  reveal, so an archived-only query still applied at that moment reopens it.
+  Auto-expanding archived is gated solely by `model.shouldAutoShowArchived` (complete queries: trailing space,
+  shared `?q=` load, or exact/masked suggestion match) and remembered per normalized query in `commissionSearchModel.ts`,
+  so partial mid-typing queries stay collapsed (showing the dropdown archived notice) and a manual sidebar collapse
+  stays collapsed for the same query. Auto-jump to `#commission-search` runs only for an initial `?q=` load, never
+  when `scheduleAddressSync()` mirrors typed input into `?q=`.
