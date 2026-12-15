@@ -116,6 +116,7 @@ export {
   filterSuggestions,
   getMatchedEntryIds,
   hydrateSearchIndexFuse,
+  isExactSuggestionMatch,
   normalizeQuery,
   normalizeQuotedTokenBoundary,
   normalizeSuggestionTerm,

@@ -2,7 +2,7 @@
 import { resolveHomeSearchControls } from '@features/home/i18n/homeSearchControls'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { buildSearchIndex, computeFeaturedKeywordChips } from './commissionSearchIndex'
-import { computeSearchModel, getDomSnapshotKeyForMode, resetModelState } from './commissionSearchModel'
+import { computeSearchModel, getDomSnapshotKeyForMode, markAutoShowArchivedDone, resetModelState } from './commissionSearchModel'
 
 vi.mock('@lib/analytics/track', () => ({
   trackRybbitEvent: vi.fn(),
@@ -67,6 +67,37 @@ describe('commissionSearchModel and index', () => {
     expect(exactArchived.hiddenArchivedMatchedCount).toBe(1)
     expect(exactArchived.shouldAutoShowArchived).toBe(true)
     expect(exactArchived.shouldShowHiddenArchivedNotice).toBe(true)
+
+    // Once auto-shown for a query, collapsing archived keeps it collapsed for the same query
+    // while still allowing a shared URL or a different complete query to auto-show archived.
+    markAutoShowArchivedDone('Winter')
+    const afterManualCollapse = computeSearchModel({
+      query: 'Winter',
+      mode: 'character',
+      panelState: { archivedVisible: false },
+      externalEntries: undefined,
+      isIndexReady: true,
+      shouldWarmFuse: false,
+      isSuggestionPanelDismissed: false,
+      controls,
+      suggestionAliasGroups: [],
+      querySource: 'input',
+    })
+    expect(afterManualCollapse.shouldAutoShowArchived).toBe(false)
+
+    const urlArchived = computeSearchModel({
+      query: 'wint',
+      mode: 'character',
+      panelState: { archivedVisible: false },
+      externalEntries: undefined,
+      isIndexReady: true,
+      shouldWarmFuse: false,
+      isSuggestionPanelDismissed: false,
+      controls,
+      suggestionAliasGroups: [],
+      querySource: 'url_query',
+    })
+    expect(urlArchived.shouldAutoShowArchived).toBe(true)
   })
 
   it('rebinds external entries cleanly without copying cached state when DOM panel changes', () => {

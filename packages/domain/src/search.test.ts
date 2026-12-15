@@ -18,6 +18,7 @@ import {
   filterSuggestions,
   getMatchedEntryIds,
   hydrateSearchIndexFuse,
+  isExactSuggestionMatch,
   normalizeQuotedTokenBoundary,
   normalizeSuggestionTerm,
   parseSuggestionInputState,
@@ -194,12 +195,12 @@ describe('search strict and fuzzy matching', () => {
     } as unknown as Fuse<Entry>
     const lruIndex = buildStrictIndex(single, lruFuse)
     for (let i = 0; i < 300; i += 1)
-      getMatchedEntryIds(`term${i}`, lruIndex)
-    getMatchedEntryIds('term0', lruIndex)
+      getMatchedEntryIds(`term-${i}`, lruIndex)
+    getMatchedEntryIds('term-0', lruIndex)
     expect(lruFuse.search).toHaveBeenCalledTimes(300)
 
-    getMatchedEntryIds('term_extra', lruIndex)
-    getMatchedEntryIds('term0', lruIndex)
+    getMatchedEntryIds('term-extra', lruIndex)
+    getMatchedEntryIds('term-0', lruIndex)
     expect(lruFuse.search).toHaveBeenCalledTimes(302)
   })
 
@@ -227,8 +228,47 @@ describe('search strict and fuzzy matching', () => {
     expect(sortedIds(getMatchedEntryIds('lucai 2019', spyIndex))).toEqual([])
     expect(spyFuse.search).not.toHaveBeenCalled()
 
-    expect(sortedIds(getMatchedEntryIds('2019 | lucai', spyIndex))).toEqual([])
+    expect(sortedIds(getMatchedEntryIds('2019 | lucai', spyIndex))).toEqual([1])
+    expect(spyFuse.search).not.toHaveBeenCalled()
+
+    expect(sortedIds(getMatchedEntryIds('2019 | "k-on! zzz"', spyIndex))).toEqual([])
     expect(spyFuse.search).toHaveBeenCalledTimes(1)
+  })
+
+  it('rejects mid-word ASCII fuzzy false positives and matches masked character names strictly', async () => {
+    const realistic: Entry[] = [
+      { id: 1, searchText: 'tokomachi hoshimachi suisei 星街すいせい uedazirou' },
+      { id: 2, searchText: 'studio k summer vacation isj sekai 星界' },
+      { id: 3, searchText: 'ak*shi myu' },
+      { id: 4, searchText: 'n*yuta' },
+      { id: 5, searchText: 'azki' },
+    ]
+    const warm = buildStrictIndex(realistic, await createSearchFuse(realistic))
+
+    // Partial / unrelated ASCII queries must not match mid-word substrings via Fuse
+    expect(sortedIds(getMatchedEntryIds('ise', warm))).toEqual([])
+    expect(sortedIds(getMatchedEntryIds('isek', warm))).toEqual([])
+    expect(sortedIds(getMatchedEntryIds('iseka', warm))).toEqual([])
+    expect(sortedIds(getMatchedEntryIds('cat', warm))).toEqual([])
+    expect(sortedIds(getMatchedEntryIds('swim', warm))).toEqual([])
+
+    // Word-level typos still match the intended whole word without mid-word noise
+    expect(sortedIds(getMatchedEntryIds('isekai', warm))).toEqual([2])
+    expect(sortedIds(getMatchedEntryIds('azik', warm))).toEqual([5])
+    expect(sortedIds(getMatchedEntryIds('susei', warm))).toEqual([1])
+    expect(sortedIds(getMatchedEntryIds('vacaton', warm))).toEqual([2])
+
+    // Masked character names match unmasked/prefix/literal forms without leaking half-words
+    expect(sortedIds(getMatchedEntryIds('akashi', warm))).toEqual([3])
+    expect(sortedIds(getMatchedEntryIds('akas', warm))).toEqual([3])
+    expect(sortedIds(getMatchedEntryIds('ak*shi', warm))).toEqual([3])
+    expect(sortedIds(getMatchedEntryIds('nayuta', warm))).toEqual([4])
+    expect(sortedIds(getMatchedEntryIds('nayu', warm))).toEqual([4])
+    expect(sortedIds(getMatchedEntryIds('n*yuta', warm))).toEqual([4])
+    expect(sortedIds(getMatchedEntryIds('yuka', warm))).toEqual([])
+
+    // CJK typo fallback still works via Fuse
+    expect(sortedIds(getMatchedEntryIds('星街すせい', warm))).toEqual([1])
   })
 
   it('caches related suggestion terms and shares parsed suggestion rows and hydrated fuse per entries', async () => {
@@ -467,6 +507,42 @@ describe('search suggestions and date helpers', () => {
       suggestionContextMatchedIds: new Set([1]),
     }))
       .toEqual([])
+
+    const boundaryEntries: SuggestionEntryLike[] = [
+      {
+        id: 1,
+        suggestionRows: toRows([
+          ['Keyword', 'Hoshimachi Suisei'],
+          ['Keyword', '星街すいせい'],
+          ['Character', 'Kanaut Nishe'],
+          ['Character', 'Ak*shi Myu'],
+          ['Character', 'n*yuta'],
+        ]),
+      },
+    ]
+    const boundarySuggestions = collectSuggestions(boundaryEntries)
+    const boundaryAllIds = new Set([1])
+    const termsFor = (q: string) =>
+      filterSuggestions({
+        entries: boundaryEntries,
+        suggestions: boundarySuggestions,
+        suggestionQuery: q,
+        suggestionContextMatchedIds: boundaryAllIds,
+      }).map(s => s.term)
+
+    // Mid-word ASCII substrings must not match suggestions
+    expect(termsFor('ise')).toEqual([])
+    expect(termsFor('is')).toEqual([])
+    // Word-start ASCII prefixes, masked names, and CJK substrings match cleanly
+    expect(termsFor('sui')).toEqual(['Hoshimachi Suisei'])
+    expect(termsFor('nishe')).toEqual(['Kanaut Nishe'])
+    expect(termsFor('akashi')).toEqual(['Ak*shi Myu'])
+    expect(termsFor('nayu')).toEqual(['n*yuta'])
+    expect(termsFor('すいせい')).toEqual(['星街すいせい'])
+
+    expect(isExactSuggestionMatch('AZKi', 'azki')).toBe(true)
+    expect(isExactSuggestionMatch('n*yuta', 'nayuta')).toBe(true)
+    expect(isExactSuggestionMatch('n*yuta', 'nayu')).toBe(false)
   })
 
   it('resolves suggestion context matched ids across OR, reuse, and re-search paths', () => {
