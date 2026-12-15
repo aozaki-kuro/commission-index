@@ -29,6 +29,18 @@ function toggleHiddenClass(element: HTMLElement, shouldHide: boolean) {
   return true
 }
 
+function syncSearchActiveAttr(container: HTMLElement | null, hasQuery: boolean) {
+  if (!container)
+    return
+  if (hasQuery) {
+    if (container.dataset.searchActive !== 'true')
+      container.dataset.searchActive = 'true'
+  }
+  else if ('searchActive' in container.dataset) {
+    delete container.dataset.searchActive
+  }
+}
+
 function syncEntryVisibilityForIndexChange({
   entryById,
   matchedIds,
@@ -185,6 +197,7 @@ export interface DomSyncState {
 
 export interface DomSyncRefs {
   liveElement: HTMLElement | null
+  commissionsContainer: HTMLElement | null
   previousMatchedIds: Set<number>
   previousFilterIndex: SearchIndex | null
   sectionVisibilityById: Map<string, boolean>
@@ -194,6 +207,7 @@ export interface DomSyncRefs {
 export function createDomSyncRefs(): DomSyncRefs {
   return {
     liveElement: null,
+    commissionsContainer: null,
     previousMatchedIds: new Set(),
     previousFilterIndex: null,
     sectionVisibilityById: new Map(),
@@ -212,6 +226,10 @@ export function syncDom(state: DomSyncState, refs: DomSyncRefs) {
     statusMessage,
     visibleEntriesCount,
   } = state
+
+  // Keep the listing container at least one viewport tall while filtering so shrinking to 0–1 matches
+  // cannot clamp window.scrollY and bounce the focused search bar up and down on every keystroke.
+  syncSearchActiveAttr(refs.commissionsContainer, hasQuery)
 
   if (disableDomFiltering) {
     if (visibleEntriesCount > 0) {

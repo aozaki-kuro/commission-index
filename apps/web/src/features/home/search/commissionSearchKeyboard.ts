@@ -19,9 +19,59 @@ function getItems(listEl: HTMLElement): NodeListOf<HTMLElement> {
   return listEl.querySelectorAll<HTMLElement>('[role="option"]')
 }
 
+// Scroll only the listbox container; Element.scrollIntoView also scrolls the outer page viewport
+// whenever suggestions re-render while typing or extend past the fold.
+function scrollOptionIntoListView(listEl: HTMLElement, item: HTMLElement) {
+  if (listEl.scrollHeight <= listEl.clientHeight)
+    return
+
+  const listRect = listEl.getBoundingClientRect()
+  const itemRect = item.getBoundingClientRect()
+
+  if (itemRect.top < listRect.top) {
+    listEl.scrollTop -= listRect.top - itemRect.top
+  }
+  else if (itemRect.bottom > listRect.bottom) {
+    listEl.scrollTop += itemRect.bottom - listRect.bottom
+  }
+}
+
+// WebKit/Safari fires `compositionend` before the confirming `keydown` (with `isComposing: false`
+// and `keyCode: 229`), so checking `isComposing` alone misses Safari IME commits.
+export function isImeComposingKeyEvent(event: KeyboardEvent): boolean {
+  return event.isComposing || event.keyCode === 229
+}
+
 export function createListboxController(options: ListboxOptions): ListboxController {
   const { inputEl, listEl, getItemCount, onSelect, onDismiss } = options
   let activeIndex = -1
+  let isComposing = false
+  let compositionJustEnded = false
+  let compositionEndTimerId = 0
+
+  function clearCompositionEndTimer() {
+    if (compositionEndTimerId)
+      clearTimeout(compositionEndTimerId)
+    compositionEndTimerId = 0
+  }
+
+  function handleCompositionStart() {
+    isComposing = true
+    compositionJustEnded = false
+    clearCompositionEndTimer()
+  }
+
+  function handleCompositionEnd() {
+    isComposing = false
+    // Same-turn guard for WebKit/third-party IMEs that emit `compositionend` followed by a
+    // confirming `keydown` with `isComposing: false` and keyCode 13/27 instead of 229.
+    compositionJustEnded = true
+    clearCompositionEndTimer()
+    compositionEndTimerId = window.setTimeout(() => {
+      compositionEndTimerId = 0
+      compositionJustEnded = false
+    }, 0)
+  }
 
   function setActiveIndex(index: number) {
     const items = getItems(listEl)
@@ -37,7 +87,7 @@ export function createListboxController(options: ListboxOptions): ListboxControl
     if (index >= 0 && index < items.length) {
       const item = items[index]
       item.dataset.selected = 'true'
-      item.scrollIntoView({ block: 'nearest' })
+      scrollOptionIntoListView(listEl, item)
       inputEl.setAttribute('aria-activedescendant', item.id)
     }
     else {
@@ -46,6 +96,20 @@ export function createListboxController(options: ListboxOptions): ListboxControl
   }
 
   function handleKeydown(e: KeyboardEvent) {
+    if (isComposing || isImeComposingKeyEvent(e)) {
+      if (e.key === 'Escape')
+        e.stopPropagation()
+      return
+    }
+
+    if (compositionJustEnded && (e.key === 'Enter' || e.key === 'Escape')) {
+      compositionJustEnded = false
+      clearCompositionEndTimer()
+      if (e.key === 'Escape')
+        e.stopPropagation()
+      return
+    }
+
     const count = getItemCount()
 
     switch (e.key) {
@@ -87,14 +151,22 @@ export function createListboxController(options: ListboxOptions): ListboxControl
 
   return {
     bind() {
+      inputEl.addEventListener('compositionstart', handleCompositionStart)
+      inputEl.addEventListener('compositionend', handleCompositionEnd)
       inputEl.addEventListener('keydown', handleKeydown)
     },
     unbind() {
+      inputEl.removeEventListener('compositionstart', handleCompositionStart)
+      inputEl.removeEventListener('compositionend', handleCompositionEnd)
       inputEl.removeEventListener('keydown', handleKeydown)
+      isComposing = false
+      compositionJustEnded = false
+      clearCompositionEndTimer()
     },
     setActiveIndex,
     getActiveIndex: () => activeIndex,
     reset() {
+      listEl.scrollTop = 0
       const count = getItemCount()
       setActiveIndex(count > 0
         ? 0
