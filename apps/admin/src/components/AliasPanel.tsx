@@ -1,7 +1,7 @@
 import type { AliasSuggestionItem, AliasSuggestionKind } from '@commission-index/domain'
 import type { FormState } from '../lib/formState'
 import { IconSparkles } from '@tabler/icons-react'
-import { lazy, Suspense, useActionState, useEffect, useId, useRef, useState } from 'react'
+import { lazy, Suspense, useActionState, useDeferredValue, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { buttonStyles, formControlStyles } from '../app/ui'
 import { useHasOpened } from '../hooks/useHasOpened'
 import { useToast } from '../hooks/useToast'
@@ -13,6 +13,7 @@ import { AliasSuggestionPopover } from './AliasSuggestionPopover'
 import { hasNewSuggestedAliases, mergeSuggestedAliases } from './aliasSuggestionUtils'
 import { FloatingNotice } from './FloatingNotice'
 import { FormStatusIndicator } from './FormStatusIndicator'
+import { SearchInput } from './SearchInput'
 import { SubmitButton } from './SubmitButton'
 
 const loadAliasSuggestionsDialog = () => import('./AliasSuggestionsDialog').then(m => ({ default: m.AliasSuggestionsDialog }))
@@ -91,23 +92,50 @@ export function AliasPanel({
     }
   }, [])
 
-  const baseline = Object.fromEntries(rows.map(row => [
-    row.key,
-    saved.rows === rows && Object.hasOwn(saved.values, row.key)
-      ? saved.values[row.key]
-      : row.initialValue,
-  ]))
-  const values = {
+  const deferredQuery = useDeferredValue(query)
+
+  const baseline = useMemo(
+    () => Object.fromEntries(rows.map(row => [
+      row.key,
+      saved.rows === rows && Object.hasOwn(saved.values, row.key)
+        ? saved.values[row.key]
+        : row.initialValue,
+    ])),
+    [rows, saved],
+  )
+  const values = useMemo(() => ({
     ...baseline,
     ...drafts,
-  }
-  const changedRows = rows.filter(row => values[row.key] !== baseline[row.key])
-  const missingBaselineCount = rows.filter(row => baseline[row.key].trim() === '').length
-  const missingDraftRows = rows.filter(row => values[row.key].trim() === '')
-  const normalizedQuery = query.trim().toLocaleLowerCase()
-  const visibleRows = rows.filter(row =>
-    (!missingOnly || baseline[row.key].trim() === '')
-    && `${row.key} ${baseline[row.key]}`.toLocaleLowerCase().includes(normalizedQuery),
+  }), [baseline, drafts])
+  const changedRows = useMemo(
+    () => rows.filter(row => values[row.key] !== baseline[row.key]),
+    [rows, values, baseline],
+  )
+  const preparedSearchRows = useMemo(
+    () => rows.map(row => ({
+      row,
+      isMissingBaseline: baseline[row.key].trim() === '',
+      searchText: `${row.key} ${baseline[row.key]}`.toLocaleLowerCase(),
+    })),
+    [rows, baseline],
+  )
+  const missingBaselineCount = useMemo(
+    () => preparedSearchRows.reduce((count, item) => count + (item.isMissingBaseline ? 1 : 0), 0),
+    [preparedSearchRows],
+  )
+  const missingDraftRows = useMemo(
+    () => rows.filter(row => values[row.key].trim() === ''),
+    [rows, values],
+  )
+  const normalizedQuery = deferredQuery.trim().toLocaleLowerCase()
+  const visibleRows = useMemo(
+    () => preparedSearchRows
+      .filter(item =>
+        (!missingOnly || item.isMissingBaseline)
+        && (!normalizedQuery || item.searchText.includes(normalizedQuery)),
+      )
+      .map(item => item.row),
+    [preparedSearchRows, missingOnly, normalizedQuery],
   )
 
   const [state, action, pending] = useActionState(async (previous: FormState, data: FormData) => {
@@ -299,17 +327,14 @@ export function AliasPanel({
 
       <div className="admin-glass sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2.5 rounded-t-xl border-b border-gray-200 px-4 py-3 sm:px-6 dark:border-gray-800">
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-          <label htmlFor={`${id}-filter`} className="sr-only">
-            {`Filter ${title.toLowerCase()}`}
-          </label>
-          <input
+          <SearchInput
             id={`${id}-filter`}
-            type="search"
+            label={`Filter ${title.toLowerCase()}`}
             value={query}
-            onChange={event => setQuery(event.target.value)}
+            onValueChange={setQuery}
             disabled={isLoading || isUnavailable}
             placeholder={`Filter ${columnHeader.toLowerCase()} or alias`}
-            className={`${formControlStyles} min-w-0 sm:w-56`}
+            className="min-w-0 sm:w-56"
           />
           <div role="group" aria-label="Filter entries" className="inline-flex flex-wrap items-center gap-1 rounded-lg bg-gray-100/80 p-1 dark:bg-gray-900">
             <button

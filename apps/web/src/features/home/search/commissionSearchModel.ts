@@ -6,9 +6,8 @@ import type {
 } from '@features/home/search/commissionSearchIndex'
 import type { PanelLoadedState } from '@features/home/search/commissionSearchPanelState'
 import type { CommissionViewMode } from '@features/home/search/commissionViewMode'
-import type { SuggestionTokenOperator } from '@lib/search/index'
+import type { SuggestionSource, SuggestionTokenOperator } from '@lib/search/index'
 import {
-  buildRelatedSuggestionTermsMap,
   buildSearchIndex,
   createEmptySearchIndex,
   getDisplayMetrics,
@@ -16,6 +15,7 @@ import {
 import { ANALYTICS_EVENTS } from '@lib/analytics/events'
 import { trackRybbitEvent } from '@lib/analytics/track'
 import {
+  buildRelatedSuggestionTermsMap,
   filterSuggestions,
   getMatchedEntryIds,
   hydrateSearchIndexFuse,
@@ -71,6 +71,21 @@ export function getDomSnapshotKeyForMode({
 
 const MIN_TRACK_QUERY_LENGTH = 2
 const EMPTY_RELATED_SUGGESTION_TERMS_MAP = new Map<string, string[]>()
+const suggestionSourceLabelsCache = new WeakMap<SearchControls, Record<SuggestionSource, string>>()
+
+function getSuggestionSourceLabels(controls: SearchControls): Record<SuggestionSource, string> {
+  const cached = suggestionSourceLabelsCache.get(controls)
+  if (cached)
+    return cached
+  const next: Record<SuggestionSource, string> = {
+    Character: controls.sourceCharacter,
+    Creator: controls.sourceCreator,
+    Keyword: controls.sourceKeyword,
+    Date: controls.sourceDate,
+  }
+  suggestionSourceLabelsCache.set(controls, next)
+  return next
+}
 
 let cachedIndexKey = ''
 let cachedIndex: SearchIndex | null = null
@@ -259,12 +274,7 @@ export function computeSearchModel(input: SearchModelInput): SearchModelOutput {
     return cachedOutput
   }
 
-  const suggestionSourceLabels = {
-    Character: controls.sourceCharacter,
-    Creator: controls.sourceCreator,
-    Keyword: controls.sourceKeyword,
-    Date: controls.sourceDate,
-  } as const
+  const suggestionSourceLabels = getSuggestionSourceLabels(controls)
 
   // Parse suggestion input state
   const parsed = parseSuggestionInputState(query)

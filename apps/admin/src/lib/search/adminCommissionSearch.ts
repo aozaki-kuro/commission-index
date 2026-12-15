@@ -4,11 +4,9 @@ import type {
 } from '@commission-index/domain'
 import {
   buildCommissionSearchMetadata,
-  buildDateSearchTokensFromCompactDate,
-  normalizeCreatorName,
+  buildCreatorAliasesMap,
+  normalizeKeywordKey,
 } from '@commission-index/domain'
-
-const WHITESPACE_PATTERN = /\s+/g
 
 export interface AdminCommissionSearchEntry {
   characterId: number
@@ -16,54 +14,45 @@ export interface AdminCommissionSearchEntry {
   searchText: string
 }
 
-export function normalizeAdminSearchQuery(value: string) {
-  return value.trim().toLowerCase().replace(WHITESPACE_PATTERN, ' ')
+export const normalizeAdminSearchQuery = normalizeKeywordKey
+
+interface AdminAliasEntryCache {
+  aliasesMap: Map<string, string[]>
+  entriesByRow: WeakMap<AdminCommissionSearchRow, AdminCommissionSearchEntry>
 }
 
-function buildCreatorAliasesMap(rows: CreatorAliasRow[]) {
-  const aliasesMap = new Map<string, string[]>()
-  for (const row of rows) {
-    aliasesMap.set(row.creatorName, row.aliases)
-    aliasesMap.set(row.creatorName.toLocaleLowerCase(), row.aliases)
+const adminEntryCacheByAliases = new WeakMap<CreatorAliasRow[], AdminAliasEntryCache>()
+
+function getAdminAliasEntryCache(creatorAliases: CreatorAliasRow[]): AdminAliasEntryCache {
+  const cached = adminEntryCacheByAliases.get(creatorAliases)
+  if (cached)
+    return cached
+
+  const next: AdminAliasEntryCache = {
+    aliasesMap: buildCreatorAliasesMap(creatorAliases, { caseInsensitive: true }),
+    entriesByRow: new WeakMap(),
   }
-  return aliasesMap
-}
-
-function getCommissionSearchDetails(row: AdminCommissionSearchRow, creatorAliasesMap: Map<string, string[]>) {
-  const creatorKey = row.creatorName
-    ? normalizeCreatorName(row.creatorName)
-    : null
-  const creatorAliases = creatorKey
-    ? creatorAliasesMap.get(creatorKey.toLocaleLowerCase()) ?? []
-    : []
-  const dateTerms = row.commissionDate
-    ? [
-        row.commissionDate,
-        row.commissionDate.replaceAll('-', ''),
-        ...buildDateSearchTokensFromCompactDate(row.commissionDate.replaceAll('-', '')),
-      ]
-    : []
-
-  return [
-    ...dateTerms,
-    row.creatorName ?? '',
-    ...creatorAliases,
-  ].join(' ').toLowerCase()
+  adminEntryCacheByAliases.set(creatorAliases, next)
+  return next
 }
 
 export function buildAdminCommissionSearchEntries(
   rows: AdminCommissionSearchRow[],
   creatorAliases: CreatorAliasRow[],
 ): AdminCommissionSearchEntry[] {
-  const creatorAliasesMap = buildCreatorAliasesMap(creatorAliases)
+  const { aliasesMap, entriesByRow } = getAdminAliasEntryCache(creatorAliases)
 
-  return rows.map(row => ({
-    characterId: row.characterId,
-    id: row.id,
-    searchText: [
-      buildCommissionSearchMetadata({
+  return rows.map((row) => {
+    const cached = entriesByRow.get(row)
+    if (cached)
+      return cached
+
+    const entry: AdminCommissionSearchEntry = {
+      characterId: row.characterId,
+      id: row.id,
+      searchText: buildCommissionSearchMetadata({
         characterName: row.characterName,
-        creatorAliasesMap,
+        creatorAliasesMap: aliasesMap,
         creatorSearchTextMode: 'raw',
         creatorSuggestionMode: 'raw',
         description: row.description,
@@ -72,8 +61,12 @@ export function buildAdminCommissionSearchEntries(
         creatorName: row.creatorName,
         fileName: row.fileName,
         keyword: row.keyword,
+        includeDelimitedDate: true,
+        includeSuggestions: false,
+        caseInsensitiveCreatorAliases: true,
       }).searchText,
-      getCommissionSearchDetails(row, creatorAliasesMap),
-    ].join(' '),
-  }))
+    }
+    entriesByRow.set(row, entry)
+    return entry
+  })
 }

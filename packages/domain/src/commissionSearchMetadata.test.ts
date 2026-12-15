@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { buildCommissionSearchDomKey, buildCommissionSearchMetadata } from './commissionSearchMetadata'
+import {
+  buildCharacterAliasesMap,
+  buildCommissionSearchDomKey,
+  buildCommissionSearchMetadata,
+  buildCreatorAliasesMap,
+  buildKeywordAliasesMap,
+} from './commissionSearchMetadata'
 
 function buildMetadata(overrides: Partial<Parameters<typeof buildCommissionSearchMetadata>[0]> = {}) {
   return buildCommissionSearchMetadata({
@@ -110,5 +116,36 @@ describe('commissionSearchMetadata', () => {
     expect(rawAndBoth.searchText).toContain('artist name')
 
     expect(buildCommissionSearchDomKey('section-alpha', 'opaque-key')).toBe('section-alpha::opaque-key')
+
+    const adminLike = buildMetadata({
+      commissionDate: '2025-03-02',
+      creatorName: 'Artist Name',
+      creatorAliasesMap: buildCreatorAliasesMap([
+        {
+          creatorName: 'artist name',
+          aliases: ['A. Name'],
+        },
+      ], { caseInsensitive: true }),
+      includeDelimitedDate: true,
+      includeSuggestions: false,
+      caseInsensitiveCreatorAliases: true,
+    })
+    expect(adminLike.searchText).toContain('2025-03-02')
+    expect(adminLike.searchText).toContain('20250302')
+    expect(adminLike.searchText).toContain('a. name')
+    expect(adminLike.searchSuggestionText).toBe('')
+
+    expect(buildCharacterAliasesMap([
+      {
+        characterName: '  Alpha  ',
+        aliases: ['Alfa'],
+      },
+    ]).get('alpha')).toEqual(['Alfa'])
+    expect(buildKeywordAliasesMap([
+      {
+        baseKeyword: '  Blue Sky ',
+        aliases: ['Azure'],
+      },
+    ]).get('blue sky')).toEqual(['Azure'])
   })
 })

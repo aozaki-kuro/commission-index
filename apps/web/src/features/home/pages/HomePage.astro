@@ -1,5 +1,5 @@
 ---
-import { normalizeCharacterAliasKey, normalizeKeywordAliasKey } from '@commission-index/domain'
+import { buildCharacterAliasesMap, buildKeywordAliasesMap } from '@commission-index/domain'
 import { getCharacterAliases } from '@data/characterAliases'
 import { getHomeFeaturedSearchKeywords } from '@data/homeFeaturedSearchKeywords'
 import { getKeywordAliases } from '@data/keywordAliases'
@@ -60,17 +60,8 @@ const characterAliases = getCharacterAliases()
 const keywordAliases = getKeywordAliases()
 const commissionMap = buildCommissionDataMap(payload.commissionData)
 const creatorAliasesMap = buildCreatorAliasesMap(payload.creatorAliases)
-function buildAliasesMap<T extends { aliases: string[] }>(rows: T[], keyOf: (row: T) => string | null) {
-  const map = new Map<string, string[]>()
-  for (const row of rows) {
-    const key = keyOf(row)
-    if (key)
-      map.set(key, row.aliases)
-  }
-  return map
-}
-const characterAliasesMap = buildAliasesMap(characterAliases, row => normalizeCharacterAliasKey(row.characterName))
-const keywordAliasesMap = buildAliasesMap(keywordAliases, row => normalizeKeywordAliasKey(row.baseKeyword))
+const characterAliasesMap = buildCharacterAliasesMap(characterAliases)
+const keywordAliasesMap = buildKeywordAliasesMap(keywordAliases)
 const suggestionAliasGroups = [
   ...characterAliases.map(row => ({
     term: row.characterName,

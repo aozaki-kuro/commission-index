@@ -1,6 +1,7 @@
 import type { DragHandleProps } from '../hooks/useNativeDragReorder'
+import { MAX_FEATURED_KEYWORDS } from '@commission-index/domain'
 import { IconArrowDown, IconArrowUp, IconGripHorizontal, IconX } from '@tabler/icons-react'
-import { useActionState, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useActionState, useCallback, useDeferredValue, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { adminSurfaceStyles, buttonStyles, formControlStyles } from '../app/ui'
 import { arrayMove, useNativeDragReorder } from '../hooks/useNativeDragReorder'
 import { saveHomeFeaturedKeywordsAction } from '../lib/adminActions'
@@ -10,6 +11,7 @@ import { dedupeKeywords, normalizeKeyword, normalizeKeywordKey } from '../lib/ke
 import { markPendingRebuild } from '../lib/pendingRebuildSignal'
 import { DropIndicator } from './DropIndicator'
 import { FormStatusIndicator } from './FormStatusIndicator'
+import { SearchInput } from './SearchInput'
 import { SubmitButton } from './SubmitButton'
 
 interface AdminSuggestionDashboardProps {
@@ -19,7 +21,6 @@ interface AdminSuggestionDashboardProps {
   isLoading?: boolean
 }
 
-const MAX_FEATURED_KEYWORDS = 6
 const labelStyles = 'block text-sm font-semibold text-gray-900 dark:text-gray-100'
 
 interface KeywordItemProps {
@@ -78,6 +79,7 @@ export function AdminSuggestionDashboard({ featuredKeywords, keywordOptions, isR
   }, INITIAL_FORM_STATE)
   const [manualInput, setManualInput] = useState('')
   const [searchInput, setSearchInput] = useState('')
+  const deferredSearchInput = useDeferredValue(searchInput)
   // 冷启动与静默刷新只同步未编辑的配置，远端结果不能覆盖本地草稿。
   if (selection.source !== featuredKeywords) {
     setSelection(previous => ({
@@ -90,10 +92,21 @@ export function AdminSuggestionDashboard({ featuredKeywords, keywordOptions, isR
   }
   const selectedKeywords = selection.values
   const selectedKeySet = useMemo(() => new Set(selectedKeywords.map(normalizeKeywordKey)), [selectedKeywords])
+  const preparedKeywordOptions = useMemo(
+    () => dedupeKeywords(keywordOptions).map(keyword => ({
+      keyword,
+      key: normalizeKeywordKey(keyword),
+    })),
+    [keywordOptions],
+  )
   const filteredOptions = useMemo(() => {
-    const query = normalizeKeywordKey(searchInput)
-    return dedupeKeywords(keywordOptions).filter(keyword => normalizeKeywordKey(keyword).includes(query))
-  }, [keywordOptions, searchInput])
+    const query = normalizeKeywordKey(deferredSearchInput)
+    if (!query)
+      return preparedKeywordOptions.map(option => option.keyword)
+    return preparedKeywordOptions
+      .filter(option => option.key.includes(query))
+      .map(option => option.keyword)
+  }, [preparedKeywordOptions, deferredSearchInput])
   const canAddMore = selectedKeywords.length < MAX_FEATURED_KEYWORDS
   const normalizedManualInput = normalizeKeyword(manualInput)
   const canAddManual = canAddMore && !!normalizedManualInput && !selectedKeySet.has(normalizeKeywordKey(normalizedManualInput))
@@ -201,15 +214,11 @@ export function AdminSuggestionDashboard({ featuredKeywords, keywordOptions, isR
           <section className="min-w-0 space-y-3 @min-[48rem]/workspace:border-l @min-[48rem]/workspace:border-gray-200 @min-[48rem]/workspace:pl-8 @min-[48rem]/workspace:dark:border-gray-800" aria-labelledby="suggestion-pool-title">
             <h3 id="suggestion-pool-title" className={labelStyles}>Keyword pool</h3>
             <div className="flex min-w-0 flex-col gap-4">
-              <input
-                type="search"
+              <SearchInput
                 value={searchInput}
-                onChange={event => setSearchInput(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter')
-                    event.preventDefault()
-                }}
-                className={`${formControlStyles} min-w-0 shrink-0`}
+                onValueChange={setSearchInput}
+                preventEnterSubmit
+                className="min-w-0 shrink-0"
                 placeholder="Search keywords"
                 aria-label="Search keywords"
               />

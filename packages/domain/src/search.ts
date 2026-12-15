@@ -22,6 +22,11 @@ export interface SearchEntryLike {
 
 export type SuggestionRows = Map<string, { source: SuggestionSource, term: string }>
 
+export interface SearchSuggestionAliasGroup {
+  term: string
+  aliases: string[]
+}
+
 export interface SuggestionEntryLike {
   id: number
   suggestionRows: SuggestionRows
@@ -42,6 +47,16 @@ interface PreparedSuggestion {
   hasMaskWildcard: boolean
   isDateSuggestion: boolean
   monthSortKey: number | null
+}
+
+interface PreparedSuggestionsBucket {
+  all: PreparedSuggestion[]
+  nonDate: PreparedSuggestion[]
+}
+
+interface EntryLookupCache {
+  lowerTextById: Map<number, string>
+  nonAsciiCharIndex: Map<string, Set<number>> | null
 }
 
 interface SuggestionMatch {
@@ -90,6 +105,7 @@ const ASCII_WORD_START_PATTERN = /^\w/
 const ASCII_WORD_END_PATTERN = /\w$/
 const MAX_QUERY_CACHE_SIZE = 300
 const MAX_PARSED_QUERY_CACHE_SIZE = 300
+const MAX_PARSED_SUGGESTION_ROWS_CACHE_SIZE = 500
 const BASE_SEARCH_FUSE_OPTIONS = {
   threshold: 0.33,
   ignoreLocation: true,
@@ -101,10 +117,15 @@ let fuseModulePromise: Promise<typeof import('fuse.js')> | null = null
 const EMPTY_IDS = new Set<number>()
 const EMPTY_STRING_SET = new Set<string>()
 const searchIndexCache = new WeakMap<object, unknown>()
+const hydratedFuseCache = new WeakMap<object, unknown>()
+const pendingFuseCache = new WeakMap<object, Promise<unknown>>()
+const sortedStrictTermsCache = new WeakMap<Map<string, Set<number>>, string[]>()
+const entryLookupCache = new WeakMap<object, EntryLookupCache>()
 const matchedIdsCache = new WeakMap<object, Map<string, Set<number>>>()
 const strictTermMatchesCache = new WeakMap<object, Map<string, Set<number>>>()
-const preparedSuggestionsCache = new WeakMap<Suggestion[], PreparedSuggestion[]>()
+const preparedSuggestionsCache = new WeakMap<Suggestion[], PreparedSuggestionsBucket>()
 const parsedFuseQueryCache = new Map<string, ParsedFuseQuery>()
+const parsedSuggestionRowsCache = new Map<string, SuggestionRows>()
 const suggestionEntriesByIdCache = new WeakMap<
   SuggestionEntryLike[],
   Map<number, SuggestionEntryLike>
@@ -112,6 +133,10 @@ const suggestionEntriesByIdCache = new WeakMap<
 const contextTermCountsCache = new WeakMap<
   SuggestionEntryLike[],
   WeakMap<Set<number>, Map<string, number>>
+>()
+const relatedSuggestionTermsCache = new WeakMap<
+  SuggestionEntryLike[],
+  WeakMap<SearchSuggestionAliasGroup[], Map<string, string[]>>
 >()
 
 function setLruCacheEntry<K, V>(cache: Map<K, V>, key: K, value: V, limit: number) {
@@ -140,19 +165,20 @@ function getQueryCache<T extends SearchEntryLike>(index: SearchIndexLike<T>) {
   return next
 }
 
-function getPreparedSuggestions(suggestions: Suggestion[]) {
+function getPreparedSuggestions(suggestions: Suggestion[]): PreparedSuggestionsBucket {
   const cached = preparedSuggestionsCache.get(suggestions)
   if (cached)
     return cached
-  const next = suggestions.map((suggestion) => {
+  const all: PreparedSuggestion[] = []
+  const nonDate: PreparedSuggestion[] = []
+  for (const suggestion of suggestions) {
     const isDateSuggestion = suggestion.sources.includes('Date')
     const parsed = isDateSuggestion
       ? parseDateSearchInput(suggestion.term)
       : null
     const normalizedTerm = normalize(suggestion.term)
     const normalizedMatchToken = normalizeSuggestionMatchToken(suggestion.term)
-
-    return {
+    const item: PreparedSuggestion = {
       suggestion,
       normalizedTerm,
       normalizedMatchToken,
@@ -163,9 +189,13 @@ function getPreparedSuggestions(suggestions: Suggestion[]) {
           ? Number(`${parsed.year}${parsed.month}`)
           : null,
     }
-  })
-  preparedSuggestionsCache.set(suggestions, next)
-  return next
+    all.push(item)
+    if (!isDateSuggestion)
+      nonDate.push(item)
+  }
+  const bucket = { all, nonDate }
+  preparedSuggestionsCache.set(suggestions, bucket)
+  return bucket
 }
 
 function getStrictTermCache<T extends SearchEntryLike>(index: SearchIndexLike<T>) {
@@ -178,19 +208,158 @@ function getStrictTermCache<T extends SearchEntryLike>(index: SearchIndexLike<T>
   return next
 }
 
+function getSortedStrictTerms(strictTermIndex: Map<string, Set<number>>): string[] {
+  const cached = sortedStrictTermsCache.get(strictTermIndex)
+  if (cached)
+    return cached
+  // Default UTF-16 code-unit order guarantees every term with a given prefix is contiguous.
+  const sorted = Array.from(strictTermIndex.keys()).sort()
+  sortedStrictTermsCache.set(strictTermIndex, sorted)
+  return sorted
+}
+
+function lowerBound(sorted: string[], target: string): number {
+  let low = 0
+  let high = sorted.length
+  while (low < high) {
+    const mid = (low + high) >>> 1
+    if (sorted[mid] < target)
+      low = mid + 1
+    else
+      high = mid
+  }
+  return low
+}
+
 function getStrictPrefixMatches(strictTermIndex: Map<string, Set<number>>, prefix: string): Set<number> | null {
-  let matches: Set<number> | null = null
-  for (const [term, ids] of strictTermIndex) {
-    if (term.startsWith(prefix)) {
-      if (!matches) {
-        matches = new Set(ids)
+  const sortedTerms = getSortedStrictTerms(strictTermIndex)
+  let firstMatch: Set<number> | null = null
+  let merged: Set<number> | null = null
+
+  for (let i = lowerBound(sortedTerms, prefix); i < sortedTerms.length; i += 1) {
+    const term = sortedTerms[i]
+    if (!term.startsWith(prefix))
+      break
+    const ids = strictTermIndex.get(term)
+    if (!ids || ids.size === 0)
+      continue
+    if (!firstMatch) {
+      firstMatch = ids
+      continue
+    }
+    if (!merged) {
+      merged = new Set(firstMatch)
+    }
+    for (const id of ids) merged.add(id)
+  }
+
+  return merged ?? firstMatch
+}
+
+function getEntryLookup<T extends SearchEntryLike>(entries: T[]): EntryLookupCache {
+  const cached = entryLookupCache.get(entries)
+  if (cached)
+    return cached
+
+  const lowerTextById = new Map<number, string>()
+  for (const entry of entries) {
+    lowerTextById.set(entry.id, entry.searchText.toLowerCase())
+  }
+
+  const next: EntryLookupCache = {
+    lowerTextById,
+    nonAsciiCharIndex: null,
+  }
+  entryLookupCache.set(entries, next)
+  return next
+}
+
+function getNonAsciiCharIndex<T extends SearchEntryLike>(entries: T[]): Map<string, Set<number>> {
+  const lookup = getEntryLookup(entries)
+  if (lookup.nonAsciiCharIndex)
+    return lookup.nonAsciiCharIndex
+
+  const charIndex = new Map<string, Set<number>>()
+  for (const [id, text] of lookup.lowerTextById) {
+    for (let i = 0; i < text.length; i += 1) {
+      if (text.charCodeAt(i) <= 127)
+        continue
+      const ch = text[i]
+      const ids = charIndex.get(ch)
+      if (ids) {
+        ids.add(id)
       }
       else {
-        for (const id of ids) matches.add(id)
+        charIndex.set(ch, new Set([id]))
       }
     }
   }
-  return matches
+
+  lookup.nonAsciiCharIndex = charIndex
+  return charIndex
+}
+
+function getCandidateIdsForTerm<T extends SearchEntryLike>(index: SearchIndexLike<T>, term: string): {
+  exactSingleNonAscii?: Set<number>
+  candidateSets: Set<number>[] | null
+  impossible: boolean
+} {
+  const candidateSets: Set<number>[] = []
+
+  // Every maximal [a-z0-9_]+ span inside `term` is bounded on both sides by either a non-word char
+  // or a JS `\b` anchor, so it must exist as a whole word in `strictTermIndex`.
+  if (index.strictTermIndex && index.strictTermIndex.size > 0) {
+    const asciiTokens = term.match(SEARCH_TEXT_TERM_PATTERN)
+    if (asciiTokens) {
+      for (const token of asciiTokens) {
+        const ids = index.strictTermIndex.get(token)
+        if (!ids || ids.size === 0) {
+          return { candidateSets: null, impossible: true }
+        }
+        candidateSets.push(ids)
+      }
+    }
+  }
+
+  let hasNonAscii = false
+  for (let i = 0; i < term.length; i += 1) {
+    if (term.charCodeAt(i) > 127) {
+      hasNonAscii = true
+      break
+    }
+  }
+
+  if (hasNonAscii) {
+    const charIndex = getNonAsciiCharIndex(index.entries)
+    if (term.length === 1) {
+      return {
+        exactSingleNonAscii: charIndex.get(term) ?? EMPTY_IDS,
+        candidateSets: null,
+        impossible: false,
+      }
+    }
+    const seenChars = new Set<string>()
+    for (let i = 0; i < term.length; i += 1) {
+      if (term.charCodeAt(i) <= 127)
+        continue
+      const ch = term[i]
+      if (seenChars.has(ch))
+        continue
+      seenChars.add(ch)
+      const ids = charIndex.get(ch)
+      if (!ids || ids.size === 0) {
+        return { candidateSets: null, impossible: true }
+      }
+      candidateSets.push(ids)
+    }
+  }
+
+  return {
+    candidateSets: candidateSets.length > 0
+      ? candidateSets
+      : null,
+    impossible: false,
+  }
 }
 
 function getStrictTermMatches<T extends SearchEntryLike>(index: SearchIndexLike<T>, term: string): Set<number> {
@@ -212,6 +381,14 @@ function getStrictTermMatches<T extends SearchEntryLike>(index: SearchIndexLike<
     return setLruCacheEntry(termCache, term, prefixMatches ?? EMPTY_IDS, MAX_QUERY_CACHE_SIZE)
   }
 
+  const { exactSingleNonAscii, candidateSets, impossible } = getCandidateIdsForTerm(index, term)
+  if (impossible) {
+    return setLruCacheEntry(termCache, term, EMPTY_IDS, MAX_QUERY_CACHE_SIZE)
+  }
+  if (exactSingleNonAscii) {
+    return setLruCacheEntry(termCache, term, exactSingleNonAscii, MAX_QUERY_CACHE_SIZE)
+  }
+
   // JS \b is ASCII-only, so a term side without an ASCII word character (e.g. CJK/kana) gets no
   // boundary there; those scripts have no word separators, so a substring match is the intent.
   const leadingBoundary = ASCII_WORD_START_PATTERN.test(term)
@@ -220,23 +397,89 @@ function getStrictTermMatches<T extends SearchEntryLike>(index: SearchIndexLike<
   const trailingBoundary = ASCII_WORD_END_PATTERN.test(term)
     ? '\\b'
     : ''
-  const pattern = new RegExp(`${leadingBoundary}${escapeRegExp(term)}${trailingBoundary}`, 'i')
-  const matches = new Set(
-    index.entries.filter(entry => pattern.test(entry.searchText)).map(entry => entry.id),
-  )
-  return setLruCacheEntry(termCache, term, matches, MAX_QUERY_CACHE_SIZE)
+  const usePlainIncludes = !leadingBoundary && !trailingBoundary
+  const pattern = usePlainIncludes
+    ? null
+    : new RegExp(`${leadingBoundary}${escapeRegExp(term)}${trailingBoundary}`)
+  const lookup = getEntryLookup(index.entries)
+  const matches = new Set<number>()
+
+  if (candidateSets) {
+    // Scan from the smallest posting list and short-circuit on the remaining posting lists.
+    let smallestIndex = 0
+    for (let i = 1; i < candidateSets.length; i += 1) {
+      if (candidateSets[i].size < candidateSets[smallestIndex].size)
+        smallestIndex = i
+    }
+    const primary = candidateSets[smallestIndex]
+    const others = candidateSets.length > 1
+      ? candidateSets.filter((_, i) => i !== smallestIndex)
+      : null
+
+    for (const id of primary) {
+      if (others) {
+        let inAll = true
+        for (const other of others) {
+          if (!other.has(id)) {
+            inAll = false
+            break
+          }
+        }
+        if (!inAll)
+          continue
+      }
+      const lowerText = lookup.lowerTextById.get(id)
+      if (!lowerText)
+        continue
+      if (pattern
+        ? pattern.test(lowerText)
+        : lowerText.includes(term)) {
+        matches.add(id)
+      }
+    }
+  }
+  else {
+    for (const [id, lowerText] of lookup.lowerTextById) {
+      if (pattern
+        ? pattern.test(lowerText)
+        : lowerText.includes(term)) {
+        matches.add(id)
+      }
+    }
+  }
+
+  return setLruCacheEntry(termCache, term, matches.size > 0
+    ? matches
+    : EMPTY_IDS, MAX_QUERY_CACHE_SIZE)
 }
 
-function intersectInPlace(source: Set<number>, filter: Set<number>) {
-  for (const id of source) {
-    if (!filter.has(id))
-      source.delete(id)
+function intersectSets(left: Set<number>, right: Set<number>): Set<number> {
+  if (left.size === 0 || right.size === 0)
+    return new Set<number>()
+  const [smaller, larger] = left.size <= right.size
+    ? [left, right]
+    : [right, left]
+  const result = new Set<number>()
+  for (const id of smaller) {
+    if (larger.has(id))
+      result.add(id)
   }
+  return result
 }
 
 function excludeInPlace(source: Set<number>, excluded: Set<number>) {
-  for (const id of excluded) {
-    source.delete(id)
+  if (source.size === 0 || excluded.size === 0)
+    return
+  if (excluded.size < source.size) {
+    for (const id of excluded) {
+      source.delete(id)
+    }
+  }
+  else {
+    for (const id of source) {
+      if (excluded.has(id))
+        source.delete(id)
+    }
   }
 }
 
@@ -396,27 +639,41 @@ function collectExcludedSuggestionTerms(rawQuery: string) {
   return excludedTerms
 }
 
-function unionGroup(result: Set<number> | null, group: Set<number> | null) {
-  if (!group)
-    return result
-  if (!result)
-    return group
-  for (const id of group) result.add(id)
-  return result
-}
-
 // `|` separates AND-groups (`a | b c` = a ∪ (b ∩ c)), matching Fuse extended search, so both
 // paths agree; a group's exclusions apply only inside that group.
-function evaluateStrictQuery<T extends SearchEntryLike>(index: SearchIndexLike<T>, tokens: string[]) {
+function evaluateStrictQuery<T extends SearchEntryLike>(index: SearchIndexLike<T>, tokens: string[]): Set<number> | null {
   let result: Set<number> | null = null
+  let resultIsOwned = false
   let group: Set<number> | null = null
+  let groupIsOwned = false
+
+  const flushGroup = () => {
+    if (!group)
+      return
+    if (!result) {
+      result = group
+      resultIsOwned = groupIsOwned
+    }
+    else if (group.size > 0) {
+      if (!resultIsOwned) {
+        result = new Set(result)
+        resultIsOwned = true
+      }
+      for (const id of group) result.add(id)
+    }
+    group = null
+    groupIsOwned = false
+  }
 
   for (const token of tokens) {
     if (token === '|') {
-      result = unionGroup(result, group)
-      group = null
+      flushGroup()
       continue
     }
+
+    // Once an AND-group is empty, further terms in the same group cannot restore any match.
+    if (group && group.size === 0)
+      continue
 
     const parsedToken = parseQueryTermToken(token)
     if (!parsedToken)
@@ -425,21 +682,39 @@ function evaluateStrictQuery<T extends SearchEntryLike>(index: SearchIndexLike<T
 
     const termMatches = getStrictTermMatches(index, rawTerm)
     if (!group) {
-      group = isNegated
-        ? new Set(index.allIds)
-        : new Set(termMatches)
-      if (isNegated)
-        excludeInPlace(group, termMatches)
+      if (isNegated) {
+        if (termMatches.size === 0) {
+          group = index.allIds
+          groupIsOwned = false
+        }
+        else {
+          group = new Set(index.allIds)
+          groupIsOwned = true
+          excludeInPlace(group, termMatches)
+        }
+      }
+      else {
+        group = termMatches
+        groupIsOwned = false
+      }
     }
     else if (isNegated) {
-      excludeInPlace(group, termMatches)
+      if (termMatches.size > 0) {
+        if (!groupIsOwned) {
+          group = new Set(group)
+          groupIsOwned = true
+        }
+        excludeInPlace(group, termMatches)
+      }
     }
     else {
-      intersectInPlace(group, termMatches)
+      group = intersectSets(group, termMatches)
+      groupIsOwned = true
     }
   }
 
-  return unionGroup(result, group)
+  flushGroup()
+  return result
 }
 
 function getSuggestionEntriesById(entries: SuggestionEntryLike[]) {
@@ -508,13 +783,34 @@ function toSuggestionSource(rawSource: string): SuggestionSource {
 }
 
 export function parseSuggestionRows(suggestText: string): SuggestionRows {
+  const cached = parsedSuggestionRowsCache.get(suggestText)
+  if (cached) {
+    return setLruCacheEntry(parsedSuggestionRowsCache, suggestText, cached, MAX_PARSED_SUGGESTION_ROWS_CACHE_SIZE)
+  }
+
   const rows = new Map<string, { source: SuggestionSource, term: string }>()
-  for (const rawRow of suggestText.split('\n')) {
-    const row = rawRow.trim()
+  if (!suggestText) {
+    return setLruCacheEntry(parsedSuggestionRowsCache, suggestText, rows, MAX_PARSED_SUGGESTION_ROWS_CACHE_SIZE)
+  }
+
+  let start = 0
+  const length = suggestText.length
+  while (start <= length) {
+    let end = suggestText.indexOf('\n', start)
+    if (end === -1)
+      end = length
+    const row = suggestText.slice(start, end).trim()
+    start = end + 1
     if (!row)
       continue
-    const [rawSource = 'Keyword', ...rest] = row.split('\t')
-    const term = normalizeSuggestionTerm(rest.join('\t').trim())
+    const tabIndex = row.indexOf('\t')
+    const rawSource = tabIndex === -1
+      ? row
+      : row.slice(0, tabIndex)
+    const rawTerm = tabIndex === -1
+      ? ''
+      : row.slice(tabIndex + 1).trim()
+    const term = normalizeSuggestionTerm(rawTerm)
     const normalizedTerm = normalize(term)
     if (!normalizedTerm || rows.has(normalizedTerm))
       continue
@@ -523,7 +819,8 @@ export function parseSuggestionRows(suggestText: string): SuggestionRows {
       term: term || normalizedTerm,
     })
   }
-  return rows
+
+  return setLruCacheEntry(parsedSuggestionRowsCache, suggestText, rows, MAX_PARSED_SUGGESTION_ROWS_CACHE_SIZE)
 }
 
 export function buildStrictTermIndex<T extends SearchEntryLike>(entries: T[]) {
@@ -567,16 +864,16 @@ export async function createSearchFuse<T extends SearchEntryLike>(entries: T[]) 
 }
 
 export function createSearchIndex<T extends SearchEntryLike>(entries: T[]): SearchIndexLike<T> {
-  const cached = searchIndexCache.get(entries)
+  const cached = searchIndexCache.get(entries) as SearchIndexLike<T> | undefined
   if (cached)
-    return cached as SearchIndexLike<T>
+    return cached
 
   const next: SearchIndexLike<T> = {
     cacheKey: entries,
     entries,
     allIds: new Set(entries.map(entry => entry.id)),
     strictTermIndex: buildStrictTermIndex(entries),
-    fuse: null,
+    fuse: (hydratedFuseCache.get(entries) as Fuse<T> | undefined) ?? null,
   }
 
   searchIndexCache.set(entries, next)
@@ -588,9 +885,34 @@ export async function hydrateSearchIndexFuse<T extends SearchEntryLike, Extra ex
 ): Promise<SearchIndexLike<T> & Extra> {
   if (index.fuse)
     return index
+
+  const cachedFuse = hydratedFuseCache.get(index.entries) as Fuse<T> | undefined
+  if (cachedFuse) {
+    return {
+      ...index,
+      fuse: cachedFuse,
+    } as SearchIndexLike<T> & Extra
+  }
+
+  let pending = pendingFuseCache.get(index.entries) as Promise<Fuse<T>> | undefined
+  if (!pending) {
+    pending = createSearchFuse(index.entries)
+      .then((fuse) => {
+        hydratedFuseCache.set(index.entries, fuse)
+        pendingFuseCache.delete(index.entries)
+        return fuse
+      })
+      .catch((error) => {
+        pendingFuseCache.delete(index.entries)
+        throw error
+      })
+    pendingFuseCache.set(index.entries, pending)
+  }
+
+  const fuse = await pending
   return {
     ...index,
-    fuse: await createSearchFuse(index.entries),
+    fuse,
   } as SearchIndexLike<T> & Extra
 }
 
@@ -609,13 +931,15 @@ function matchesMaskedAt(pattern: string, query: string, startIndex: number) {
 function matchesPlainSuggestion(pattern: string, query: string): 'exact' | 'startsWith' | 'includes' | null {
   if (!pattern || !query || query.length > pattern.length)
     return null
-  if (pattern === query)
-    return 'exact'
-  if (pattern.startsWith(query))
-    return 'startsWith'
-  return pattern.includes(query)
-    ? 'includes'
-    : null
+  const idx = pattern.indexOf(query)
+  if (idx === -1)
+    return null
+  if (idx === 0) {
+    return pattern.length === query.length
+      ? 'exact'
+      : 'startsWith'
+  }
+  return 'includes'
 }
 
 function matchesMaskedSuggestion(pattern: string, query: string): 'exact' | 'startsWith' | 'includes' | null {
@@ -714,6 +1038,40 @@ export function applySuggestionToQuery(rawQuery: string, suggestion: string) {
     : `${nextQuery} `
 }
 
+// Date tokens require exact include-match in Fuse (`'date_y_YYYY`). If every OR-group has a
+// positive date token missing from `strictTermIndex`, Fuse is guaranteed to return 0 matches.
+function canFuseMatchTokens<T extends SearchEntryLike>(index: SearchIndexLike<T>, tokens: string[]): boolean {
+  if (!index.strictTermIndex || index.strictTermIndex.size === 0)
+    return true
+
+  let groupHasTerms = false
+  let groupHasMissingDate = false
+
+  for (const token of tokens) {
+    if (token === '|') {
+      if (groupHasTerms && !groupHasMissingDate)
+        return true
+      groupHasTerms = false
+      groupHasMissingDate = false
+      continue
+    }
+
+    const parsedToken = parseQueryTermToken(token)
+    if (!parsedToken)
+      continue
+    groupHasTerms = true
+    if (
+      !parsedToken.isNegated
+      && DATE_INDEX_TOKEN_PATTERN.test(parsedToken.rawTerm)
+      && !index.strictTermIndex.has(parsedToken.rawTerm)
+    ) {
+      groupHasMissingDate = true
+    }
+  }
+
+  return groupHasTerms && !groupHasMissingDate
+}
+
 export function getMatchedEntryIds<T extends SearchEntryLike>(rawQuery: string, index: SearchIndexLike<T>) {
   const { entries, allIds, fuse } = index
   const { normalizedRawQuery, tokens, fuseQuery } = getParsedFuseQuery(rawQuery)
@@ -739,10 +1097,19 @@ export function getMatchedEntryIds<T extends SearchEntryLike>(rawQuery: string, 
     )
   }
 
-  const matched
-    = strictMatchIds && strictMatchIds.size > 0
-      ? strictMatchIds
-      : new Set(fuse.search(fuseQuery).map(result => result.item.id))
+  let matched: Set<number>
+  if (strictMatchIds.size > 0) {
+    matched = strictMatchIds
+  }
+  else if (!canFuseMatchTokens(index, tokens)) {
+    matched = EMPTY_IDS
+  }
+  else {
+    const fuseResults = fuse.search(fuseQuery)
+    matched = fuseResults.length > 0
+      ? new Set(fuseResults.map(result => result.item.id))
+      : EMPTY_IDS
+  }
   return setLruCacheEntry(queryCache, normalizedRawQuery, matched, MAX_QUERY_CACHE_SIZE)
 }
 
@@ -840,6 +1207,10 @@ function compareSuggestionMatches(a: SuggestionMatch, b: SuggestionMatch) {
 }
 
 function insertTopSuggestionMatch(topMatches: SuggestionMatch[], candidate: SuggestionMatch, limit: number) {
+  if (topMatches.length === limit && compareSuggestionMatches(candidate, topMatches[limit - 1]) >= 0) {
+    return
+  }
+
   let index = topMatches.length
   for (let i = 0; i < topMatches.length; i += 1) {
     if (compareSuggestionMatches(candidate, topMatches[i]) < 0) {
@@ -886,7 +1257,10 @@ export function filterSuggestions({
     ? null
     : getContextTermCounts(entries, suggestionContextMatchedIds)
   const topMatches: SuggestionMatch[] = []
-  const preparedSuggestions = getPreparedSuggestions(suggestions)
+  const preparedBucket = getPreparedSuggestions(suggestions)
+  const preparedSuggestions = showDateSuggestions
+    ? preparedBucket.all
+    : preparedBucket.nonDate
   const excludedSuggestionTerms = collectExcludedSuggestionTerms(suggestionContextQuery)
 
   for (const preparedSuggestion of preparedSuggestions) {
@@ -898,8 +1272,6 @@ export function filterSuggestions({
       isDateSuggestion,
       monthSortKey,
     } = preparedSuggestion
-    if (isDateSuggestion && !showDateSuggestions)
-      continue
     if (excludedSuggestionTerms.has(normalizedMatchToken))
       continue
 
@@ -914,6 +1286,10 @@ export function filterSuggestions({
       : matchType === 'startsWith'
         ? 1
         : 2
+    // Reject worse-ranked candidates early when the top-K heap is already full.
+    if (topMatches.length === limit && rank > topMatches[limit - 1].rank)
+      continue
+
     const contextCount = useGlobalCounts
       ? suggestion.count
       : (contextTermCounts?.get(normalizedTerm) ?? 0)
@@ -938,6 +1314,85 @@ export function filterSuggestions({
       ? Math.max(0, suggestionContextMatchedIds.size - item.contextCount)
       : item.contextCount,
   }))
+}
+
+function addRelatedTerms(related: Map<string, Set<string>>, terms: string[]) {
+  const uniqueTerms = new Map<string, string>()
+  for (const term of terms) {
+    const normalizedTerm = term.trim()
+    const key = normalize(normalizedTerm)
+    if (!key || uniqueTerms.has(key))
+      continue
+    uniqueTerms.set(key, normalizedTerm)
+  }
+
+  if (uniqueTerms.size < 2)
+    return
+
+  const values = [
+    ...uniqueTerms.values(),
+  ]
+  for (const leftTerm of values) {
+    const leftKey = normalize(leftTerm)
+    if (!leftKey)
+      continue
+    const bucket = related.get(leftKey) ?? new Set<string>()
+    for (const rightTerm of values) {
+      const rightKey = normalize(rightTerm)
+      if (!rightKey || rightKey === leftKey)
+        continue
+      bucket.add(rightTerm)
+    }
+    related.set(leftKey, bucket)
+  }
+}
+
+export function buildRelatedSuggestionTermsMap(
+  entries: SuggestionEntryLike[],
+  aliasGroups: SearchSuggestionAliasGroup[],
+): Map<string, string[]> {
+  let byAliasGroups = relatedSuggestionTermsCache.get(entries)
+  if (!byAliasGroups) {
+    byAliasGroups = new WeakMap<SearchSuggestionAliasGroup[], Map<string, string[]>>()
+    relatedSuggestionTermsCache.set(entries, byAliasGroups)
+  }
+  const cached = byAliasGroups.get(aliasGroups)
+  if (cached)
+    return cached
+
+  const related = new Map<string, Set<string>>()
+  const usedPrimaryKeys = new Set<string>()
+
+  for (const group of aliasGroups) {
+    const primaryKey = normalize(group.term)
+    if (!primaryKey || usedPrimaryKeys.has(primaryKey))
+      continue
+    usedPrimaryKeys.add(primaryKey)
+    addRelatedTerms(related, [group.term, ...group.aliases])
+  }
+
+  for (const entry of entries) {
+    const creatorTerms: string[] = []
+    for (const row of entry.suggestionRows.values()) {
+      if (row.source !== 'Creator')
+        continue
+      const term = row.term.trim()
+      if (!term)
+        continue
+      creatorTerms.push(term)
+    }
+
+    addRelatedTerms(related, creatorTerms)
+  }
+
+  const next = new Map(
+    Array.from(related.entries(), ([key, terms]) => [
+      key,
+      [...terms].toSorted((left, right) => left.localeCompare(right, 'ja')),
+    ]),
+  )
+  byAliasGroups.set(aliasGroups, next)
+  return next
 }
 
 export const normalizeQuery = normalize

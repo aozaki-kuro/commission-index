@@ -1,5 +1,6 @@
 import type { KeywordAliasEntry } from '@commission-index/domain'
 import {
+  buildKeywordAliasesMap,
   normalizeKeywordAliases,
   normalizeKeywordAliasKey,
   parseKeywordAliasesJson,
@@ -38,14 +39,5 @@ function loadKeywordAliases(): KeywordAliasEntry[] {
 export const getKeywordAliases: () => KeywordAliasEntry[] = cachedOutsideDev(loadKeywordAliases)
 
 export function getKeywordAliasesMap() {
-  return new Map(
-    getKeywordAliases()
-      .map((row) => {
-        const key = normalizeKeywordAliasKey(row.baseKeyword)
-        if (!key)
-          return null
-        return [key, row.aliases] as const
-      })
-      .filter((entry): entry is readonly [string, string[]] => Boolean(entry)),
-  )
+  return buildKeywordAliasesMap(getKeywordAliases())
 }

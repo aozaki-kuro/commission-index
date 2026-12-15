@@ -135,6 +135,19 @@ describe('admin domain ranking and search helpers', () => {
     expect(undated?.searchText).toContain('sakura')
     expect(undated?.searchText).toContain('beach scene')
     expect(undated?.searchText).not.toContain('private-storage-key')
+
+    // Reuses per-row cached entries when unrelated rows change and avoids duplicating date/creator tokens.
+    expect(dated?.searchText.match(/20250302/g)).toHaveLength(1)
+    expect(dated?.searchText.match(/a\. name/g)).toHaveLength(1)
+    const rowA = row(10, { characterName: 'Alpha', keyword: 'sun' })
+    const rowB = row(11, { characterName: 'Beta', keyword: 'moon' })
+    const firstPass = buildAdminCommissionSearchEntries([rowA, rowB], aliases)
+    const secondPass = buildAdminCommissionSearchEntries([
+      rowA,
+      { ...rowB, keyword: 'star' },
+    ], aliases)
+    expect(secondPass[0]).toBe(firstPass[0])
+    expect(secondPass[1]).not.toBe(firstPass[1])
   })
 
   it('favors precision in duplicate hints and keeps multi-part entries distinct', () => {
