@@ -1,3 +1,5 @@
+import { isImeComposingKeyEvent } from '@features/home/search/commissionSearchKeyboard'
+
 interface FocusInputOptions {
   preventScroll?: boolean
 }
@@ -55,7 +57,7 @@ export function createSuggestionPanelController(
     }
 
     keyHandler = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.key !== 'Escape')
+      if (event.defaultPrevented || isImeComposingKeyEvent(event) || event.key !== 'Escape')
         return
       dismissFn()
     }

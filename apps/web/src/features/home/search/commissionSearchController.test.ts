@@ -96,26 +96,28 @@ function mountControllerDom() {
       </div>
       <div id="search-live-region"></div>
     </div>
-    <div data-commission-view-panel="character" data-commission-view-active="true">
-      <div data-commission-section-wrapper="true">
-        <section data-character-section="true" id="alpha">
-          <h2 id="title-alpha">Alpha</h2>
-          <article id="c1" data-commission-entry="true" data-character-section-id="alpha" data-commission-search-key="k1" data-search-text="alpha summer artist" data-search-suggest="Character\tAlpha\nKeyword\tSummer"></article>
-          <article id="c2" data-commission-entry="true" data-character-section-id="alpha" data-commission-search-key="k2" data-search-text="alpha snow" data-search-suggest="Character\tAlpha\nKeyword\tSnow"></article>
-        </section>
+    <div id="--------Commissions--------">
+      <div data-commission-view-panel="character" data-commission-view-active="true">
+        <div data-commission-section-wrapper="true">
+          <section data-character-section="true" id="alpha">
+            <h2 id="title-alpha">Alpha</h2>
+            <article id="c1" data-commission-entry="true" data-character-section-id="alpha" data-commission-search-key="k1" data-search-text="alpha summer artist" data-search-suggest="Character\tAlpha\nKeyword\tSummer"></article>
+            <article id="c2" data-commission-entry="true" data-character-section-id="alpha" data-commission-search-key="k2" data-search-text="alpha snow" data-search-suggest="Character\tAlpha\nKeyword\tSnow"></article>
+          </section>
+        </div>
+        <div data-archived-divider="true" class="hidden"></div>
+        <div data-archived-sections-container="true" class="hidden">
+          <section data-character-section="true" data-character-status="archived" id="beta">
+            <h2 id="title-beta">Beta</h2>
+            <article id="c3" data-commission-entry="true" data-character-section-id="beta" data-commission-search-key="k3" data-search-text="beta rain" data-search-suggest="Character\tBeta\nKeyword\tRain"></article>
+          </section>
+        </div>
+        <div data-archived-sections-placeholder="true"></div>
       </div>
-      <div data-archived-divider="true" class="hidden"></div>
-      <div data-archived-sections-container="true" class="hidden">
-        <section data-character-section="true" data-character-status="archived" id="beta">
-          <h2 id="title-beta">Beta</h2>
-          <article id="c3" data-commission-entry="true" data-character-section-id="beta" data-commission-search-key="k3" data-search-text="beta rain" data-search-suggest="Character\tBeta\nKeyword\tRain"></article>
-        </section>
-      </div>
-      <div data-archived-sections-placeholder="true"></div>
-    </div>
-    <div data-commission-view-panel="timeline" data-commission-view-active="false">
-      <div class="timeline-month-group">
-        <article id="t1" data-commission-entry="true" data-commission-search-key="k1" data-search-text="alpha summer artist" data-search-suggest="Character\tAlpha\nKeyword\tSummer"></article>
+      <div data-commission-view-panel="timeline" data-commission-view-active="false">
+        <div class="timeline-month-group">
+          <article id="t1" data-commission-entry="true" data-commission-search-key="k1" data-search-text="alpha summer artist" data-search-suggest="Character\tAlpha\nKeyword\tSummer"></article>
+        </div>
       </div>
     </div>
   `
@@ -325,5 +327,151 @@ describe('commissionSearchController', () => {
     await flushSearchFrames()
     expect(window.location.search).toBe('')
     expect(document.getElementById('c2')?.classList.contains('hidden')).toBe(false)
+  })
+
+  it('marks commissions container search-active while filtering and never calls scrollIntoView on suggestion updates', async () => {
+    const cleanup = initSearchController(mountControllerDom())!
+    const input = document.getElementById('commission-search-input') as HTMLInputElement
+    const commissions = document.getElementById('--------Commissions--------')!
+    const scrollIntoViewSpy = HTMLElement.prototype.scrollIntoView as ReturnType<typeof vi.fn>
+
+    await flushSearchFrames()
+    expect(commissions.dataset.searchActive).toBeUndefined()
+
+    input.focus()
+    input.value = 'Sum'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    await flushSearchFrames()
+
+    expect(commissions.dataset.searchActive).toBe('true')
+    expect(scrollIntoViewSpy).not.toHaveBeenCalled()
+
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }))
+    expect(scrollIntoViewSpy).not.toHaveBeenCalled()
+
+    input.value = ''
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    await flushSearchFrames()
+
+    expect(commissions.dataset.searchActive).toBeUndefined()
+    cleanup()
+  })
+
+  it('defers search updates during IME composition and searches once committed on compositionend', async () => {
+    const cleanup = initSearchController(mountControllerDom())!
+    const input = document.getElementById('commission-search-input') as HTMLInputElement
+
+    input.focus()
+    input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+    input.value = 'Sum\'m'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    await flushSearchFrames()
+
+    // Composing text must not filter results, sync ?q=, or open suggestions
+    expect(document.getElementById('c2')?.classList.contains('hidden')).toBe(false)
+    expect(window.location.search).toBe('')
+    expect(input.getAttribute('aria-expanded')).toBe('false')
+
+    // Confirming Enter while composing is passed through to the IME
+    const composingEnter = new KeyboardEvent('keydown', {
+      key: 'Enter',
+      isComposing: true,
+      bubbles: true,
+      cancelable: true,
+    })
+    input.dispatchEvent(composingEnter)
+    expect(composingEnter.defaultPrevented).toBe(false)
+
+    // IME commits the text on compositionend
+    input.value = 'Sum'
+    input.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: 'Sum' }))
+    await flushSearchFrames()
+
+    expect(document.getElementById('c2')?.classList.contains('hidden')).toBe(true)
+    expect(new URLSearchParams(window.location.search).get('q')).toBe('Sum')
+    expect(input.getAttribute('aria-expanded')).toBe('true')
+
+    // A subsequent non-composing Enter selects the active suggestion cleanly
+    const selectEnter = new KeyboardEvent('keydown', {
+      key: 'Enter',
+      bubbles: true,
+      cancelable: true,
+    })
+    input.dispatchEvent(selectEnter)
+    await flushSearchFrames()
+
+    expect(selectEnter.defaultPrevented).toBe(true)
+    expect(input.value).toBe('Summer ')
+    cleanup()
+  })
+
+  it('ignores Safari post-compositionend Enter (keyCode 229 and same-turn keyCode 13) and composing Escape', async () => {
+    const cleanup = initSearchController(mountControllerDom())!
+    const input = document.getElementById('commission-search-input') as HTMLInputElement
+
+    // Open suggestion dropdown with an existing query so an active option is already highlighted
+    input.focus()
+    input.value = 'Sum'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    await flushSearchFrames()
+    expect(input.getAttribute('aria-expanded')).toBe('true')
+    expect(input.getAttribute('aria-activedescendant')).toBe('search-suggestion-0')
+
+    // Safari native IME: compositionend fires BEFORE keydown(Enter) with isComposing=false, keyCode=229
+    input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+    input.value = 'Sum a\'l'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    input.value = 'Sum al'
+    input.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: 'al' }))
+
+    const safari229Enter = new KeyboardEvent('keydown', {
+      key: 'Enter',
+      keyCode: 229,
+      isComposing: false,
+      bubbles: true,
+      cancelable: true,
+    })
+    input.dispatchEvent(safari229Enter)
+    expect(safari229Enter.defaultPrevented).toBe(false)
+    expect(input.value).toBe('Sum al')
+    await flushSearchFrames()
+
+    // Third-party IME on Safari: compositionend followed synchronously by Enter with keyCode=13
+    input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+    input.value = 'Sum al'
+    input.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: 'al' }))
+
+    const sameTurnEnter = new KeyboardEvent('keydown', {
+      key: 'Enter',
+      keyCode: 13,
+      isComposing: false,
+      bubbles: true,
+      cancelable: true,
+    })
+    input.dispatchEvent(sameTurnEnter)
+    expect(sameTurnEnter.defaultPrevented).toBe(false)
+    expect(input.value).toBe('Sum al')
+    await flushSearchFrames()
+
+    // Escape while composing cancels IME without dismissing the suggestion dropdown
+    input.value = 'Sum'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    await flushSearchFrames()
+    expect(input.getAttribute('aria-expanded')).toBe('true')
+
+    input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+    const composingEscape = new KeyboardEvent('keydown', {
+      key: 'Escape',
+      isComposing: true,
+      bubbles: true,
+      cancelable: true,
+    })
+    input.dispatchEvent(composingEscape)
+    expect(composingEscape.defaultPrevented).toBe(false)
+    input.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '' }))
+    await flushSearchFrames()
+    expect(input.getAttribute('aria-expanded')).toBe('true')
+
+    cleanup()
   })
 })

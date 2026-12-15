@@ -12,7 +12,7 @@ repos:
         pass_filenames: false
         stages:
           - pre-commit
-        always_run: true
+        files: '(^|/)package\.json$|pnpm-lock\.yaml$'
 
       - id: lint-staged
         name: lint staged

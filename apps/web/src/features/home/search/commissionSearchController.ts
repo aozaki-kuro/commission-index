@@ -173,6 +173,7 @@ export function initSearchController(
   // 4. Create module instances
   const domSyncRefs = createDomSyncRefs()
   domSyncRefs.liveElement = live
+  domSyncRefs.commissionsContainer = document.getElementById('--------Commissions--------')
   resetModelState()
   // When Fuse.js finishes loading, trigger a recompute so that queries applied before hydration
   // (e.g. popular keyword clicks for CJK terms that bypass strict regex matching) get results.
@@ -239,7 +240,7 @@ export function initSearchController(
     if (!suggestion)
       return
     querySource = 'input'
-    applySelectedQuery(applySuggestionToQuery(query, suggestion))
+    applySelectedQuery(applySuggestionToQuery(query, suggestion), { preventScroll: true })
   }
 
   function applySelectedQuery(
@@ -652,7 +653,36 @@ export function initSearchController(
   keywordListEl?.addEventListener('pointerdown', onChipPointerDown)
   keywordListEl?.addEventListener('click', onChipClick)
 
-  // Input: pointerdown → prepare, focus → prepare + show suggestions, input → update query
+  // Input: pointerdown → prepare, focus → prepare + show suggestions,
+  // compositionstart/end + input → wait for IME commit before updating query
+  let isInputComposing = false
+
+  function syncInputQuery(options?: { immediate?: boolean }) {
+    prepareSearchInteraction()
+    querySource = 'input'
+    setInputQuery(normalizeQuotedTokenBoundary(input.value))
+    showSuggestionPanel()
+    copyState = 'idle'
+    scheduleRecompute(options)
+  }
+
+  const onCompositionStart = () => {
+    isInputComposing = true
+    prepareSearchInteraction()
+  }
+  const onCompositionEnd = () => {
+    isInputComposing = false
+    const nextValue = normalizeQuotedTokenBoundary(input.value)
+    if (nextValue === query)
+      return
+    syncInputQuery({ immediate: true })
+  }
+  const onInput = (event: Event) => {
+    if (isInputComposing || ('isComposing' in event && Boolean(event.isComposing)))
+      return
+    syncInputQuery() // debounced — heavy work deferred during rapid typing
+  }
+
   input.addEventListener('pointerdown', prepareSearchInteraction)
   input.addEventListener('focus', () => {
     prepareSearchInteraction()
@@ -661,14 +691,9 @@ export function initSearchController(
     showSuggestionPanel()
     scheduleRecompute({ immediate: true })
   })
-  input.addEventListener('input', () => {
-    prepareSearchInteraction()
-    querySource = 'input'
-    setInputQuery(normalizeQuotedTokenBoundary(input.value))
-    showSuggestionPanel()
-    copyState = 'idle'
-    scheduleRecompute() // debounced — heavy work deferred during rapid typing
-  })
+  input.addEventListener('compositionstart', onCompositionStart)
+  input.addEventListener('compositionend', onCompositionEnd)
+  input.addEventListener('input', onInput)
 
   // Keyboard: listbox navigation
   listboxCtrl.bind()
@@ -689,7 +714,7 @@ export function initSearchController(
       cancelAddressSync()
       clearSearchQueryParamInAddress()
       if (!shouldUseTapLikeFocus()) {
-        input.focus()
+        input.focus({ preventScroll: true })
       }
       scheduleRecompute({ immediate: true })
     })
@@ -839,6 +864,9 @@ export function initSearchController(
     setFuseHydrationCallback(null)
     keywordListEl?.removeEventListener('pointerdown', onChipPointerDown)
     keywordListEl?.removeEventListener('click', onChipClick)
+    input.removeEventListener('compositionstart', onCompositionStart)
+    input.removeEventListener('compositionend', onCompositionEnd)
+    input.removeEventListener('input', onInput)
     unsubViewMode()
     unsubPanelState()
     unsubUrlQuery()
