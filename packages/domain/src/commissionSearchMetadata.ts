@@ -21,11 +21,53 @@ export interface BuildCommissionSearchMetadataInput {
   keywordAliasesMap?: Map<string, string[]>
   creatorSuggestionMode?: CreatorMode
   creatorSearchTextMode?: CreatorSearchTextMode
+  includeDelimitedDate?: boolean
+  includeSuggestions?: boolean
+  caseInsensitiveCreatorAliases?: boolean
 }
 
 export interface CommissionSearchMetadata {
   searchText: string
   searchSuggestionText: string
+}
+
+export function buildCharacterAliasesMap(
+  rows: Iterable<{ characterName: string, aliases: string[] }>,
+): Map<string, string[]> {
+  const map = new Map<string, string[]>()
+  for (const row of rows) {
+    const key = normalizeCharacterAliasKey(row.characterName)
+    if (key)
+      map.set(key, row.aliases)
+  }
+  return map
+}
+
+export function buildKeywordAliasesMap(
+  rows: Iterable<{ baseKeyword: string, aliases: string[] }>,
+): Map<string, string[]> {
+  const map = new Map<string, string[]>()
+  for (const row of rows) {
+    const key = normalizeKeywordAliasKey(row.baseKeyword)
+    if (key)
+      map.set(key, row.aliases)
+  }
+  return map
+}
+
+export function buildCreatorAliasesMap(
+  rows: Iterable<{ creatorName: string, aliases: string[] }>,
+  options?: { caseInsensitive?: boolean },
+): Map<string, string[]> {
+  const map = new Map<string, string[]>()
+  const caseInsensitive = options?.caseInsensitive === true
+  for (const row of rows) {
+    map.set(row.creatorName, row.aliases)
+    if (caseInsensitive) {
+      map.set(row.creatorName.toLocaleLowerCase(), row.aliases)
+    }
+  }
+  return map
 }
 
 const normalizeSuggestionKey = (term: string) => term.trim().toLowerCase()
@@ -82,10 +124,11 @@ export function buildCommissionSearchMetadata({
   keywordAliasesMap,
   creatorSuggestionMode = 'normalized',
   creatorSearchTextMode = 'normalized',
+  includeDelimitedDate = false,
+  includeSuggestions = true,
+  caseInsensitiveCreatorAliases = false,
 }: BuildCommissionSearchMetadataInput): CommissionSearchMetadata {
   const compactDate = commissionDate?.replaceAll('-', '') ?? ''
-  const year = commissionDate?.slice(0, 4) ?? ''
-  const month = commissionDate?.slice(5, 7) ?? ''
   const characterAliasKey = normalizeCharacterAliasKey(characterName)
   const characterAliases
     = characterAliasKey && characterAliasesMap
@@ -100,62 +143,71 @@ export function buildCommissionSearchMetadata({
     : null
   const creatorAliases
     = normalizedCreatorName && creatorAliasesMap
-      ? (creatorAliasesMap.get(normalizedCreatorName) ?? [])
+      ? (creatorAliasesMap.get(normalizedCreatorName)
+        ?? (caseInsensitiveCreatorAliases
+          ? creatorAliasesMap.get(normalizedCreatorName.toLocaleLowerCase())
+          : undefined)
+        ?? [])
       : []
   const keywordTerms = splitKeywordTerms(keyword)
-  const keywordAliasTerms = [
-    ...new Set(
-      keywordTerms.flatMap((term) => {
-        const key = normalizeKeywordAliasKey(term)
-        if (!key || !keywordAliasesMap)
-          return []
-        return keywordAliasesMap.get(key) ?? []
-      }),
-    ),
-  ]
+  const keywordAliasTerms = keywordAliasesMap && keywordTerms.length > 0
+    ? [
+        ...new Set(
+          keywordTerms.flatMap((term) => {
+            const key = normalizeKeywordAliasKey(term)
+            return key
+              ? (keywordAliasesMap.get(key) ?? [])
+              : []
+          }),
+        ),
+      ]
+    : []
   const keywordSearchText = keywordTerms.join(' ')
   const keywordAliasesSearchText = keywordAliasTerms.join(' ')
   const searchableDateTerms = commissionDate
     ? [
+        ...(includeDelimitedDate
+          ? [commissionDate]
+          : []),
         compactDate,
         ...buildDateSearchTokensFromCompactDate(compactDate),
       ]
     : []
-  const creatorSuggestionTerm = resolveCreatorSuggestionTerm(
-    rawCreatorName,
-    normalizedCreatorName,
-    creatorSuggestionMode,
-  )
   const creatorSearchTerms = resolveCreatorSearchTerms(
     rawCreatorName,
     normalizedCreatorName,
     creatorSearchTextMode,
   )
 
-  const suggestionEntries: Array<{ source: SuggestionSource, term: string }> = [
-    { source: 'Character', term: characterName },
-    ...characterAliases.map(alias => ({ source: 'Character' as const, term: alias })),
-    ...(year && month
-      ? [
-          { source: 'Date' as const, term: `${year}/${month}` },
-        ]
-      : []),
-    ...(creatorSuggestionTerm
-      ? [
-          { source: 'Creator' as const, term: creatorSuggestionTerm },
-        ]
-      : []),
-    ...creatorAliases.map(alias => ({ source: 'Creator' as const, term: alias })),
-    ...keywordTerms.map(term => ({ source: 'Keyword' as const, term })),
-    ...keywordAliasTerms.map(term => ({ source: 'Keyword' as const, term })),
-  ]
+  let searchSuggestionText = ''
+  if (includeSuggestions) {
+    const year = commissionDate?.slice(0, 4) ?? ''
+    const month = commissionDate?.slice(5, 7) ?? ''
+    const creatorSuggestionTerm = resolveCreatorSuggestionTerm(
+      rawCreatorName,
+      normalizedCreatorName,
+      creatorSuggestionMode,
+    )
+    const uniqueSuggestions = new Map<string, { source: SuggestionSource, term: string }>()
+    const addSuggestion = (source: SuggestionSource, term: string) => {
+      const normalizedTerm = normalizeSuggestionKey(term)
+      if (!normalizedTerm || uniqueSuggestions.has(normalizedTerm))
+        return
+      uniqueSuggestions.set(normalizedTerm, { source, term })
+    }
 
-  const uniqueSuggestions = new Map<string, { source: SuggestionSource, term: string }>()
-  for (const entry of suggestionEntries) {
-    const normalizedTerm = normalizeSuggestionKey(entry.term)
-    if (!normalizedTerm || uniqueSuggestions.has(normalizedTerm))
-      continue
-    uniqueSuggestions.set(normalizedTerm, entry)
+    addSuggestion('Character', characterName)
+    for (const alias of characterAliases) addSuggestion('Character', alias)
+    if (year && month)
+      addSuggestion('Date', `${year}/${month}`)
+    if (creatorSuggestionTerm)
+      addSuggestion('Creator', creatorSuggestionTerm)
+    for (const alias of creatorAliases) addSuggestion('Creator', alias)
+    for (const term of keywordTerms) addSuggestion('Keyword', term)
+    for (const term of keywordAliasTerms) addSuggestion('Keyword', term)
+
+    searchSuggestionText = Array.from(uniqueSuggestions.values(), entry => `${entry.source}\t${entry.term}`)
+      .join('\n')
   }
 
   const trimmedDesign = design?.trim() ?? ''
@@ -181,7 +233,6 @@ export function buildCommissionSearchMetadata({
     ]
       .join(' ')
       .toLowerCase(),
-    searchSuggestionText: Array.from(uniqueSuggestions.values(), entry => `${entry.source}\t${entry.term}`)
-      .join('\n'),
+    searchSuggestionText,
   }
 }

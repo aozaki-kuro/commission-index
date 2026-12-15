@@ -49,21 +49,26 @@ export function useAdminCommissionSearch({
   )
   const hasAppliedSearchQuery = normalizedQuery.length > 0
   const isSearchActive = enabled || hasAppliedSearchQuery
-  const currentSearchRows = useMemo(() => commissionSearchRows.flatMap((row) => {
-    if (searchUpdates.base !== commissionSearchRows || !searchUpdates.rows.has(row.id)) {
-      return [row]
+  const currentSearchRows = useMemo(() => {
+    if (searchUpdates.base !== commissionSearchRows || searchUpdates.rows.size === 0) {
+      return commissionSearchRows
     }
-    const update = searchUpdates.rows.get(row.id)
-    return update
-      ? [
-          {
-            ...update,
-            // Same raw D1 JSON string as bootstrap rows, so every reader parses one format.
-            links: JSON.stringify(update.links),
-          },
-        ]
-      : []
-  }), [commissionSearchRows, searchUpdates])
+    return commissionSearchRows.flatMap((row) => {
+      if (!searchUpdates.rows.has(row.id)) {
+        return [row]
+      }
+      const update = searchUpdates.rows.get(row.id)
+      return update
+        ? [
+            {
+              ...update,
+              // Same raw D1 JSON string as bootstrap rows, so every reader parses one format.
+              links: JSON.stringify(update.links),
+            },
+          ]
+        : []
+    })
+  }, [commissionSearchRows, searchUpdates])
   const searchEntries = useMemo(
     () => isSearchActive
       ? buildAdminCommissionSearchEntries(currentSearchRows, creatorAliases)

@@ -1,5 +1,6 @@
 import type { CharacterAliasEntry } from '@commission-index/domain'
 import {
+  buildCharacterAliasesMap,
   normalizeCharacterAliases,
   normalizeCharacterAliasKey,
   normalizeCharacterAliasName,
@@ -39,14 +40,5 @@ function loadCharacterAliases(): CharacterAliasEntry[] {
 export const getCharacterAliases: () => CharacterAliasEntry[] = cachedOutsideDev(loadCharacterAliases)
 
 export function getCharacterAliasesMap() {
-  return new Map(
-    getCharacterAliases()
-      .map((row) => {
-        const key = normalizeCharacterAliasKey(row.characterName)
-        if (!key)
-          return null
-        return [key, row.aliases] as const
-      })
-      .filter((entry): entry is readonly [string, string[]] => Boolean(entry)),
-  )
+  return buildCharacterAliasesMap(getCharacterAliases())
 }

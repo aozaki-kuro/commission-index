@@ -47,14 +47,11 @@ const BADGE_CLASS = [
   'dark:border-gray-600 dark:bg-gray-800 dark:text-gray-300',
 ].join(' ')
 
-// Shared dropdown row base classes merged with per-item overrides
-const SUGGESTION_ITEM_CLASS = [
-  // shared row base
-  'relative flex cursor-pointer items-center rounded-sm',
+const DROPDOWN_ITEM_BASE_CLASS = [
+  'relative flex cursor-pointer rounded-sm',
   'text-sm outline-none select-none',
   'data-[disabled=true]:pointer-events-none',
   'data-[disabled=true]:opacity-50',
-  // suggestion-specific overrides; same row geometry as the language menu rows (36px touch height)
   'px-3 py-2 text-gray-700',
   'hover:bg-gray-900/6',
   'data-[selected=true]:bg-gray-900/6',
@@ -65,22 +62,9 @@ const SUGGESTION_ITEM_CLASS = [
   'dark:data-[selected=true]:text-white',
 ].join(' ')
 
-const ARCHIVED_ITEM_CLASS = [
-  // shared row base
-  'relative flex cursor-pointer items-start rounded-sm',
-  'text-sm outline-none select-none',
-  'data-[disabled=true]:pointer-events-none',
-  'data-[disabled=true]:opacity-50',
-  // archived-specific overrides
-  'gap-3 px-3 py-2 text-gray-700',
-  'hover:bg-gray-900/6',
-  'data-[selected=true]:bg-gray-900/6',
-  'data-[selected=true]:text-gray-900',
-  'dark:text-gray-300',
-  'dark:hover:bg-white/10',
-  'dark:data-[selected=true]:bg-white/10',
-  'dark:data-[selected=true]:text-white',
-].join(' ')
+// Same row geometry as the language menu rows (36px touch height)
+const SUGGESTION_ITEM_CLASS = `${DROPDOWN_ITEM_BASE_CLASS} items-center`
+const ARCHIVED_ITEM_CLASS = `${DROPDOWN_ITEM_BASE_CLASS} items-start gap-3`
 
 function createSuggestionItem(
   vm: SuggestionViewModel,
@@ -205,14 +189,15 @@ export function renderDropdown(options: RenderDropdownOptions): void {
     options.suggestionOperator,
   )
 
+  const fragment = document.createDocumentFragment()
   options.suggestionViewModels.forEach((vm, i) => {
-    container.appendChild(
+    fragment.appendChild(
       createSuggestionItem(vm, i, badgeText, options.sourcePrefix, options.onSelectSuggestion),
     )
   })
 
   if (options.shouldShowHiddenArchivedNotice) {
-    container.appendChild(
+    fragment.appendChild(
       createArchivedNoticeItem(
         options.suggestionViewModels.length,
         options.hiddenArchivedNoticeMessage,
@@ -222,6 +207,8 @@ export function renderDropdown(options: RenderDropdownOptions): void {
       ),
     )
   }
+
+  container.appendChild(fragment)
 }
 
 export function getDropdownItemCount(container: HTMLElement): number {

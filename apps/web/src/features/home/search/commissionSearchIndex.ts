@@ -1,17 +1,21 @@
-import type { SearchEntryLike, SearchIndexLike, Suggestion, SuggestionEntryLike } from '@lib/search/index'
+import type {
+  SearchEntryLike,
+  SearchIndexLike,
+  SearchSuggestionAliasGroup,
+  Suggestion,
+  SuggestionEntryLike,
+} from '@lib/search/index'
 import { ARCHIVED_CONTAINER_SELECTOR } from '@features/home/commission/archivedCharactersState'
 import {
-  collapseAliasKeywordVariants,
-  dedupeKeywords,
-  MAX_FEATURED_KEYWORDS,
-  MAX_VISIBLE_POPULAR_KEYWORDS,
-} from '@features/home/search/commissionSearchDeferred'
-import {
+  buildRelatedSuggestionTermsMap,
   collectSuggestions,
+  computeFeaturedKeywordChips,
   createSearchIndex,
   parseSuggestionRows,
-
 } from '@lib/search/index'
+
+export { buildRelatedSuggestionTermsMap, computeFeaturedKeywordChips }
+export type { SearchSuggestionAliasGroup }
 
 export type Entry = SearchEntryLike
   & SuggestionEntryLike & {
@@ -19,18 +23,6 @@ export type Entry = SearchEntryLike
     sectionId?: string
     domKey?: string
   }
-
-export interface SearchSuggestionAliasGroup {
-  term: string
-  aliases: string[]
-}
-
-// The island renders these chips at build time and the controller recomputes them on hydration; one function with a
-// fixed seed keeps the two lists identical, so hydration adopts the server markup instead of rebuilding it.
-export function computeFeaturedKeywordChips(featured: string[], aliasGroups: SearchSuggestionAliasGroup[]): string[] {
-  const deduped = dedupeKeywords(featured, MAX_FEATURED_KEYWORDS)
-  return collapseAliasKeywordVariants(deduped, aliasGroups, 0x9E3779B9).slice(0, MAX_VISIBLE_POPULAR_KEYWORDS)
-}
 
 export interface Section {
   id: string
@@ -57,10 +49,6 @@ export interface CommissionSearchEntrySource {
   searchSuggest?: string
 }
 
-const normalizeSuggestionTermKey = (term: string) => term.trim().toLowerCase()
-
-const MAX_PARSED_SUGGESTION_ROWS_CACHE_SIZE = 400
-const parsedSuggestionRowsCache = new Map<string, ReturnType<typeof parseSuggestionRows>>()
 const externalEntryCache = new WeakMap<CommissionSearchEntrySource[], Entry[]>()
 const stableEntryDerivedStateCache = new WeakMap<
   Entry[],
@@ -69,33 +57,6 @@ const stableEntryDerivedStateCache = new WeakMap<
     suggestions: Suggestion[]
   }
 >()
-
-function setParsedSuggestionRowsCacheEntry(key: string, value: ReturnType<typeof parseSuggestionRows>) {
-  if (parsedSuggestionRowsCache.has(key)) {
-    parsedSuggestionRowsCache.delete(key)
-  }
-
-  parsedSuggestionRowsCache.set(key, value)
-  if (parsedSuggestionRowsCache.size > MAX_PARSED_SUGGESTION_ROWS_CACHE_SIZE) {
-    const oldestKey = parsedSuggestionRowsCache.keys().next().value
-    if (oldestKey !== undefined) {
-      parsedSuggestionRowsCache.delete(oldestKey)
-    }
-  }
-
-  return value
-}
-
-function getParsedSuggestionRows(searchSuggest = '') {
-  const cached = parsedSuggestionRowsCache.get(searchSuggest)
-  if (cached) {
-    setParsedSuggestionRowsCacheEntry(searchSuggest, cached)
-    return cached
-  }
-
-  const parsed = parseSuggestionRows(searchSuggest)
-  return setParsedSuggestionRowsCacheEntry(searchSuggest, parsed)
-}
 
 function getCachedExternalEntries(externalEntries: CommissionSearchEntrySource[]) {
   const cached = externalEntryCache.get(externalEntries)
@@ -106,7 +67,7 @@ function getCachedExternalEntries(externalEntries: CommissionSearchEntrySource[]
     id: entry.id,
     domKey: entry.domKey,
     searchText: entry.searchText.toLowerCase(),
-    suggestionRows: getParsedSuggestionRows(entry.searchSuggest ?? ''),
+    suggestionRows: parseSuggestionRows(entry.searchSuggest ?? ''),
   }))
 
   externalEntryCache.set(externalEntries, nextEntries)
@@ -251,6 +212,7 @@ function getDomSearchContext(viewMode: 'character' | 'timeline') {
       domEntries: [] as Array<{ element: HTMLElement, sectionId?: string, domKey?: string }>,
       sections: [] as Section[],
       archivedDivider: null as HTMLElement | null,
+      archivedPlaceholder: null as HTMLElement | null,
       collapsedArchivedContainer: null as HTMLElement | null,
     }
   }
@@ -324,18 +286,14 @@ export function buildSearchIndex(viewMode: 'character' | 'timeline', externalEnt
     })
   }
 
-  const entries = domEntries.map(({ element, sectionId, domKey }, id) => {
-    const suggestText = element.dataset.searchSuggest ?? ''
-    const suggestionRows = getParsedSuggestionRows(suggestText)
-    return {
-      suggestionRows,
-      id,
-      element,
-      sectionId,
-      domKey,
-      searchText: (element.dataset.searchText ?? '').toLowerCase(),
-    }
-  })
+  const entries = domEntries.map(({ element, sectionId, domKey }, id) => ({
+    suggestionRows: parseSuggestionRows(element.dataset.searchSuggest ?? ''),
+    id,
+    element,
+    sectionId,
+    domKey,
+    searchText: (element.dataset.searchText ?? '').toLowerCase(),
+  }))
 
   return finalizeSearchIndex(entries, {
     sections,
@@ -343,69 +301,4 @@ export function buildSearchIndex(viewMode: 'character' | 'timeline', externalEnt
     archivedPlaceholder,
     collapsedArchivedContainer,
   })
-}
-
-function addRelatedTerms(related: Map<string, Set<string>>, terms: string[]) {
-  const uniqueTerms = new Map<string, string>()
-  for (const term of terms) {
-    const normalizedTerm = term.trim()
-    const key = normalizeSuggestionTermKey(normalizedTerm)
-    if (!key || uniqueTerms.has(key))
-      continue
-    uniqueTerms.set(key, normalizedTerm)
-  }
-
-  if (uniqueTerms.size < 2)
-    return
-
-  const values = [
-    ...uniqueTerms.values(),
-  ]
-  for (const leftTerm of values) {
-    const leftKey = normalizeSuggestionTermKey(leftTerm)
-    if (!leftKey)
-      continue
-    const bucket = related.get(leftKey) ?? new Set<string>()
-    for (const rightTerm of values) {
-      const rightKey = normalizeSuggestionTermKey(rightTerm)
-      if (!rightKey || rightKey === leftKey)
-        continue
-      bucket.add(rightTerm)
-    }
-    related.set(leftKey, bucket)
-  }
-}
-
-export function buildRelatedSuggestionTermsMap(entries: SuggestionEntryLike[], aliasGroups: SearchSuggestionAliasGroup[]) {
-  const related = new Map<string, Set<string>>()
-  const usedPrimaryKeys = new Set<string>()
-
-  for (const group of aliasGroups) {
-    const primaryKey = normalizeSuggestionTermKey(group.term)
-    if (!primaryKey || usedPrimaryKeys.has(primaryKey))
-      continue
-    usedPrimaryKeys.add(primaryKey)
-    addRelatedTerms(related, [group.term, ...group.aliases])
-  }
-
-  for (const entry of entries) {
-    const creatorTerms: string[] = []
-    for (const row of entry.suggestionRows.values()) {
-      if (row.source !== 'Creator')
-        continue
-      const term = row.term.trim()
-      if (!term)
-        continue
-      creatorTerms.push(term)
-    }
-
-    addRelatedTerms(related, creatorTerms)
-  }
-
-  return new Map(
-    Array.from(related.entries(), ([key, terms]) => [
-      key,
-      [...terms].toSorted((left, right) => left.localeCompare(right, 'ja')),
-    ]),
-  )
 }
