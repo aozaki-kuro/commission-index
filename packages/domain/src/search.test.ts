@@ -10,6 +10,7 @@ import {
 } from './dateSearch'
 import {
   applySuggestionToQuery,
+  buildRelatedSuggestionTermsMap,
   buildStrictTermIndex,
   collectSuggestions,
   createSearchFuse,
@@ -217,6 +218,49 @@ describe('search strict and fuzzy matching', () => {
     expect(sortedIds(getMatchedEntryIds('lucai', warm))).toEqual([1])
     expect(sortedIds(getMatchedEntryIds('lucai 2018', warm))).toEqual([1])
     expect(sortedIds(getMatchedEntryIds('lucai 2010', warm))).toEqual([])
+
+    const spyFuse = {
+      search: vi.fn(() => []),
+    } as unknown as Fuse<Entry>
+    const spyIndex = buildStrictIndex(dated, spyFuse)
+    expect(sortedIds(getMatchedEntryIds('2019', spyIndex))).toEqual([])
+    expect(sortedIds(getMatchedEntryIds('lucai 2019', spyIndex))).toEqual([])
+    expect(spyFuse.search).not.toHaveBeenCalled()
+
+    expect(sortedIds(getMatchedEntryIds('2019 | lucai', spyIndex))).toEqual([])
+    expect(spyFuse.search).toHaveBeenCalledTimes(1)
+  })
+
+  it('caches related suggestion terms and shares parsed suggestion rows and hydrated fuse per entries', async () => {
+    const firstRows = parseSuggestionRows('Character\tAlpha\nCreator\tArtist A\nCreator\tArtist B')
+    const secondRows = parseSuggestionRows('Character\tAlpha\nCreator\tArtist A\nCreator\tArtist B')
+    expect(secondRows).toBe(firstRows)
+
+    const suggestionEntries: SuggestionEntryLike[] = [
+      { id: 1, suggestionRows: firstRows },
+    ]
+    const aliasGroups = [
+      {
+        term: 'Alpha',
+        aliases: ['Alfa'],
+      },
+    ]
+    const mapA = buildRelatedSuggestionTermsMap(suggestionEntries, aliasGroups)
+    const mapB = buildRelatedSuggestionTermsMap(suggestionEntries, aliasGroups)
+    expect(mapB).toBe(mapA)
+    expect(mapA.get('alpha')).toEqual(['Alfa'])
+    expect(mapA.get('artist a')).toEqual(['Artist B'])
+
+    const sharedEntries: Entry[] = [
+      { id: 1, searchText: 'lucia maid' },
+    ]
+    const base = createSearchIndex(sharedEntries)
+    const [hydratedA, hydratedB] = await Promise.all([
+      hydrateSearchIndexFuse(base),
+      hydrateSearchIndexFuse(base),
+    ])
+    expect(hydratedA.fuse).not.toBeNull()
+    expect(hydratedB.fuse).toBe(hydratedA.fuse)
   })
 })
 

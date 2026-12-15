@@ -1,6 +1,9 @@
 import type { TimelineYearGroup } from '@commission-index/domain'
 import type { Props } from '@data/types'
 import type { CharacterNavItem } from '@lib/characters/nav'
+import { buildCreatorAliasesMap } from '@commission-index/domain'
+
+export { buildCreatorAliasesMap }
 
 export interface CharacterDisplay {
   DisplayName: string
@@ -27,8 +30,4 @@ export interface SitePayload {
 
 export function buildCommissionDataMap(commissionData: Props) {
   return new Map(commissionData.map(character => [character.Character, character] as const))
-}
-
-export function buildCreatorAliasesMap(creatorAliases: CreatorAliasPayload[]) {
-  return new Map(creatorAliases.map(row => [row.creatorName, row.aliases] as const))
 }

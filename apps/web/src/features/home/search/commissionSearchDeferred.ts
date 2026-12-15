@@ -1,14 +1,26 @@
-import type { CommissionSearchEntrySource, SearchSuggestionAliasGroup } from '@features/home/search/commissionSearchIndex'
-import { CANONICAL_UUID_PATTERN } from '@commission-index/domain'
+import type { CommissionSearchEntrySource } from '@features/home/search/commissionSearchIndex'
 import {
-  buildPopularKeywordPoolFromSuggestTexts,
+  CANONICAL_UUID_PATTERN,
+  collapseAliasKeywordVariants,
+  createSeededRandom,
   dedupeKeywords,
-} from '@lib/search/popularKeywords'
+  getPopularKeywordBatch,
+  MAX_FEATURED_KEYWORDS,
+  MAX_VISIBLE_POPULAR_KEYWORDS,
+  shuffleKeywords,
+} from '@commission-index/domain'
+import { buildPopularKeywordPoolFromSuggestTexts } from '@lib/search/popularKeywords'
 
-export { dedupeKeywords }
+export {
+  collapseAliasKeywordVariants,
+  createSeededRandom,
+  dedupeKeywords,
+  getPopularKeywordBatch,
+  MAX_FEATURED_KEYWORDS,
+  MAX_VISIBLE_POPULAR_KEYWORDS,
+  shuffleKeywords,
+}
 
-export const MAX_FEATURED_KEYWORDS = 6
-export const MAX_VISIBLE_POPULAR_KEYWORDS = 6
 export const COMMISSION_ENTRY_SELECTOR = '[data-commission-entry="true"]'
 
 const HOME_ROOT_ID = '--------Commissions--------'
@@ -133,148 +145,6 @@ export function ensureHomeSearchEntriesPromise() {
   }
 
   return homeSearchEntriesPromise
-}
-
-export function createSeededRandom(seed: number) {
-  let state = seed >>> 0 || 0x6D2B79F5
-
-  return () => {
-    state += 0x6D2B79F5
-    let mixed = Math.imul(state ^ (state >>> 15), state | 1)
-    mixed ^= mixed + Math.imul(mixed ^ (mixed >>> 7), mixed | 61)
-    return ((mixed ^ (mixed >>> 14)) >>> 0) / 4294967296
-  }
-}
-
-export function shuffleKeywords(keywords: string[], seed: number) {
-  const shuffled = [...keywords]
-  const random = createSeededRandom(seed)
-
-  for (let index = shuffled.length - 1; index > 0; index -= 1) {
-    const swapIndex = Math.floor(random() * (index + 1))
-    const current = shuffled[index]
-    shuffled[index] = shuffled[swapIndex]
-    shuffled[swapIndex] = current
-  }
-
-  return shuffled
-}
-
-export function getPopularKeywordBatch(keywords: string[], page: number, batchSize: number) {
-  if (keywords.length <= batchSize)
-    return keywords
-
-  const seed = (keywords.length * 2654435761 + (page + 1) * 1013904223) >>> 0
-  return shuffleKeywords(keywords, seed).slice(0, batchSize)
-}
-
-const normalizeKeywordVariantKey = (value: string) => value.trim().toLowerCase()
-
-function buildAliasKeyLookup(aliasGroups: SearchSuggestionAliasGroup[]) {
-  const keyToGroup = new Map<string, string>()
-
-  for (const group of aliasGroups) {
-    const normalizedTerms = [
-      ...[group.term, ...group.aliases]
-        .map(term => normalizeKeywordVariantKey(term))
-        .filter((term): term is string => Boolean(term)),
-    ]
-
-    const uniqueTerms = [
-      ...new Set(normalizedTerms),
-    ]
-    if (uniqueTerms.length < 2)
-      continue
-
-    const existingGroup = uniqueTerms.map(term => keyToGroup.get(term)).find(Boolean)
-    const groupKey = existingGroup ?? uniqueTerms[0]
-
-    for (const term of uniqueTerms) {
-      keyToGroup.set(term, groupKey)
-    }
-  }
-
-  return keyToGroup
-}
-
-export function collapseAliasKeywordVariants(keywords: string[], aliasGroups: SearchSuggestionAliasGroup[], seed: number) {
-  if (keywords.length === 0 || aliasGroups.length === 0)
-    return keywords
-
-  const aliasKeyLookup = buildAliasKeyLookup(aliasGroups)
-  if (aliasKeyLookup.size === 0)
-    return keywords
-
-  const candidatesByGroup = new Map<string, string[]>()
-  const seenCandidateKeysByGroup = new Map<string, Set<string>>()
-
-  for (const keyword of keywords) {
-    const normalizedKeyword = normalizeKeywordVariantKey(keyword)
-    if (!normalizedKeyword)
-      continue
-    const groupKey = aliasKeyLookup.get(normalizedKeyword)
-    if (!groupKey)
-      continue
-
-    let seenKeys = seenCandidateKeysByGroup.get(groupKey)
-    if (!seenKeys) {
-      seenKeys = new Set<string>()
-      seenCandidateKeysByGroup.set(groupKey, seenKeys)
-    }
-    if (seenKeys.has(normalizedKeyword))
-      continue
-    seenKeys.add(normalizedKeyword)
-
-    const candidates = candidatesByGroup.get(groupKey) ?? []
-    candidates.push(keyword.trim())
-    candidatesByGroup.set(groupKey, candidates)
-  }
-
-  const selectedTermByGroup = new Map<string, string>()
-  const random = createSeededRandom(seed ^ candidatesByGroup.size)
-  for (const [groupKey, candidates] of candidatesByGroup) {
-    if (candidates.length === 0)
-      continue
-    if (candidates.length === 1) {
-      selectedTermByGroup.set(groupKey, candidates[0])
-      continue
-    }
-
-    const selectedIndex = Math.floor(random() * candidates.length)
-    selectedTermByGroup.set(groupKey, candidates[selectedIndex])
-  }
-
-  const collapsedKeywords: string[] = []
-  const emittedAliasGroups = new Set<string>()
-  const emittedKeywordKeys = new Set<string>()
-
-  for (const keyword of keywords) {
-    const normalizedKeyword = normalizeKeywordVariantKey(keyword)
-    if (!normalizedKeyword)
-      continue
-
-    const groupKey = aliasKeyLookup.get(normalizedKeyword)
-    if (!groupKey) {
-      if (emittedKeywordKeys.has(normalizedKeyword))
-        continue
-      emittedKeywordKeys.add(normalizedKeyword)
-      collapsedKeywords.push(keyword.trim())
-      continue
-    }
-    if (emittedAliasGroups.has(groupKey))
-      continue
-
-    emittedAliasGroups.add(groupKey)
-    const selectedTerm = selectedTermByGroup.get(groupKey) ?? keyword.trim()
-    const selectedTermKey = normalizeKeywordVariantKey(selectedTerm)
-    if (!selectedTermKey || emittedKeywordKeys.has(selectedTermKey))
-      continue
-
-    emittedKeywordKeys.add(selectedTermKey)
-    collapsedKeywords.push(selectedTerm)
-  }
-
-  return collapsedKeywords
 }
 
 export function buildSearchEntriesFromDom(): CommissionSearchEntrySource[] {

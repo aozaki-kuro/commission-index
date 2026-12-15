@@ -6,7 +6,7 @@ import type {
 } from '@commission-index/domain'
 import type { DataUpdateScope } from '../../lib/dataUpdateSignal'
 import type { DiscardGuard } from './CommissionSheetDrawer'
-import { IconArrowsSort, IconCheck, IconPlus, IconReplace, IconSearch, IconUserPlus, IconX } from '@tabler/icons-react'
+import { IconArrowsSort, IconCheck, IconPlus, IconReplace, IconUserPlus } from '@tabler/icons-react'
 import {
   lazy,
   Suspense,
@@ -18,7 +18,7 @@ import {
   useRef,
   useState,
 } from 'react'
-import { buttonStyles, formControlStyles } from '../../app/ui'
+import { buttonStyles } from '../../app/ui'
 import { useAdminCommissionSearch } from '../../hooks/useAdminCommissionSearch'
 import { useCharacterCommissionGroups } from '../../hooks/useCharacterCommissionGroups'
 import { useCommissionManager } from '../../hooks/useCommissionManager'
@@ -31,6 +31,7 @@ import { markPendingRebuild } from '../../lib/pendingRebuildSignal'
 import { normalizeAdminSearchQuery } from '../../lib/search/adminCommissionSearch'
 import { DropIndicator } from '../DropIndicator'
 import { FloatingNotice } from '../FloatingNotice'
+import { SearchInput } from '../SearchInput'
 import { ActionMenuPopover } from '../ui/action-menu'
 import { CommissionThumbnail } from './CommissionThumbnailGrid'
 import { CharacterCardSkeleton, SortableCharacterCard } from './SortableCharacterCard'
@@ -477,46 +478,21 @@ export function CommissionManager({
 
       <div className="space-y-2">
         <div className="flex flex-wrap items-center gap-2">
-          <div className="relative min-w-0 basis-full @min-[44rem]/workspace:flex-1 @min-[44rem]/workspace:basis-0">
-            <IconSearch
-              className="
-                pointer-events-none absolute top-1/2 left-3 size-4
-                -translate-y-1/2 text-gray-400
-              "
-              stroke={1.8}
-              aria-hidden="true"
-            />
-            <input
-              type="search"
-              aria-label="Search commissions"
-              value={searchQuery}
-              onFocus={() => setIsSearchActive(true)}
-              onChange={event => handleSearchChange(event.target.value)}
-              placeholder="Search commissions"
-              className={`
-                ${formControlStyles}
-                pr-20 pl-9 [&::-webkit-search-cancel-button]:hidden
-              `}
-            />
-            {searchQuery
-              ? (
-                  <button
-                    type="button"
-                    onClick={() => handleSearchChange('')}
-                    aria-label="Clear search"
-                    className={`${buttonStyles.icon} absolute top-1/2 right-0 size-11 -translate-y-1/2`}
-                  >
-                    <IconX className="size-3.5" stroke={1.8} aria-hidden="true" />
-                  </button>
-                )
+          <SearchInput
+            aria-label="Search commissions"
+            value={searchQuery}
+            onFocus={() => setIsSearchActive(true)}
+            onValueChange={handleSearchChange}
+            placeholder="Search commissions"
+            showIcon
+            onClear={() => handleSearchChange('')}
+            clearLabel="Clear search"
+            resultCount={hasAppliedSearchQuery
+              ? matchedCommissionIds.size
               : null}
-            {hasAppliedSearchQuery && (
-              <span aria-live="polite" className="pointer-events-none absolute top-1/2 right-11 -translate-y-1/2 text-caption tabular-nums text-gray-500 dark:text-gray-400">
-                {matchedCommissionIds.size}
-                <span className="sr-only"> matching commission entries</span>
-              </span>
-            )}
-          </div>
+            resultCountSrSuffix=" matching commission entries"
+            wrapperClassName="relative min-w-0 basis-full @min-[44rem]/workspace:flex-1 @min-[44rem]/workspace:basis-0"
+          />
           {isReorderMode && !hasAppliedSearchQuery
             ? (
                 <button

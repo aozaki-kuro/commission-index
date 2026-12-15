@@ -41,8 +41,11 @@ export {
 export { isFutureCommissionDate } from './commissionDate'
 export { parseCommissionLinksJson } from './commissionLinks'
 export {
+  buildCharacterAliasesMap,
   buildCommissionSearchDomKey,
   buildCommissionSearchMetadata,
+  buildCreatorAliasesMap,
+  buildKeywordAliasesMap,
 } from './commissionSearchMetadata'
 export type {
   CharacterCommissions,
@@ -81,11 +84,22 @@ export {
   splitKeywordTerms,
 } from './keywordAliases'
 export type { CharacterNavItem } from './navigation'
-export { buildPopularKeywordPoolFromSuggestTexts } from './popularKeywords'
+export {
+  buildPopularKeywordPoolFromSuggestionRows,
+  buildPopularKeywordPoolFromSuggestTexts,
+  collapseAliasKeywordVariants,
+  computeFeaturedKeywordChips,
+  createSeededRandom,
+  getPopularKeywordBatch,
+  MAX_FEATURED_KEYWORDS,
+  MAX_VISIBLE_POPULAR_KEYWORDS,
+  shuffleKeywords,
+} from './popularKeywords'
 export type {
   FilteredSuggestion,
   SearchEntryLike,
   SearchIndexLike,
+  SearchSuggestionAliasGroup,
   Suggestion,
   SuggestionEntryLike,
   SuggestionRows,
@@ -94,6 +108,7 @@ export type {
 } from './search'
 export {
   applySuggestionToQuery,
+  buildRelatedSuggestionTermsMap,
   buildStrictTermIndex,
   collectSuggestions,
   createSearchFuse,

@@ -154,9 +154,9 @@ export function initSearchController(
   let querySource: SearchQuerySource = earlyInputQuery
     ? 'input'
     : 'url_query'
-  let popularKeywordPool: string[] = externalEntries
-    ? buildPopularKeywordPoolFromEntries(externalEntries)
-    : []
+  let popularKeywordPool: string[] | null = null
+  const featuredKeywordBatch = computeFeaturedKeywordChips(featuredKeywords, suggestionAliasGroups)
+  const hasFeaturedKeywords = featuredKeywordBatch.length > 0
   let copyState: 'idle' | 'success' = 'idle'
   let copyResetTimer: ReturnType<typeof setTimeout> | null = null
   let mode: CommissionViewMode = readViewMode()
@@ -210,10 +210,14 @@ export function initSearchController(
   // ==================== Derived keyword computation ====================
 
   function computePopularKeywords(): string[] {
-    const featuredBatch = computeFeaturedKeywordChips(featuredKeywords, suggestionAliasGroups)
-    if (featuredBatch.length > 0)
-      return featuredBatch
+    if (hasFeaturedKeywords)
+      return featuredKeywordBatch
 
+    if (popularKeywordPool === null) {
+      popularKeywordPool = externalEntries
+        ? buildPopularKeywordPoolFromEntries(externalEntries)
+        : []
+    }
     const collapsed = collapseAliasKeywordVariants(popularKeywordPool, suggestionAliasGroups, 0)
     return getPopularKeywordBatch(collapsed, 0, MAX_VISIBLE_POPULAR_KEYWORDS)
   }
@@ -286,7 +290,9 @@ export function initSearchController(
           return
         indexStatus = 'ready'
         externalEntries = entries
-        popularKeywordPool = buildPopularKeywordPoolFromEntries(entries)
+        popularKeywordPool = hasFeaturedKeywords
+          ? null
+          : buildPopularKeywordPoolFromEntries(entries)
         scheduleRecompute({ immediate: true })
       })
       .catch((error) => {
@@ -802,13 +808,15 @@ export function initSearchController(
     const domEntries = buildSearchEntriesFromDom()
     if (domEntries.length > 0) {
       externalEntries = domEntries
-      popularKeywordPool = buildPopularKeywordPoolFromEntries(domEntries)
+      popularKeywordPool = hasFeaturedKeywords
+        ? null
+        : buildPopularKeywordPoolFromEntries(domEntries)
     }
   }
 
   // Fetch the index now only when the page needs it before any interaction: a `?q=` load, pre-hydration typing,
   // or no featured keywords, where the keyword row is built from the index's entry pool.
-  if (initialUrlQuery || earlyInputQuery || computeFeaturedKeywordChips(featuredKeywords, suggestionAliasGroups).length === 0)
+  if (initialUrlQuery || earlyInputQuery || !hasFeaturedKeywords)
     requestSearchIndex()
 
   // Initial recompute (immediate — first render)
