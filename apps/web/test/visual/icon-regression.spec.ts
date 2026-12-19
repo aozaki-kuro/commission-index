@@ -231,6 +231,68 @@ test.describe('home mobile floating menus', () => {
     expect(Math.abs((browseCloseBox!.x + browseCloseBox!.width / 2) - 195)).toBeLessThan(2)
     expect(Math.abs((844 - (browseCloseBox!.y + browseCloseBox!.height)) - 20)).toBeLessThan(2)
   })
+
+  test('mobile capsule morphs cleanly between 96px pill and 40px close circle for both panels', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
+    await page.goto('/')
+    await expectFixtureData(page)
+    await waitForKeywordChips(page)
+    await page.addStyleTag({ content: 'astro-dev-toolbar { display: none !important; }' })
+
+    const root = page.locator('[data-mobile-hamburger="true"]')
+    const inlineToggle = page.locator('[data-mobile-hamburger-inline-toggle="true"]')
+    const toggleWrap = page.locator('[data-mobile-hamburger-toggle-wrap="true"]')
+    const shell = page.locator('[data-mobile-floating-shell="true"]')
+    const menuTrigger = page.locator('[data-mobile-hamburger-toggle="true"]')
+    const menuClose = page.locator('[data-mobile-hamburger-close="true"]')
+    const browsePanel = page.locator('#search-browse-popover')
+    const browseSurface = page.locator('[data-browse-surface="true"]')
+    const browseClose = page.locator('[data-browse-close="true"]')
+
+    // First-screen open from the masthead trigger snaps the shell to 40px before rising (never shrinks mid-flight).
+    await inlineToggle.click()
+    await expect(root).toHaveAttribute('data-mobile-hamburger-open', 'true')
+    const firstScreenWidth = Math.round((await shell.boundingBox())?.width ?? 0)
+    expect(firstScreenWidth).toBe(40)
+    await menuClose.click()
+    await expect(root).toHaveAttribute('data-mobile-hamburger-mounted', 'false')
+
+    // Reveal the floating capsule mid-page.
+    await page.evaluate(() => window.scrollTo(0, 900))
+    await page.evaluate(() => new Promise(requestAnimationFrame))
+    await page.evaluate(() => window.scrollTo(0, 880))
+    await expect(root).not.toHaveAttribute('data-floating-search-visible', '')
+    await expect(root).not.toHaveAttribute('data-floating-hidden', '')
+    await expect.poll(async () => Math.round((await shell.boundingBox())?.width ?? 0)).toBe(96)
+
+    // Hamburger menu contracts the single shell 96px -> 40px and expands back 40px -> 96px.
+    await menuTrigger.click()
+    await expect(root).toHaveAttribute('data-mobile-hamburger-open', 'true')
+    await expect.poll(async () => Math.round((await shell.boundingBox())?.width ?? 0)).toBe(40)
+    await expect(menuClose).toBeVisible()
+    await menuClose.click()
+    await expect(root).toHaveAttribute('data-mobile-hamburger-open', 'false')
+    await expect.poll(async () => Math.round((await shell.boundingBox())?.width ?? 0)).toBe(96)
+
+    // Browse panel fades [data-browse-surface] in via @starting-style, hands off via visibility: hidden (zero double glass),
+    // and restores the 96px shell on close.
+    const openingSurfaceOpacity = await page.evaluate(async () => {
+      const btn = document.querySelector<HTMLButtonElement>('[data-mobile-keyword-trigger="true"]')!
+      const surface = document.querySelector<HTMLElement>('[data-browse-surface="true"]')!
+      btn.click()
+      await new Promise(requestAnimationFrame)
+      return Number(getComputedStyle(surface).opacity)
+    })
+    expect(openingSurfaceOpacity).toBeLessThan(1)
+    await expect(browsePanel).toBeVisible()
+    await expect.poll(() => browseSurface.evaluate(el => Number(getComputedStyle(el).opacity))).toBe(1)
+    await expect.poll(() => toggleWrap.evaluate(el => getComputedStyle(el).visibility)).toBe('hidden')
+    await expect.poll(async () => Math.round((await browseClose.boundingBox())?.width ?? 0)).toBe(40)
+    await browseClose.click()
+    await expect(browsePanel).toBeHidden()
+    await expect.poll(() => toggleWrap.evaluate(el => getComputedStyle(el).visibility)).toBe('visible')
+    await expect.poll(async () => Math.round((await shell.boundingBox())?.width ?? 0)).toBe(96)
+  })
 })
 
 test.describe('home tablet portrait floating capsule', () => {

@@ -52,7 +52,8 @@ export function mountBrowsePopoverClose(
 
   const onTransitionEnd = (event: Event) => {
     // Chip hover transitions bubble up from inside the panel.
-    if (event.target === popover && (event as TransitionEvent).propertyName === 'opacity'
+    const isSurface = event.target instanceof Element && event.target.hasAttribute('data-browse-surface')
+    if ((event.target === popover || isSurface) && (event as TransitionEvent).propertyName === 'opacity'
       && popover.hasAttribute('data-closing')) {
       finish()
     }
