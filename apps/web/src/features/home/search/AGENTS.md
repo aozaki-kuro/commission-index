@@ -52,17 +52,14 @@ Vanilla TS search for the home page. Goals: stable first paint, precise filterin
   with no backdrop or page curtain; wider screens get an anchored popover, so the search row stays crisp. The panel
   locks page scroll with `html:has(#search-browse-popover:popover-open)` (a popover never does, and a drag out of a short list scrolls
   the listing), needs `height: auto` (the UA popover height is `fit-content`) and closes from a bottom-center `×` matching the
-  hamburger panel's centered close button (`STYLES.floatingButton`, `bottom-[max(1.25rem,env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2`); its icon turns in from -90deg like the
-  hamburger's, and `[data-mobile-hamburger-toggle-wrap]` fades out with `pointer-events: none` while the panel is open so only that `×` shows.
+  hamburger panel's centered close button (`STYLES.floatingButton`, `bottom-[max(1.25rem,env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2`). Below `48rem`, the full-screen frosted backdrop and opacity fade live on `[data-browse-surface]` so `[data-browse-close]` stays opaque from frame 0, morphing `6rem <-> 2.5rem` (or rising as a 40px circle when opened from the first-screen `All` chip under `data-floating-search-visible`) with a `-45deg -> 0deg` icon bloom while `[data-mobile-hamburger-toggle-wrap]` hides via `visibility: hidden` (non-transitioned) for the entire open + `[data-closing]` window so glass surfaces never double up.
   Closing goes through `browsePopoverClose.ts` (the X, Esc on the document, a term click): WebKit has no `overlay`
-  and cuts a closing popover to `display: none` on its first frame (Safari 27.2), so the panel fades out while still
+  and cuts a closing popover to `display: none` on its first frame (Safari 27.2), so `[data-browse-surface]` fades out while still
   open under `data-closing` and hides when that opacity transition ends. Do not hide it directly or let the X's
   `popovertarget` run (its click is cancelled); a native close mid-fade only resets the state. Closed popovers take
   no pointer events, because Chromium keeps them in the top layer for the exit transition.
   The left slot of the mobile floating capsule (`[data-mobile-keyword-trigger="true"]` in `nav/hamburger/MobileHamburgerMenu.astro`) opens it from outside this island, so index
-  warm-up (which also starts the index fetch) runs on the popover's `beforetoggle`. On tablet portrait (`48rem <= width < 64rem`), when scrolled past `#search-browse-trigger`, `#search-browse-popover` pins above the bottom-center capsule instead of anchoring to the offscreen trigger. The list scrolls in an inner div, not the
-  popover: `menu-glass`'s `backdrop-filter` makes the popover the containing block of that X, so a scrolling popover
-  would carry it away. It sits outside `#search-popular-keywords`, because that row is `invisible` until populated in the entry-pool fallback and
+  warm-up (which also starts the index fetch) runs on the popover's `beforetoggle`. On tablet portrait (`48rem <= width < 64rem`), when scrolled past `#search-browse-trigger`, `#search-browse-popover` pins above the bottom-center capsule instead of anchoring to the offscreen trigger. The list scrolls inside `[data-browse-surface]` rather than the popover itself so the fixed popover stays the stationary containing block of `[data-browse-close]` and, below `48rem`, `[data-browse-surface]` isolates the full-screen frosted backdrop and opacity fade from `[data-browse-close]`. It sits outside `#search-popular-keywords`, because that row is `invisible` until populated in the entry-pool fallback and
   visibility inherits into a popover. A term click closes the popover before applying the query: the desktop popover
   hides at once, so focus does not return to the trigger and steal it back from the input.
 - Help and browse popovers: native `popover` does not position or animate itself. Their anchor positioning, 8px gap, collision fallbacks and transitions live together in the scoped CSS of `CommissionSearchIsland.astro`. Without CSS anchor support, keep the centered `m-auto` fallback.
