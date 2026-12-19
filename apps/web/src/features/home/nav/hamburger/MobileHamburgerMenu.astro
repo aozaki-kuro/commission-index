@@ -49,12 +49,9 @@ const languageRow = archivedToggleRow + 1
   data-mobile-hamburger-open="false"
   data-mobile-hamburger-open-label={controls.openNavigationMenu}
   data-mobile-hamburger-close-label={controls.closeNavigationMenu}
+  data-floating-search-visible
   class="
-    fixed right-8 bottom-8 z-80
-    transition-[opacity,translate] duration-200
-    data-[floating-hidden]:translate-y-[calc(100%+2rem)] data-[floating-hidden]:opacity-0
-    data-[floating-hidden]:pointer-events-none data-[floating-hidden]:*:pointer-events-none
-    motion-reduce:data-[floating-hidden]:translate-y-0
+    group pointer-events-none fixed right-8 bottom-8 z-80
     lg:hidden
   "
 >
@@ -66,27 +63,44 @@ const languageRow = archivedToggleRow + 1
     class="pointer-events-none fixed inset-0 z-60 hidden opacity-0"
   />
 
-  <button
-    type="button"
-    data-mobile-hamburger-toggle="true"
-    class={STYLES.floatingButton}
-    aria-expanded="false"
-    aria-controls="mobile-character-menu"
-    aria-label={controls.openNavigationMenu}
+  {/* Keep auto-hide transforms off the hamburger root so fixed panel/backdrop descendants never inherit a transformed containing block. */}
+  <div
+    data-mobile-hamburger-toggle-wrap="true"
+    class="
+      pointer-events-auto relative z-70
+      transition-[opacity,translate] duration-200
+      group-data-[floating-hidden]:pointer-events-none
+      group-data-[floating-hidden]:translate-y-[calc(100%+2rem)]
+      group-data-[floating-hidden]:opacity-0
+      motion-reduce:group-data-[floating-hidden]:translate-y-0
+      group-data-[floating-search-visible]:pointer-events-none
+      group-data-[floating-search-visible]:translate-y-[calc(100%+2rem)]
+      group-data-[floating-search-visible]:opacity-0
+      motion-reduce:group-data-[floating-search-visible]:translate-y-0
+    "
   >
-    <span class="sr-only" data-mobile-hamburger-toggle-label>{controls.openNavigationMenu}</span>
-    <span
-      data-mobile-hamburger-toggle-icon="true"
-      class="
-        inline-flex size-5 transform items-center justify-center
-        transition-transform duration-300
-      "
-      aria-hidden="true"
+    <button
+      type="button"
+      data-mobile-hamburger-toggle="true"
+      class={STYLES.floatingButton}
+      aria-expanded="false"
+      aria-controls="mobile-character-menu"
+      aria-label={controls.openNavigationMenu}
     >
-      <Icon data-mobile-hamburger-icon-menu="true" name="tabler:menu-2" class="size-5" aria-hidden="true" />
-      <Icon data-mobile-hamburger-icon-close="true" name="tabler:x" class="hidden size-5" aria-hidden="true" />
-    </span>
-  </button>
+      <span class="sr-only" data-mobile-hamburger-toggle-label>{controls.openNavigationMenu}</span>
+      <span
+        data-mobile-hamburger-toggle-icon="true"
+        class="
+          inline-flex size-5 transform items-center justify-center
+          transition-transform duration-300
+        "
+        aria-hidden="true"
+      >
+        <Icon data-mobile-hamburger-icon-menu="true" name="tabler:menu-2" class="size-5" aria-hidden="true" />
+        <Icon data-mobile-hamburger-icon-close="true" name="tabler:x" class="hidden size-5" aria-hidden="true" />
+      </span>
+    </button>
+  </div>
 
   {/* Full-screen frosted panel like apple.com's mobile menu; it sits under the toggle (z-70) so the X stays on top. */}
   <div

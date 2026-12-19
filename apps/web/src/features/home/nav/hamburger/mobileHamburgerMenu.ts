@@ -8,9 +8,13 @@ import {
   readCommissionViewMode,
   resolveCommissionViewModeFromElement,
 } from '@features/home/commission/viewModeState'
-import { COMMISSION_VIEW_MODE_CHANGE_EVENT, HAMBURGER_MENU_MOUNTED_CHANGE_EVENT } from '@features/home/events'
+import {
+  COMMISSION_VIEW_MODE_CHANGE_EVENT,
+  HAMBURGER_MENU_MOUNTED_CHANGE_EVENT,
+  HAMBURGER_MENU_OPEN_CHANGE_EVENT,
+} from '@features/home/events'
 import { trackRybbitEvent } from '@lib/analytics/track'
-import { isUnmodifiedPrimaryClick, scrollToHashTargetFromHrefWithoutHash } from '@lib/navigation/hashAnchor'
+import { getHashTarget, isUnmodifiedPrimaryClick, scrollToHashTargetFromHrefWithoutHash } from '@lib/navigation/hashAnchor'
 import { jumpToCommissionSearch } from '@lib/navigation/jumpToCommissionSearch'
 import { SIDEBAR_SEARCH_STATE_EVENT } from '@lib/navigation/sidebarSearchState'
 import { syncHiddenSectionLinkAvailability } from '@lib/navigation/syncHiddenSectionLinkAvailability'
@@ -20,6 +24,7 @@ import { MENU_TRANSITION_MS } from './constants'
 
 const ROOT_SELECTOR = '[data-mobile-hamburger="true"]'
 const TOGGLE_SELECTOR = '[data-mobile-hamburger-toggle="true"]'
+const INLINE_TOGGLE_SELECTOR = '[data-mobile-hamburger-inline-toggle="true"]'
 const TOGGLE_LABEL_SELECTOR = '[data-mobile-hamburger-toggle-label]'
 const TOGGLE_ICON_SELECTOR = '[data-mobile-hamburger-toggle-icon="true"]'
 const MENU_ICON_SELECTOR = '[data-mobile-hamburger-icon-menu="true"]'
@@ -107,6 +112,7 @@ export function mountMobileHamburgerMenu({
   }
   const root = doc.querySelector<HTMLElement>(ROOT_SELECTOR)
   const toggle = root?.querySelector<HTMLButtonElement>(TOGGLE_SELECTOR) ?? null
+  const inlineToggle = doc.querySelector<HTMLButtonElement>(INLINE_TOGGLE_SELECTOR)
   const toggleLabel = root?.querySelector<HTMLElement>(TOGGLE_LABEL_SELECTOR) ?? null
   const toggleIcon = root?.querySelector<HTMLElement>(TOGGLE_ICON_SELECTOR) ?? null
   const menuIcon = root?.querySelector<HTMLElement>(MENU_ICON_SELECTOR) ?? null
@@ -159,6 +165,7 @@ export function mountMobileHamburgerMenu({
   let expandedCharacterSection: CharacterSectionKey | null = 'active'
   let settleCharacterSectionSlide: (() => void) | null = null
   let ageGateOpen = readAgeGateOpen(doc)
+  let lastOpener: HTMLButtonElement = toggle
 
   const clearCloseTimer = () => {
     if (closeTimerId === null)
@@ -183,13 +190,26 @@ export function mountMobileHamburgerMenu({
     )
   }
 
+  const dispatchOpenChange = (nextOpen: boolean) => {
+    win.dispatchEvent(
+      new CustomEvent(HAMBURGER_MENU_OPEN_CHANGE_EVENT, {
+        detail: { open: nextOpen },
+      }),
+    )
+  }
+
   const syncOpenState = () => {
     root.classList.toggle('invisible', ageGateOpen)
     root.classList.toggle('opacity-0', ageGateOpen)
-    root.classList.toggle('pointer-events-none', ageGateOpen)
     root.classList.toggle('opacity-100', !ageGateOpen)
     toggle.disabled = ageGateOpen
     toggle.setAttribute('aria-hidden', String(ageGateOpen))
+    if (inlineToggle) {
+      inlineToggle.disabled = ageGateOpen
+      inlineToggle.setAttribute('aria-hidden', String(ageGateOpen))
+      inlineToggle.setAttribute('aria-expanded', String(open))
+      inlineToggle.setAttribute('aria-label', open ? closeNavigationLabel : openNavigationLabel)
+    }
 
     root.dataset.mobileHamburgerMounted = mounted ? 'true' : 'false'
     root.dataset.mobileHamburgerOpen = open ? 'true' : 'false'
@@ -244,15 +264,30 @@ export function mountMobileHamburgerMenu({
     panel.focus({ preventScroll: true })
   }
 
-  const closeMenu = () => {
+  const closeMenu = ({ restoreFocus = true, focusTarget = null }: { restoreFocus?: boolean, focusTarget?: HTMLElement | null } = {}) => {
     clearOpenRaf()
     settleCharacterSectionSlide?.()
     const focusWasInPanel = panel.contains(doc.activeElement)
+    const wasOpen = open
     open = false
     syncOpenState()
-    // inert just blurred whatever had focus inside the panel; hand it back to the trigger instead of <body>.
-    if (focusWasInPanel)
-      toggle.focus({ preventScroll: true })
+    if (wasOpen)
+      dispatchOpenChange(false)
+    // inert just blurred whatever had focus inside the panel; hand it back to the opener on dismiss,
+    // or to the landed section on nav jumps so the next Tab continues from there instead of jumping to top.
+    if (focusWasInPanel) {
+      if (restoreFocus) {
+        const returnTarget = lastOpener.isConnected && !lastOpener.disabled
+          ? lastOpener
+          : toggle
+        returnTarget.focus({ preventScroll: true })
+      }
+      else if (focusTarget) {
+        if (!focusTarget.hasAttribute('tabindex'))
+          focusTarget.setAttribute('tabindex', '-1')
+        focusTarget.focus({ preventScroll: true })
+      }
+    }
     clearCloseTimer()
     closeTimerId = win.setTimeout(() => {
       closeTimerId = null
@@ -273,6 +308,7 @@ export function mountMobileHamburgerMenu({
         openRafIds = []
         open = true
         syncOpenState()
+        dispatchOpenChange(true)
         focusFirstPanelControl()
       })
       openRafIds = [secondId]
@@ -280,7 +316,7 @@ export function mountMobileHamburgerMenu({
     openRafIds = [firstId]
   }
 
-  const toggleMenu = () => {
+  const toggleMenu = (opener: HTMLButtonElement = toggle) => {
     if (ageGateOpen)
       return
 
@@ -288,6 +324,7 @@ export function mountMobileHamburgerMenu({
       closeMenu()
       return
     }
+    lastOpener = opener
     openMenu()
   }
 
@@ -439,7 +476,7 @@ export function mountMobileHamburgerMenu({
 
     setHtmlScrollLocked(doc, false)
     deps.jumpToSearch({ topGap: 40, focusMode: 'immediate' })
-    closeMenu()
+    closeMenu({ restoreFocus: false })
   }
 
   // The action runs on click, so a touch that turns into a scroll never fires it; pointerdown only keeps the press
@@ -457,7 +494,7 @@ export function mountMobileHamburgerMenu({
 
     const clickedToggle = target.closest<HTMLButtonElement>(TOGGLE_SELECTOR)
     if (clickedToggle) {
-      toggleMenu()
+      toggleMenu(toggle)
       return
     }
 
@@ -505,8 +542,13 @@ export function mountMobileHamburgerMenu({
       deps,
       onArchivedVisible: syncLinkAvailability,
     })
-    if (outcome !== 'disabled')
-      closeMenu()
+    if (outcome !== 'disabled') {
+      const targetHash = navLink.hash
+      const targetElement = targetHash
+        ? getHashTarget(targetHash)
+        : null
+      closeMenu({ restoreFocus: false, focusTarget: targetElement })
+    }
   }
 
   const onDocumentKeyDown = (event: KeyboardEvent) => {
@@ -527,20 +569,57 @@ export function mountMobileHamburgerMenu({
     if (ageGateOpen) {
       clearCloseTimer()
       clearOpenRaf()
+      const wasOpen = open
       open = false
       setMounted(false)
       setHtmlScrollLocked(doc, false)
       syncOpenState()
+      if (wasOpen)
+        dispatchOpenChange(false)
     }
     else {
       syncOpenState()
     }
   }
 
+  const onBackdropClick = () => {
+    closeMenu()
+  }
+
+  const desktopMedia = typeof win.matchMedia === 'function'
+    ? win.matchMedia('(min-width: 64rem)')
+    : null
+  // Crossing into lg hides both the menu panel and its close buttons; release the scroll lock immediately.
+  const onDesktopMediaChange = (event: MediaQueryListEvent) => {
+    if (!event.matches || (!open && !mounted))
+      return
+    clearCloseTimer()
+    clearOpenRaf()
+    settleCharacterSectionSlide?.()
+    const wasOpen = open
+    open = false
+    setMounted(false)
+    setHtmlScrollLocked(doc, false)
+    syncOpenState()
+    if (wasOpen)
+      dispatchOpenChange(false)
+  }
+
+  const onInlineToggleClick = () => {
+    if (!inlineToggle)
+      return
+    toggleMenu(inlineToggle)
+  }
+
+  if (inlineToggle)
+    inlineToggle.dataset.mobileHamburgerReady = 'true'
+
   root.addEventListener('pointerdown', onRootPointerDown)
   root.addEventListener('click', onRootClick)
-  backdrop.addEventListener('click', closeMenu)
+  inlineToggle?.addEventListener('click', onInlineToggleClick)
+  backdrop.addEventListener('click', onBackdropClick)
   doc.addEventListener('keydown', onDocumentKeyDown)
+  desktopMedia?.addEventListener?.('change', onDesktopMediaChange)
   win.addEventListener(COMMISSION_VIEW_MODE_CHANGE_EVENT, syncUiState)
   win.addEventListener(SIDEBAR_SEARCH_STATE_EVENT, syncLinkAvailability)
   win.addEventListener(ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT, syncLinkAvailability)
@@ -549,6 +628,11 @@ export function mountMobileHamburgerMenu({
 
   syncUiState()
   syncOpenState()
+
+  if (inlineToggle?.dataset.pendingOpen === 'true') {
+    delete inlineToggle.dataset.pendingOpen
+    toggleMenu(inlineToggle)
+  }
 
   return () => {
     if (disposed)
@@ -559,6 +643,12 @@ export function mountMobileHamburgerMenu({
     clearOpenRaf()
     settleCharacterSectionSlide?.()
     setHtmlScrollLocked(doc, false)
+    if (inlineToggle)
+      delete inlineToggle.dataset.mobileHamburgerReady
+    if (open) {
+      open = false
+      dispatchOpenChange(false)
+    }
     if (mounted) {
       mounted = false
       dispatchMountedChange(false)
@@ -566,8 +656,10 @@ export function mountMobileHamburgerMenu({
 
     root.removeEventListener('pointerdown', onRootPointerDown)
     root.removeEventListener('click', onRootClick)
-    backdrop.removeEventListener('click', closeMenu)
+    inlineToggle?.removeEventListener('click', onInlineToggleClick)
+    backdrop.removeEventListener('click', onBackdropClick)
     doc.removeEventListener('keydown', onDocumentKeyDown)
+    desktopMedia?.removeEventListener?.('change', onDesktopMediaChange)
     win.removeEventListener(COMMISSION_VIEW_MODE_CHANGE_EVENT, syncUiState)
     win.removeEventListener(SIDEBAR_SEARCH_STATE_EVENT, syncLinkAvailability)
     win.removeEventListener(

@@ -318,7 +318,7 @@ const browseTermClass = 'focus-visible:outline-2 focus-visible:outline-offset-2 
     id="search-popular-keywords"
     class:list={[
       `
-        mt-2 flex min-h-8 w-full items-center gap-2 overflow-hidden pr-2 text-xs
+        mt-2 flex min-h-8 w-full items-center gap-2 text-xs
         text-gray-500
         motion-safe:transition-[visibility,opacity] motion-safe:duration-200 motion-safe:ease-out
         dark:text-gray-400
@@ -326,11 +326,25 @@ const browseTermClass = 'focus-visible:outline-2 focus-visible:outline-offset-2 
       featuredChips.length === 0 && 'invisible opacity-0',
     ]}
   >
+    {/* Opens the full character/keyword list; anchored on the left so featured chips scroll cleanly to the right. */}
+    {keywordBrowseSections.length > 0 && (
+      <div class="flex shrink-0 gap-1.5">
+        <button
+          id="search-browse-trigger"
+          type="button"
+          popovertarget="search-browse-popover"
+          class={`${KEYWORD_CHIP_SURFACE_CLASS} inline-flex h-8 shrink-0 items-center gap-0.5 pr-2.5 pl-3`}
+        >
+          {controls.browseKeywordsLabel}
+          <Icon name="tabler:chevron-down" class="size-3.5" aria-hidden="true" />
+        </button>
+      </div>
+    )}
     <ul
       id="search-keyword-list"
       class="
-        flex min-w-0 flex-1 flex-nowrap items-center gap-1.5 overflow-x-auto
-        pr-0.5
+        -my-1 -ml-1 flex min-w-0 flex-1 flex-nowrap items-center gap-1.5
+        overflow-x-auto py-1 pr-6 pl-1
       "
     >
       {featuredChips.map((keyword, index) => (
@@ -355,20 +369,6 @@ document.getElementById('search-keyword-list')?.addEventListener('click', (event
     event.currentTarget.dataset.pendingKeyword = chip.dataset.keyword
 })
 </script>
-    <div class="flex shrink-0 gap-1.5">
-      {/* Opens the full character/keyword list; the row above only shows the featured few */}
-      {keywordBrowseSections.length > 0 && (
-        <button
-          id="search-browse-trigger"
-          type="button"
-          popovertarget="search-browse-popover"
-          class={`${KEYWORD_CHIP_SURFACE_CLASS} inline-flex h-8 shrink-0 items-center gap-0.5 pr-2.5 pl-3`}
-        >
-          {controls.browseKeywordsLabel}
-          <Icon name="tabler:chevron-down" class="size-3.5" aria-hidden="true" />
-        </button>
-      )}
-    </div>
   </div>
 
   {/* Browse popover: outside the keyword row, whose hidden-until-populated visibility would inherit into it */}
@@ -506,6 +506,17 @@ document.getElementById('search-keyword-list')?.addEventListener('click', (event
 </section>
 
 <style>
+  /* Right-edge fade hints horizontal scroll on narrow screens; pr-6 lets the last chip scroll past the fade. */
+  #search-keyword-list {
+    scrollbar-width: none;
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 1.5rem), transparent 100%);
+    mask-image: linear-gradient(to right, #000 calc(100% - 1.5rem), transparent 100%);
+  }
+
+  #search-keyword-list::-webkit-scrollbar {
+    display: none;
+  }
+
   #search-help-popover {
     --search-help-width: min(calc(100vw - 1rem), 26rem);
     max-height: calc(100dvh - 1rem);
@@ -526,11 +537,18 @@ document.getElementById('search-keyword-list')?.addEventListener('click', (event
     --search-browse-width: min(calc(100vw - 1rem), calc(var(--container-2xl) + 3rem));
   }
 
+  #search-help-popover {
+    transform-origin: top right;
+  }
+
+  #search-browse-popover {
+    transform-origin: top center;
+  }
+
   #search-help-popover,
   #search-browse-popover {
     opacity: 0;
     transform: scale(0.97);
-    transform-origin: top right;
     transition:
       opacity 120ms var(--ease-exit),
       transform 120ms var(--ease-exit),

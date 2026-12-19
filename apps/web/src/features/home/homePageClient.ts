@@ -16,7 +16,8 @@ type IdleWindow = Window & {
 const HOME_DEFERRED_MOUNT_TIMEOUT_MS = 1200
 const HOME_DEFERRED_MOUNT_FALLBACK_DELAY_MS = 180
 const EARLY_DEFERRED_TRIGGER_SELECTOR
-  = '#home-controls, #character-list, [data-mobile-hamburger], [data-mobile-view-tabs], [data-commission-interest-key]'
+  = '#home-controls, #character-list, [data-mobile-hamburger], [data-mobile-hamburger-inline-toggle], [data-mobile-view-tabs], [data-commission-interest-key]'
+const INLINE_HAMBURGER_TOGGLE_SELECTOR = '[data-mobile-hamburger-inline-toggle="true"]'
 
 type DeferredMountName = keyof DeferredMounts
 
@@ -98,6 +99,7 @@ export function mountHomePageClient({ deps: depsOverrides }: MountHomePageClient
   const detachEarlyTriggers = () => {
     document.removeEventListener('pointerdown', onEarlyInteraction, true)
     document.removeEventListener('keydown', onEarlyInteraction, true)
+    document.removeEventListener('click', onEarlyInlineHamburgerClick, true)
   }
 
   const startDeferredLoad = () => {
@@ -135,6 +137,16 @@ export function mountHomePageClient({ deps: depsOverrides }: MountHomePageClient
     startDeferredLoad()
   }
 
+  function onEarlyInlineHamburgerClick(event: Event) {
+    if (!(event.target instanceof Element))
+      return
+    const trigger = event.target.closest<HTMLElement>(INLINE_HAMBURGER_TOGGLE_SELECTOR)
+    if (!trigger)
+      return
+    trigger.dataset.pendingOpen = 'true'
+    startDeferredLoad()
+  }
+
   try {
     for (const mount of criticalMounts) {
       cleanups.push(mount())
@@ -142,10 +154,17 @@ export function mountHomePageClient({ deps: depsOverrides }: MountHomePageClient
 
     document.addEventListener('pointerdown', onEarlyInteraction, true)
     document.addEventListener('keydown', onEarlyInteraction, true)
-    cancelDeferredMount = deps.scheduleDeferredMount(() => {
-      cancelDeferredMount = null
+    document.addEventListener('click', onEarlyInlineHamburgerClick, true)
+    // Inline script in Description.astro records taps that happened before astro:page-load; load immediately instead of waiting for idle.
+    if (document.querySelector<HTMLElement>(INLINE_HAMBURGER_TOGGLE_SELECTOR)?.dataset.pendingOpen === 'true') {
       startDeferredLoad()
-    })
+    }
+    else {
+      cancelDeferredMount = deps.scheduleDeferredMount(() => {
+        cancelDeferredMount = null
+        startDeferredLoad()
+      })
+    }
   }
   catch (error) {
     detachEarlyTriggers()
