@@ -21,7 +21,8 @@ function makeCommission(overrides: Partial<CommissionWithCharacter> = {}): Commi
 describe('rss', () => {
   it('builds an RSS item with Anon fallback, safe CDATA, and encoded entry anchor', () => {
     const escapedItem = buildRssItem(makeCommission())
-    expect(escapedItem.link).toBe('https://crystallize.cc/#alpha-test-commission-00000000-0000-4000-8000-000000000001')
+    expect(escapedItem.link).toBe('https://crystallize.cc/#alpha-test-0000000')
+    expect(escapedItem.guid).toBe('commission-00000000-0000-4000-8000-000000000001')
     expect(escapedItem.description).toContain('Artist]]]]><![CDATA[>One, published on 2026/01/01')
 
     const undatedAnon = buildRssItem(makeCommission({ commissionDate: null, creatorName: '   ' }))

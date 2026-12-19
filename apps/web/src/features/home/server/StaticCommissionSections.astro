@@ -208,6 +208,17 @@ catch {
   initialHashId = ''
 }
 
+const legacyCommissionIdPattern = /^(.+)-commission-([\da-f]{8}-[\da-f]{4}-[1-8][\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12})$/
+function findLegacyTarget(root, hashId) {
+  const match = legacyCommissionIdPattern.exec(hashId)
+  if (!match)
+    return null
+  const [, legacySectionId, publicId] = match
+  const escapedSearchKey = `${legacySectionId}::${publicId}`.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
+  return root.querySelector(`[data-commission-search-key="${escapedSearchKey}"]`)
+    ?? root.querySelector(`[data-commission-search-key$="::${publicId}"]`)
+}
+
 if (initialMode === 'timeline') {
   const setCommissionPanelState = (panelName, active) => {
     const panel = document.querySelector(`[data-commission-view-panel="${panelName}"]`)
@@ -280,10 +291,11 @@ if (initialMode === 'timeline') {
   // Native fragment scroll targets the first matching id, which is the hidden character-panel copy of a
   // shared entry id, so jump to the timeline copy before first paint. homeHashTarget owns it after mount.
   if (initialHashId) {
+    const timelinePanel = document.querySelector('[data-commission-view-panel="timeline"]')
     const escapedHashId = initialHashId.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
-    const timelineTarget = document
-      .querySelector('[data-commission-view-panel="timeline"]')
-      ?.querySelector(`[id="${escapedHashId}"]`)
+    const timelineTarget = timelinePanel instanceof HTMLElement
+      ? (timelinePanel.querySelector(`[id="${escapedHashId}"]`) ?? findLegacyTarget(timelinePanel, initialHashId))
+      : null
     if (timelineTarget instanceof HTMLElement) {
       timelineTarget.scrollIntoView()
     }
@@ -294,14 +306,21 @@ if (initialMode === 'timeline') {
 // scrolling lands on it instead of on a display: none element. Timeline view resolves shared ids to
 // its own copy, so archived stays collapsed there.
 if (initialMode === 'character' && initialHashId) {
-  const archivedTarget = document.getElementById(initialHashId)
-  const archivedContainer = archivedTarget?.closest('[data-archived-sections-container="true"]')
+  const directTarget = document.getElementById(initialHashId)
   const characterPanel = document.querySelector('[data-commission-view-panel="character"]')
+  const legacyTarget = !directTarget && characterPanel instanceof HTMLElement
+    ? findLegacyTarget(characterPanel, initialHashId)
+    : null
+  const resolvedTarget = directTarget ?? legacyTarget
+  const archivedContainer = resolvedTarget?.closest('[data-archived-sections-container="true"]')
   if (archivedContainer instanceof HTMLElement && characterPanel instanceof HTMLElement) {
     archivedContainer.classList.remove('hidden')
     characterPanel.querySelector('[data-archived-divider="true"]')?.classList.remove('hidden')
     characterPanel.querySelector('[data-archived-sections-placeholder="true"]')?.classList.add('hidden')
     characterPanel.dataset.archivedVisibility = 'visible'
+  }
+  if (!directTarget && legacyTarget instanceof HTMLElement) {
+    legacyTarget.scrollIntoView()
   }
 }
 </script>

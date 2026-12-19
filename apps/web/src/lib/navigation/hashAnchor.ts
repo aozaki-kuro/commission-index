@@ -4,6 +4,7 @@ const ACTIVE_VIEW_PANEL_SELECTOR
   = '[data-commission-view-panel][data-commission-view-active="true"]'
 const BACKSLASH_PATTERN = /\\/g
 const DOUBLE_QUOTE_PATTERN = /"/g
+const LEGACY_COMMISSION_HASH_ID_PATTERN = /^(.+)-commission-([\da-f]{8}-[\da-f]{4}-[1-8][\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12})$/
 // Absorbs subpixel offsets left by the browser's own jump to the target.
 const HASH_TOP_TOLERANCE_PX = 2
 
@@ -22,6 +23,22 @@ function escapeAttributeSelectorValue(value: string) {
 
 const getExactIdSelector = (id: string) => `[id="${escapeAttributeSelectorValue(id)}"]`
 
+function findLegacyCommissionHashTarget(id: string): HTMLElement | null {
+  const match = LEGACY_COMMISSION_HASH_ID_PATTERN.exec(id)
+  if (!match)
+    return null
+
+  const [, legacySectionId, publicId] = match
+  const activePanel = document.querySelector<HTMLElement>(ACTIVE_VIEW_PANEL_SELECTOR)
+  const root: ParentNode = activePanel ?? document
+  const exactKeySelector = `[data-commission-search-key="${escapeAttributeSelectorValue(`${legacySectionId}::${publicId}`)}"]`
+  const target = root.querySelector<HTMLElement>(exactKeySelector)
+    ?? root.querySelector<HTMLElement>(`[data-commission-search-key$="::${publicId}"]`)
+  return target && !target.closest(INACTIVE_VIEW_PANEL_SELECTOR)
+    ? target
+    : null
+}
+
 export function getHashTarget(hash: string): HTMLElement | null {
   if (!hash || !hash.startsWith('#'))
     return null
@@ -32,7 +49,7 @@ export function getHashTarget(hash: string): HTMLElement | null {
 
   const directMatch = document.getElementById(id)
   if (!directMatch)
-    return null
+    return findLegacyCommissionHashTarget(id)
 
   if (!directMatch.closest(INACTIVE_VIEW_PANEL_SELECTOR)) {
     return directMatch
