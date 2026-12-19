@@ -3,7 +3,6 @@ import { mountScrollDepthTracker } from '@features/home/commission/scrollDepthTr
 import { mountUnpublishedInterestButtons } from '@features/home/commission/unpublishedInterestClient'
 import { mountFloatingButtonsAutoHide } from '@features/home/nav/hamburger/floatingButtonsAutoHide'
 import { mountMobileHamburgerMenu } from '@features/home/nav/hamburger/mobileHamburgerMenu'
-import { mountMobileKeywordButton } from '@features/home/nav/hamburger/mobileKeywordButton'
 import { mountSidebarNavEnhancer } from '@features/home/nav/sidebarNavEnhancer'
 import { ANALYTICS_EVENTS } from '@lib/analytics/events'
 import { trackRybbitEvent } from '@lib/analytics/track'
@@ -13,7 +12,6 @@ import { trackRybbitEvent } from '@lib/analytics/track'
 export const deferredMounts = {
   mountSidebarNavEnhancer: () => mountSidebarNavEnhancer(),
   mountMobileHamburgerMenu: () => mountMobileHamburgerMenu(),
-  mountMobileKeywordButton: () => mountMobileKeywordButton(),
   mountMobileViewModeTabs: () => mountMobileViewModeTabs(),
   mountUnpublishedInterestButtons: () =>
     mountUnpublishedInterestButtons({

@@ -755,7 +755,7 @@ export function initSearchController(
     browseTriggerEl.addEventListener('pointerdown', prepareSearchInteraction)
     browseTriggerEl.addEventListener('focus', prepareSearchInteraction)
   }
-  // Covers every opener, including the mobile floating keyword button outside this island.
+  // Covers every opener, including the left slot of the mobile floating capsule outside this island.
   browsePopoverEl?.addEventListener('beforetoggle', prepareSearchInteraction)
 
   const browsePopoverClose = browsePopoverEl
