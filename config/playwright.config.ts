@@ -33,7 +33,7 @@ const adminProject = {
 
 const webServer = {
   cwd: rootDir,
-  command: `${fixtureEnv} node --import tsx apps/admin-worker/scripts/writeOfflineFactSource.ts && ${fixtureEnv} ASTRO_DEV_BACKGROUND=0 pnpm -C apps/web run dev:offline --host 127.0.0.1 --port 4173 --ignore-lock`,
+  command: `${fixtureEnv} node --import tsx apps/admin-worker/scripts/writeOfflineFactSource.ts && ${fixtureEnv} ASTRO_DEV_BACKGROUND=0 ASTRO_DISABLE_DEV_TOOLBAR=1 pnpm -C apps/web run dev:offline --host 127.0.0.1 --port 4173 --ignore-lock`,
   url: 'http://127.0.0.1:4173',
   timeout: 120_000,
   reuseExistingServer,

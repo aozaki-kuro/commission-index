@@ -1,7 +1,6 @@
 import { HAMBURGER_MENU_MOUNTED_CHANGE_EVENT, HAMBURGER_MENU_OPEN_CHANGE_EVENT } from '@features/home/events'
 
 const HAMBURGER_SELECTOR = '[data-mobile-hamburger="true"]'
-const KEYWORD_ROOT_SELECTOR = '[data-mobile-keyword-button-root="true"]'
 const SEARCH_BROWSE_TRIGGER_SELECTOR = '#search-browse-trigger'
 const SEARCH_SECTION_SELECTOR = '#commission-search'
 const AGE_GATE_ROOT_SELECTOR = '[data-age-gate-root]'
@@ -29,11 +28,9 @@ export function mountFloatingButtonsAutoHide({
   doc = document,
 }: MountFloatingButtonsAutoHideOptions = {}) {
   const hamburger = doc.querySelector<HTMLElement>(HAMBURGER_SELECTOR)
-  const keywordRoot = doc.querySelector<HTMLElement>(KEYWORD_ROOT_SELECTOR)
   const topControlAnchor = doc.querySelector<HTMLElement>(SEARCH_BROWSE_TRIGGER_SELECTOR)
     ?? doc.querySelector<HTMLElement>(SEARCH_SECTION_SELECTOR)
-  const roots = [hamburger, keywordRoot].filter((root): root is HTMLElement => root !== null)
-  if (roots.length === 0)
+  if (!hamburger)
     return () => {}
 
   let lastY = win.scrollY
@@ -42,19 +39,19 @@ export function mountFloatingButtonsAutoHide({
   let observer: IntersectionObserver | null = null
 
   const isHamburgerActive = () =>
-    hamburger?.dataset.mobileHamburgerMounted === 'true'
-    || hamburger?.dataset.mobileHamburgerOpen === 'true'
+    hamburger.dataset.mobileHamburgerMounted === 'true'
+    || hamburger.dataset.mobileHamburgerOpen === 'true'
 
   const isHamburgerOpen = () =>
-    hamburger?.dataset.mobileHamburgerOpen === 'true'
+    hamburger.dataset.mobileHamburgerOpen === 'true'
 
-  const hasRootKeyboardFocus = (root: HTMLElement | null, focusTarget: EventTarget | null = doc.activeElement) => {
-    if (!root || !(focusTarget instanceof Element))
+  const hasRootKeyboardFocus = (focusTarget: EventTarget | null = doc.activeElement) => {
+    if (!(focusTarget instanceof Element))
       return false
-    return root.contains(focusTarget) && focusTarget.matches(':focus-visible')
+    return hamburger.contains(focusTarget) && focusTarget.matches(':focus-visible')
   }
 
-  // Keep both floating buttons hidden until the top search/tags row has scrolled past the top edge of the viewport;
+  // Keep the floating capsule hidden until the top search/tags row has scrolled past the top edge of the viewport;
   // checking bottom > 0 also prevents a flash on short phones where the tag row starts just below the initial fold.
   const isTopControlNotScrolledPast = () => {
     if (!topControlAnchor)
@@ -65,23 +62,14 @@ export function mountFloatingButtonsAutoHide({
 
   const syncSearchVisible = (focusTarget: EventTarget | null = doc.activeElement) => {
     const topVisible = isTopControlNotScrolledPast()
-    if (keywordRoot) {
-      keywordRoot.toggleAttribute(
-        SEARCH_VISIBLE_ATTRIBUTE,
-        topVisible && !hasRootKeyboardFocus(keywordRoot, focusTarget),
-      )
-    }
-    if (hamburger) {
-      hamburger.toggleAttribute(
-        SEARCH_VISIBLE_ATTRIBUTE,
-        topVisible && !isHamburgerOpen() && !hasRootKeyboardFocus(hamburger, focusTarget),
-      )
-    }
+    hamburger.toggleAttribute(
+      SEARCH_VISIBLE_ATTRIBUTE,
+      topVisible && !isHamburgerOpen() && !hasRootKeyboardFocus(focusTarget),
+    )
   }
 
   const setHidden = (hidden: boolean) => {
-    for (const root of roots)
-      root.toggleAttribute(HIDDEN_ATTRIBUTE, hidden)
+    hamburger.toggleAttribute(HIDDEN_ATTRIBUTE, hidden)
   }
 
   const showNow = () => {
@@ -101,7 +89,7 @@ export function mountFloatingButtonsAutoHide({
     const active = doc.activeElement
     // Pointer taps also focus buttons/summaries (Chrome) and scrolling never blurs them, so only
     // keyboard-originated focus may pin; otherwise one toggle tap would disable auto-hide for good.
-    if (active && roots.some(root => root.contains(active)) && active.matches(':focus-visible'))
+    if (active && hamburger.contains(active) && active.matches(':focus-visible'))
       return true
     return isAgeGateOpen(doc)
   }
@@ -158,10 +146,8 @@ export function mountFloatingButtonsAutoHide({
   win.addEventListener('resize', onResize, { passive: true })
   win.addEventListener(HAMBURGER_MENU_MOUNTED_CHANGE_EVENT, showNow)
   win.addEventListener(HAMBURGER_MENU_OPEN_CHANGE_EVENT, showNow)
-  for (const root of roots) {
-    root.addEventListener('focusin', showNow)
-    root.addEventListener('focusout', onRootFocusOut)
-  }
+  hamburger.addEventListener('focusin', showNow)
+  hamburger.addEventListener('focusout', onRootFocusOut)
 
   return () => {
     observer?.disconnect()
@@ -170,10 +156,8 @@ export function mountFloatingButtonsAutoHide({
     win.removeEventListener('resize', onResize)
     win.removeEventListener(HAMBURGER_MENU_MOUNTED_CHANGE_EVENT, showNow)
     win.removeEventListener(HAMBURGER_MENU_OPEN_CHANGE_EVENT, showNow)
-    for (const root of roots) {
-      root.removeEventListener('focusin', showNow)
-      root.removeEventListener('focusout', onRootFocusOut)
-    }
+    hamburger.removeEventListener('focusin', showNow)
+    hamburger.removeEventListener('focusout', onRootFocusOut)
     if (rafId !== null)
       win.cancelAnimationFrame(rafId)
     rafId = null

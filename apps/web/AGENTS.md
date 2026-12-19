@@ -69,18 +69,18 @@ scripts and their static imports (never lazy `import(...)` / `__vite__mapDeps` c
 - **Generated-data getters:** `data/cachedOutsideDev.ts` is the one "re-read in dev, cache in a build" wrapper; use it
   for a plain getter and keep bespoke caches (per-limit, path/mtime keyed) as they are.
 - **Deferred mounts:** `homePageClient.ts` mounts the critical group statically and loads every other mount
-  (sidebar, hamburger, keyword button, mobile tabs, interest buttons, floating-button auto-hide,
+  (sidebar, hamburger, mobile tabs, interest buttons, floating-button auto-hide,
   scroll depth) from `homePageDeferredMounts.ts` through one `import()` at idle, so they stay out of the eager entry
   chunk. A teardown before the chunk resolves skips the mounts; order lives in `DEFERRED_MOUNT_ORDER`. Do not import
   a deferred module statically from a critical one, or the chunk split is lost.
-- **Floating buttons auto-hide:** below `lg` the hamburger and keyword-button roots get `data-floating-hidden` (one controller, `nav/hamburger/floatingButtonsAutoHide.ts`, mounted from `homePageClient.ts`) while scrolling down; never hidden near the top/bottom, while a menu is open, keyboard focus is inside, or the age gate is open. CSS-only hide (no `aria-hidden`/`inert`). Both roots (`MobileHamburgerMenu.astro` and `MobileKeywordButton.astro`) also set `data-floating-search-visible` until `#search-browse-trigger` (falling back to `#commission-search`) scrolls past the top edge (`rect.bottom <= 0`, clearing for the hamburger while `data-mobile-hamburger-open="true"` via `HAMBURGER_MENU_OPEN_CHANGE_EVENT`, or when keyboard-focused) so neither floating button ever collides with the first-screen search/tag/tab rows on any mobile viewport height; on the first screen `<lg`, the masthead inline trigger beside `<h1>` (`[data-mobile-hamburger-inline-toggle="true"]` in `Description.astro`) opens the same menu (an inline script queues pre-`astro:page-load` clicks via `data-pending-open` and `homePageClient.ts` starts deferred loading immediately when set). Keep auto-hide transforms on `[data-mobile-hamburger-toggle-wrap="true"]`, never on `[data-mobile-hamburger]`, so the `fixed inset-0` panel/backdrop never inherit a transformed containing block.
-  They stay hidden while the reader pauses and return on ~8px of upward travel, like iOS Safari's toolbar (owner ruled
-  2026-11-02): a pause is when the reader is looking at the artwork under them, and scroll-pause-scroll reading would
+- **Floating buttons auto-hide:** below `lg` the bottom-center dual-slot floating capsule (`[data-mobile-hamburger="true"]` in `MobileHamburgerMenu.astro`, `bottom-[max(1.25rem,env(safe-area-inset-bottom))]`, left `Tags` opening `#search-browse-popover` and right `Menu` opening `#mobile-character-menu`, sharing one single frosted glass shell `[data-mobile-floating-shell="true"]` that contracts `6rem -> 2.5rem` into the centered `×` close button `[data-mobile-hamburger-close="true"]` with asymmetric icon timing so glass rings never stack mid-transition) gets `data-floating-hidden` (`nav/hamburger/floatingButtonsAutoHide.ts`, mounted from `homePageClient.ts`) while scrolling down; never hidden near the top/bottom, while the menu is open, keyboard focus is inside, or the age gate is open. CSS-only hide (no `aria-hidden`/`inert`). The root also sets `data-floating-search-visible` until `#search-browse-trigger` (falling back to `#commission-search`) scrolls past the top edge (`rect.bottom <= 0`, clearing while `data-mobile-hamburger-open="true"` via `HAMBURGER_MENU_OPEN_CHANGE_EVENT`, or when keyboard-focused) so the capsule never collides with the first-screen search/tag/tab rows on any mobile viewport height; on the first screen `<lg`, the masthead inline trigger beside `<h1>` (`[data-mobile-hamburger-inline-toggle="true"]` in `Description.astro`) opens the same menu (an inline script queues pre-`astro:page-load` clicks via `data-pending-open` and `homePageClient.ts` starts deferred loading immediately when set, and `[data-mobile-floating-shell]` stays `2.5rem` while `data-floating-search-visible` + `data-mobile-hamburger-mounted="true"` so first-screen open/close glides as a pure 40px circle without expanding to 96px). Keep auto-hide transforms on `[data-mobile-hamburger-toggle-wrap="true"]`, never on `[data-mobile-hamburger]`, so the `fixed inset-0` panel/backdrop never inherit a transformed containing block; never put `pointer-events-auto` directly on `[data-mobile-floating-capsule]` or its buttons.
+  It stays hidden while the reader pauses and returns on ~8px of upward travel, like iOS Safari's toolbar (owner ruled
+  2026-11-02): a pause is when the reader is looking at the artwork under it, and scroll-pause-scroll reading would
   flash an idle reveal in and out. Do not add a show-on-idle timer.
 - **Mobile hamburger menu:** a full-screen frosted panel styled after apple.com's mobile menu (every link one
   28px/600 tier in the page's heading ink `gray-800`/`gray-100`, hovered only by the site link opacity via
   `data-link-style` — no color hover or `transition-colors`, which would stack on it; group labels are the quiet `text-sm` gray-500/400 sentence-case label and never hover-recolor, rows staggered in via `--i` on `[data-mobile-hamburger-row]`). The panel is
-  `z-65`, below the toggle's `z-70` inside the root's stacking context, so the X stays clickable on top of it.
+  `z-65`, below the toggle wrap's `z-70` inside the root's stacking context, so the centered `×` stays clickable on top of it.
   Link rows size from `--menu-rows` (utilities + active characters): rows and the three group gaps (`--menu-gap`, 0.6
   row) shrink together from 28px toward ~17px so the default view, language row included, fits one screen, then
   scroll. Change the panel padding, section labels or language row and the `18.25rem` in its scoped CSS must follow.
@@ -100,10 +100,9 @@ scripts and their static imports (never lazy `import(...)` / `__vite__mapDeps` c
   the landed section instead of pulling keyboard users back to the top. Crossing `min-width: 64rem` (`lg`) while open
   closes the menu and releases `<html>` scroll lock. The panel is `inert` whenever it is not open, the close transition included. The search
   action runs on `click` (pointerdown only prevents default), so a touch that becomes a scroll never fires it.
-  `STYLES.floatingButton` (blur included; no inline `backdrop-filter`) is shared with the mobile keyword button (it
-  opens the browse popover from above the hamburger), the mobile browse panel's X and the desktop back-to-top button
-  (every 40px round button, icons `size-5`, dark surface `gray-900/80` like the menus). Its hairline ring plus a tight
-  and a wide shadow keep the buttons apart from artwork behind them; do not soften them back. Only `listItem` belongs
+  `STYLES.floatingButton` (blur included; no inline `backdrop-filter`) is shared with the mobile browse panel's centered `×` and the desktop back-to-top button
+  (every 40px round button, icons `size-5`, dark surface `gray-900/80` like the menus); `STYLES.floatingCapsule` and `STYLES.floatingCapsuleSlot` share the same neutral frosted material for `[data-mobile-floating-shell]` (which contracts to 40px for `[data-mobile-hamburger-close="true"]`). Its hairline ring plus a tight
+  and a wide shadow keep the controls apart from artwork behind them; do not soften them back. Only `listItem` belongs
   to this menu.
 - **Desktop sidebars:** landmark section ids are `#home-controls` and `#character-list`. Both sidebars are left-aligned, so `#character-list` (and its back-to-top wrapper) keep `pl-[clamp(1rem,calc(50vw-31rem),3rem)]` to preserve the `4rem` (`64px`) optical gap from `<main>` at `>= 1088px` while scaling down to `1rem` at `1024px` without clipping. Every link and toggle is one ink, `gray-700`/`gray-200` (the selected view toggle
   `gray-900`/white, kept in sync by `sidebarNavEnhancer.ts`), hovered only by the site link opacity; same no-color-hover
@@ -127,7 +126,7 @@ scripts and their static imports (never lazy `import(...)` / `__vite__mapDeps` c
   line-height still comes from the element), and 13px auxiliary text is `text-caption` (`--text-caption: 0.8125rem`); do not write `text-[11px]`. The `2xs` token is `11px`, not rem, in both apps so
   it means one thing (admin's mobile nav relies on it not scaling). z-index uses bare Tailwind steps (`z-70`), never
   `z-[70]`; current layers: page 10–30 (image overlay, suggestion list, sidebars, back-to-top), image notice 50,
-  hamburger backdrop/panel/toggle 60/65/70, floating button roots 80, age gate 90.
+  hamburger backdrop/panel/toggle 60/65/70, floating capsule root 80, age gate 90.
 - **Menu material and motion:** every floating menu (browse and help popovers, suggestion list) uses the
   `menu-glass` utility in `globals.css`; do not restate its classes. A breakpoint or variant utility layered on top
   wins over its `dark:` tint, so put per-breakpoint tints in scoped CSS with a dark override (the mobile browse panel does).

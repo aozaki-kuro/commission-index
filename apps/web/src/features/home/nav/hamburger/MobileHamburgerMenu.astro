@@ -51,7 +51,8 @@ const languageRow = archivedToggleRow + 1
   data-mobile-hamburger-close-label={controls.closeNavigationMenu}
   data-floating-search-visible
   class="
-    group pointer-events-none fixed right-8 bottom-8 z-80
+    group pointer-events-none fixed inset-x-0
+    bottom-[max(1.25rem,env(safe-area-inset-bottom))] z-80 flex justify-center
     lg:hidden
   "
 >
@@ -67,7 +68,7 @@ const languageRow = archivedToggleRow + 1
   <div
     data-mobile-hamburger-toggle-wrap="true"
     class="
-      pointer-events-auto relative z-70
+      pointer-events-auto relative z-70 flex items-center justify-center
       transition-[opacity,translate] duration-200
       group-data-[floating-hidden]:pointer-events-none
       group-data-[floating-hidden]:translate-y-[calc(100%+2rem)]
@@ -79,27 +80,64 @@ const languageRow = archivedToggleRow + 1
       motion-reduce:group-data-[floating-search-visible]:translate-y-0
     "
   >
-    <button
-      type="button"
-      data-mobile-hamburger-toggle="true"
-      class={STYLES.floatingButton}
-      aria-expanded="false"
-      aria-controls="mobile-character-menu"
-      aria-label={controls.openNavigationMenu}
+    {/* Single continuous frosted glass shell: contracts 6rem -> 2.5rem (96px -> 40px) like Apple's pill morph,
+        so there is never a double ring, stacked shadow, or overlapping glass artifact mid-transition. */}
+    <div
+      data-mobile-floating-shell="true"
+      class={STYLES.floatingCapsule}
     >
-      <span class="sr-only" data-mobile-hamburger-toggle-label>{controls.openNavigationMenu}</span>
-      <span
-        data-mobile-hamburger-toggle-icon="true"
-        class="
-          inline-flex size-5 transform items-center justify-center
-          transition-transform duration-300
-        "
-        aria-hidden="true"
+      {/* Dual-slot capsule: left opens Tags (matching first-screen left All tag), right opens Menu (matching masthead right icon). */}
+      <div
+        data-mobile-floating-capsule="true"
+        class="absolute inset-y-0 left-1/2 flex w-24 -translate-x-1/2 items-center p-0.5"
       >
-        <Icon data-mobile-hamburger-icon-menu="true" name="tabler:menu-2" class="size-5" aria-hidden="true" />
-        <Icon data-mobile-hamburger-icon-close="true" name="tabler:x" class="hidden size-5" aria-hidden="true" />
-      </span>
-    </button>
+        <button
+          type="button"
+          data-mobile-keyword-trigger="true"
+          popovertarget="search-browse-popover"
+          aria-label={controls.browseKeywordsButton}
+          class={STYLES.floatingCapsuleSlot}
+        >
+          <Icon name="tabler:tags" class="size-5" aria-hidden="true" />
+        </button>
+        <span data-mobile-capsule-divider="true" aria-hidden="true" class="h-4 w-px shrink-0 bg-black/10 dark:bg-white/15" />
+        <button
+          type="button"
+          data-mobile-hamburger-toggle="true"
+          class={STYLES.floatingCapsuleSlot}
+          aria-expanded="false"
+          aria-controls="mobile-character-menu"
+          aria-label={controls.openNavigationMenu}
+        >
+          <span class="sr-only" data-mobile-hamburger-toggle-label>{controls.openNavigationMenu}</span>
+          <Icon name="tabler:menu-2" class="size-5" aria-hidden="true" />
+        </button>
+      </div>
+
+      {/* Centered close control sharing the exact same glass shell. */}
+      <button
+        type="button"
+        data-mobile-hamburger-close="true"
+        aria-controls="mobile-character-menu"
+        aria-label={controls.closeNavigationMenu}
+        inert
+        class="
+          absolute inset-0 inline-flex items-center justify-center rounded-full
+          text-gray-900 hover:bg-gray-900/6
+          focus-visible:outline-2 focus-visible:outline-offset-2
+          focus-visible:outline-gray-500
+          dark:text-white dark:hover:bg-white/10
+          dark:focus-visible:outline-gray-400
+        "
+      >
+        <Icon
+          data-mobile-hamburger-close-icon="true"
+          name="tabler:x"
+          class="size-5"
+          aria-hidden="true"
+        />
+      </button>
+    </div>
   </div>
 
   {/* Full-screen frosted panel like apple.com's mobile menu; it sits under the toggle (z-70) so the X stays on top. */}
@@ -319,6 +357,137 @@ const languageRow = archivedToggleRow + 1
 </div>
 
 <style>
+  /* Single-shell pill <-> circle morph (Apple sheet/pill deceleration curve) with asymmetric icon handoff:
+     outgoing icons clear in ~100ms while pulled slightly inward, incoming icon blooms after a short delay so
+     neither glass rings nor icons ever stack into a messy cross-fade. */
+  [data-mobile-floating-shell] {
+    width: 6rem;
+    contain: layout style;
+    transition:
+      width 260ms cubic-bezier(0.32, 0.72, 0, 1),
+      background-color 200ms ease,
+      box-shadow 200ms ease;
+  }
+
+  [data-mobile-hamburger-open='true'] [data-mobile-floating-shell],
+  [data-mobile-hamburger][data-floating-search-visible][data-mobile-hamburger-mounted='true'] [data-mobile-floating-shell] {
+    width: 2.5rem;
+  }
+
+  [data-mobile-hamburger-open='true'] [data-mobile-floating-shell] {
+    transition-duration: 300ms, 200ms, 200ms;
+  }
+
+  [data-mobile-keyword-trigger],
+  [data-mobile-hamburger-toggle] {
+    opacity: 1;
+    scale: none;
+    translate: none;
+    transition:
+      opacity 180ms cubic-bezier(0.22, 1, 0.36, 1) 70ms,
+      scale 220ms cubic-bezier(0.32, 0.72, 0, 1) 50ms,
+      translate 220ms cubic-bezier(0.32, 0.72, 0, 1) 50ms,
+      background-color 150ms ease;
+  }
+
+  [data-mobile-capsule-divider] {
+    opacity: 1;
+    scale: none;
+    transition:
+      opacity 160ms cubic-bezier(0.22, 1, 0.36, 1) 70ms,
+      scale 180ms cubic-bezier(0.32, 0.72, 0, 1) 50ms;
+  }
+
+  [data-mobile-hamburger-open='true'] [data-mobile-floating-capsule],
+  [data-mobile-hamburger][data-floating-search-visible][data-mobile-hamburger-mounted='true'] [data-mobile-floating-capsule] {
+    pointer-events: none;
+  }
+
+  [data-mobile-hamburger-open='true'] [data-mobile-keyword-trigger],
+  [data-mobile-hamburger][data-floating-search-visible][data-mobile-hamburger-mounted='true'] [data-mobile-keyword-trigger] {
+    opacity: 0;
+    scale: 0.78;
+    translate: 7px 0;
+    transition:
+      opacity 100ms ease-out 0ms,
+      scale 110ms ease-out 0ms,
+      translate 110ms ease-out 0ms,
+      background-color 150ms ease;
+  }
+
+  [data-mobile-hamburger-open='true'] [data-mobile-hamburger-toggle],
+  [data-mobile-hamburger][data-floating-search-visible][data-mobile-hamburger-mounted='true'] [data-mobile-hamburger-toggle] {
+    opacity: 0;
+    scale: 0.78;
+    translate: -7px 0;
+    transition:
+      opacity 100ms ease-out 0ms,
+      scale 110ms ease-out 0ms,
+      translate 110ms ease-out 0ms,
+      background-color 150ms ease;
+  }
+
+  [data-mobile-hamburger-open='true'] [data-mobile-capsule-divider],
+  [data-mobile-hamburger][data-floating-search-visible][data-mobile-hamburger-mounted='true'] [data-mobile-capsule-divider] {
+    opacity: 0;
+    scale: 1 0.3;
+    transition:
+      opacity 90ms ease-out 0ms,
+      scale 100ms ease-out 0ms;
+  }
+
+  [data-mobile-hamburger-close] {
+    pointer-events: none;
+    opacity: 0;
+    transition:
+      opacity 90ms ease-out 0ms,
+      background-color 150ms ease;
+  }
+
+  [data-mobile-hamburger-close-icon] {
+    scale: 0.72;
+    rotate: -45deg;
+    transition:
+      scale 110ms ease-out 0ms,
+      rotate 110ms ease-out 0ms;
+  }
+
+  [data-mobile-hamburger-open='true'] [data-mobile-hamburger-close] {
+    pointer-events: auto;
+    opacity: 1;
+    transition:
+      opacity 180ms cubic-bezier(0.22, 1, 0.36, 1) 75ms,
+      background-color 150ms ease;
+  }
+
+  [data-mobile-hamburger-open='true'] [data-mobile-hamburger-close-icon] {
+    scale: none;
+    rotate: none;
+    transition:
+      scale 260ms cubic-bezier(0.32, 0.72, 0, 1) 60ms,
+      rotate 260ms cubic-bezier(0.32, 0.72, 0, 1) 60ms;
+  }
+
+  /* On first-screen mount/close (while off-screen or gliding out), snap inner morph state with zero transition so
+     opening from the masthead trigger rises as a pure 40px circle rather than shrinking mid-flight from ~79px. */
+  [data-mobile-hamburger][data-floating-search-visible][data-mobile-hamburger-mounted='true'] [data-mobile-floating-shell],
+  [data-mobile-hamburger][data-floating-search-visible][data-mobile-hamburger-mounted='true'] [data-mobile-keyword-trigger],
+  [data-mobile-hamburger][data-floating-search-visible][data-mobile-hamburger-mounted='true'] [data-mobile-hamburger-toggle],
+  [data-mobile-hamburger][data-floating-search-visible][data-mobile-hamburger-mounted='true'] [data-mobile-capsule-divider],
+  [data-mobile-hamburger][data-floating-search-visible][data-mobile-hamburger-mounted='true'] [data-mobile-hamburger-close],
+  [data-mobile-hamburger][data-floating-search-visible][data-mobile-hamburger-mounted='true'] [data-mobile-hamburger-close-icon] {
+    transition: none;
+  }
+
+  [data-mobile-hamburger][data-floating-search-visible][data-mobile-hamburger-mounted='true'] [data-mobile-hamburger-close] {
+    opacity: 1;
+  }
+
+  [data-mobile-hamburger][data-floating-search-visible][data-mobile-hamburger-mounted='true'] [data-mobile-hamburger-close-icon] {
+    scale: none;
+    rotate: none;
+  }
+
   /* apple.com's menu motion: rows fade and drop in, staggered, with its cubic-bezier(0.4, 0, 0.6, 1). Closing is flat. */
   /* Rows shrink from Apple's ~52px toward 32px so the default view (three utilities, the active characters and the
      language row) fits one screen; past that floor, or with archived or the timeline open, the panel scrolls. The three
@@ -366,8 +535,17 @@ const languageRow = archivedToggleRow + 1
   }
 
   @media (prefers-reduced-motion: reduce) {
-    [data-mobile-hamburger-row] {
+    [data-mobile-hamburger-row],
+    [data-mobile-floating-shell],
+    [data-mobile-keyword-trigger],
+    [data-mobile-hamburger-toggle],
+    [data-mobile-capsule-divider],
+    [data-mobile-hamburger-close],
+    [data-mobile-hamburger-close-icon] {
       transform: none;
+      translate: none;
+      scale: none;
+      rotate: none;
       transition-delay: 0ms !important;
     }
   }
