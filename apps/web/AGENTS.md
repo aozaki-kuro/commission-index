@@ -73,7 +73,7 @@ scripts and their static imports (never lazy `import(...)` / `__vite__mapDeps` c
   scroll depth) from `homePageDeferredMounts.ts` through one `import()` at idle, so they stay out of the eager entry
   chunk. A teardown before the chunk resolves skips the mounts; order lives in `DEFERRED_MOUNT_ORDER`. Do not import
   a deferred module statically from a critical one, or the chunk split is lost.
-- **Floating buttons auto-hide:** below `lg` the hamburger and keyword-button roots get `data-floating-hidden` (one controller, `nav/hamburger/floatingButtonsAutoHide.ts`, mounted from `homePageClient.ts`) while scrolling down; never hidden near the top/bottom, while a menu is open, keyboard focus is inside, or the age gate is open. CSS-only hide (no `aria-hidden`/`inert`). The keyword button root (`MobileKeywordButton.astro`) also sets `data-floating-search-visible` while `#search-browse-trigger` is in the viewport (clearing once scrolled out or focused via keyboard) so it never collides with `All ▾` on the first screen.
+- **Floating buttons auto-hide:** below `lg` the hamburger and keyword-button roots get `data-floating-hidden` (one controller, `nav/hamburger/floatingButtonsAutoHide.ts`, mounted from `homePageClient.ts`) while scrolling down; never hidden near the top/bottom, while a menu is open, keyboard focus is inside, or the age gate is open. CSS-only hide (no `aria-hidden`/`inert`). Both roots (`MobileHamburgerMenu.astro` and `MobileKeywordButton.astro`) also set `data-floating-search-visible` until `#search-browse-trigger` (falling back to `#commission-search`) scrolls past the top edge (`rect.bottom <= 0`, clearing for the hamburger while `data-mobile-hamburger-open="true"` via `HAMBURGER_MENU_OPEN_CHANGE_EVENT`, or when keyboard-focused) so neither floating button ever collides with the first-screen search/tag/tab rows on any mobile viewport height; on the first screen `<lg`, the masthead inline trigger beside `<h1>` (`[data-mobile-hamburger-inline-toggle="true"]` in `Description.astro`) opens the same menu (an inline script queues pre-`astro:page-load` clicks via `data-pending-open` and `homePageClient.ts` starts deferred loading immediately when set). Keep auto-hide transforms on `[data-mobile-hamburger-toggle-wrap="true"]`, never on `[data-mobile-hamburger]`, so the `fixed inset-0` panel/backdrop never inherit a transformed containing block.
   They stay hidden while the reader pauses and return on ~8px of upward travel, like iOS Safari's toolbar (owner ruled
   2026-11-02): a pause is when the reader is looking at the artwork under them, and scroll-pause-scroll reading would
   flash an idle reveal in and out. Do not add a show-on-idle timer.
@@ -95,8 +95,10 @@ scripts and their static imports (never lazy `import(...)` / `__vite__mapDeps` c
   (its CSS transform transition drives the open stagger); move its children instead. The panel scrolls, so FLIP
   measures in scroll-content coordinates: snapping to a shorter layout clamps `scrollTop`, and the slide restores it and
   carries the panel content down by the clamp so the clamp at settle does not jump.
-  Opening moves focus to the first enabled control in the panel after the mount frame; closing returns it to the
-  toggle if it was inside. The panel is `inert` whenever it is not open, the close transition included. The search
+  Opening moves focus to the first enabled control in the panel after the mount frame; dismissing returns it to the
+  trigger that opened the menu (`lastOpener`, falling back to the floating toggle), while nav link jumps hand focus to
+  the landed section instead of pulling keyboard users back to the top. Crossing `min-width: 64rem` (`lg`) while open
+  closes the menu and releases `<html>` scroll lock. The panel is `inert` whenever it is not open, the close transition included. The search
   action runs on `click` (pointerdown only prevents default), so a touch that becomes a scroll never fires it.
   `STYLES.floatingButton` (blur included; no inline `backdrop-filter`) is shared with the mobile keyword button (it
   opens the browse popover from above the hamburger), the mobile browse panel's X and the desktop back-to-top button

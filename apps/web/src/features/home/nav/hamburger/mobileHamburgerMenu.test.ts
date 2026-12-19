@@ -7,7 +7,9 @@ import { mountMobileHamburgerMenu } from './mobileHamburgerMenu'
 function mountFixture() {
   document.body.innerHTML = `
     <div id="main-shell"></div>
+    <section id="a"></section>
     <button id="outside-btn" type="button">Outside</button>
+    <button type="button" data-mobile-hamburger-inline-toggle="true" aria-expanded="false">Open nav</button>
     <div data-mobile-hamburger="true" data-mobile-hamburger-open-label="Open nav" data-mobile-hamburger-close-label="Close nav">
       <button type="button" data-mobile-hamburger-toggle="true">
         <span data-mobile-hamburger-toggle-label>Open nav</span>
@@ -114,6 +116,7 @@ describe('mobileHamburgerMenu', () => {
 
     const cleanup = mountMobileHamburgerMenu()
     const toggle = document.querySelector<HTMLButtonElement>('[data-mobile-hamburger-toggle="true"]')!
+    const inlineToggle = document.querySelector<HTMLButtonElement>('[data-mobile-hamburger-inline-toggle="true"]')!
     const archivedToggle = document.querySelector<HTMLButtonElement>('[data-mobile-character-section-key="archived"]')!
     const activePanel = document.querySelector<HTMLElement>('[data-mobile-character-section-panel="active"]')!
     const archivedPanel = document.querySelector<HTMLElement>('[data-mobile-character-section-panel="archived"]')!
@@ -130,6 +133,56 @@ describe('mobileHamburgerMenu', () => {
     }))
     expect(toggle.disabled).toBe(true)
     expect(toggle.getAttribute('aria-hidden')).toBe('true')
+    expect(inlineToggle.disabled).toBe(true)
+    expect(inlineToggle.getAttribute('aria-hidden')).toBe('true')
     cleanup()
+  })
+
+  it('opens from the masthead inline trigger, returns focus to it on Escape, moves focus to jumped sections, and unlocks scroll on lg breakpoint change', () => {
+    const mediaListeners: Array<(event: MediaQueryListEvent) => void> = []
+    vi.stubGlobal('matchMedia', vi.fn(() => ({
+      matches: false,
+      media: '',
+      addEventListener: (_type: string, listener: (event: MediaQueryListEvent) => void) => {
+        mediaListeners.push(listener)
+      },
+      removeEventListener: vi.fn(),
+    })))
+
+    const inlineToggle = document.querySelector<HTMLButtonElement>('[data-mobile-hamburger-inline-toggle="true"]')!
+    const root = document.querySelector<HTMLElement>('[data-mobile-hamburger="true"]')!
+    const navLink = document.querySelector<HTMLAnchorElement>('a[href="#a"]')!
+    const sectionA = document.getElementById('a')!
+    inlineToggle.dataset.pendingOpen = 'true'
+
+    const cleanup = mountMobileHamburgerMenu()
+    expect(inlineToggle.dataset.mobileHamburgerReady).toBe('true')
+    expect(inlineToggle.dataset.pendingOpen).toBeUndefined()
+    expect(root.dataset.mobileHamburgerOpen).toBe('true')
+    expect(inlineToggle.getAttribute('aria-expanded')).toBe('true')
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    expect(root.dataset.mobileHamburgerOpen).toBe('false')
+    expect(inlineToggle.getAttribute('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(inlineToggle)
+
+    vi.advanceTimersByTime(MENU_TRANSITION_MS)
+    inlineToggle.click()
+    navLink.focus()
+    navLink.click()
+    expect(root.dataset.mobileHamburgerOpen).toBe('false')
+    expect(document.activeElement).toBe(sectionA)
+
+    vi.advanceTimersByTime(MENU_TRANSITION_MS)
+    inlineToggle.click()
+    expect(document.documentElement.classList.contains('overflow-hidden')).toBe(true)
+    for (const listener of mediaListeners)
+      listener({ matches: true } as MediaQueryListEvent)
+    expect(root.dataset.mobileHamburgerOpen).toBe('false')
+    expect(root.dataset.mobileHamburgerMounted).toBe('false')
+    expect(document.documentElement.classList.contains('overflow-hidden')).toBe(false)
+
+    cleanup()
+    expect(inlineToggle.dataset.mobileHamburgerReady).toBeUndefined()
   })
 })
