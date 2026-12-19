@@ -10,7 +10,7 @@ import type {
   KeywordAliasEntry,
 } from '@commission-index/domain'
 
-const publicId = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
+const publicId = (n: number) => `${n.toString(16).padStart(4, '0')}0000-0000-4000-8000-${String(n).padStart(12, '0')}`
 
 const orchardSetGroupId = publicId(9001)
 

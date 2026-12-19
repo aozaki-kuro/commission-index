@@ -12,7 +12,7 @@ test.beforeEach(async ({ page }) => {
   })
 })
 
-const publicId = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
+const publicId = (n: number) => `${n.toString(16).padStart(4, '0')}0000-0000-4000-8000-${String(n).padStart(12, '0')}`
 
 async function sectionId(page: Page, displayName: string) {
   const href = await page
@@ -25,6 +25,10 @@ async function sectionId(page: Page, displayName: string) {
 }
 
 async function entryHash(page: Page, displayName: string, commissionId: number) {
+  return `#${await sectionId(page, displayName)}-${publicId(commissionId).replaceAll('-', '').slice(0, 7)}`
+}
+
+async function legacyEntryHash(page: Page, displayName: string, commissionId: number) {
   return `#${await sectionId(page, displayName)}-commission-${publicId(commissionId)}`
 }
 
@@ -55,10 +59,50 @@ test.describe('desktop deep links and sidebar', () => {
   test('deep link to a deferred active entry lands on it', async ({ page }) => {
     await page.goto('/')
     await expectFixtureData(page)
+    const updateHrefs = await page.locator('[data-home-update-link="true"]').evaluateAll(links => links.map(link => link.getAttribute('href') ?? ''))
+    expect(updateHrefs.length).toBeGreaterThan(0)
+    for (const href of updateHrefs) {
+      expect(href).toMatch(/^#[^#]+-[\da-f]{7}$/)
+      expect(href).not.toContain('-commission-')
+    }
+    const entryDateHrefs = await characterPanel(page).locator('[data-commission-entry="true"] a[href^="#"]').evaluateAll(links => links.map(link => link.getAttribute('href') ?? ''))
+    expect(entryDateHrefs.length).toBeGreaterThan(0)
+    for (const href of entryDateHrefs) {
+      expect(href).toMatch(/^#[^#]+-[\da-f]{7}$/)
+      expect(href).not.toContain('-commission-')
+    }
     const hash = await entryHash(page, '枫霜 Kaede', 202)
     await gotoFreshDocument(page, `/${hash}`)
     await expectFixtureData(page)
     await expectNearTop(characterPanel(page).locator(hash))
+  })
+
+  test('legacy UUID deep link expands archived pre-paint and lands on the entry', async ({ page }) => {
+    await page.goto('/')
+    await expectFixtureData(page)
+    const shortHash = await entryHash(page, 'Orion Vale', 302)
+    const legacyHash = await legacyEntryHash(page, 'Orion Vale', 302)
+
+    await page.route('**/*', route => route.request().resourceType() === 'script'
+      ? route.abort()
+      : route.continue())
+    await gotoFreshDocument(page, `/${legacyHash}`)
+    await expectFixtureData(page)
+    const inlineOnly = await page.evaluate(() => ({
+      visibility: document.querySelector<HTMLElement>('[data-commission-view-panel="character"]')
+        ?.dataset
+        .archivedVisibility,
+      scrollY: window.scrollY,
+    }))
+    expect(inlineOnly.visibility).toBe('visible')
+    expect(inlineOnly.scrollY).toBeGreaterThan(0)
+    await expectNearTop(characterPanel(page).locator(shortHash))
+    await page.unrouteAll()
+
+    await gotoFreshDocument(page, `/${legacyHash}`)
+    await expectFixtureData(page)
+    await expect(characterPanel(page)).toHaveAttribute('data-archived-visibility', 'visible')
+    await expectNearTop(characterPanel(page).locator(shortHash))
   })
 
   test('deep link to an archived entry expands archived and lands on it', async ({ page }) => {
@@ -140,6 +184,11 @@ test.describe('mobile navigation and restore', () => {
     await page.unrouteAll()
 
     await gotoFreshDocument(page, `/?view=timeline${hash}`)
+    await expectFixtureData(page)
+    await expectNearTop(timelineCopy)
+
+    const legacyHash = await legacyEntryHash(page, 'Lumi Verde', 101)
+    await gotoFreshDocument(page, `/?view=timeline${legacyHash}`)
     await expectFixtureData(page)
     await expectNearTop(timelineCopy)
   })

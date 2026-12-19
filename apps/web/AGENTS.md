@@ -43,7 +43,9 @@ scripts and their static imports (never lazy `import(...)` / `__vite__mapDeps` c
   when the hash (character view) targets an archived entry. `homeHashTarget.ts` owns the URL hash (on
   load, on `hashchange` and on a re-click of the current hash): it resolves it via `getHashTarget`, expands archived
   when needed and scrolls; sidebar and hamburger resolve their own clicks through the same helpers. Entry ids are
-  `<sectionId>-commission-<publicId>` and the same id appears in both the character and timeline panels;
+  `<sectionId>-<shortHash>` (`getCommissionEntryAnchorId`, 7+ hex chars disambiguated across visible commissions and
+  reserved DOM IDs, with legacy `<sectionId>-commission-<publicId>` fallback via `data-commission-search-key`) and the
+  same id appears in both the character and timeline panels;
   `getHashTarget` (`lib/navigation/hashAnchor.ts`) picks the copy in the active panel, so never resolve with a
   bare `getElementById`. The `?view=timeline` pre-paint script there gets the three view-mode toggle class tables
   from `nav/viewModeToggleClasses.ts` via `define:vars`, the same tables the sidebar, hamburger and mobile-tab mount
