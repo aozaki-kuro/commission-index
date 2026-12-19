@@ -20,7 +20,6 @@ function createMockMounts() {
   const deferredMounts = {
     mountSidebarNavEnhancer: make('sidebar'),
     mountMobileHamburgerMenu: make('hamburger'),
-    mountMobileKeywordButton: make('keywordBtn'),
     mountMobileViewModeTabs: make('viewTabs'),
     mountUnpublishedInterestButtons: make('interest'),
     mountFloatingButtonsAutoHide: make('floatingHide'),

@@ -23,12 +23,12 @@ import { applyViewModeToggleClasses, HAMBURGER_VIEW_MODE_TOGGLE_CLASSES } from '
 import { MENU_TRANSITION_MS } from './constants'
 
 const ROOT_SELECTOR = '[data-mobile-hamburger="true"]'
+const CAPSULE_SELECTOR = '[data-mobile-floating-capsule="true"]'
+const KEYWORD_TRIGGER_SELECTOR = '[data-mobile-keyword-trigger="true"]'
 const TOGGLE_SELECTOR = '[data-mobile-hamburger-toggle="true"]'
+const CLOSE_BUTTON_SELECTOR = '[data-mobile-hamburger-close="true"]'
 const INLINE_TOGGLE_SELECTOR = '[data-mobile-hamburger-inline-toggle="true"]'
 const TOGGLE_LABEL_SELECTOR = '[data-mobile-hamburger-toggle-label]'
-const TOGGLE_ICON_SELECTOR = '[data-mobile-hamburger-toggle-icon="true"]'
-const MENU_ICON_SELECTOR = '[data-mobile-hamburger-icon-menu="true"]'
-const CLOSE_ICON_SELECTOR = '[data-mobile-hamburger-icon-close="true"]'
 const BACKDROP_SELECTOR = '[data-mobile-hamburger-backdrop="true"]'
 const PANEL_SELECTOR = '[data-mobile-hamburger-panel="true"]'
 const SEARCH_ACTION_SELECTOR = '[data-mobile-hamburger-search-action="true"]'
@@ -111,12 +111,12 @@ export function mountMobileHamburgerMenu({
     ...depsOverrides,
   }
   const root = doc.querySelector<HTMLElement>(ROOT_SELECTOR)
+  const capsule = root?.querySelector<HTMLElement>(CAPSULE_SELECTOR) ?? null
+  const keywordTrigger = root?.querySelector<HTMLButtonElement>(KEYWORD_TRIGGER_SELECTOR) ?? null
   const toggle = root?.querySelector<HTMLButtonElement>(TOGGLE_SELECTOR) ?? null
+  const closeButton = root?.querySelector<HTMLButtonElement>(CLOSE_BUTTON_SELECTOR) ?? null
   const inlineToggle = doc.querySelector<HTMLButtonElement>(INLINE_TOGGLE_SELECTOR)
   const toggleLabel = root?.querySelector<HTMLElement>(TOGGLE_LABEL_SELECTOR) ?? null
-  const toggleIcon = root?.querySelector<HTMLElement>(TOGGLE_ICON_SELECTOR) ?? null
-  const menuIcon = root?.querySelector<HTMLElement>(MENU_ICON_SELECTOR) ?? null
-  const closeIcon = root?.querySelector<HTMLElement>(CLOSE_ICON_SELECTOR) ?? null
   const backdrop = root?.querySelector<HTMLButtonElement>(BACKDROP_SELECTOR) ?? null
   const panel = root?.querySelector<HTMLElement>(PANEL_SELECTOR) ?? null
   const navRoot = root?.querySelector<HTMLElement>(NAV_ROOT_SELECTOR) ?? null
@@ -204,6 +204,16 @@ export function mountMobileHamburgerMenu({
     root.classList.toggle('opacity-100', !ageGateOpen)
     toggle.disabled = ageGateOpen
     toggle.setAttribute('aria-hidden', String(ageGateOpen))
+    if (keywordTrigger) {
+      keywordTrigger.disabled = ageGateOpen
+      keywordTrigger.setAttribute('aria-hidden', String(ageGateOpen))
+    }
+    if (closeButton) {
+      closeButton.disabled = ageGateOpen
+      closeButton.setAttribute('aria-hidden', String(ageGateOpen))
+    }
+    capsule?.toggleAttribute('inert', open || ageGateOpen)
+    closeButton?.toggleAttribute('inert', !open || ageGateOpen)
     if (inlineToggle) {
       inlineToggle.disabled = ageGateOpen
       inlineToggle.setAttribute('aria-hidden', String(ageGateOpen))
@@ -213,9 +223,12 @@ export function mountMobileHamburgerMenu({
 
     root.dataset.mobileHamburgerMounted = mounted ? 'true' : 'false'
     root.dataset.mobileHamburgerOpen = open ? 'true' : 'false'
+    const toggleActionLabel = closeButton
+      ? openNavigationLabel
+      : (open ? closeNavigationLabel : openNavigationLabel)
     toggle.setAttribute('aria-expanded', String(open))
-    toggle.setAttribute('aria-label', open ? closeNavigationLabel : openNavigationLabel)
-    toggleLabel.textContent = open ? closeNavigationLabel : openNavigationLabel
+    toggle.setAttribute('aria-label', toggleActionLabel)
+    toggleLabel.textContent = toggleActionLabel
     panel.setAttribute('aria-hidden', String(!open))
     // Closed and closing alike: links must leave the tab order the moment the panel stops being the menu.
     panel.toggleAttribute('inert', !open)
@@ -232,12 +245,6 @@ export function mountMobileHamburgerMenu({
     panel.classList.toggle('opacity-100', open)
     panel.classList.toggle('pointer-events-none', !open)
     panel.classList.toggle('opacity-0', !open)
-
-    if (toggleIcon) {
-      toggleIcon.style.transform = open ? 'rotate(90deg)' : 'rotate(0deg)'
-    }
-    menuIcon?.classList.toggle('hidden', open)
-    closeIcon?.classList.toggle('hidden', !open)
 
     setHtmlScrollLocked(doc, open)
   }
@@ -267,15 +274,16 @@ export function mountMobileHamburgerMenu({
   const closeMenu = ({ restoreFocus = true, focusTarget = null }: { restoreFocus?: boolean, focusTarget?: HTMLElement | null } = {}) => {
     clearOpenRaf()
     settleCharacterSectionSlide?.()
-    const focusWasInPanel = panel.contains(doc.activeElement)
+    const focusWasInMenu = panel.contains(doc.activeElement)
+      || Boolean(closeButton?.contains(doc.activeElement))
     const wasOpen = open
     open = false
     syncOpenState()
     if (wasOpen)
       dispatchOpenChange(false)
-    // inert just blurred whatever had focus inside the panel; hand it back to the opener on dismiss,
-    // or to the landed section on nav jumps so the next Tab continues from there instead of jumping to top.
-    if (focusWasInPanel) {
+    // inert just blurred whatever had focus inside the menu or its close button; hand it back to the opener on
+    // dismiss, or to the landed section on nav jumps so the next Tab continues from there instead of jumping to top.
+    if (focusWasInMenu) {
       if (restoreFocus) {
         const returnTarget = lastOpener.isConnected && !lastOpener.disabled
           ? lastOpener
@@ -491,6 +499,12 @@ export function mountMobileHamburgerMenu({
     const target = event.target
     if (!(target instanceof Element))
       return
+
+    const clickedClose = target.closest<HTMLButtonElement>(CLOSE_BUTTON_SELECTOR)
+    if (clickedClose) {
+      closeMenu()
+      return
+    }
 
     const clickedToggle = target.closest<HTMLButtonElement>(TOGGLE_SELECTOR)
     if (clickedToggle) {

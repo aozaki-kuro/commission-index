@@ -132,9 +132,7 @@ const messages = getHomeLocaleMessages(normalizeHomeLocale(locale))
 
   /* Keep mobile floating roots hidden while the age gate is shown, including before deferred mounts hydrate. */
   html[data-age-gate-initial='open'] [data-mobile-hamburger],
-  html[data-age-gate-initial='open'] [data-mobile-keyword-button-root],
-  html[data-age-gate-open='true'] [data-mobile-hamburger],
-  html[data-age-gate-open='true'] [data-mobile-keyword-button-root] {
+  html[data-age-gate-open='true'] [data-mobile-hamburger] {
     opacity: 0;
     pointer-events: none;
     visibility: hidden;

@@ -22,10 +22,10 @@ describe('floatingButtonsAutoHide', () => {
     document.body.innerHTML = `
       <button id="search-browse-trigger" type="button">All</button>
       <div data-mobile-hamburger="true" data-mobile-hamburger-mounted="false" data-mobile-hamburger-open="false" data-floating-search-visible>
-        <button type="button" data-mobile-hamburger-toggle="true">Menu</button>
-      </div>
-      <div data-mobile-keyword-button-root="true" data-floating-search-visible>
-        <button type="button">Tags</button>
+        <div data-mobile-floating-capsule="true">
+          <button type="button" data-mobile-keyword-trigger="true">Tags</button>
+          <button type="button" data-mobile-hamburger-toggle="true">Menu</button>
+        </div>
       </div>
     `
 
@@ -65,50 +65,44 @@ describe('floatingButtonsAutoHide', () => {
     document.body.innerHTML = ''
   })
 
-  it('hides both floating buttons until #search-browse-trigger scrolls past the top edge, including short viewports', () => {
+  it('hides the floating capsule until #search-browse-trigger scrolls past the top edge, including short viewports', () => {
     const hamburger = document.querySelector<HTMLElement>('[data-mobile-hamburger="true"]')!
-    const keywordRoot = document.querySelector<HTMLElement>('[data-mobile-keyword-button-root="true"]')!
 
-    // Even when #search-browse-trigger starts below a short fold (top > innerHeight), bottom > 0 keeps both hidden.
+    // Even when #search-browse-trigger starts below a short fold (top > innerHeight), bottom > 0 keeps it hidden.
     triggerTop = 700
     const dispose = mountFloatingButtonsAutoHide()
     expect(hamburger.hasAttribute('data-floating-search-visible')).toBe(true)
-    expect(keywordRoot.hasAttribute('data-floating-search-visible')).toBe(true)
 
-    // Scrolling past the top edge clears the first-screen hide; nudging up reveals both.
+    // Scrolling past the top edge clears the first-screen hide; nudging up reveals the capsule.
     triggerTop = -40
     scrollY = 820
     window.dispatchEvent(new Event('scroll'))
     flushRaf()
     expect(hamburger.hasAttribute('data-floating-search-visible')).toBe(false)
-    expect(keywordRoot.hasAttribute('data-floating-search-visible')).toBe(false)
     expect(hamburger.hasAttribute('data-floating-hidden')).toBe(true)
 
     scrollY = 800
     window.dispatchEvent(new Event('scroll'))
     flushRaf()
     expect(hamburger.hasAttribute('data-floating-hidden')).toBe(false)
-    expect(keywordRoot.hasAttribute('data-floating-hidden')).toBe(false)
 
-    // Scrolling back above the tag row hides both floating buttons again.
+    // Scrolling back above the tag row hides the capsule again.
     triggerTop = 320
     scrollY = 260
     window.dispatchEvent(new Event('scroll'))
     flushRaf()
     expect(hamburger.hasAttribute('data-floating-search-visible')).toBe(true)
-    expect(keywordRoot.hasAttribute('data-floating-search-visible')).toBe(true)
 
     dispose()
   })
 
-  it('syncs first-screen hamburger visibility with open state so close slides out in sync with the panel', () => {
+  it('syncs first-screen visibility with open state so close slides out in sync with the panel', () => {
     const hamburger = document.querySelector<HTMLElement>('[data-mobile-hamburger="true"]')!
-    const keywordRoot = document.querySelector<HTMLElement>('[data-mobile-keyword-button-root="true"]')!
 
     const dispose = mountFloatingButtonsAutoHide()
     expect(hamburger.hasAttribute('data-floating-search-visible')).toBe(true)
 
-    // Pre-open mount frame keeps the button hidden until open flips true (avoiding a 2-frame ≡ flash).
+    // Pre-open mount frame keeps the capsule hidden until open flips true.
     hamburger.dataset.mobileHamburgerMounted = 'true'
     window.dispatchEvent(new CustomEvent(HAMBURGER_MENU_MOUNTED_CHANGE_EVENT, {
       detail: { mounted: true },
@@ -121,7 +115,6 @@ describe('floatingButtonsAutoHide', () => {
       detail: { open: true },
     }))
     expect(hamburger.hasAttribute('data-floating-search-visible')).toBe(false)
-    expect(keywordRoot.hasAttribute('data-floating-search-visible')).toBe(true)
 
     hamburger.dataset.mobileHamburgerOpen = 'false'
     window.dispatchEvent(new CustomEvent(HAMBURGER_MENU_OPEN_CHANGE_EVENT, {
@@ -132,12 +125,15 @@ describe('floatingButtonsAutoHide', () => {
     dispose()
   })
 
-  it('falls back to #commission-search when #search-browse-trigger is absent and reveals on keyboard focus', () => {
+  it('falls back to #commission-search when #search-browse-trigger is absent and reveals on keyboard focus in either capsule slot', () => {
     document.body.innerHTML = `
       <section id="commission-search"></section>
       <button id="outside" type="button">Outside</button>
       <div data-mobile-hamburger="true" data-mobile-hamburger-mounted="false" data-mobile-hamburger-open="false" data-floating-search-visible>
-        <button type="button" data-mobile-hamburger-toggle="true">Menu</button>
+        <div data-mobile-floating-capsule="true">
+          <button type="button" data-mobile-keyword-trigger="true">Tags</button>
+          <button type="button" data-mobile-hamburger-toggle="true">Menu</button>
+        </div>
       </div>
     `
     const searchSection = document.getElementById('commission-search')!
@@ -154,15 +150,23 @@ describe('floatingButtonsAutoHide', () => {
     })
 
     const hamburger = document.querySelector<HTMLElement>('[data-mobile-hamburger="true"]')!
+    const keywordTrigger = document.querySelector<HTMLButtonElement>('[data-mobile-keyword-trigger="true"]')!
     const toggle = document.querySelector<HTMLButtonElement>('[data-mobile-hamburger-toggle="true"]')!
     const outside = document.getElementById('outside')!
+    vi.spyOn(keywordTrigger, 'matches').mockImplementation(selector => selector === ':focus-visible')
     vi.spyOn(toggle, 'matches').mockImplementation(selector => selector === ':focus-visible')
 
     const dispose = mountFloatingButtonsAutoHide()
     expect(hamburger.hasAttribute('data-floating-search-visible')).toBe(true)
 
-    toggle.focus()
-    toggle.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+    keywordTrigger.focus()
+    keywordTrigger.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+    expect(hamburger.hasAttribute('data-floating-search-visible')).toBe(false)
+
+    keywordTrigger.dispatchEvent(new FocusEvent('focusout', {
+      bubbles: true,
+      relatedTarget: toggle,
+    }))
     expect(hamburger.hasAttribute('data-floating-search-visible')).toBe(false)
 
     toggle.dispatchEvent(new FocusEvent('focusout', {

@@ -1,3 +1,4 @@
+import process from 'node:process'
 import tailwindcss from '@tailwindcss/vite'
 import icon from 'astro-icon'
 import { defineConfig, fontProviders, sharpImageService } from 'astro/config'
@@ -6,6 +7,9 @@ import { DEFAULT_WEB_LOCALE, WEB_LOCALES } from './src/config/locales'
 
 export default defineConfig({
   output: 'static',
+  devToolbar: {
+    enabled: process.env.ASTRO_DISABLE_DEV_TOOLBAR !== '1',
+  },
   // Inline small Tailwind/scoped CSS bundles to remove render-blocking stylesheet RTTs.
   build: {
     inlineStylesheets: 'always',

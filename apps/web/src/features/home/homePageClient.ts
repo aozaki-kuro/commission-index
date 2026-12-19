@@ -24,7 +24,6 @@ type DeferredMountName = keyof DeferredMounts
 const DEFERRED_MOUNT_ORDER: readonly DeferredMountName[] = [
   'mountSidebarNavEnhancer',
   'mountMobileHamburgerMenu',
-  'mountMobileKeywordButton',
   'mountMobileViewModeTabs',
   'mountUnpublishedInterestButtons',
   'mountFloatingButtonsAutoHide',
