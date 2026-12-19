@@ -8,6 +8,7 @@ import { buildCommissionImageAlt } from '@features/home/commission/commissionIma
 import IllustratorInfo from '@features/home/commission/IllustratorInfo.astro'
 import ProtectedCommissionImage from '@features/home/commission/ProtectedCommissionImage.astro'
 import { getHomeLocaleMessages, normalizeHomeLocale } from '@features/home/i18n/homeLocale'
+import { getCommissionEntryAnchorId } from '@lib/characters/nav'
 import { parseAndFormatDate } from '@lib/date/format'
 import { resolveSourceImageByCommissionId } from '@lib/images/sourceImageRegistry'
 
@@ -65,12 +66,12 @@ const legacyAnchorIds = new Set<string>()
 : messages.listing.formatPartLabel(commission.partNumber),
     })
     const sourceImage = resolveSourceImageByCommissionId(commission.id)
-    const elementId = `${entryAnchorPrefix}-commission-${commission.publicId}`
+    const elementId = getCommissionEntryAnchorId(character, commission.publicId)
     const searchKey = buildCommissionSearchDomKey(entryAnchorPrefix, commission.publicId)
     const legacyAnchorId = compactDate
 ? `${entryAnchorPrefix}-${compactDate}`
 : ''
-    const shouldRenderLegacyAnchor = legacyAnchorId && !legacyAnchorIds.has(legacyAnchorId)
+    const shouldRenderLegacyAnchor = Boolean(legacyAnchorId) && legacyAnchorId !== elementId && !legacyAnchorIds.has(legacyAnchorId)
     if (shouldRenderLegacyAnchor) {
       legacyAnchorIds.add(legacyAnchorId)
     }
@@ -135,7 +136,7 @@ const legacyAnchorIds = new Set<string>()
         <IllustratorInfo
           locale={resolvedLocale}
           commission={commission}
-          kebabName={entryAnchorPrefix}
+          entryHash={`#${elementId}`}
           className="mt-6 mb-2 md:mt-8 md:mb-4"
         />
         </div>

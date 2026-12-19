@@ -127,21 +127,21 @@ describe('commissions aggregation and hidden filtering', () => {
       {
         Character: 'Alpha',
         Commissions: [
-          makeCommission({ id: 1, publicId: '00000000-0000-4000-8000-000000000001', commissionDate: '2026-03-01' }),
-          makeCommission({ id: 2, publicId: '00000000-0000-4000-8000-000000000002', commissionDate: '2026-01-15' }),
+          makeCommission({ id: 1, publicId: '10000000-0000-4000-8000-000000000001', commissionDate: '2026-03-01' }),
+          makeCommission({ id: 2, publicId: '20000000-0000-4000-8000-000000000002', commissionDate: '2026-01-15' }),
         ],
       },
       {
         Character: 'Beta',
         Commissions: [
-          makeCommission({ id: 3, publicId: '00000000-0000-4000-8000-000000000003', commissionDate: '2026-02-20' }),
-          makeCommission({ id: 4, publicId: '00000000-0000-4000-8000-000000000004', commissionDate: '2026-02-10' }),
+          makeCommission({ id: 3, publicId: '30000000-0000-4000-8000-000000000003', commissionDate: '2026-02-20' }),
+          makeCommission({ id: 4, publicId: '40000000-0000-4000-8000-000000000004', commissionDate: '2026-02-10' }),
         ],
       },
       {
         Character: 'ArchivedChar',
         Commissions: [
-          makeCommission({ id: 5, publicId: '00000000-0000-4000-8000-000000000005', commissionDate: '2026-04-01' }),
+          makeCommission({ id: 5, publicId: '50000000-0000-4000-8000-000000000005', commissionDate: '2026-04-01' }),
         ],
       },
     ]
@@ -150,21 +150,21 @@ describe('commissions aggregation and hidden filtering', () => {
     expect(summary.totalCommissions).toBe(5)
     expect(summary.entries).toEqual([
       {
-        key: '00000000-0000-4000-8000-000000000001',
+        key: '10000000-0000-4000-8000-000000000001',
         character: 'Alpha',
-        href: '#alpha-commission-00000000-0000-4000-8000-000000000001',
+        href: '#alpha-1000000',
         dateLabel: '2026/03/01',
       },
       {
-        key: '00000000-0000-4000-8000-000000000003',
+        key: '30000000-0000-4000-8000-000000000003',
         character: 'Beta',
-        href: '#beta-commission-00000000-0000-4000-8000-000000000003',
+        href: '#beta-3000000',
         dateLabel: '2026/02/20',
       },
       {
-        key: '00000000-0000-4000-8000-000000000004',
+        key: '40000000-0000-4000-8000-000000000004',
         character: 'Beta',
-        href: '#beta-commission-00000000-0000-4000-8000-000000000004',
+        href: '#beta-4000000',
         dateLabel: '2026/02/10',
       },
     ])

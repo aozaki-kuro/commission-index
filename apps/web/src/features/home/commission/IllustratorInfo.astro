@@ -11,16 +11,15 @@ import { parseAndFormatDate } from '@lib/date/format'
 interface IllustratorInfoProps {
   locale?: string
   commission: Commission
-  kebabName: string
+  entryHash: string
   className?: string
 }
 
-const { locale, commission, kebabName, className = '' }
+const { locale, commission, entryHash, className = '' }
   = Astro.props as IllustratorInfoProps
 const messages = getHomeLocaleMessages(normalizeHomeLocale(locale))
 const { Description: description = '', Links: links, Design: designLink } = commission
 const compactDate = commission.commissionDate?.replaceAll('-', '') ?? ''
-const linkId = `#${kebabName}-commission-${commission.publicId}`
 const formattedDate = compactDate
 ? parseAndFormatDate(compactDate, 'yyyy/MM/dd')
 : ''
@@ -44,7 +43,7 @@ const rootClass = `flex w-full flex-wrap items-center gap-y-2 font-mono text-cap
     {formattedDate
       ? (
           <a
-            href={linkId}
+            href={entryHash}
             class="mr-6 no-underline select-none md:mr-10"
           >
             <time datetime={isoDate}>{formattedDate}</time>
