@@ -480,10 +480,11 @@ document.getElementById('search-keyword-list')?.addEventListener('click', (event
           )}
         </div>
       </div>
-      {/* Full screen has no backdrop to tap, so the sheet carries its own X, in the hamburger toggle's spot and style:
-          one place closes every full-screen panel, within thumb reach. It turns in like the hamburger toggle's icon. */}
+      {/* Full screen has no backdrop to tap, so the sheet carries its own X, aligned with the centered floating capsule
+          and the hamburger panel's X. It turns in like the hamburger close icon. */}
       <div class="
-        absolute right-8 bottom-8
+        absolute bottom-[max(1.25rem,env(safe-area-inset-bottom))] left-1/2
+        -translate-x-1/2
         md:hidden
       "
       >
@@ -682,14 +683,14 @@ document.getElementById('search-keyword-list')?.addEventListener('click', (event
       touch-action: none;
     }
 
-    /* The floating buttons sit under the sheet's X; hide them so only the X's turn moves while the panel fades in, and
-       bring them back as it starts to fade out. */
-    :global(html:has(#search-browse-popover:popover-open:not([data-closing])) [data-mobile-hamburger]),
-    :global(html:has(#search-browse-popover:popover-open:not([data-closing])) [data-mobile-keyword-button-root]) {
+    /* The floating capsule sits under the sheet's X; hide it so only the X's turn moves while the panel fades in, and
+       bring it back as it starts to fade out. */
+    :global(html:has(#search-browse-popover:popover-open:not([data-closing])) [data-mobile-hamburger-toggle-wrap]) {
       opacity: 0;
+      pointer-events: none;
     }
 
-    /* Same quarter turn, duration and ease as the hamburger toggle's icon. */
+    /* Same quarter turn, duration and ease as the hamburger close icon. */
     :global([data-browse-close-icon]) {
       transition: rotate 300ms cubic-bezier(0.4, 0, 0.2, 1);
     }
@@ -703,6 +704,21 @@ document.getElementById('search-keyword-list')?.addEventListener('click', (event
       #search-browse-popover:popover-open :global([data-browse-close-icon]) {
         rotate: -90deg;
       }
+    }
+  }
+
+  /* On tablet portrait (48rem..64rem), the floating capsule is visible while #search-browse-popover stays an anchored
+     two-column popover; once scrolled past #search-browse-trigger, pin the popover above the centered capsule and
+     detach from --search-browse so anchors-visible never hides it when the trigger is offscreen or invisible. */
+  @media (48rem <= width < 64rem) {
+    :global(html:has([data-mobile-hamburger]:not([data-floating-search-visible]))) #search-browse-popover {
+      position-anchor: --search-column;
+      position-visibility: always;
+      top: auto;
+      bottom: calc(max(1.25rem, env(safe-area-inset-bottom)) + 3.25rem);
+      max-height: min(70dvh, calc(100dvh - max(1.25rem, env(safe-area-inset-bottom)) - 4.25rem));
+      transform-origin: bottom center;
+      position-try-fallbacks: none;
     }
   }
 

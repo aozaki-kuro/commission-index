@@ -23,6 +23,9 @@ async function prepareStablePage(page: Page) {
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.addStyleTag({
     content: `
+      astro-dev-toolbar {
+        display: none !important;
+      }
       *,
       *::before,
       *::after {
@@ -169,7 +172,7 @@ test.describe('home mobile floating menus', () => {
   test('mobile hamburger panel stays visually stable when open', async ({ page }) => {
     await page.goto('/')
     const inlineToggle = page.locator('[data-mobile-hamburger-inline-toggle="true"]')
-    const toggle = page.locator('[data-mobile-hamburger-toggle="true"]')
+    const closeButton = page.locator('[data-mobile-hamburger-close="true"]')
     const root = page.locator('[data-mobile-hamburger="true"]')
     const panel = page.locator('[data-mobile-hamburger-panel="true"]')
     await inlineToggle.waitFor()
@@ -180,26 +183,100 @@ test.describe('home mobile floating menus', () => {
     await expect(root).not.toHaveAttribute('data-floating-search-visible', '')
     await expect(panel).toHaveClass(/opacity-100/)
 
-    await expectUnionToMatchSnapshot(page, 'mobile-hamburger-open.png', [toggle, panel])
+    await expectUnionToMatchSnapshot(page, 'mobile-hamburger-open.png', [closeButton, panel])
+
+    const closeBox = await closeButton.boundingBox()
+    expect(closeBox).not.toBeNull()
+    expect(Math.abs((closeBox!.x + closeBox!.width / 2) - 195)).toBeLessThan(2)
+    expect(Math.abs((844 - (closeBox!.y + closeBox!.height)) - 20)).toBeLessThan(2)
   })
 
   // Guards the chip field's row rule: tinted name rows, a name chip leading its outlined terms, and their wraps.
   test('mobile keyword browse panel stays visually stable when open', async ({ page }) => {
     await page.goto('/')
-    const keywordRoot = page.locator('[data-mobile-keyword-button-root="true"]')
-    const trigger = keywordRoot.locator('button')
+    const root = page.locator('[data-mobile-hamburger="true"]')
+    const capsule = page.locator('[data-mobile-floating-capsule="true"]')
+    const trigger = page.locator('[data-mobile-keyword-trigger="true"]')
+    const menuTrigger = page.locator('[data-mobile-hamburger-toggle="true"]')
     const panel = page.locator('#search-browse-popover')
+    const browseClose = page.locator('[data-browse-close="true"]')
     await trigger.waitFor()
     await prepareStablePage(page)
-    // The floating keyword button yields while #search-browse-trigger is on screen; scroll past it and nudge up to reveal.
+    // The floating capsule yields while #search-browse-trigger is on screen; scroll past it and nudge up to reveal.
     await page.evaluate(() => window.scrollTo(0, 900))
     await page.evaluate(() => new Promise(requestAnimationFrame))
     await page.evaluate(() => window.scrollTo(0, 880))
-    await expect(keywordRoot).not.toHaveAttribute('data-floating-search-visible', '')
-    await expect(keywordRoot).not.toHaveAttribute('data-floating-hidden', '')
+    await expect(root).not.toHaveAttribute('data-floating-search-visible', '')
+    await expect(root).not.toHaveAttribute('data-floating-hidden', '')
+
+    const [capsuleBox, tagsBox, menuBox] = await Promise.all([
+      capsule.boundingBox(),
+      trigger.boundingBox(),
+      menuTrigger.boundingBox(),
+    ])
+    expect(capsuleBox).not.toBeNull()
+    expect(tagsBox).not.toBeNull()
+    expect(menuBox).not.toBeNull()
+    expect(Math.abs((capsuleBox!.x + capsuleBox!.width / 2) - 195)).toBeLessThan(2)
+    expect(Math.abs((844 - (capsuleBox!.y + capsuleBox!.height)) - 20)).toBeLessThan(2)
+    expect(tagsBox!.x).toBeLessThan(menuBox!.x)
+
     await trigger.click()
     await expect(panel).toBeVisible()
 
     await expectUnionToMatchSnapshot(page, 'mobile-browse-open.png', [panel])
+
+    const browseCloseBox = await browseClose.boundingBox()
+    expect(browseCloseBox).not.toBeNull()
+    expect(Math.abs((browseCloseBox!.x + browseCloseBox!.width / 2) - 195)).toBeLessThan(2)
+    expect(Math.abs((844 - (browseCloseBox!.y + browseCloseBox!.height)) - 20)).toBeLessThan(2)
+  })
+})
+
+test.describe('home tablet portrait floating capsule', () => {
+  test.use({
+    viewport: { width: 768, height: 1024 },
+  })
+
+  test('browse popover stays visible and pinned above the centered capsule when scrolled past the trigger', async ({ page }) => {
+    await page.goto('/')
+    const root = page.locator('[data-mobile-hamburger="true"]')
+    const capsule = page.locator('[data-mobile-floating-capsule="true"]')
+    const trigger = page.locator('[data-mobile-keyword-trigger="true"]')
+    const panel = page.locator('#search-browse-popover')
+    await trigger.waitFor()
+    await prepareStablePage(page)
+
+    // Scroll past #search-browse-trigger and nudge up to reveal the capsule.
+    await page.evaluate(() => window.scrollTo(0, 900))
+    await page.evaluate(() => new Promise(requestAnimationFrame))
+    await page.evaluate(() => window.scrollTo(0, 880))
+    await expect(root).not.toHaveAttribute('data-floating-search-visible', '')
+    await expect(root).not.toHaveAttribute('data-floating-hidden', '')
+
+    // Simulate the unpopulated featured-chips row (visibility: hidden on #search-browse-trigger) so anchors-visible regressions fail.
+    await page.locator('#search-popular-keywords').evaluate(el => el.classList.add('invisible'))
+    await trigger.click()
+    await expect(panel).toBeVisible()
+
+    const [capsuleBox, panelBox, styleState] = await Promise.all([
+      capsule.boundingBox(),
+      panel.boundingBox(),
+      panel.evaluate((el) => {
+        const cs = getComputedStyle(el)
+        return {
+          opacity: cs.opacity,
+          supportsAnchor: CSS.supports('position-anchor: --search-browse'),
+          positionVisibility: (cs as CSSStyleDeclaration & { positionVisibility?: string }).positionVisibility,
+        }
+      }),
+    ])
+    expect(capsuleBox).not.toBeNull()
+    expect(panelBox).not.toBeNull()
+    expect(styleState.opacity).toBe('1')
+    expect(Math.abs((capsuleBox!.y - (panelBox!.y + panelBox!.height)) - 12)).toBeLessThan(2)
+    expect(Math.abs((panelBox!.x + panelBox!.width / 2) - 384)).toBeLessThan(2)
+    if (styleState.supportsAnchor)
+      expect(styleState.positionVisibility).toBe('always')
   })
 })

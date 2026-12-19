@@ -51,7 +51,8 @@ const languageRow = archivedToggleRow + 1
   data-mobile-hamburger-close-label={controls.closeNavigationMenu}
   data-floating-search-visible
   class="
-    group pointer-events-none fixed right-8 bottom-8 z-80
+    group pointer-events-none fixed inset-x-0
+    bottom-[max(1.25rem,env(safe-area-inset-bottom))] z-80 flex justify-center
     lg:hidden
   "
 >
@@ -67,7 +68,7 @@ const languageRow = archivedToggleRow + 1
   <div
     data-mobile-hamburger-toggle-wrap="true"
     class="
-      pointer-events-auto relative z-70
+      pointer-events-auto relative z-70 flex items-center justify-center
       transition-[opacity,translate] duration-200
       group-data-[floating-hidden]:pointer-events-none
       group-data-[floating-hidden]:translate-y-[calc(100%+2rem)]
@@ -79,27 +80,61 @@ const languageRow = archivedToggleRow + 1
       motion-reduce:group-data-[floating-search-visible]:translate-y-0
     "
   >
-    <button
-      type="button"
-      data-mobile-hamburger-toggle="true"
-      class={STYLES.floatingButton}
-      aria-expanded="false"
-      aria-controls="mobile-character-menu"
-      aria-label={controls.openNavigationMenu}
+    {/* Dual-slot capsule: left opens Tags (matching first-screen left All tag), right opens Menu (matching masthead right icon). */}
+    <div
+      data-mobile-floating-capsule="true"
+      class={`${STYLES.floatingCapsule} transition-opacity duration-200 group-data-[mobile-hamburger-open=true]:pointer-events-none group-data-[mobile-hamburger-open=true]:opacity-0 group-data-[floating-search-visible]:group-data-[mobile-hamburger-mounted=true]:opacity-0`}
     >
-      <span class="sr-only" data-mobile-hamburger-toggle-label>{controls.openNavigationMenu}</span>
-      <span
-        data-mobile-hamburger-toggle-icon="true"
-        class="
-          inline-flex size-5 transform items-center justify-center
-          transition-transform duration-300
-        "
-        aria-hidden="true"
+      <button
+        type="button"
+        data-mobile-keyword-trigger="true"
+        popovertarget="search-browse-popover"
+        aria-label={controls.browseKeywordsButton}
+        class={STYLES.floatingCapsuleSlot}
       >
-        <Icon data-mobile-hamburger-icon-menu="true" name="tabler:menu-2" class="size-5" aria-hidden="true" />
-        <Icon data-mobile-hamburger-icon-close="true" name="tabler:x" class="hidden size-5" aria-hidden="true" />
-      </span>
-    </button>
+        <Icon name="tabler:tags" class="size-5" aria-hidden="true" />
+      </button>
+      <span aria-hidden="true" class="h-4 w-px shrink-0 bg-black/10 dark:bg-white/15" />
+      <button
+        type="button"
+        data-mobile-hamburger-toggle="true"
+        class={STYLES.floatingCapsuleSlot}
+        aria-expanded="false"
+        aria-controls="mobile-character-menu"
+        aria-label={controls.openNavigationMenu}
+      >
+        <span class="sr-only" data-mobile-hamburger-toggle-label>{controls.openNavigationMenu}</span>
+        <Icon name="tabler:menu-2" class="size-5" aria-hidden="true" />
+      </button>
+    </div>
+
+    {/* Centered circular close control aligned with the capsule and the full-screen Tags panel's X.
+        Keep positioning and opacity transitions on the wrapper so they never collide with STYLES.floatingButton. */}
+    <div
+      class="
+        pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2
+        -translate-y-1/2 opacity-0 transition-opacity duration-200
+        group-data-[mobile-hamburger-open=true]:pointer-events-auto
+        group-data-[mobile-hamburger-open=true]:opacity-100
+        group-data-[floating-search-visible]:group-data-[mobile-hamburger-mounted=true]:opacity-100
+      "
+    >
+      <button
+        type="button"
+        data-mobile-hamburger-close="true"
+        aria-controls="mobile-character-menu"
+        aria-label={controls.closeNavigationMenu}
+        inert
+        class={STYLES.floatingButton}
+      >
+        <Icon
+          data-mobile-hamburger-close-icon="true"
+          name="tabler:x"
+          class="size-5 -rotate-90 transition-[rotate] duration-300 ease-[cubic-bezier(0.4,0,0.2,1)] group-data-[mobile-hamburger-open=true]:rotate-0 motion-reduce:rotate-0 motion-reduce:transition-none"
+          aria-hidden="true"
+        />
+      </button>
+    </div>
   </div>
 
   {/* Full-screen frosted panel like apple.com's mobile menu; it sits under the toggle (z-70) so the X stays on top. */}
