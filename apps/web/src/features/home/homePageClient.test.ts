@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mountHomePageClient } from './homePageClient'
 
 function createDeferred<T>() {
@@ -42,6 +42,10 @@ function createMockMounts() {
 }
 
 describe('mountHomePageClient', () => {
+  afterEach(() => {
+    document.body.innerHTML = ''
+  })
+
   it('mounts critical modules in order and loads deferred mounts once when scheduled', async () => {
     const { order, cleanups, deps } = createMockMounts()
     let runDeferred: (() => void) | null = null
@@ -99,6 +103,45 @@ describe('mountHomePageClient', () => {
       expect(order).toContain('sidebar')
     })
     cleanup()
+  })
+
+  it('queues early inline hamburger clicks and skips idle delay when pre-mount pendingOpen is already set', async () => {
+    document.body.innerHTML = '<button id="inline-menu" data-mobile-hamburger-inline-toggle="true" type="button">Menu</button>'
+    const first = createMockMounts()
+    const cancelDeferred = vi.fn()
+    const cleanupFirst = mountHomePageClient({
+      deps: {
+        ...first.deps,
+        loadDeferredMounts: vi.fn(async () => first.deps.deferredMounts),
+        scheduleDeferredMount: () => cancelDeferred,
+      },
+    })
+
+    const inlineMenu = document.getElementById('inline-menu')!
+    inlineMenu.click()
+    expect(inlineMenu.dataset.pendingOpen).toBe('true')
+    expect(cancelDeferred).toHaveBeenCalledOnce()
+    await vi.waitFor(() => {
+      expect(first.order).toContain('hamburger')
+    })
+    cleanupFirst()
+
+    // Pre-astro:page-load inline script already set data-pending-open before mountHomePageClient runs.
+    inlineMenu.dataset.pendingOpen = 'true'
+    const second = createMockMounts()
+    const scheduleDeferredMount = vi.fn(() => () => {})
+    const cleanupSecond = mountHomePageClient({
+      deps: {
+        ...second.deps,
+        loadDeferredMounts: vi.fn(async () => second.deps.deferredMounts),
+        scheduleDeferredMount,
+      },
+    })
+    expect(scheduleDeferredMount).not.toHaveBeenCalled()
+    await vi.waitFor(() => {
+      expect(second.order).toContain('hamburger')
+    })
+    cleanupSecond()
   })
 
   it('ignores late deferred chunk resolution after cleanup', async () => {
