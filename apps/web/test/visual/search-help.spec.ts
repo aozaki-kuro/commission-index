@@ -34,6 +34,55 @@ test('desktop Cmd+K toggles unified Search & Tags panel, switches to suggestions
   await expect(sections).toBeVisible()
   await expect(suggestions).toBeHidden()
 
+  // Column headings are plain non-interactive typography (never capsule pills); every [data-browse-name] is clickable,
+  // and groups with sub-terms use desktop hanging indent so wrapped tags align beside their character chip.
+  const browseLayout = await sections.evaluate((el) => {
+    const headings = Array.from(el.querySelectorAll<HTMLElement>('[data-browse-heading="true"]')).map(h => ({
+      tag: h.tagName,
+      text: h.textContent?.trim(),
+      hasTerm: h.hasAttribute('data-browse-term'),
+      bg: getComputedStyle(h).backgroundColor,
+      borderWidth: getComputedStyle(h).borderTopWidth,
+      cursor: getComputedStyle(h).cursor,
+    }))
+    const nonButtonNames = Array.from(el.querySelectorAll('[data-browse-name="true"]')).filter(
+      n => n.tagName !== 'BUTTON' || !n.hasAttribute('data-browse-term'),
+    ).length
+    const termGroup = el.querySelector<HTMLElement>('[data-browse-group="true"]:not([data-browse-name-only])')
+    const termGroupDisplay = termGroup
+      ? getComputedStyle(termGroup).display
+      : null
+    const btnRect = termGroup?.querySelector<HTMLElement>('[data-browse-name="true"]')?.getBoundingClientRect()
+    const subListRect = termGroup?.querySelector<HTMLElement>('ul')?.getBoundingClientRect()
+    return {
+      headings,
+      nonButtonNames,
+      termGroupDisplay,
+      subListToRight: Boolean(btnRect && subListRect && subListRect.left >= btnRect.right),
+    }
+  })
+  expect(browseLayout.headings).toEqual([
+    {
+      tag: 'H2',
+      text: 'Characters',
+      hasTerm: false,
+      bg: 'rgba(0, 0, 0, 0)',
+      borderWidth: '0px',
+      cursor: 'default',
+    },
+    {
+      tag: 'H2',
+      text: 'Artists',
+      hasTerm: false,
+      bg: 'rgba(0, 0, 0, 0)',
+      borderWidth: '0px',
+      cursor: 'default',
+    },
+  ])
+  expect(browseLayout.nonButtonNames).toBe(0)
+  expect(browseLayout.termGroupDisplay).toBe('grid')
+  expect(browseLayout.subListToRight).toBe(true)
+
   // Typing switches the body from the chip wall to live suggestions.
   await input.fill('Lumi')
   await expect(sections).toBeHidden()
@@ -214,6 +263,19 @@ test('mobile Tags trigger opens full-screen Search & Tags panel without auto-foc
   await expect(panel).toBeVisible()
   await expect(input).not.toBeFocused()
   await expect(panel.locator('[data-browse-sections="true"]')).toBeVisible()
+
+  // Mobile stacks the Characters and Artists columns vertically without desktop hanging indent.
+  const mobileHeadingStack = await panel.locator('[data-browse-sections="true"]').evaluate((el) => {
+    const [chars, artists] = Array.from(el.querySelectorAll<HTMLElement>('[data-browse-heading="true"]'))
+    const termGroup = el.querySelector<HTMLElement>('[data-browse-group="true"]:not([data-browse-name-only])')
+    return {
+      stacked: Boolean(chars && artists && artists.getBoundingClientRect().top > chars.getBoundingClientRect().bottom),
+      termGroupDisplay: termGroup
+        ? getComputedStyle(termGroup).display
+        : null,
+    }
+  })
+  expect(mobileHeadingStack).toEqual({ stacked: true, termGroupDisplay: 'flex' })
 
   // Tapping a tag closes the full-screen panel and activates the filter bar.
   const firstTerm = panel.locator('[data-browse-term]').first()
