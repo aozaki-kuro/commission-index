@@ -2,7 +2,6 @@ import type { ArchivedCharactersVisibility } from '@features/home/commission/arc
 import type { trackRybbitEvent } from '@lib/analytics/track'
 import type { scrollToHashTargetFromHrefWithoutHash } from '@lib/navigation/hashAnchor'
 import { isArchivedCharactersVisible } from '@features/home/commission/archivedCharactersState'
-import { markScrollJump } from '@features/home/commission/scrollDepthTracker'
 import {
   readCommissionViewMode,
   replaceCommissionViewModeInAddress,
@@ -73,8 +72,7 @@ export function handleHomeNavCharacterLinkClick({
   onArchivedVisible,
 }: HomeNavCharacterLinkClickOptions): 'revealed' | 'disabled' | 'navigated' {
   const href = link.getAttribute('href')
-  const trackJump = () => {
-    markScrollJump(win)
+  const trackClick = () => {
     trackHomeNavUsed(win, deps.trackEvent, 'character_link', layout)
   }
 
@@ -88,7 +86,7 @@ export function handleHomeNavCharacterLinkClick({
       requestArchivedVisibility: deps.requestArchivedVisibility,
       win,
     })
-    trackJump()
+    trackClick()
     return 'revealed'
   }
 
@@ -102,6 +100,6 @@ export function handleHomeNavCharacterLinkClick({
     deps.scrollToHashWithoutWrite(href)
   }
 
-  trackJump()
+  trackClick()
   return 'navigated'
 }

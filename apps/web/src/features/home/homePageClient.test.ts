@@ -23,7 +23,6 @@ function createMockMounts() {
     mountMobileViewModeTabs: make('viewTabs'),
     mountUnpublishedInterestButtons: make('interest'),
     mountFloatingButtonsAutoHide: make('floatingHide'),
-    mountScrollDepthTracker: make('scrollDepth'),
   }
   return {
     order,
@@ -73,12 +72,12 @@ describe('mountHomePageClient', () => {
 
     runDeferred!()
     await vi.waitFor(() => {
-      expect(order).toContain('scrollDepth')
+      expect(order).toContain('floatingHide')
     })
     expect(loadDeferredMounts).toHaveBeenCalledOnce()
 
     cleanup()
-    expect(cleanups).toContain('scrollDepth')
+    expect(cleanups).toContain('floatingHide')
     expect(cleanups).toContain('viewMode')
   })
 
