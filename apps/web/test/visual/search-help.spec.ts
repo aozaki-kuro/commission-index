@@ -264,18 +264,43 @@ test('mobile Tags trigger opens full-screen Search & Tags panel without auto-foc
   await expect(input).not.toBeFocused()
   await expect(panel.locator('[data-browse-sections="true"]')).toBeVisible()
 
-  // Mobile stacks the Characters and Artists columns vertically without desktop hanging indent.
-  const mobileHeadingStack = await panel.locator('[data-browse-sections="true"]').evaluate((el) => {
-    const [chars, artists] = Array.from(el.querySelectorAll<HTMLElement>('[data-browse-heading="true"]'))
-    const termGroup = el.querySelector<HTMLElement>('[data-browse-group="true"]:not([data-browse-name-only])')
+  // Mobile stacks the Characters and Artists columns vertically without desktop hanging indent,
+  // fades scrolling chips at the bottom ahead of the close button, shields masked bottom taps,
+  // and settles on the soft-gray solid close surface.
+  const mobileHeadingStack = await panel.evaluate((el) => {
+    const sectionsEl = el.querySelector<HTMLElement>('[data-browse-sections="true"]')!
+    const bodyEl = el.querySelector<HTMLElement>('[data-search-panel-body="true"]')!
+    const [chars, artists] = Array.from(sectionsEl.querySelectorAll<HTMLElement>('[data-browse-heading="true"]'))
+    const termGroup = sectionsEl.querySelector<HTMLElement>('[data-browse-group="true"]:not([data-browse-name-only])')
+    const bodyStyle = getComputedStyle(bodyEl)
+    const maskImage = bodyStyle.maskImage !== 'none'
+      ? bodyStyle.maskImage
+      : bodyStyle.getPropertyValue('-webkit-mask-image')
     return {
       stacked: Boolean(chars && artists && artists.getBoundingClientRect().top > chars.getBoundingClientRect().bottom),
       termGroupDisplay: termGroup
         ? getComputedStyle(termGroup).display
         : null,
+      hasBottomFadeMask: maskImage.includes('linear-gradient'),
     }
   })
-  expect(mobileHeadingStack).toEqual({ stacked: true, termGroupDisplay: 'flex' })
+  expect(mobileHeadingStack).toEqual({
+    stacked: true,
+    termGroupDisplay: 'flex',
+    hasBottomFadeMask: true,
+  })
+  await expect(panel.locator('[data-browse-bottom-shield="true"]')).toBeVisible()
+  await expect.poll(async () => {
+    const rgba = await panel.locator('[data-browse-close="true"]').evaluate((el) => {
+      // Normalize CSS color-mix/oklab computed values via canvas 2D so assertions stay stable across browser engines.
+      const ctx = document.createElement('canvas').getContext('2d')!
+      ctx.fillStyle = getComputedStyle(el).backgroundColor
+      ctx.fillRect(0, 0, 1, 1)
+      const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data
+      return { r, g, b, a }
+    })
+    return rgba.r > 215 && rgba.r < 236 && rgba.r === rgba.g && rgba.g === rgba.b && rgba.a >= 235
+  }).toBe(true)
 
   // Tapping a tag closes the full-screen panel and activates the filter bar.
   const firstTerm = panel.locator('[data-browse-term]').first()

@@ -273,7 +273,7 @@ document.getElementById('search-keyword-list')?.addEventListener('click', (event
         <ul
           id="search-suggestion-list"
           role="listbox"
-          class="hidden space-y-0.5 px-3 py-2.5 max-md:px-4 max-md:pb-24"
+          class="hidden space-y-0.5 px-3 py-2.5 max-md:px-4 max-md:pb-14"
         ></ul>
 
         <p
@@ -286,7 +286,7 @@ document.getElementById('search-keyword-list')?.addEventListener('click', (event
             data-browse-sections="true"
             class="
               px-6 pt-4.5 pb-5
-              max-md:px-6 max-md:pt-5 max-md:pb-28
+              max-md:px-6 max-md:pt-5 max-md:pb-14
             "
           >
             {keywordBrowseSections.length > 0 && (
@@ -364,6 +364,19 @@ document.getElementById('search-keyword-list')?.addEventListener('click', (event
             )}
           </div>
         )}
+
+        {/* Sticky bottom tap shield absorbs stray taps over the masked-out fade zone around the mobile close button
+            without blocking native touch scrolling inside [data-search-panel-body]. */}
+        <div
+          aria-hidden="true"
+          data-browse-bottom-shield="true"
+          class="
+            sticky bottom-0 z-10
+            h-[max(3.5rem,calc(env(safe-area-inset-bottom)+2.25rem))] w-full
+            shrink-0
+            md:hidden
+          "
+        />
       </div>
 
       {/* Desktop quiet footer: replaces the removed syntax help modal */}
@@ -614,31 +627,109 @@ document.getElementById('search-keyword-list')?.addEventListener('click', (event
       pointer-events: none;
     }
 
+    /* Fade scrolling chips cleanly into the frosted sheet ahead of the bottom-center close button.
+       Keep -webkit-mask-image before mask-image so LightningCSS preserves both properties in prod builds. */
+    [data-search-panel-body] {
+      -webkit-mask-image: linear-gradient(
+        to bottom,
+        #000 0,
+        #000 calc(100% - max(6rem, env(safe-area-inset-bottom) + 4.75rem)),
+        transparent calc(100% - max(2.25rem, env(safe-area-inset-bottom) + 1rem)),
+        transparent 100%
+      );
+      mask-image: linear-gradient(
+        to bottom,
+        #000 0,
+        #000 calc(100% - max(6rem, env(safe-area-inset-bottom) + 4.75rem)),
+        transparent calc(100% - max(2.25rem, env(safe-area-inset-bottom) + 1rem)),
+        transparent 100%
+      );
+      scroll-padding-bottom: max(6rem, env(safe-area-inset-bottom) + 4.75rem);
+    }
+
+    /* Soft-gray solid dismiss disc (distinct from white chips, mist-charcoal active chips, and Safari's white glass bar)
+       with a 48px invisible hit target while preserving the 40px visual circle for the 6rem <-> 2.5rem capsule morph. */
     #search-browse-popover [data-browse-close] {
       width: 2.5rem;
+      background-color: color-mix(in oklab, var(--color-gray-200) 95%, transparent);
+      color: var(--color-gray-800);
+      box-shadow:
+        inset 0 0 0 1px rgb(0 0 0 / 0.08),
+        0 2px 6px rgb(0 0 0 / 0.08),
+        0 8px 20px rgb(0 0 0 / 0.12);
+      --tw-ring-shadow: 0 0 #0000;
       contain: layout style;
       transition:
         width 300ms cubic-bezier(0.32, 0.72, 0, 1),
         opacity 200ms cubic-bezier(0.22, 1, 0.36, 1),
         translate 240ms cubic-bezier(0.22, 1, 0.36, 1),
         scale 240ms cubic-bezier(0.22, 1, 0.36, 1),
-        background-color 200ms ease,
-        box-shadow 200ms ease;
+        background-color 220ms ease,
+        color 220ms ease,
+        box-shadow 220ms ease;
+    }
+
+    #search-browse-popover [data-browse-close]::after {
+      content: '';
+      position: absolute;
+      inset: -0.25rem;
+      border-radius: 9999px;
+    }
+
+    #search-browse-popover [data-browse-close]:hover {
+      background-color: color-mix(in oklab, var(--color-gray-300) 92%, transparent);
+      color: var(--color-gray-950);
+    }
+
+    @media (prefers-color-scheme: dark) {
+      #search-browse-popover [data-browse-close] {
+        background-color: color-mix(in oklab, var(--color-gray-700) 92%, transparent);
+        color: #fff;
+        box-shadow:
+          inset 0 0 0 1px rgb(255 255 255 / 0.16),
+          0 2px 6px rgb(0 0 0 / 0.35),
+          0 8px 22px rgb(0 0 0 / 0.5);
+      }
+
+      #search-browse-popover [data-browse-close]:hover {
+        background-color: color-mix(in oklab, var(--color-gray-600) 92%, transparent);
+        color: #fff;
+      }
     }
 
     #search-browse-popover:popover-open[data-closing] [data-browse-close] {
       width: 6rem;
-      transition-duration: 220ms, 200ms, 220ms, 220ms, 200ms, 200ms;
+      background-color: rgb(255 255 255 / 0.8);
+      color: var(--color-gray-900);
+      transition-duration: 220ms, 200ms, 220ms, 220ms, 200ms, 200ms, 200ms;
     }
 
     @starting-style {
       #search-browse-popover:popover-open [data-browse-close] {
         width: 6rem;
+        background-color: rgb(255 255 255 / 0.8);
+        color: var(--color-gray-900);
+      }
+    }
+
+    @media (prefers-color-scheme: dark) {
+      #search-browse-popover:popover-open[data-closing] [data-browse-close] {
+        background-color: color-mix(in oklab, var(--color-gray-900) 80%, transparent);
+        color: #fff;
+      }
+
+      @starting-style {
+        #search-browse-popover:popover-open [data-browse-close] {
+          background-color: color-mix(in oklab, var(--color-gray-900) 80%, transparent);
+          color: #fff;
+        }
       }
     }
 
     :global(html:has([data-mobile-hamburger][data-floating-search-visible])) #search-browse-popover:popover-open[data-closing] [data-browse-close] {
       width: 2.5rem;
+      background-color: color-mix(in oklab, var(--color-gray-200) 95%, transparent);
+      color: var(--color-gray-800);
       opacity: 0;
       translate: 0 12px;
       scale: 0.9;
@@ -647,9 +738,25 @@ document.getElementById('search-keyword-list')?.addEventListener('click', (event
     @starting-style {
       :global(html:has([data-mobile-hamburger][data-floating-search-visible])) #search-browse-popover:popover-open [data-browse-close] {
         width: 2.5rem;
+        background-color: color-mix(in oklab, var(--color-gray-200) 95%, transparent);
+        color: var(--color-gray-800);
         opacity: 0;
         translate: 0 12px;
         scale: 0.9;
+      }
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :global(html:has([data-mobile-hamburger][data-floating-search-visible])) #search-browse-popover:popover-open[data-closing] [data-browse-close] {
+        background-color: color-mix(in oklab, var(--color-gray-700) 92%, transparent);
+        color: #fff;
+      }
+
+      @starting-style {
+        :global(html:has([data-mobile-hamburger][data-floating-search-visible])) #search-browse-popover:popover-open [data-browse-close] {
+          background-color: color-mix(in oklab, var(--color-gray-700) 92%, transparent);
+          color: #fff;
+        }
       }
     }
 
