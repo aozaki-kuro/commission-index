@@ -144,6 +144,7 @@ scripts and their static imports (never lazy `import(...)` / `__vite__mapDeps` c
   that out every frame, the hamburger gotcha above. Set `open` through the slide's `setOpen`, not directly (except the
   mount snap in `sidebarNavEnhancer.ts`). Tailwind 4 `scale-*`/`translate-*` set the
   `scale`/`translate` properties: transition those, not `transform`.
+- **Vite 8 / LightningCSS production CSS gotchas:** `astro dev` serves unminified CSS while `astro build` runs Vite 8's LightningCSS minifier. Never declare standalone `translate` alongside `transform` in the same scoped rule (LightningCSS downlevels `translate` into `transform`, letting the later `transform` overwrite it — center fixed dialogs with `inset: <top> 0 auto 0; margin: 0 auto;` instead of `left: 50%; translate: -50% 0`), and never place `-webkit-backdrop-filter` _after_ standard `backdrop-filter` (LightningCSS deduplicates in declaration order and drops the unprefixed `backdrop-filter`, breaking blur in Chrome/Firefox). Always inspect `apps/web/dist/index.html` after editing scoped modal/backdrop CSS.
 - **Reload restore failsafe:** `html[data-home-scroll-restoring]` hides the listing shell (inline head script in
   `HomePage.astro`) until the client clears it; a 1.5 s delayed `forwards` animation on the same rule shows it anyway if
   the runtime never runs. Clearing the attribute earlier unmatches the rule, so the normal path never sees it.
