@@ -107,4 +107,82 @@ describe('mountCommissionSearchIsland', () => {
 
     expect(initSearchController).not.toHaveBeenCalled()
   })
+
+  it('loads the controller immediately on Cmd+K and `/` outside editable fields, ignoring age-gate state', async () => {
+    const initModK = vi.fn(() => vi.fn())
+    const cleanupModK = mountCommissionSearchIsland({
+      importController: async () => ({ initSearchController: initModK }),
+    })
+
+    document.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'k',
+      metaKey: true,
+      bubbles: true,
+      cancelable: true,
+    }))
+    await vi.waitFor(() => {
+      expect(initModK).toHaveBeenCalledWith(
+        document.getElementById('commission-search'),
+        {
+          pendingOpen: { mode: 'auto', toggle: false },
+        },
+      )
+    })
+    cleanupModK()
+
+    mountSearchDom()
+    const initSlash = vi.fn(() => vi.fn())
+    const cleanupSlash = mountCommissionSearchIsland({
+      importController: async () => ({ initSearchController: initSlash }),
+    })
+    // `/` while focused inside an input must not trigger global open.
+    const input = document.getElementById('commission-search-input')!
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true }))
+    expect(initSlash).not.toHaveBeenCalled()
+
+    // While age gate is open, Cmd+K must be ignored.
+    document.documentElement.dataset.ageGateOpen = 'true'
+    document.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'k',
+      metaKey: true,
+      bubbles: true,
+      cancelable: true,
+    }))
+    expect(initSlash).not.toHaveBeenCalled()
+    delete document.documentElement.dataset.ageGateOpen
+
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true }))
+    await vi.waitFor(() => {
+      expect(initSlash).toHaveBeenCalledWith(
+        document.getElementById('commission-search'),
+        {
+          pendingOpen: { mode: 'auto', toggle: false },
+        },
+      )
+    })
+    cleanupSlash()
+  })
+
+  it('queues pendingOpen when the popover opens natively before the controller loads', async () => {
+    const initNative = vi.fn(() => vi.fn())
+    const cleanup = mountCommissionSearchIsland({
+      importController: async () => ({ initSearchController: initNative }),
+    })
+
+    const popover = document.getElementById('search-browse-popover')!
+    const toggleEvent = new Event('toggle')
+    Object.defineProperty(toggleEvent, 'newState', { value: 'open' })
+    popover.dispatchEvent(new Event('beforetoggle'))
+    popover.dispatchEvent(toggleEvent)
+
+    await vi.waitFor(() => {
+      expect(initNative).toHaveBeenCalledWith(
+        document.getElementById('commission-search'),
+        {
+          pendingOpen: { mode: 'anchored' },
+        },
+      )
+    })
+    cleanup()
+  })
 })

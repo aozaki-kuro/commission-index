@@ -1,8 +1,10 @@
 export interface ListboxOptions {
   inputEl: HTMLInputElement
   listEl: HTMLElement
+  scrollContainerEl?: HTMLElement | null
   getItemCount: () => number
   onSelect: (index: number) => void
+  onSubmit?: () => void
   onDismiss: () => void
 }
 
@@ -43,7 +45,8 @@ export function isImeComposingKeyEvent(event: KeyboardEvent): boolean {
 }
 
 export function createListboxController(options: ListboxOptions): ListboxController {
-  const { inputEl, listEl, getItemCount, onSelect, onDismiss } = options
+  const { inputEl, listEl, scrollContainerEl, getItemCount, onSelect, onSubmit, onDismiss } = options
+  const scrollContainer = scrollContainerEl ?? listEl
   let activeIndex = -1
   let isComposing = false
   let compositionJustEnded = false
@@ -79,6 +82,7 @@ export function createListboxController(options: ListboxOptions): ListboxControl
     // Clear previous highlight
     if (activeIndex >= 0 && activeIndex < items.length) {
       items[activeIndex].dataset.selected = 'false'
+      items[activeIndex].setAttribute('aria-selected', 'false')
     }
 
     activeIndex = index
@@ -87,7 +91,8 @@ export function createListboxController(options: ListboxOptions): ListboxControl
     if (index >= 0 && index < items.length) {
       const item = items[index]
       item.dataset.selected = 'true'
-      scrollOptionIntoListView(listEl, item)
+      item.setAttribute('aria-selected', 'true')
+      scrollOptionIntoListView(scrollContainer, item)
       inputEl.setAttribute('aria-activedescendant', item.id)
     }
     else {
@@ -138,6 +143,10 @@ export function createListboxController(options: ListboxOptions): ListboxControl
           e.preventDefault()
           onSelect(activeIndex)
         }
+        else if (onSubmit) {
+          e.preventDefault()
+          onSubmit()
+        }
         break
       }
       case 'Escape': {
@@ -166,7 +175,7 @@ export function createListboxController(options: ListboxOptions): ListboxControl
     setActiveIndex,
     getActiveIndex: () => activeIndex,
     reset() {
-      listEl.scrollTop = 0
+      scrollContainer.scrollTop = 0
       const count = getItemCount()
       setActiveIndex(count > 0
         ? 0

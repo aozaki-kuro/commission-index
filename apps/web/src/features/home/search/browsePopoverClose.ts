@@ -30,6 +30,13 @@ export function mountBrowsePopoverClose(
       fallbackTimer = null
     }
     popover.removeAttribute('data-closing')
+    popover.removeAttribute('data-search-panel-mode')
+  }
+
+  const blurActiveInside = () => {
+    const active = doc.activeElement
+    if (active instanceof HTMLElement && popover.contains(active))
+      active.blur()
   }
 
   const finish = () => {
@@ -46,6 +53,8 @@ export function mountBrowsePopoverClose(
       popover.hidePopover()
       return
     }
+    // Dismiss mobile virtual keyboard along with the full-screen panel fade.
+    blurActiveInside()
     popover.setAttribute('data-closing', '')
     fallbackTimer = setTimeout(finish, FADE_FALLBACK_MS)
   }

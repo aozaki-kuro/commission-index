@@ -7,111 +7,129 @@ test.beforeEach(async ({ page }) => {
   })
 })
 
-const scenarios = [
-  { path: '/ja/', width: 320, height: 568 },
-  { path: '/', width: 640, height: 320 },
-]
-
-test('help stays anchored and dismissible on narrow and short viewports', async ({ page }) => {
-  for (const scenario of scenarios) {
-    await page.setViewportSize({ width: scenario.width, height: scenario.height })
-    await page.goto(scenario.path)
-    await expectFixtureData(page)
-
-    const trigger = page.locator('#search-help-trigger')
-    const popover = page.locator('#search-help-popover')
-    await trigger.scrollIntoViewIfNeeded()
-    await trigger.click()
-    await expect(popover).toBeVisible()
-    await expect.poll(() => popover.evaluate(el => el.getAnimations().length)).toBe(0)
-
-    const triggerBox = await trigger.boundingBox()
-    const panelBox = await popover.boundingBox()
-    expect(triggerBox).not.toBeNull()
-    expect(panelBox).not.toBeNull()
-    if (!triggerBox || !panelBox)
-      return
-
-    expect(panelBox.x).toBeGreaterThanOrEqual(7)
-    expect(panelBox.x + panelBox.width).toBeLessThanOrEqual(scenario.width - 7)
-    expect(panelBox.y).toBeGreaterThanOrEqual(7)
-    expect(panelBox.y + panelBox.height).toBeLessThanOrEqual(scenario.height - 7)
-    const gapBelow = panelBox.y - (triggerBox.y + triggerBox.height)
-    const gapAbove = triggerBox.y - (panelBox.y + panelBox.height)
-    expect(Math.min(Math.abs(gapBelow - 8), Math.abs(gapAbove - 8))).toBeLessThan(1)
-    expect(await popover.evaluate(el => Number.parseFloat(getComputedStyle(el).borderRadius)))
-      .toBeGreaterThan(0)
-
-    await page.keyboard.press('Escape')
-    await expect(popover).toBeHidden()
-    await expect(trigger).toBeFocused()
-
-    await trigger.click()
-    await popover.getByRole('button').click()
-    await expect(popover).toBeHidden()
-    await expect(trigger).toBeFocused()
-
-    await trigger.click()
-    await page.mouse.click(1, 1)
-    await expect(popover).toBeHidden()
-  }
-})
-
-test('help animates opening and closing in the top layer and respects reduced motion', async ({ page }) => {
-  await page.emulateMedia({ reducedMotion: 'no-preference' })
+test('desktop Cmd+K toggles unified Search & Tags panel, switches to suggestions on typing, and swaps to active filter bar', async ({ page }) => {
   await page.goto('/')
   await expectFixtureData(page)
-  await page.locator('#search-help-trigger').scrollIntoViewIfNeeded()
 
-  const opening = await page.evaluate(async () => {
-    const trigger = document.querySelector<HTMLButtonElement>('#search-help-trigger')!
-    const panel = document.querySelector<HTMLElement>('#search-help-popover')!
-    trigger.click()
-    await new Promise(requestAnimationFrame)
-    return {
-      opacity: Number(getComputedStyle(panel).opacity),
-      animations: panel.getAnimations().length,
-    }
-  })
-  expect(opening.animations).toBeGreaterThan(0)
-  expect(opening.opacity).toBeLessThan(1)
-  const popover = page.locator('#search-help-popover')
-  await expect.poll(() => popover.evaluate(el => el.getAnimations().length)).toBe(0)
+  const panel = page.locator('#search-browse-popover')
+  const input = page.locator('#commission-search-input')
+  const sections = panel.locator('[data-browse-sections="true"]')
+  const suggestions = page.locator('#search-suggestion-list')
+  const activeBar = page.locator('#search-active-bar')
+  const popularRow = page.locator('#search-popular-keywords')
 
-  const closing = await popover.evaluate(async (panel) => {
-    const openBox = panel.getBoundingClientRect()
-    ;(panel as HTMLElement).hidePopover()
-    await new Promise(requestAnimationFrame)
-    const state = {
-      open: panel.matches(':popover-open'),
-      display: getComputedStyle(panel).display,
-      animations: panel.getAnimations().length,
-    }
-    let maxDrift = 0
-    let frames = 0
-    while (getComputedStyle(panel).display !== 'none' && frames < 60) {
-      const box = panel.getBoundingClientRect()
-      maxDrift = Math.max(maxDrift, Math.abs(box.top - openBox.top), Math.abs(box.right - openBox.right))
-      frames++
-      await new Promise(requestAnimationFrame)
-    }
-    return { ...state, maxDrift, frames }
-  })
-  expect(closing.open).toBe(false)
-  expect(closing.display).not.toBe('none')
-  expect(closing.animations).toBeGreaterThan(0)
-  expect(closing.maxDrift).toBeLessThan(2)
-  expect(closing.frames).toBeLessThan(60)
-  await expect(popover).toBeHidden()
+  // Open via Cmd+K at the top of the page -> anchored mode, input focused, chip wall visible.
+  await page.keyboard.press('Meta+k')
+  await expect(panel).toBeVisible()
+  await expect(panel).not.toHaveAttribute('data-search-panel-mode', 'spotlight')
+  await expect(input).toBeFocused()
+  await expect(sections).toBeVisible()
+  await expect(suggestions).toBeHidden()
 
-  await page.emulateMedia({ reducedMotion: 'reduce' })
-  const trigger = page.locator('#search-help-trigger')
-  await trigger.click()
-  await expect(popover).toBeVisible()
-  expect(await popover.evaluate(el => Number.parseFloat(getComputedStyle(el).transitionDuration)))
-    .toBeLessThan(0.001)
+  // Typing switches the body from the chip wall to live suggestions.
+  await input.fill('Lumi')
+  await expect(sections).toBeHidden()
+  await expect(suggestions).toBeVisible()
+  await expect(suggestions.locator('[role="option"]').first()).toBeVisible()
+
+  // Pressing Enter selects the active suggestion, closes the panel, and reveals the active filter bar.
+  await page.keyboard.press('Enter')
+  await expect(panel).toBeHidden()
+  await expect(activeBar).toBeVisible()
+  await expect(popularRow).toBeHidden()
+  await expect(page.locator('#search-active-query-text')).toContainText('Lumi')
+  await expect(page.locator('#search-active-count')).not.toBeEmpty()
+
+  // Clearing from the active pill restores the idle discovery strip.
+  await page.locator('#search-clear').click()
+  await expect(activeBar).toBeHidden()
+  await expect(popularRow).toBeVisible()
+})
+
+test('desktop Cmd+K while scrolled mid-page opens centered Spotlight mode without scrolling back to top', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.goto('/')
+  await expectFixtureData(page)
+
+  await page.evaluate(() => window.scrollTo(0, 900))
+  const scrollBefore = await page.evaluate(() => window.scrollY)
+  expect(scrollBefore).toBeGreaterThan(200)
+
+  const panel = page.locator('#search-browse-popover')
+  await page.keyboard.press('Meta+k')
+  await expect(panel).toBeVisible()
+  await expect(panel).toHaveAttribute('data-search-panel-mode', 'spotlight')
+  await expect(page.locator('#commission-search-input')).toBeFocused()
+
+  const scrollAfter = await page.evaluate(() => window.scrollY)
+  expect(Math.abs(scrollAfter - scrollBefore)).toBeLessThan(5)
+
+  // Pressing Escape closes Spotlight cleanly and clears spotlight mode.
   await page.keyboard.press('Escape')
-  await expect(popover).toBeHidden()
+  await expect(panel).toBeHidden()
+})
+
+test('mobile Tags trigger opens full-screen Search & Tags panel without auto-focusing the input', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/')
+  await expectFixtureData(page)
+
+  const trigger = page.locator('#search-browse-trigger')
+  const panel = page.locator('#search-browse-popover')
+  const input = page.locator('#commission-search-input')
+
+  await trigger.click()
+  await expect(panel).toBeVisible()
+  await expect(input).not.toBeFocused()
+  await expect(panel.locator('[data-browse-sections="true"]')).toBeVisible()
+
+  // Tapping a tag closes the full-screen panel and activates the filter bar.
+  const firstTerm = panel.locator('[data-browse-term]').first()
+  const termText = await firstTerm.getAttribute('data-browse-term')
+  await firstTerm.click()
+  await expect(panel).toBeHidden()
+  await expect(page.locator('#search-active-bar')).toBeVisible()
+  await expect(page.locator('#search-active-query-text')).toContainText(termText!)
+
+  // Opening Search from the mobile hamburger menu also keeps the keyboard down on touch viewports.
+  await page.locator('#search-clear').click()
+  await page.locator('[data-mobile-hamburger-inline-toggle="true"]').click()
+  await expect(page.locator('[data-mobile-hamburger-panel="true"]')).toBeVisible()
+  await page.locator('[data-mobile-hamburger-search-action="true"]').click()
+  await expect(panel).toBeVisible()
+  await expect(input).not.toBeFocused()
+})
+
+test('keyboard ArrowDown scrolls [data-search-panel-body] on short desktop viewports', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 320 })
+  await page.goto('/')
+  await expectFixtureData(page)
+
+  const panel = page.locator('#search-browse-popover')
+  const body = panel.locator('[data-search-panel-body="true"]')
+  const input = page.locator('#commission-search-input')
+
+  await page.keyboard.press('Meta+k')
+  await expect(panel).toBeVisible()
+  await input.fill('o')
+  const options = page.locator('#search-suggestion-list [role="option"]')
+  await expect(options.first()).toBeVisible()
+  const count = await options.count()
+  expect(count).toBeGreaterThan(2)
+
+  for (let i = 0; i < count - 1; i++) {
+    await page.keyboard.press('ArrowDown')
+  }
+
+  const lastVisible = await body.evaluate((container) => {
+    const active = container.querySelector<HTMLElement>('[role="option"][aria-selected="true"]')
+    if (!active)
+      return false
+    const cRect = container.getBoundingClientRect()
+    const aRect = active.getBoundingClientRect()
+    return aRect.top >= cRect.top - 1 && aRect.bottom <= cRect.bottom + 1
+  })
+  expect(lastVisible).toBe(true)
 })
 
 test('featured chips render before the search controller loads and run on early tap', async ({ page }) => {
@@ -139,6 +157,7 @@ test('featured chips render before the search controller loads and run on early 
 
   await expect(page).toHaveURL(/[?&]q=/)
   await expect(page.locator('#commission-search-input')).toHaveValue(new RegExp(keyword!.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
+  await expect(page.locator('#search-active-bar')).toBeVisible()
 })
 
 test('a chip tapped before the search island mounts still runs its search', async ({ page }) => {
@@ -161,4 +180,5 @@ test('a chip tapped before the search island mounts still runs its search', asyn
 
   await expect(page).toHaveURL(/[?&]q=/)
   await expect(page.locator('#commission-search-input')).toHaveValue(new RegExp(keyword!.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
+  await expect(page.locator('#search-active-bar')).toBeVisible()
 })
