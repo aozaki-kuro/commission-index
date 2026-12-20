@@ -74,6 +74,7 @@ export interface HomeLocaleMessages {
     archivedCharactersCollapsedHint: string
     activeCharacters: string
     archivedCharacters: string
+    browseCharacters: string
     browseArtists: string
     timelineTitle: string
     noActiveCharacters: string
@@ -152,6 +153,7 @@ const HOME_LOCALE_MESSAGES: Record<HomeLocale, HomeLocaleMessages> = {
       archivedCharactersCollapsedHint: 'Expand only when you want to browse the older entries.',
       activeCharacters: 'Active',
       archivedCharacters: 'Archived',
+      browseCharacters: 'Characters',
       browseArtists: 'Artists',
       timelineTitle: 'Timeline',
       noActiveCharacters: 'No active characters.',
@@ -231,6 +233,7 @@ const HOME_LOCALE_MESSAGES: Record<HomeLocale, HomeLocaleMessages> = {
       archivedCharactersCollapsedHint: '想查看較舊的委託時，再展開即可。',
       activeCharacters: '活躍角色',
       archivedCharacters: '停更角色',
+      browseCharacters: '角色',
       browseArtists: '繪師',
       timelineTitle: '時間軸',
       noActiveCharacters: '目前沒有活躍角色。',
@@ -307,6 +310,7 @@ const HOME_LOCALE_MESSAGES: Record<HomeLocale, HomeLocaleMessages> = {
       archivedCharactersCollapsedHint: '過去のコミッションを見たいときだけ展開できます。',
       activeCharacters: '活動中キャラクター',
       archivedCharacters: '停止中キャラクター',
+      browseCharacters: 'キャラクター',
       browseArtists: '絵師',
       timelineTitle: 'タイムライン',
       noActiveCharacters: '活動中のキャラクターはありません。',

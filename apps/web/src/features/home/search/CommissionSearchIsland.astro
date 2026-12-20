@@ -11,6 +11,7 @@ interface Props {
   locale?: string
   featuredKeywords?: string[]
   suggestionAliasGroups?: SearchSuggestionAliasGroup[]
+  keywordBrowseCharactersLabel?: string
   keywordBrowseSections?: { label: string, groups: KeywordBrowseGroup[] }[]
   keywordBrowseArtists?: { label: string, creators: string[] }
 }
@@ -19,6 +20,7 @@ const {
   locale,
   featuredKeywords = [],
   suggestionAliasGroups = [],
+  keywordBrowseCharactersLabel,
   keywordBrowseSections = [],
   keywordBrowseArtists,
 } = Astro.props
@@ -279,81 +281,85 @@ document.getElementById('search-keyword-list')?.addEventListener('click', (event
           class="hidden px-6 py-6 text-sm text-gray-500 dark:text-gray-400"
         ></p>
 
-        {keywordBrowseSections.length > 0 && (
+        {(keywordBrowseSections.length > 0 || (keywordBrowseArtists && keywordBrowseArtists.creators.length > 0)) && (
           <div
             data-browse-sections="true"
             class="
-              px-6 py-5
+              px-6 pt-4.5 pb-5
               max-md:px-6 max-md:pt-5 max-md:pb-28
             "
           >
-            <div data-browse-column="true">
-              {keywordBrowseSections.map(section => (
-                <section>
-                  <h2 class="sr-only">{section.label}</h2>
-                  <ul class="space-y-5">
-                    {section.groups.map(group => (
-                      <li
-                        data-browse-group="true"
-                        data-browse-name-only={group.coCharacters.length + group.keywords.length === 0 || undefined}
-                      >
-                        <button
-                          type="button"
-                          data-browse-term={group.character}
-                          data-browse-name="true"
-                          class={browseTermClass}
+            {keywordBrowseSections.length > 0 && (
+              <div data-browse-column="true">
+                {keywordBrowseCharactersLabel && (
+                  <h2 data-browse-heading="true">{keywordBrowseCharactersLabel}</h2>
+                )}
+                {keywordBrowseSections.map(section => (
+                  <section>
+                    {keywordBrowseCharactersLabel
+                      ? <h3 class="sr-only">{section.label}</h3>
+                      : <h2 class="sr-only">{section.label}</h2>}
+                    <ul>
+                      {section.groups.map(group => (
+                        <li
+                          data-browse-group="true"
+                          data-browse-name-only={group.coCharacters.length + group.keywords.length === 0 || undefined}
                         >
-                          {group.character}
-                        </button>
-                        {(group.coCharacters.length > 0 || group.keywords.length > 0) && (
-                          <ul>
-                            {/* A co-appearance ("w/ Name") searches both characters, so it finds the shared works instead of everything of the other */}
-                            {group.coCharacters.map(coCharacter => (
-                              <li>
-                                <button
-                                  type="button"
-                                  data-browse-term={coCharacter}
-                                  data-browse-scope={group.character}
-                                  aria-label={`${group.character} ${coCharacter}`}
-                                  data-browse-keyword="true"
-                                  class={browseTermClass}
-                                >
-                                  <span aria-hidden="true">w/</span>
-                                  {' '}
-                                  {coCharacter}
-                                </button>
-                              </li>
-                            ))}
-                            {group.keywords.map(keyword => (
-                              <li>
-                                <button type="button" data-browse-term={keyword} data-browse-keyword="true" class={browseTermClass}>
-                                  {keyword}
-                                </button>
-                              </li>
-                            ))}
-                          </ul>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
-                </section>
-              ))}
-            </div>
-            {/* A category leads its row like a character: a tinted, non-interactive name chip, then its terms */}
+                          <button
+                            type="button"
+                            data-browse-term={group.character}
+                            data-browse-name="true"
+                            class={browseTermClass}
+                          >
+                            {group.character}
+                          </button>
+                          {(group.coCharacters.length > 0 || group.keywords.length > 0) && (
+                            <ul>
+                              {/* A co-appearance ("w/ Name") searches both characters, so it finds the shared works instead of everything of the other */}
+                              {group.coCharacters.map(coCharacter => (
+                                <li>
+                                  <button
+                                    type="button"
+                                    data-browse-term={coCharacter}
+                                    data-browse-scope={group.character}
+                                    aria-label={`${group.character} ${coCharacter}`}
+                                    data-browse-keyword="true"
+                                    class={browseTermClass}
+                                  >
+                                    <span aria-hidden="true">w/</span>
+                                    {' '}
+                                    {coCharacter}
+                                  </button>
+                                </li>
+                              ))}
+                              {group.keywords.map(keyword => (
+                                <li>
+                                  <button type="button" data-browse-term={keyword} data-browse-keyword="true" class={browseTermClass}>
+                                    {keyword}
+                                  </button>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                ))}
+              </div>
+            )}
             {keywordBrowseArtists && keywordBrowseArtists.creators.length > 0 && (
               <div data-browse-column="true">
-                <div data-browse-group="true">
-                  <h2 data-browse-name="true">{keywordBrowseArtists.label}</h2>
-                  <ul>
-                    {keywordBrowseArtists.creators.map(creator => (
-                      <li>
-                        <button type="button" data-browse-term={creator} data-browse-keyword="true" class={browseTermClass}>
-                          {creator}
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
+                <h2 data-browse-heading="true">{keywordBrowseArtists.label}</h2>
+                <ul data-browse-artists="true">
+                  {keywordBrowseArtists.creators.map(creator => (
+                    <li>
+                      <button type="button" data-browse-term={creator} data-browse-keyword="true" class={browseTermClass}>
+                        {creator}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
               </div>
             )}
           </div>
@@ -678,12 +684,18 @@ document.getElementById('search-keyword-list')?.addEventListener('click', (event
   }
 
   /* Chip field layout */
-  [data-browse-sections],
+  [data-browse-sections] {
+    display: flex;
+    flex-direction: column;
+    gap: 1.5rem;
+  }
+
   [data-browse-column] {
     display: flex;
     flex-wrap: wrap;
     align-content: flex-start;
-    gap: 1rem 0.5rem;
+    gap: 0.875rem 0.5rem;
+    min-width: 0;
   }
 
   [data-browse-column] > section,
@@ -692,22 +704,38 @@ document.getElementById('search-keyword-list')?.addEventListener('click', (event
     display: contents;
   }
 
-  [data-browse-group] {
+  [data-browse-heading] {
+    flex-basis: 100%;
+    margin: 0 0 0.125rem;
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+    font-weight: 500;
+    letter-spacing: normal;
+    color: var(--color-gray-500);
+    cursor: default;
+    user-select: none;
+  }
+
+  [data-browse-group],
+  [data-browse-artists] {
     display: flex;
     flex-wrap: wrap;
     flex-basis: 100%;
+    min-width: 0;
+    max-width: 100%;
     gap: 0.5rem;
     margin: 0;
   }
 
-  [data-browse-group][data-browse-name-only] {
-    flex-basis: auto;
+  [data-browse-group] > ul > li,
+  [data-browse-artists] > li {
+    display: flex;
+    max-width: 100%;
+    min-width: 0;
   }
 
-  @media (width < 48rem) {
-    [data-browse-column] {
-      display: contents;
-    }
+  [data-browse-group][data-browse-name-only] {
+    flex-basis: auto;
   }
 
   @media (width >= 48rem) {
@@ -715,11 +743,44 @@ document.getElementById('search-keyword-list')?.addEventListener('click', (event
       display: grid;
       grid-template-columns: 3fr 2fr;
       align-items: start;
-      column-gap: 2rem;
+      column-gap: 1.75rem;
+    }
+
+    [data-browse-sections]:has(> [data-browse-column]:only-child) {
+      grid-template-columns: minmax(0, 1fr);
     }
 
     [data-browse-column] {
-      row-gap: 0.75rem;
+      row-gap: 0.6875rem;
+      column-gap: 0.4375rem;
+    }
+
+    [data-browse-heading] {
+      font-size: var(--text-caption);
+      line-height: 1.125rem;
+    }
+
+    [data-browse-group] {
+      gap: 0.375rem 0.4375rem;
+    }
+
+    /* Desktop hanging indent keeps wrapped sub-tags aligned beside their character chip instead of dropping to x = 0. */
+    [data-browse-group]:not([data-browse-name-only]) {
+      display: grid;
+      grid-template-columns: fit-content(40%) minmax(0, 1fr);
+      column-gap: 0.4375rem;
+      align-items: start;
+    }
+
+    [data-browse-group]:not([data-browse-name-only]) > ul {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.375rem 0.4375rem;
+      min-width: 0;
+    }
+
+    [data-browse-artists] {
+      gap: 0.4375rem;
     }
   }
 
@@ -734,38 +795,33 @@ document.getElementById('search-keyword-list')?.addEventListener('click', (event
     max-width: 100%;
     overflow: hidden;
     padding: 0.3125rem 0.875rem;
-    border: 1px solid color-mix(in oklab, var(--color-gray-300) 80%, transparent);
+    border: 1px solid color-mix(in oklab, var(--color-gray-300) 75%, transparent);
     border-radius: 9999px;
     background-color: rgb(255 255 255 / 0.75);
     font-size: 0.875rem;
     line-height: 1.5rem;
     letter-spacing: normal;
-    color: var(--color-gray-700);
+    color: var(--color-gray-600);
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
-  [data-browse-name] {
-    border-color: transparent;
-    background-color: color-mix(in oklab, var(--color-gray-300) 70%, white);
-    font-weight: 600;
-    color: var(--color-gray-900);
-  }
-
   button[data-browse-name] {
-    transition-property: background-color, border-color, color;
+    border-color: color-mix(in oklab, var(--color-gray-400) 78%, transparent);
+    background-color: #fff;
+    box-shadow: 0 1px 2px rgb(0 0 0 / 0.06);
+    font-weight: 600;
+    color: var(--color-gray-950);
+    transition-property: background-color, border-color, color, box-shadow;
     transition-duration: var(--default-transition-duration);
     transition-timing-function: var(--default-transition-timing-function);
   }
 
   button[data-browse-name]:hover {
-    background-color: var(--color-gray-300);
-  }
-
-  h2[data-browse-name] {
-    cursor: default;
-    font-weight: 400;
-    color: var(--color-gray-600);
+    border-color: var(--color-gray-500);
+    background-color: var(--color-gray-100);
+    box-shadow: 0 1px 3px rgb(0 0 0 / 0.08);
+    color: var(--color-gray-950);
   }
 
   [data-browse-keyword] {
@@ -776,6 +832,7 @@ document.getElementById('search-keyword-list')?.addEventListener('click', (event
 
   [data-browse-keyword]:hover {
     border-color: var(--color-gray-400);
+    background-color: var(--color-gray-50);
     color: var(--color-gray-900);
   }
 
@@ -785,46 +842,52 @@ document.getElementById('search-keyword-list')?.addEventListener('click', (event
 
   button[data-browse-name][data-browse-active='true'],
   [data-browse-keyword][data-browse-active='true'] {
-    border-color: var(--color-gray-900);
-    background-color: var(--color-gray-900);
+    border-color: var(--color-gray-600);
+    background-color: var(--color-gray-600);
+    box-shadow: none;
     color: #fff;
   }
 
   button[data-browse-name][data-browse-active='true']:hover,
   [data-browse-keyword][data-browse-active='true']:hover {
-    border-color: var(--color-gray-800);
-    background-color: var(--color-gray-800);
+    border-color: var(--color-gray-700);
+    background-color: var(--color-gray-700);
+    box-shadow: none;
     color: #fff;
   }
 
   [data-browse-keyword][data-browse-active='true'] > span {
-    color: var(--color-gray-300);
+    color: var(--color-gray-200);
   }
 
   @media (prefers-color-scheme: dark) {
-    [data-browse-name],
+    [data-browse-heading] {
+      color: var(--color-gray-400);
+    }
+
     [data-browse-keyword] {
-      border-color: var(--color-gray-700);
-      background-color: rgb(0 0 0 / 0.4);
+      border-color: rgb(255 255 255 / 0.12);
+      background-color: rgb(255 255 255 / 0.02);
       color: var(--color-gray-300);
     }
 
-    [data-browse-name] {
-      border-color: transparent;
-      background-color: rgb(255 255 255 / 0.14);
-      color: var(--color-gray-100);
+    button[data-browse-name] {
+      border-color: rgb(255 255 255 / 0.24);
+      background-color: rgb(255 255 255 / 0.09);
+      box-shadow: 0 1px 2px rgb(0 0 0 / 0.35);
+      color: #fff;
     }
 
     button[data-browse-name]:hover {
-      background-color: rgb(255 255 255 / 0.22);
-    }
-
-    h2[data-browse-name] {
-      color: var(--color-gray-300);
+      border-color: rgb(255 255 255 / 0.36);
+      background-color: rgb(255 255 255 / 0.14);
+      box-shadow: 0 1px 3px rgb(0 0 0 / 0.45);
+      color: #fff;
     }
 
     [data-browse-keyword]:hover {
       border-color: var(--color-gray-500);
+      background-color: rgb(255 255 255 / 0.06);
       color: var(--color-gray-100);
     }
 
@@ -834,15 +897,17 @@ document.getElementById('search-keyword-list')?.addEventListener('click', (event
 
     button[data-browse-name][data-browse-active='true'],
     [data-browse-keyword][data-browse-active='true'] {
-      border-color: var(--color-gray-100);
-      background-color: var(--color-gray-100);
+      border-color: var(--color-gray-300);
+      background-color: var(--color-gray-300);
+      box-shadow: none;
       color: var(--color-gray-950);
     }
 
     button[data-browse-name][data-browse-active='true']:hover,
     [data-browse-keyword][data-browse-active='true']:hover {
-      border-color: #fff;
-      background-color: #fff;
+      border-color: var(--color-gray-200);
+      background-color: var(--color-gray-200);
+      box-shadow: none;
       color: var(--color-gray-950);
     }
 
