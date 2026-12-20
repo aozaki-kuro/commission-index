@@ -132,7 +132,9 @@ scripts and their static imports (never lazy `import(...)` / `__vite__mapDeps` c
   wins over its `dark:` tint, so put per-breakpoint tints in scoped CSS with a dark override (the mobile browse panel does).
   Motion uses the two `@theme static` tokens in `globals.css`: `--ease-enter` (`cubic-bezier(0.22,1,0.36,1)`) and
   `--ease-exit` (`ease-in`). Popovers open in 180ms enter and close in
-  120ms exit; sidebar disclosures open in 240ms enter and close in 120ms exit. The mobile hamburger panel and rows are excluded: they keep apple.com's curve and stagger. The
+  120ms exit; sidebar disclosures open in 240ms enter and close in 120ms exit. The desktop/tablet Spotlight search
+  modal (`>= 48rem`, `#search-browse-popover`) uses 210ms `--ease-enter` open and 155ms `cubic-bezier(0.32,0.72,0,1)`
+  close so the larger modal surface settles cleanly alongside its frosted `::backdrop`. The mobile hamburger panel and rows are excluded: they keep apple.com's curve and stagger. The
   full-screen browse panel below `48rem` is excluded too: it fades like the hamburger panel (220ms ease-out both ways),
   its close driven by `search/browsePopoverClose.ts` because WebKit cuts a closing popover.
   The `<details>` menus (sidebar locale and archived) slide through `nav/sidebarDisclosureSlide.ts`: the summary click
@@ -194,7 +196,6 @@ JSON / HTML, or the archived toggle / hash navigation contract change.
   (`prepareSearchInteraction`: input focus/pointerdown/typing, chip, unified search/tags popover, `Cmd/Ctrl+K` or `/`) or a `popstate` onto `?q=`. Early `focusin`, `input`, `Cmd/Ctrl+K`, `/`, or popover `beforetoggle` on the unhydrated island cancels the idle callback and loads the controller immediately. A
   query applied while the index is in flight is held, not run against the index-less DOM (that would hide every
   entry and announce no results); a failed load falls back to the DOM index and retries on the next interaction
-- Copy-link feedback toggles `data-copy-icon="share|check"` (`data-icon` is reserved by `astro-icon`)
 - Published works render valid `http(s)` links from any host in `linkDisplay.ts` (known platforms prioritized first, remaining valid hosts rendered after)
 - Search locale labels resolve from `homeSearchControls.ts` (not the full `homeLocale` graph)
 - `?q=` mirrors the applied query: written via `replaceState(history.state, …)` ~300 ms after it is applied (never `pushState`; `null` state would wipe ClientRouter's), removed on clear; a self-write fires no location-change event; a `popstate` that changes `?q=` makes the address win over typed text, a hash-only one keeps it

@@ -300,10 +300,9 @@ test.describe('home tablet portrait floating capsule', () => {
     viewport: { width: 768, height: 1024 },
   })
 
-  test('browse popover stays visible and pinned above the centered capsule when scrolled past the trigger', async ({ page }) => {
+  test('browse Spotlight stays visible and centered when opened from the floating capsule scrolled past the trigger', async ({ page }) => {
     await page.goto('/')
     const root = page.locator('[data-mobile-hamburger="true"]')
-    const capsule = page.locator('[data-mobile-floating-capsule="true"]')
     const trigger = page.locator('[data-mobile-keyword-trigger="true"]')
     const panel = page.locator('#search-browse-popover')
     await trigger.waitFor()
@@ -316,29 +315,19 @@ test.describe('home tablet portrait floating capsule', () => {
     await expect(root).not.toHaveAttribute('data-floating-search-visible', '')
     await expect(root).not.toHaveAttribute('data-floating-hidden', '')
 
-    // Simulate the unpopulated featured-chips row (visibility: hidden on #search-browse-trigger) so anchors-visible regressions fail.
+    // Simulate the unpopulated featured-chips row so regressions where the panel depended on a visible anchor fail.
     await page.locator('#search-popular-keywords').evaluate(el => el.classList.add('invisible'))
     await trigger.click()
     await expect(panel).toBeVisible()
 
-    const [capsuleBox, panelBox, styleState] = await Promise.all([
-      capsule.boundingBox(),
+    const [panelBox, opacity] = await Promise.all([
       panel.boundingBox(),
-      panel.evaluate((el) => {
-        const cs = getComputedStyle(el)
-        return {
-          opacity: cs.opacity,
-          supportsAnchor: CSS.supports('position-anchor: --search-column'),
-          positionVisibility: (cs as CSSStyleDeclaration & { positionVisibility?: string }).positionVisibility,
-        }
-      }),
+      panel.evaluate(el => getComputedStyle(el).opacity),
     ])
-    expect(capsuleBox).not.toBeNull()
     expect(panelBox).not.toBeNull()
-    expect(styleState.opacity).toBe('1')
-    expect(Math.abs((capsuleBox!.y - (panelBox!.y + panelBox!.height)) - 12)).toBeLessThan(2)
+    expect(opacity).toBe('1')
+    expect(panelBox!.y).toBeGreaterThanOrEqual(60)
+    expect(panelBox!.y + panelBox!.height).toBeLessThanOrEqual(1024)
     expect(Math.abs((panelBox!.x + panelBox!.width / 2) - 384)).toBeLessThan(2)
-    if (styleState.supportsAnchor)
-      expect(styleState.positionVisibility).toBe('always')
   })
 })

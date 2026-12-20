@@ -124,7 +124,7 @@ describe('mountCommissionSearchIsland', () => {
       expect(initModK).toHaveBeenCalledWith(
         document.getElementById('commission-search'),
         {
-          pendingOpen: { mode: 'auto', toggle: false },
+          pendingOpen: { toggle: false },
         },
       )
     })
@@ -156,7 +156,7 @@ describe('mountCommissionSearchIsland', () => {
       expect(initSlash).toHaveBeenCalledWith(
         document.getElementById('commission-search'),
         {
-          pendingOpen: { mode: 'auto', toggle: false },
+          pendingOpen: { toggle: false },
         },
       )
     })
@@ -179,7 +179,7 @@ describe('mountCommissionSearchIsland', () => {
       expect(initNative).toHaveBeenCalledWith(
         document.getElementById('commission-search'),
         {
-          pendingOpen: { mode: 'anchored' },
+          pendingOpen: {},
         },
       )
     })

@@ -10,11 +10,7 @@ export interface HomeSearchControls {
   searchAndTagsLabel: string
   browseKeywordsLabel: string
   browseKeywordsTitle: string
-  addFilterLabel: string
   clearSearch: string
-  copySearchUrl: string
-  searchUrlCopied: string
-  searchUrlCopyFailed: string
   loadArchivedCharacters: string
   closeSearchPanel: string
   searchSyntaxHint: string
@@ -39,11 +35,7 @@ const HOME_SEARCH_CONTROLS: Record<HomeSearchLocale, HomeSearchControls> = {
     searchAndTagsLabel: 'Search & Tags',
     browseKeywordsLabel: 'All',
     browseKeywordsTitle: 'Tags',
-    addFilterLabel: '+ Filter',
     clearSearch: 'Clear search',
-    copySearchUrl: 'Copy search URL',
-    searchUrlCopied: 'Search URL copied',
-    searchUrlCopyFailed: 'Failed to copy search URL.',
     loadArchivedCharacters: 'Load',
     closeSearchPanel: 'Close',
     searchSyntaxHint: 'space AND · | OR · ! exclude',
@@ -73,11 +65,7 @@ const HOME_SEARCH_CONTROLS: Record<HomeSearchLocale, HomeSearchControls> = {
     searchAndTagsLabel: '搜尋與標籤',
     browseKeywordsLabel: '全部',
     browseKeywordsTitle: '標籤',
-    addFilterLabel: '+ 篩選',
     clearSearch: '清除搜尋',
-    copySearchUrl: '複製搜尋網址',
-    searchUrlCopied: '已複製搜尋網址',
-    searchUrlCopyFailed: '複製搜尋網址失敗。',
     loadArchivedCharacters: '載入',
     closeSearchPanel: '關閉',
     searchSyntaxHint: '空格 AND · | OR · ! 排除',
@@ -101,11 +89,7 @@ const HOME_SEARCH_CONTROLS: Record<HomeSearchLocale, HomeSearchControls> = {
     searchAndTagsLabel: '検索とタグ',
     browseKeywordsLabel: 'すべて',
     browseKeywordsTitle: 'タグ',
-    addFilterLabel: '+ 絞り込み',
     clearSearch: '検索をクリア',
-    copySearchUrl: '検索URLをコピー',
-    searchUrlCopied: '検索URLをコピーしました',
-    searchUrlCopyFailed: '検索URLのコピーに失敗しました。',
     loadArchivedCharacters: '読み込む',
     closeSearchPanel: '閉じる',
     searchSyntaxHint: 'スペース AND · | OR · ! 除外',

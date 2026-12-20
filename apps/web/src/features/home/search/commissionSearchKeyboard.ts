@@ -4,6 +4,7 @@ export interface ListboxOptions {
   scrollContainerEl?: HTMLElement | null
   getItemCount: () => number
   onSelect: (index: number) => void
+  onComplete?: (index: number) => boolean
   onSubmit?: () => void
   onDismiss: () => void
 }
@@ -29,12 +30,15 @@ function scrollOptionIntoListView(listEl: HTMLElement, item: HTMLElement) {
 
   const listRect = listEl.getBoundingClientRect()
   const itemRect = item.getBoundingClientRect()
+  const scaleY = listEl.offsetHeight > 0 && listRect.height > 0
+    ? listRect.height / listEl.offsetHeight
+    : 1
 
   if (itemRect.top < listRect.top) {
-    listEl.scrollTop -= listRect.top - itemRect.top
+    listEl.scrollTop -= (listRect.top - itemRect.top) / scaleY
   }
   else if (itemRect.bottom > listRect.bottom) {
-    listEl.scrollTop += itemRect.bottom - listRect.bottom
+    listEl.scrollTop += (itemRect.bottom - listRect.bottom) / scaleY
   }
 }
 
@@ -45,7 +49,7 @@ export function isImeComposingKeyEvent(event: KeyboardEvent): boolean {
 }
 
 export function createListboxController(options: ListboxOptions): ListboxController {
-  const { inputEl, listEl, scrollContainerEl, getItemCount, onSelect, onSubmit, onDismiss } = options
+  const { inputEl, listEl, scrollContainerEl, getItemCount, onSelect, onComplete, onSubmit, onDismiss } = options
   const scrollContainer = scrollContainerEl ?? listEl
   let activeIndex = -1
   let isComposing = false
@@ -136,6 +140,12 @@ export function createListboxController(options: ListboxOptions): ListboxControl
           ? activeIndex - 1
           : count - 1
         setActiveIndex(prev)
+        break
+      }
+      case 'Tab': {
+        if (!e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && activeIndex >= 0 && onComplete?.(activeIndex)) {
+          e.preventDefault()
+        }
         break
       }
       case 'Enter': {

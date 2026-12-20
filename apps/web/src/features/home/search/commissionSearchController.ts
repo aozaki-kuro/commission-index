@@ -34,12 +34,12 @@ import {
 import { readPanelLoadedState, subscribePanelState } from '@features/home/search/commissionSearchPanelState'
 import { createSuggestionPanelController } from '@features/home/search/commissionSearchSuggestions'
 import { readViewMode, subscribeViewMode } from '@features/home/search/commissionViewMode'
+import { createSearchBarTransition } from '@features/home/search/searchBarTransition'
 import { ANALYTICS_EVENTS } from '@lib/analytics/events'
 import { trackRybbitEvent } from '@lib/analytics/track'
 import {
   jumpToCommissionSearch,
   OPEN_COMMISSION_SEARCH_PANEL_EVENT,
-  resolveSearchPanelMode,
 } from '@lib/navigation/jumpToCommissionSearch'
 import {
   applySuggestionToQuery,
@@ -50,6 +50,68 @@ import {
 // ==================== Helpers ====================
 
 const DESKTOP_PANEL_QUERY = '(min-width: 48rem)'
+const QUERY_TOKEN_PATTERN = /!?"[^"]+"|\S+/g
+
+function stripWrappingQuotes(token: string) {
+  return token.length >= 2 && token.startsWith('"') && token.endsWith('"')
+    ? token.slice(1, -1)
+    : token
+}
+
+function extractActivePositiveTerms(rawQuery: string): Set<string> {
+  const active = new Set<string>()
+  const tokens = rawQuery.match(QUERY_TOKEN_PATTERN) ?? []
+  for (const token of tokens) {
+    if (token === '|' || token.startsWith('!'))
+      continue
+    const normalized = stripWrappingQuotes(token).trim().toLowerCase()
+    if (normalized)
+      active.add(normalized)
+  }
+  return active
+}
+
+function formatBrowseChipQuery(term: string, scope?: string) {
+  return `${scope
+    ? applySuggestionToQuery('', scope)
+    : ''}${applySuggestionToQuery('', term)}`
+}
+
+function toggleBrowseChipInQuery(rawQuery: string, term: string, scope?: string): string {
+  const tokens = rawQuery.match(QUERY_TOKEN_PATTERN) ?? []
+  const activeSet = extractActivePositiveTerms(rawQuery)
+  const termLower = term.trim().toLowerCase()
+  const scopeLower = scope?.trim().toLowerCase()
+  const isAlreadyActive = scopeLower
+    ? activeSet.has(scopeLower) && activeSet.has(termLower)
+    : activeSet.has(termLower)
+
+  if (isAlreadyActive) {
+    const remaining = tokens.filter((token) => {
+      if (token === '|' || token.startsWith('!'))
+        return true
+      return stripWrappingQuotes(token).trim().toLowerCase() !== termLower
+    })
+    return remaining.length > 0
+      ? `${remaining.join(' ')} `
+      : ''
+  }
+
+  const additions: string[] = []
+  if (scope && !activeSet.has(scopeLower!)) {
+    additions.push(applySuggestionToQuery('', scope).trim())
+  }
+  if (!activeSet.has(termLower)) {
+    additions.push(applySuggestionToQuery('', term).trim())
+  }
+  const combined = [
+    ...tokens,
+    ...additions,
+  ]
+  return combined.length > 0
+    ? `${combined.join(' ')} `
+    : ''
+}
 
 function shouldUseTapLikeFocus() {
   const hasTouchPoints = navigator.maxTouchPoints > 0
@@ -145,8 +207,8 @@ export function initSearchController(
   const inputEl = root.querySelector<HTMLInputElement>('#commission-search-input')
   const suggestionListEl = root.querySelector<HTMLElement>('#search-suggestion-list')
   const liveEl = root.querySelector<HTMLElement>('#search-live-region')
-  const copyUrlBtn = root.querySelector<HTMLElement>('#search-copy-url')
   const clearBtn = root.querySelector<HTMLElement>('#search-clear')
+  const panelCountEl = root.querySelector<HTMLElement>('#search-panel-count')
   const panelClearBtn = root.querySelector<HTMLElement>('#search-panel-clear')
   const escHintEl = root.querySelector<HTMLElement>('[data-search-esc-hint]')
   const footerHintEl = root.querySelector<HTMLElement>('[data-search-footer-hint]')
@@ -155,10 +217,10 @@ export function initSearchController(
   const keywordListEl = root.querySelector<HTMLElement>('#search-keyword-list')
   const popularKeywordsEl = root.querySelector<HTMLElement>('#search-popular-keywords')
   const activeBarEl = root.querySelector<HTMLElement>('#search-active-bar')
+  const activePillEl = root.querySelector<HTMLElement>('[data-search-active-pill="true"]')
   const activeEditBtn = root.querySelector<HTMLElement>('#search-active-edit')
   const activeQueryTextEl = root.querySelector<HTMLElement>('#search-active-query-text')
   const activeCountEl = root.querySelector<HTMLElement>('#search-active-count')
-  const addFilterBtn = root.querySelector<HTMLElement>('#search-add-filter')
   const browseTriggerEl = root.querySelector<HTMLElement>('#search-browse-trigger')
   const browsePopoverEl = root.querySelector<HTMLElement>('#search-browse-popover')
   const panelBodyEl = root.querySelector<HTMLElement>('[data-search-panel-body="true"]')
@@ -188,7 +250,7 @@ export function initSearchController(
   let shouldWarmFuse = Boolean(initialUrlQuery || earlyInputQuery)
   let isSuggestionPanelDismissed = false
   // Distinguish browsing the chip wall (even when a prior filter is active) from actively typing inside the panel:
-  // tapping Tags / Cmd+K keeps the chip wall immediately clickable until the user types or opens via "+ Filter".
+  // tapping Tags / Active Bar / Cmd+K keeps the chip wall immediately clickable until the user types.
   let isTypingInPanel = Boolean(earlyInputQuery)
   let externalEntries = getCachedHomeSearchEntries()
   let querySource: SearchQuerySource = earlyInputQuery
@@ -197,8 +259,7 @@ export function initSearchController(
   let popularKeywordPool: string[] | null = null
   const featuredKeywordBatch = computeFeaturedKeywordChips(featuredKeywords, suggestionAliasGroups)
   const hasFeaturedKeywords = featuredKeywordBatch.length > 0
-  let copyState: 'idle' | 'success' = 'idle'
-  let copyResetTimer: ReturnType<typeof setTimeout> | null = null
+  let lastMatchedCount: number | undefined
   let mode: CommissionViewMode = readViewMode()
   let panelState: PanelLoadedState = readPanelLoadedState()
   // Only auto-jump to the search section when the page landed with an initial `?q=` query;
@@ -208,6 +269,8 @@ export function initSearchController(
   let disposed = false
   // Set by openPanel() so the popover's native `toggle` handler knows whether to focus/select the input.
   let pendingToggleFocus: 'none' | 'focus-end' | 'focus-select' | null = null
+  // Tracks programmatic openPanel() calls so onPopoverBeforeToggle does not reset showSuggestions state.
+  let openingViaController = false
 
   if (initialUrlQuery) {
     input.value = initialUrlQuery
@@ -224,8 +287,54 @@ export function initSearchController(
 
   const suggestionCtrl = createSuggestionPanelController(input)
 
+  function revealDestinationStrip(destination: 'idle' | 'active', nextQueryText?: string) {
+    const showActive = destination === 'active'
+    if (activeBarEl && popularKeywordsEl) {
+      activeBarEl.classList.toggle('hidden', !showActive)
+      popularKeywordsEl.classList.toggle('hidden', showActive)
+    }
+    if (activeQueryTextEl && nextQueryText !== undefined) {
+      activeQueryTextEl.textContent = nextQueryText.trim()
+    }
+  }
+
+  const barTransition = createSearchBarTransition({
+    popularRowEl: popularKeywordsEl,
+    browseTriggerEl,
+    keywordListEl,
+    activePillEl,
+    activeEditEl: activeEditBtn,
+    clearBtnEl: clearBtn,
+  })
+
+  function isFocusableVisible(el: HTMLElement | null): el is HTMLElement {
+    if (!el || !el.isConnected || el.hasAttribute('disabled'))
+      return false
+    if (el.closest('[hidden], .hidden, [inert]'))
+      return false
+    const cs = window.getComputedStyle?.(el)
+    if (cs && (cs.display === 'none' || cs.visibility === 'hidden'))
+      return false
+    return true
+  }
+
+  function restoreFocusAfterPanelClose(opener: HTMLElement | null) {
+    if (disposed)
+      return
+    if (isFocusableVisible(opener)) {
+      opener.focus({ preventScroll: true })
+      return
+    }
+    const fallback = normalizeQuery(query)
+      ? activeEditBtn
+      : browseTriggerEl
+    if (isFocusableVisible(fallback)) {
+      fallback.focus({ preventScroll: true })
+    }
+  }
+
   const browsePopoverClose = browsePopoverEl
-    ? mountBrowsePopoverClose(browsePopoverEl)
+    ? mountBrowsePopoverClose(browsePopoverEl, { onRestoreFocus: restoreFocusAfterPanelClose })
     : null
 
   // ==================== Panel open/close helpers ====================
@@ -255,22 +364,17 @@ export function initSearchController(
     if (document.documentElement.dataset.ageGateOpen === 'true')
       return
 
-    if (detail.toggle && isPopoverCurrentlyOpen(browsePopoverEl)) {
-      browsePopoverClose?.close()
+    barTransition.cancel()
+
+    const wasClosing = Boolean(browsePopoverClose?.isClosing())
+    if (detail.toggle && isPopoverCurrentlyOpen(browsePopoverEl) && !wasClosing) {
+      browsePopoverClose?.close({ restoreFocus: true })
       return
     }
 
     prepareSearchInteraction()
 
-    if (detail.appendSpace && normalizeQuery(query)) {
-      const next = query.endsWith(' ')
-        ? query
-        : `${query} `
-      setInputQuery(next)
-      input.value = next
-    }
-
-    const alreadyOpen = isPopoverCurrentlyOpen(browsePopoverEl)
+    const alreadyOpen = isPopoverCurrentlyOpen(browsePopoverEl) && !wasClosing
     if (detail.showSuggestions && normalizeQuery(query)) {
       isTypingInPanel = true
       showSuggestionPanel()
@@ -279,23 +383,37 @@ export function initSearchController(
       isTypingInPanel = false
     }
 
-    const panelMode = resolveSearchPanelMode(detail.mode, root)
-    if (panelMode === 'spotlight')
-      browsePopoverEl.setAttribute('data-search-panel-mode', 'spotlight')
-    else
-      browsePopoverEl.removeAttribute('data-search-panel-mode')
-
     const wantFocus = shouldAutoFocusOnPanelOpen(detail.focusInput)
     const focusAction = wantFocus
-      ? (detail.appendSpace ? 'focus-end' : 'focus-select')
+      ? (detail.focusCursor === 'end'
+          ? 'focus-end'
+          : 'focus-select')
       : 'none'
     // During lazy-load handoff, the popover may already be open with the user actively focused or typing;
     // avoid re-focusing or selecting all text in that case.
     const isAlreadyActivelyTyping = alreadyOpen && (document.activeElement === input || isTypingInPanel)
 
     if (!alreadyOpen) {
-      pendingToggleFocus = 'none'
-      browsePopoverEl.showPopover()
+      const showPopoverNow = () => {
+        // Sync inner panel view BEFORE showPopover() so frame 0 paints the right view with zero flash.
+        syncPanelInnerUi(true)
+        if (isPopoverCurrentlyOpen(browsePopoverEl))
+          return
+        pendingToggleFocus = 'none'
+        openingViaController = true
+        try {
+          browsePopoverEl.showPopover()
+        }
+        finally {
+          openingViaController = false
+        }
+      }
+      if (browsePopoverClose) {
+        browsePopoverClose.open(showPopoverNow)
+      }
+      else {
+        showPopoverNow()
+      }
     }
 
     if (focusAction !== 'none' && !isAlreadyActivelyTyping) {
@@ -304,9 +422,9 @@ export function initSearchController(
     scheduleRecompute({ immediate: true })
   }
 
-  function closePanelIfOpen() {
+  function closePanelIfOpen(options?: { restoreFocus?: boolean }) {
     if (browsePopoverClose && isPopoverCurrentlyOpen(browsePopoverEl)) {
-      browsePopoverClose.close()
+      browsePopoverClose.close(options)
     }
   }
 
@@ -329,25 +447,40 @@ export function initSearchController(
         requestArchivedCharactersVisibility(window, 'visible')
       }
       else {
-        applySuggestion(value)
+        applySuggestion(value, { restoreFocus: true })
       }
+    },
+    onComplete: (index) => {
+      const items = suggestionList.querySelectorAll<HTMLElement>('[role="option"]')
+      const value = items[index]?.dataset.value
+      if (!value || value === LOAD_ARCHIVED_COMMAND_VALUE)
+        return false
+      applySuggestion(value, { keepPanelOpen: true })
+      return true
     },
     onSubmit: () => {
       // Pressing Enter with a custom query (e.g. `blue | silver !sketch`) applies immediately and closes the sheet.
+      // Do NOT flip `isTypingInPanel` before close completes, or the chip wall flashes mid-fade.
       if (normalizeQuery(input.value)) {
+        const nextQuery = normalizeQuotedTokenBoundary(input.value)
         querySource = 'input'
-        setInputQuery(normalizeQuotedTokenBoundary(input.value))
-        dismissSuggestionPanel()
-        isTypingInPanel = false
-        closePanelIfOpen()
+        setInputQuery(nextQuery)
+        revealDestinationStrip('active', nextQuery)
+        closePanelIfOpen({ restoreFocus: true })
+        if (!browsePopoverEl) {
+          dismissSuggestionPanel()
+          isTypingInPanel = false
+        }
         scheduleRecompute({ immediate: true })
       }
     },
     onDismiss: () => {
-      dismissSuggestionPanel()
-      isTypingInPanel = false
-      closePanelIfOpen()
-      scheduleRecompute({ immediate: true })
+      closePanelIfOpen({ restoreFocus: true })
+      if (!browsePopoverEl) {
+        dismissSuggestionPanel()
+        isTypingInPanel = false
+        scheduleRecompute({ immediate: true })
+      }
     },
   })
 
@@ -378,13 +511,31 @@ export function initSearchController(
     listboxCtrl.clear()
   }
 
-  function applySuggestion(suggestion: string | null) {
+  function applySuggestion(suggestion: string | null, options?: { keepPanelOpen?: boolean, restoreFocus?: boolean }) {
     if (!suggestion)
       return
     querySource = 'input'
     const nextQuery = applySuggestionToQuery(query, suggestion)
-    isTypingInPanel = false
-    closePanelIfOpen()
+    if (options?.keepPanelOpen) {
+      // Tab-completion fills the highlighted suggestion with trailing space and keeps the panel open for the next term.
+      isTypingInPanel = true
+      showSuggestionPanel()
+      setInputQuery(nextQuery)
+      input.value = nextQuery
+      const cursor = nextQuery.length
+      input.setSelectionRange(cursor, cursor)
+      if (!shouldUseTapLikeFocus()) {
+        input.focus({ preventScroll: true })
+      }
+      scheduleRecompute({ immediate: true })
+      return
+    }
+    // Start the exit fade BEFORE recomputing so the popover's inner suggestion list stays frozen while dissolving.
+    revealDestinationStrip('active', nextQuery)
+    closePanelIfOpen({ restoreFocus: options?.restoreFocus })
+    if (!browsePopoverEl) {
+      isTypingInPanel = false
+    }
     applySelectedQuery(nextQuery, {
       preventScroll: true,
       focusInput: !browsePopoverEl && !shouldUseTapLikeFocus(),
@@ -397,7 +548,6 @@ export function initSearchController(
   ) {
     dismissSuggestionPanel()
     setInputQuery(nextQuery)
-    copyState = 'idle'
 
     input.value = nextQuery
     const cursor = nextQuery.length
@@ -486,6 +636,7 @@ export function initSearchController(
 
   let recomputeRafId = 0
   let recomputeTimerId = 0
+  let closeDeferRafId = 0
   let immediateRecomputeRafId = 0
   let autoJumpRafId = 0
   let isRecomputing = false
@@ -498,11 +649,88 @@ export function initSearchController(
       ].map(chip => chip.dataset.keyword).join('\0')
     : ''
 
+  // True when the popover is actively fading out or already closed; mutating inner panel DOM in that window
+  // causes the chip wall or suggestions to flash mid-exit-transition.
+  function isPanelInnerFrozen() {
+    if (!browsePopoverEl)
+      return false
+    if (browsePopoverClose?.isClosing())
+      return true
+    if (typeof browsePopoverEl.showPopover === 'function' && !browsePopoverEl.matches(':popover-open'))
+      return true
+    return false
+  }
+
+  function syncActiveBrowseChips() {
+    if (!browseSectionsEl)
+      return
+    const activeSet = extractActivePositiveTerms(query)
+    const chips = browseSectionsEl.querySelectorAll<HTMLElement>('[data-browse-term]')
+    for (const chip of chips) {
+      const termLower = chip.dataset.browseTerm?.trim().toLowerCase() ?? ''
+      const scopeLower = chip.dataset.browseScope?.trim().toLowerCase()
+      const isActive = Boolean(termLower) && (scopeLower
+        ? activeSet.has(scopeLower) && activeSet.has(termLower)
+        : activeSet.has(termLower))
+      if (isActive) {
+        chip.dataset.browseActive = 'true'
+        chip.setAttribute('aria-pressed', 'true')
+      }
+      else {
+        delete chip.dataset.browseActive
+        chip.setAttribute('aria-pressed', 'false')
+      }
+    }
+  }
+
+  function syncPanelInnerUi(force = false) {
+    if (!force && isPanelInnerFrozen())
+      return
+    const hasInputText = input.value.trim().length > 0
+    const hasQuery = !!normalizeQuery(query)
+    if (panelCountEl) {
+      const showCount = hasQuery && lastMatchedCount !== undefined
+      panelCountEl.classList.toggle('hidden', !showCount)
+      if (showCount) {
+        const nextCount = controls.formatMatchCount(lastMatchedCount!)
+        if (panelCountEl.textContent !== nextCount)
+          panelCountEl.textContent = nextCount
+      }
+    }
+    if (panelClearBtn) {
+      panelClearBtn.classList.toggle('hidden', !hasInputText)
+      if (panelClearBtn instanceof HTMLButtonElement)
+        panelClearBtn.disabled = !hasInputText
+    }
+    if (escHintEl) {
+      escHintEl.classList.toggle('md:inline-flex', !hasInputText)
+    }
+
+    const showTypingMode = isTypingInPanel && hasInputText
+    if (browseSectionsEl) {
+      browseSectionsEl.classList.toggle('hidden', showTypingMode)
+      if (!showTypingMode)
+        syncActiveBrowseChips()
+    }
+    if (!showTypingMode && browsePopoverEl) {
+      suggestionList.classList.add('hidden')
+      emptySuggestionsEl?.classList.add('hidden')
+    }
+    if (footerHintEl) {
+      const nextHint = showTypingMode
+        ? controls.searchTypingHint
+        : controls.searchBrowseHint
+      if (footerHintEl.textContent !== nextHint)
+        footerHintEl.textContent = nextHint
+    }
+  }
+
   /** Cheap UI updates that should run immediately on every frame */
   function updateBarState(matchedCount?: number) {
     const trimmed = query.trim()
     const hasQuery = !!normalizeQuery(query)
-    const hasInputText = input.value.trim().length > 0
+    if (matchedCount !== undefined)
+      lastMatchedCount = matchedCount
 
     if (activeBarEl && popularKeywordsEl) {
       activeBarEl.classList.toggle('hidden', !hasQuery)
@@ -519,36 +747,12 @@ export function initSearchController(
         activeCountEl.textContent = nextCount
     }
 
-    if (copyUrlBtn) {
-      copyUrlBtn.classList.toggle('pointer-events-none', !hasQuery)
-      copyUrlBtn.classList.toggle('opacity-0', !hasQuery)
-      if (copyUrlBtn instanceof HTMLButtonElement)
-        copyUrlBtn.disabled = !hasQuery
-    }
     if (clearBtn) {
       if (clearBtn instanceof HTMLButtonElement)
         clearBtn.disabled = !hasQuery
     }
-    if (panelClearBtn) {
-      panelClearBtn.classList.toggle('hidden', !hasInputText)
-      if (panelClearBtn instanceof HTMLButtonElement)
-        panelClearBtn.disabled = !hasInputText
-    }
-    if (escHintEl) {
-      escHintEl.classList.toggle('md:inline-flex', !hasInputText)
-    }
 
-    const showTypingMode = isTypingInPanel && hasInputText
-    if (browseSectionsEl) {
-      browseSectionsEl.classList.toggle('hidden', showTypingMode)
-    }
-    if (footerHintEl) {
-      const nextHint = showTypingMode
-        ? controls.searchTypingHint
-        : controls.searchBrowseHint
-      if (footerHintEl.textContent !== nextHint)
-        footerHintEl.textContent = nextHint
-    }
+    syncPanelInnerUi()
   }
 
   /** Heavy computation — debounced to avoid running on every keystroke */
@@ -614,47 +818,51 @@ export function initSearchController(
 
     updateBarState(model.visibleMatchedCount)
 
-    const shouldShowSuggestions = model.shouldShowSuggestionPanel
+    const panelFrozen = isPanelInnerFrozen()
+    const shouldShowSuggestions = !panelFrozen
+      && model.shouldShowSuggestionPanel
       && (!browseSectionsEl || isTypingInPanel)
     // ARIA 1.2 combobox: the input itself carries the role and its expanded state.
     input.setAttribute('aria-expanded', String(shouldShowSuggestions))
 
-    const suggestionKey = shouldShowSuggestions
-      ? `${model.suggestionViewModels.map(s => s.term).join('\0')}:${model.shouldShowHiddenArchivedNotice}:${model.hiddenArchivedNoticeMessage}:${model.visibleStatusMessage}:${model.suggestionIsExclusion}:${model.suggestionOperator}`
-      : ''
-    if (suggestionKey !== prevSuggestionKey) {
-      prevSuggestionKey = suggestionKey
-      if (shouldShowSuggestions) {
-        renderDropdown({
-          container: suggestionList,
-          suggestionViewModels: model.suggestionViewModels,
-          suggestionIsExclusion: model.suggestionIsExclusion,
-          suggestionOperator: model.suggestionOperator,
-          sourcePrefix: controls.sourcePrefix,
-          shouldShowHiddenArchivedNotice: model.shouldShowHiddenArchivedNotice,
-          hiddenArchivedNoticeMessage: model.hiddenArchivedNoticeMessage,
-          visibleStatusMessage: model.visibleStatusMessage,
-          loadArchivedCharactersLabel: controls.loadArchivedCharacters,
-          onSelectSuggestion: applySuggestion,
-          onLoadArchivedCharacters: () => {
-            requestArchivedCharactersVisibility(window, 'visible')
-          },
-        })
-        suggestionList.classList.remove('hidden')
-        listboxCtrl.reset()
+    if (!panelFrozen) {
+      const suggestionKey = shouldShowSuggestions
+        ? `${model.suggestionViewModels.map(s => s.term).join('\0')}:${model.shouldShowHiddenArchivedNotice}:${model.hiddenArchivedNoticeMessage}:${model.visibleStatusMessage}:${model.suggestionIsExclusion}:${model.suggestionOperator}`
+        : ''
+      if (suggestionKey !== prevSuggestionKey) {
+        prevSuggestionKey = suggestionKey
+        if (shouldShowSuggestions) {
+          renderDropdown({
+            container: suggestionList,
+            suggestionViewModels: model.suggestionViewModels,
+            suggestionIsExclusion: model.suggestionIsExclusion,
+            suggestionOperator: model.suggestionOperator,
+            sourcePrefix: controls.sourcePrefix,
+            shouldShowHiddenArchivedNotice: model.shouldShowHiddenArchivedNotice,
+            hiddenArchivedNoticeMessage: model.hiddenArchivedNoticeMessage,
+            visibleStatusMessage: model.visibleStatusMessage,
+            loadArchivedCharactersLabel: controls.loadArchivedCharacters,
+            onSelectSuggestion: applySuggestion,
+            onLoadArchivedCharacters: () => {
+              requestArchivedCharactersVisibility(window, 'visible')
+            },
+          })
+          suggestionList.classList.remove('hidden')
+          listboxCtrl.reset()
+        }
+        else {
+          suggestionList.classList.add('hidden')
+          suggestionList.textContent = ''
+          listboxCtrl.clear()
+        }
       }
-      else {
-        suggestionList.classList.add('hidden')
-        suggestionList.textContent = ''
-        listboxCtrl.clear()
-      }
-    }
 
-    if (emptySuggestionsEl) {
-      const showEmptyHint = isTypingInPanel && model.hasQuery && !shouldShowSuggestions
-      emptySuggestionsEl.classList.toggle('hidden', !showEmptyHint)
-      if (showEmptyHint && emptySuggestionsEl.textContent !== model.visibleStatusMessage) {
-        emptySuggestionsEl.textContent = model.visibleStatusMessage
+      if (emptySuggestionsEl) {
+        const showEmptyHint = isTypingInPanel && model.hasQuery && !shouldShowSuggestions
+        emptySuggestionsEl.classList.toggle('hidden', !showEmptyHint)
+        if (showEmptyHint && emptySuggestionsEl.textContent !== model.visibleStatusMessage) {
+          emptySuggestionsEl.textContent = model.visibleStatusMessage
+        }
       }
     }
 
@@ -704,8 +912,20 @@ export function initSearchController(
       isRerunRequested = true
       return
     }
-    if (!immediateRecomputeRafId)
-      immediateRecomputeRafId = requestAnimationFrame(runImmediateRecompute)
+    if (immediateRecomputeRafId || closeDeferRafId)
+      return
+    // Let one frame commit the popover exit or strip contraction cleanly before filtering 400+ cards
+    // underneath on the next frame so animations never drop their opening frames.
+    if (browsePopoverClose?.isClosing() || barTransition.isAnimating()) {
+      closeDeferRafId = requestAnimationFrame(() => {
+        closeDeferRafId = 0
+        if (disposed || immediateRecomputeRafId)
+          return
+        immediateRecomputeRafId = requestAnimationFrame(runImmediateRecompute)
+      })
+      return
+    }
+    immediateRecomputeRafId = requestAnimationFrame(runImmediateRecompute)
   }
 
   function scheduleRecompute(options?: { immediate?: boolean }) {
@@ -745,9 +965,7 @@ export function initSearchController(
       return
 
     // A scoped term (a co-appearance) ANDs the scope in front, e.g. `Lucia "Kanaut Nishe" `.
-    const nextQuery = `${scope
-      ? applySuggestionToQuery('', scope)
-      : ''}${applySuggestionToQuery('', keyword)}`
+    const nextQuery = formatBrowseChipQuery(keyword, scope)
     if (!nextQuery.trim())
       return
 
@@ -755,6 +973,19 @@ export function initSearchController(
     querySource = 'keyword'
     isTypingInPanel = false
     prepareSearchInteraction()
+    // When tapping a featured chip directly on the idle row (popover closed), smoothly expand the compact trigger
+    // width left-to-right into the full-width active search bar.
+    const shouldExpandBar = from === 'row'
+      && !isPopoverCurrentlyOpen(browsePopoverEl)
+      && Boolean(popularKeywordsEl && !popularKeywordsEl.classList.contains('hidden'))
+    const fromWidth = shouldExpandBar
+      ? (browseTriggerEl?.getBoundingClientRect().width ?? 0)
+      : 0
+    if (shouldExpandBar) {
+      revealDestinationStrip('active', nextQuery)
+      if (fromWidth > 0)
+        barTransition.animateExpandToActive(fromWidth)
+    }
     applySelectedQuery(nextQuery, {
       preventScroll: true,
       focusInput: false,
@@ -763,18 +994,26 @@ export function initSearchController(
 
   // ==================== Clear helper ====================
 
-  function clearQuery(options: { keepPanelOpen?: boolean, focusInput?: boolean } = {}) {
+  function clearQuery(options: { keepPanelOpen?: boolean, focusInput?: boolean, restoreFocus?: boolean } = {}) {
     setInputQuery('')
     input.value = ''
     isTypingInPanel = false
-    copyState = 'idle'
     cancelAddressSync()
     clearSearchQueryParamInAddress()
     if (options.focusInput && !shouldUseTapLikeFocus()) {
       input.focus({ preventScroll: true })
     }
     if (!options.keepPanelOpen) {
-      closePanelIfOpen()
+      const shouldContractBar = !isPopoverCurrentlyOpen(browsePopoverEl)
+        && Boolean(activeBarEl && !activeBarEl.classList.contains('hidden'))
+      const fromWidth = shouldContractBar
+        ? (activePillEl?.getBoundingClientRect().width ?? 0)
+        : 0
+      revealDestinationStrip('idle', '')
+      if (shouldContractBar && fromWidth > 0) {
+        barTransition.animateContractToIdle(fromWidth)
+      }
+      closePanelIfOpen({ restoreFocus: options.restoreFocus })
     }
     scheduleRecompute({ immediate: true })
   }
@@ -802,7 +1041,6 @@ export function initSearchController(
     setInputQuery(normalizedValue)
     isTypingInPanel = normalizedValue.trim().length > 0
     showSuggestionPanel()
-    copyState = 'idle'
     scheduleRecompute(options)
   }
 
@@ -849,70 +1087,49 @@ export function initSearchController(
     })
   }
 
-  const onClearClick = () => clearQuery({ keepPanelOpen: false, focusInput: !browsePopoverEl })
+  const onClearClick = (event: MouseEvent) => {
+    clearQuery({ keepPanelOpen: false, focusInput: !browsePopoverEl })
+    if (browsePopoverEl && event.detail === 0 && isFocusableVisible(browseTriggerEl)) {
+      browseTriggerEl.focus({ preventScroll: true })
+    }
+  }
   const onPanelClearClick = () => clearQuery({ keepPanelOpen: true, focusInput: true })
   clearBtn?.addEventListener('click', onClearClick)
   panelClearBtn?.addEventListener('click', onPanelClearClick)
 
   const onActiveEditClick = () => {
-    openPanel({ mode: 'anchored', focusInput: true })
-  }
-  const onAddFilterClick = () => {
-    openPanel({
-      mode: 'anchored',
-      appendSpace: true,
-      showSuggestions: true,
-    })
+    // Desktop places the cursor at the end so users can append terms immediately without wiping the current query;
+    // mobile omits explicit focusInput so the full-screen tag wall stays unobstructed by the virtual keyboard.
+    openPanel({ focusCursor: 'end' })
   }
   activeEditBtn?.addEventListener('click', onActiveEditClick)
-  addFilterBtn?.addEventListener('click', onAddFilterClick)
 
-  const onCopyUrlClick = async () => {
-    if (!normalizeQuery(query))
+  const onBrowseTriggerClick = (event: MouseEvent) => {
+    if (!window.matchMedia?.(DESKTOP_PANEL_QUERY).matches)
       return
-
-    try {
-      await navigator.clipboard.writeText(buildSearchUrl(query))
-      if (disposed)
-        return
-      copyState = 'success'
-      live.textContent = controls.searchUrlCopied
-    }
-    catch {
-      if (disposed)
-        return
-      copyState = 'idle'
-      live.textContent = controls.searchUrlCopyFailed
-    }
-
-    updateCopyButtonIcon()
-
-    if (copyResetTimer)
-      clearTimeout(copyResetTimer)
-    copyResetTimer = setTimeout(() => {
-      copyState = 'idle'
-      copyResetTimer = null
-      updateCopyButtonIcon()
-    }, 1200)
-  }
-  copyUrlBtn?.addEventListener('click', onCopyUrlClick)
-
-  function updateCopyButtonIcon() {
-    if (!copyUrlBtn)
-      return
-    copyUrlBtn.querySelector<HTMLElement>('[data-copy-icon="share"]')?.classList.toggle('hidden', copyState === 'success')
-    copyUrlBtn.querySelector<HTMLElement>('[data-copy-icon="check"]')?.classList.toggle('hidden', copyState !== 'success')
+    event.preventDefault()
+    openPanel({ toggle: true })
   }
 
   if (browseTriggerEl) {
     browseTriggerEl.addEventListener('pointerdown', prepareSearchInteraction)
     browseTriggerEl.addEventListener('focus', prepareSearchInteraction)
+    browseTriggerEl.addEventListener('click', onBrowseTriggerClick)
   }
 
   const onPopoverBeforeToggle = (event: Event) => {
     const newState = (event as ToggleEvent).newState
     if (newState === 'open') {
+      browsePopoverClose?.cancelClose()
       prepareSearchInteraction()
+      // Native popovertarget open (Search & Tags / mobile Tags): reset to the browse chip wall BEFORE frame 0 paints
+      // so stale suggestions from a previous close never flash on reopen.
+      if (!openingViaController) {
+        isTypingInPanel = false
+        dismissSuggestionPanel()
+        prevSuggestionKey = ''
+        syncPanelInnerUi(true)
+      }
     }
   }
   const onPopoverToggle = (event: Event) => {
@@ -939,7 +1156,9 @@ export function initSearchController(
       pendingToggleFocus = null
       isTypingInPanel = false
       dismissSuggestionPanel()
-      scheduleRecompute({ immediate: true })
+      prevSuggestionKey = ''
+      // Do NOT schedule an inner-DOM flip here: on Chromium native light dismiss, the popover is still fading out
+      // in the top layer for 140ms; onPopoverBeforeToggle / openPanel resets the inner view before the next open.
     }
   }
   const onPopoverClick = (event: MouseEvent) => {
@@ -947,8 +1166,39 @@ export function initSearchController(
     const term = termEl?.dataset.browseTerm
     if (!term)
       return
-    browsePopoverClose?.close()
-    applyPopularKeyword(term, 'all', termEl.dataset.browseScope)
+    const scope = termEl.dataset.browseScope
+
+    // Desktop modifier-click stacks/toggles AND terms while keeping the panel open for multi-tag browsing.
+    if (event.shiftKey || event.metaKey || event.ctrlKey) {
+      const nextQuery = toggleBrowseChipInQuery(query, term, scope)
+      trackRybbitEvent(ANALYTICS_EVENTS.popularKeywordClicked, { keyword: term, from: 'all' })
+      querySource = 'keyword'
+      isTypingInPanel = false
+      prepareSearchInteraction()
+      setInputQuery(nextQuery)
+      input.value = nextQuery
+      if (!nextQuery) {
+        cancelAddressSync()
+        clearSearchQueryParamInAddress()
+      }
+      if (shouldAutoFocusOnPanelOpen()) {
+        focusPanelInput(false)
+      }
+      scheduleRecompute({ immediate: true })
+      return
+    }
+
+    // Normal click: clicking the sole active chip toggles the filter off; otherwise replace & close immediately.
+    const fromKeyboard = event.detail === 0
+    const chipQuery = formatBrowseChipQuery(term, scope)
+    if (normalizeQuery(query).toLowerCase() === normalizeQuery(chipQuery).toLowerCase()) {
+      clearQuery({ keepPanelOpen: false, focusInput: false, restoreFocus: fromKeyboard })
+      return
+    }
+
+    revealDestinationStrip('active', chipQuery)
+    browsePopoverClose?.close({ restoreFocus: fromKeyboard })
+    applyPopularKeyword(term, 'all', scope)
   }
 
   browsePopoverEl?.addEventListener('beforetoggle', onPopoverBeforeToggle)
@@ -1030,11 +1280,10 @@ export function initSearchController(
     input.removeEventListener('input', onInput)
     browseTriggerEl?.removeEventListener('pointerdown', prepareSearchInteraction)
     browseTriggerEl?.removeEventListener('focus', prepareSearchInteraction)
+    browseTriggerEl?.removeEventListener('click', onBrowseTriggerClick)
     clearBtn?.removeEventListener('click', onClearClick)
     panelClearBtn?.removeEventListener('click', onPanelClearClick)
     activeEditBtn?.removeEventListener('click', onActiveEditClick)
-    addFilterBtn?.removeEventListener('click', onAddFilterClick)
-    copyUrlBtn?.removeEventListener('click', onCopyUrlClick)
     browsePopoverEl?.removeEventListener('beforetoggle', onPopoverBeforeToggle)
     browsePopoverEl?.removeEventListener('toggle', onPopoverToggle)
     browsePopoverEl?.removeEventListener('click', onPopoverClick)
@@ -1046,6 +1295,8 @@ export function initSearchController(
     suggestionCtrl.unbindOutsideListeners()
     if (recomputeRafId)
       cancelAnimationFrame(recomputeRafId)
+    if (closeDeferRafId)
+      cancelAnimationFrame(closeDeferRafId)
     if (immediateRecomputeRafId)
       cancelAnimationFrame(immediateRecomputeRafId)
     if (autoJumpRafId)
@@ -1053,9 +1304,8 @@ export function initSearchController(
     if (recomputeTimerId)
       clearTimeout(recomputeTimerId)
     suggestionCtrl.dispose()
-    if (copyResetTimer)
-      clearTimeout(copyResetTimer)
     cancelAddressSync()
+    barTransition.cancel()
     browsePopoverClose?.dispose()
   }
 }
