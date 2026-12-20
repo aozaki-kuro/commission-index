@@ -46,6 +46,7 @@ interface PreparedSuggestion {
   normalizedTerm: string
   normalizedMatchToken: string
   wordBoundaryTailTokens: string[]
+  wordTokens: string[]
   hasMaskWildcard: boolean
   isDateSuggestion: boolean
   monthSortKey: number | null
@@ -64,7 +65,7 @@ interface EntryLookupCache {
 interface SuggestionMatch {
   suggestion: Suggestion
   contextCount: number
-  rank: 0 | 1 | 2
+  rank: 0 | 1 | 2 | 3 | 4
   isDateSuggestion: boolean
   monthSortKey: number | null
 }
@@ -208,6 +209,7 @@ function getPreparedSuggestions(suggestions: Suggestion[]): PreparedSuggestionsB
       normalizedTerm,
       normalizedMatchToken,
       wordBoundaryTailTokens: extractWordBoundaryTailTokens(normalizedTerm),
+      wordTokens: normalizedTerm.match(SEARCH_TEXT_TOKEN_PATTERN) ?? [],
       hasMaskWildcard: normalizedMatchToken.includes('*'),
       isDateSuggestion,
       monthSortKey:
@@ -386,6 +388,52 @@ function osaDistance(query: string, candidate: string, maxDist: number): number 
   return prev[n]
 }
 
+function matchesCharAt(candidateChar: string, queryChar: string): boolean {
+  return candidateChar === '*' || candidateChar === queryChar
+}
+
+// Anchoring fuzzy prefixes to the word start (or an adjacent transposition of the first two letters)
+// allows typo-tolerant prefix matches like "saze" -> "saizenrian" without triggering mid-word noise
+// like "ise"/"isek" -> "suisei"/"sekai".
+function sharesWordStartAnchor(query: string, candidate: string): boolean {
+  if (!query || !candidate)
+    return false
+  if (matchesCharAt(candidate[0], query[0]))
+    return true
+  return query.length >= 4
+    && candidate.length >= 2
+    && matchesCharAt(candidate[0], query[1])
+    && matchesCharAt(candidate[1], query[0])
+}
+
+function matchesFuzzyPrefix(query: string, candidate: string, maxDist: number): boolean {
+  if (!sharesWordStartAnchor(query, candidate))
+    return false
+  const minPrefix = Math.max(1, query.length - maxDist)
+  const maxPrefix = Math.min(candidate.length, query.length + maxDist)
+  for (let prefixLen = minPrefix; prefixLen <= maxPrefix; prefixLen += 1) {
+    if (osaDistance(query, candidate.slice(0, prefixLen), maxDist) <= maxDist)
+      return true
+  }
+  return false
+}
+
+// Word-start 2-char-anchored subsequence: matches abbreviated/misspelled long names like
+// "saza" -> "saizenrian" while rejecting unrelated words ("saza" !-> "sailor", "swim" !-> "summer").
+function matchesAnchoredSubsequence(query: string, candidate: string): boolean {
+  if (query.length < MIN_FUZZY_WORD_LENGTH || candidate.length <= query.length)
+    return false
+  if (!matchesCharAt(candidate[0], query[0]) || !matchesCharAt(candidate[1], query[1]))
+    return false
+
+  let qi = 2
+  for (let ci = 2; ci < candidate.length && qi < query.length; ci += 1) {
+    if (matchesCharAt(candidate[ci], query[qi]))
+      qi += 1
+  }
+  return qi === query.length
+}
+
 function getFuzzyWordTermMatches<T extends SearchEntryLike>(index: SearchIndexLike<T>, term: string): Set<number> {
   if (
     term.length < MIN_FUZZY_WORD_LENGTH
@@ -407,10 +455,13 @@ function getFuzzyWordTermMatches<T extends SearchEntryLike>(index: SearchIndexLi
     return setLruCacheEntry(fuzzyCache, term, EMPTY_IDS, MAX_QUERY_CACHE_SIZE)
   }
 
-  let bestDist = term.length >= 8
+  const maxDist = term.length >= 8
     ? 2
     : 1
+  let bestDist = maxDist
   let bestSets: Set<number>[] = []
+  const prefixSets: Set<number>[] = []
+  const subsequenceSets: Set<number>[] = []
 
   const considerMap = (map: Map<string, Set<number>> | undefined) => {
     if (!map)
@@ -421,19 +472,29 @@ function getFuzzyWordTermMatches<T extends SearchEntryLike>(index: SearchIndexLi
         || candidate.length < 3
         || DATE_INDEX_TOKEN_PATTERN.test(candidate)
         || NUMERIC_ONLY_PATTERN.test(candidate)
-        || Math.abs(candidate.length - term.length) > bestDist
       ) {
         continue
       }
-      const dist = osaDistance(term, candidate, bestDist)
-      if (dist > bestDist)
-        continue
-      if (dist < bestDist) {
-        bestDist = dist
-        bestSets = [ids]
+      if (Math.abs(candidate.length - term.length) <= bestDist) {
+        const dist = osaDistance(term, candidate, bestDist)
+        if (dist <= bestDist) {
+          if (dist < bestDist) {
+            bestDist = dist
+            bestSets = [ids]
+          }
+          else {
+            bestSets.push(ids)
+          }
+          continue
+        }
       }
-      else {
-        bestSets.push(ids)
+      if (bestSets.length === 0 && candidate.length > term.length) {
+        if (matchesFuzzyPrefix(term, candidate, maxDist)) {
+          prefixSets.push(ids)
+        }
+        else if (prefixSets.length === 0 && matchesAnchoredSubsequence(term, candidate)) {
+          subsequenceSets.push(ids)
+        }
       }
     }
   }
@@ -441,16 +502,22 @@ function getFuzzyWordTermMatches<T extends SearchEntryLike>(index: SearchIndexLi
   considerMap(strictTermIndex)
   considerMap(maskedTermIndex)
 
+  const chosenSets = bestSets.length > 0
+    ? bestSets
+    : prefixSets.length > 0
+      ? prefixSets
+      : subsequenceSets
+
   let result: Set<number>
-  if (bestSets.length === 0) {
+  if (chosenSets.length === 0) {
     result = EMPTY_IDS
   }
-  else if (bestSets.length === 1) {
-    result = bestSets[0]
+  else if (chosenSets.length === 1) {
+    result = chosenSets[0]
   }
   else {
     result = new Set<number>()
-    for (const set of bestSets) {
+    for (const set of chosenSets) {
       for (const id of set) result.add(id)
     }
   }
@@ -1204,52 +1271,86 @@ function matchesPreparedSuggestion(
   prepared: PreparedSuggestion,
   normalizedQuery: string,
   isAsciiQuery: boolean,
-): 'exact' | 'startsWith' | 'includes' | null {
-  const { normalizedMatchToken, wordBoundaryTailTokens, hasMaskWildcard } = prepared
-  if (!normalizedMatchToken || !normalizedQuery || normalizedQuery.length > normalizedMatchToken.length)
+): 'exact' | 'startsWith' | 'includes' | 'fuzzyPrefix' | 'subsequence' | null {
+  const { normalizedMatchToken, wordBoundaryTailTokens, wordTokens, hasMaskWildcard, isDateSuggestion } = prepared
+  if (!normalizedMatchToken || !normalizedQuery)
     return null
 
-  if (hasMaskWildcard) {
-    if (normalizedMatchToken.length === normalizedQuery.length && matchesMaskedPrefixAt(normalizedMatchToken, normalizedQuery, 0))
-      return 'exact'
-    if (matchesMaskedPrefixAt(normalizedMatchToken, normalizedQuery, 0))
-      return 'startsWith'
-  }
-  else {
-    if (normalizedMatchToken.startsWith(normalizedQuery)) {
-      return normalizedMatchToken.length === normalizedQuery.length
-        ? 'exact'
-        : 'startsWith'
+  if (normalizedQuery.length <= normalizedMatchToken.length) {
+    if (hasMaskWildcard) {
+      if (normalizedMatchToken.length === normalizedQuery.length && matchesMaskedPrefixAt(normalizedMatchToken, normalizedQuery, 0))
+        return 'exact'
+      if (matchesMaskedPrefixAt(normalizedMatchToken, normalizedQuery, 0))
+        return 'startsWith'
+    }
+    else {
+      if (normalizedMatchToken.startsWith(normalizedQuery)) {
+        return normalizedMatchToken.length === normalizedQuery.length
+          ? 'exact'
+          : 'startsWith'
+      }
+    }
+
+    // For ASCII queries, match only at word boundaries (e.g. "sui" -> "Hoshimachi Suisei", "05" -> "2024/05")
+    // rather than arbitrary mid-word substrings ("ise" must not suggest "Hoshimachi Suisei").
+    if (isAsciiQuery) {
+      for (const tail of wordBoundaryTailTokens) {
+        if (normalizedQuery.length > tail.length)
+          continue
+        const matched = tail.includes('*')
+          ? matchesMaskedPrefixAt(tail, normalizedQuery, 0)
+          : tail.startsWith(normalizedQuery)
+        if (matched)
+          return 'includes'
+      }
+    }
+    else if (hasMaskWildcard) {
+      for (let start = 1; start <= normalizedMatchToken.length - normalizedQuery.length; start += 1) {
+        if (matchesMaskedAt(normalizedMatchToken, normalizedQuery, start))
+          return 'includes'
+      }
+    }
+    else if (normalizedMatchToken.includes(normalizedQuery)) {
+      return 'includes'
     }
   }
 
-  // For ASCII queries, match only at word boundaries (e.g. "sui" -> "Hoshimachi Suisei", "05" -> "2024/05")
-  // rather than arbitrary mid-word substrings ("ise" must not suggest "Hoshimachi Suisei").
-  if (isAsciiQuery) {
-    for (const tail of wordBoundaryTailTokens) {
-      if (normalizedQuery.length > tail.length)
-        continue
-      const matched = tail.includes('*')
-        ? matchesMaskedPrefixAt(tail, normalizedQuery, 0)
-        : tail.startsWith(normalizedQuery)
-      if (matched)
-        return 'includes'
-    }
+  // Fuzzy suggestion fallback (never applied to date tokens or numeric-only queries).
+  if (
+    isDateSuggestion
+    || normalizedQuery.length < MIN_FUZZY_WORD_LENGTH
+    || NUMERIC_ONLY_PATTERN.test(normalizedQuery)
+  ) {
     return null
   }
 
-  // Non-ASCII (CJK/kana) scripts have no word separators, so substring matching is expected.
-  if (hasMaskWildcard) {
-    for (let start = 1; start <= normalizedMatchToken.length - normalizedQuery.length; start += 1) {
-      if (matchesMaskedAt(normalizedMatchToken, normalizedQuery, start))
-        return 'includes'
-    }
-    return null
+  const maxDist = normalizedQuery.length >= 8
+    ? 2
+    : 1
+
+  if (!isAsciiQuery) {
+    return osaDistance(normalizedQuery, normalizedMatchToken, maxDist) <= maxDist
+      ? 'fuzzyPrefix'
+      : null
   }
 
-  return normalizedMatchToken.includes(normalizedQuery)
-    ? 'includes'
-    : null
+  // Match against indexed word tokens only (same granularity as entry matching) so cross-word subsequences
+  // like `saza` -> "Saizen Rian" never suggest a term whose words do not match entries.
+  for (const candidate of wordTokens) {
+    if (candidate.length < 3)
+      continue
+    if (
+      osaDistance(normalizedQuery, candidate, maxDist) <= maxDist
+      || matchesFuzzyPrefix(normalizedQuery, candidate, maxDist)
+    ) {
+      return 'fuzzyPrefix'
+    }
+  }
+  for (const candidate of wordTokens) {
+    if (matchesAnchoredSubsequence(normalizedQuery, candidate))
+      return 'subsequence'
+  }
+  return null
 }
 
 function trimWrappingQuotes(value: string) {
@@ -1596,7 +1697,11 @@ export function filterSuggestions({
       ? 0
       : matchType === 'startsWith'
         ? 1
-        : 2
+        : matchType === 'includes'
+          ? 2
+          : matchType === 'fuzzyPrefix'
+            ? 3
+            : 4
     // Reject worse-ranked candidates early when the top-K heap is already full.
     if (topMatches.length === limit && rank > topMatches[limit - 1].rank)
       continue

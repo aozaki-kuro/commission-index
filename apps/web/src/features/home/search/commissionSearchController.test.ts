@@ -88,15 +88,13 @@ function mountControllerDom() {
         <ul id="search-keyword-list"></ul>
       </div>
       <div id="search-active-bar" class="hidden">
-        <button id="search-active-edit" type="button"><span id="search-active-query-text"></span></button>
-        <button id="search-clear" type="button">Clear</button>
-        <button id="search-add-filter" type="button">+ Filter</button>
-        <span id="search-active-count"></span>
-        <button id="search-copy-url" type="button" class="hidden">
-          <span data-copy-icon="share"></span>
-          <span data-copy-icon="check" class="hidden"></span>
+        <button id="search-active-edit" type="button">
+          <span id="search-active-query-text"></span>
+          <span id="search-active-count"></span>
         </button>
+        <button id="search-clear" type="button">Clear</button>
       </div>
+      <span id="search-panel-count" class="hidden"></span>
       <input id="commission-search-input" role="combobox" aria-controls="search-suggestion-list" />
       <ul id="search-suggestion-list" role="listbox" class="hidden"></ul>
       <div id="search-live-region"></div>
@@ -236,25 +234,90 @@ describe('commissionSearchController', () => {
     cleanup()
   })
 
-  it('copies the current search URL and updates clipboard live feedback', async () => {
-    const writeText = vi.fn(async () => {})
-    Object.defineProperty(navigator, 'clipboard', {
-      configurable: true,
-      value: { writeText },
-    })
-
-    const cleanup = initSearchController(mountControllerDom())!
+  it('supports Tab completion in place, modifier-click multi-tag stacking, active chip highlight, and end-cursor active bar edit', async () => {
+    const root = mountControllerDom()
+    const popover = document.createElement('div')
+    popover.id = 'search-browse-popover'
+    const sections = document.createElement('div')
+    sections.dataset.browseSections = 'true'
+    sections.innerHTML = `
+      <button type="button" data-browse-term="Alpha">Alpha</button>
+      <button type="button" data-browse-term="Summer">Summer</button>
+    `
     const input = document.getElementById('commission-search-input') as HTMLInputElement
-    input.value = 'Summer'
+    const list = document.getElementById('search-suggestion-list')!
+    const panelCount = document.getElementById('search-panel-count')!
+    popover.appendChild(panelCount)
+    popover.appendChild(input)
+    popover.appendChild(list)
+    popover.appendChild(sections)
+    root.appendChild(popover)
+
+    let popoverOpen = false
+    Object.assign(popover, {
+      showPopover: vi.fn(() => {
+        popoverOpen = true
+      }),
+      hidePopover: vi.fn(() => {
+        popoverOpen = false
+      }),
+      matches: vi.fn((selector: string) => selector === ':popover-open' && popoverOpen),
+    })
+    vi.stubGlobal('matchMedia', vi.fn((query: string) => ({ matches: query === '(min-width: 48rem)' })))
+
+    const cleanup = initSearchController(root)!
+    await flushSearchFrames()
+
+    // Open panel and type "Sum", then press Tab -> completes "Summer " and keeps panel open.
+    popover.showPopover()
+    input.focus()
+    input.value = 'Sum'
     input.dispatchEvent(new Event('input', { bubbles: true }))
     await flushSearchFrames()
 
-    document.getElementById('search-copy-url')!.click()
-    await Promise.resolve()
+    const tabEvent = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })
+    input.dispatchEvent(tabEvent)
+    expect(tabEvent.defaultPrevented).toBe(true)
+    await flushSearchFrames()
+    expect(input.value).toBe('Summer ')
+    expect(popoverOpen).toBe(true)
+    expect(popover.hasAttribute('data-closing')).toBe(false)
+    expect(panelCount.classList.contains('hidden')).toBe(false)
+    expect(panelCount.textContent).toBe('1 match')
 
-    expect(writeText).toHaveBeenCalledWith(expect.stringContaining('?q=Summer'))
-    expect(document.getElementById('search-live-region')?.textContent).toBe('Search URL copied')
-    expect(document.querySelector('[data-copy-icon="check"]')?.classList.contains('hidden')).toBe(false)
+    // Close panel, then click #search-active-edit -> reopens showing chip wall with Summer active and cursor at end.
+    popover.hidePopover()
+    document.getElementById('search-active-edit')!.click()
+    await flushSearchFrames()
+    expect(popoverOpen).toBe(true)
+    expect(input.selectionStart).toBe(input.value.length)
+    expect(input.selectionEnd).toBe(input.value.length)
+    const summerChip = sections.querySelector<HTMLElement>('[data-browse-term="Summer"]')!
+    const alphaChip = sections.querySelector<HTMLElement>('[data-browse-term="Alpha"]')!
+    expect(summerChip.dataset.browseActive).toBe('true')
+    expect(summerChip.getAttribute('aria-pressed')).toBe('true')
+    expect(alphaChip.dataset.browseActive).toBeUndefined()
+
+    // Shift+Click Alpha stacks AND term while keeping the panel open.
+    alphaChip.dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }))
+    await flushSearchFrames()
+    expect(popoverOpen).toBe(true)
+    expect(input.value).toBe('Summer Alpha ')
+    expect(summerChip.dataset.browseActive).toBe('true')
+    expect(alphaChip.dataset.browseActive).toBe('true')
+
+    // Shift+Click Alpha again removes it while keeping panel open.
+    alphaChip.dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }))
+    await flushSearchFrames()
+    expect(popoverOpen).toBe(true)
+    expect(input.value).toBe('Summer ')
+
+    // Normal click on sole active Summer chip clears it and closes the panel.
+    summerChip.click()
+    await vi.advanceTimersByTimeAsync(200)
+    await flushSearchFrames()
+    expect(input.value).toBe('')
+    expect(popoverOpen).toBe(false)
     cleanup()
   })
 
@@ -570,6 +633,7 @@ describe('commissionSearchController', () => {
 
     const sections = popover.querySelector<HTMLElement>('[data-browse-sections="true"]')!
     // Opening the panel with an active query keeps the chip wall immediately clickable.
+    popoverOpen = true
     expect(sections.classList.contains('hidden')).toBe(false)
     expect(list.classList.contains('hidden')).toBe(true)
 
@@ -582,12 +646,64 @@ describe('commissionSearchController', () => {
     expect(list.classList.contains('hidden')).toBe(false)
 
     // Submitting a non-matching custom query with Enter closes the panel cleanly.
-    popoverOpen = true
     input.value = 'nomatch'
     input.dispatchEvent(new Event('input', { bubbles: true }))
     await flushSearchFrames()
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+    expect(popover.hasAttribute('data-closing')).toBe(true)
+    await vi.advanceTimersByTimeAsync(200)
     expect(popoverOpen).toBe(false)
+
+    cleanup()
+  })
+
+  it('freezes popover inner DOM while closing so the chip wall never flashes mid-fade', async () => {
+    const root = mountControllerDom()
+    const popover = document.createElement('div')
+    popover.id = 'search-browse-popover'
+    popover.innerHTML = `<div data-browse-sections="true"><button type="button" data-browse-term="Rain">Rain</button></div>`
+    const input = document.getElementById('commission-search-input') as HTMLInputElement
+    const list = document.getElementById('search-suggestion-list')!
+    popover.prepend(list)
+    popover.prepend(input)
+    root.appendChild(popover)
+
+    let popoverOpen = true
+    Object.assign(popover, {
+      showPopover: vi.fn(() => {
+        popoverOpen = true
+      }),
+      hidePopover: vi.fn(() => {
+        popoverOpen = false
+      }),
+      matches: vi.fn((selector: string) => selector === ':popover-open' && popoverOpen),
+    })
+
+    const cleanup = initSearchController(root)!
+    const sections = popover.querySelector<HTMLElement>('[data-browse-sections="true"]')!
+
+    input.focus()
+    input.value = 'Sum'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    await flushSearchFrames()
+    expect(sections.classList.contains('hidden')).toBe(true)
+    expect(list.classList.contains('hidden')).toBe(false)
+
+    // Clicking a suggestion starts data-closing and MUST keep sections hidden while fading out.
+    list.querySelector<HTMLElement>('[role="option"]')!.click()
+    await vi.advanceTimersByTimeAsync(50)
+    expect(popover.hasAttribute('data-closing')).toBe(true)
+    expect(sections.classList.contains('hidden')).toBe(true)
+    expect(list.classList.contains('hidden')).toBe(false)
+
+    // After exit finishes, reopening via native beforetoggle restores the fresh chip wall before paint.
+    await vi.advanceTimersByTimeAsync(200)
+    expect(popoverOpen).toBe(false)
+    const beforeOpen = new Event('beforetoggle')
+    Object.defineProperty(beforeOpen, 'newState', { value: 'open' })
+    popover.dispatchEvent(beforeOpen)
+    expect(sections.classList.contains('hidden')).toBe(false)
+    expect(list.classList.contains('hidden')).toBe(true)
 
     cleanup()
   })
@@ -671,7 +787,7 @@ describe('commissionSearchController', () => {
     const selectSpy = vi.spyOn(input, 'select')
 
     const cleanup = initSearchController(root, {
-      pendingOpen: { mode: 'auto', toggle: false },
+      pendingOpen: { toggle: false },
     })!
     await flushSearchFrames()
 

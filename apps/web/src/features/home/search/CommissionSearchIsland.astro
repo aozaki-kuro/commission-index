@@ -43,7 +43,7 @@ const focusOutlineClass = 'focus-visible:outline-2 focus-visible:outline-offset-
   data-featured-keywords={JSON.stringify(featuredKeywords)}
   data-suggestion-alias-groups={JSON.stringify(suggestionAliasGroups)}
 >
-  {/* Idle discovery row: compact Search & Tags trigger + featured tag chips on one baseline.
+  {/* Idle discovery row: compact rounded-lg Spotlight trigger + rounded-full featured tag pills.
       Without featured keywords the row stays invisible (reserving space) until the controller fills it from entries. */}
   <div
     id="search-popular-keywords"
@@ -63,23 +63,23 @@ const focusOutlineClass = 'focus-visible:outline-2 focus-visible:outline-offset-
         type="button"
         popovertarget="search-browse-popover"
         class={`
-          inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border
-          border-gray-300/80 bg-gray-900/5 px-3 text-caption font-medium
-          text-gray-800 transition-colors
+          inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border
+          border-gray-300/80 bg-gray-900/5 px-3 text-caption font-normal
+          text-gray-600 transition-colors
           hover:border-gray-400 hover:bg-gray-900/8
-          dark:border-gray-700 dark:bg-white/8 dark:text-gray-100
+          dark:border-gray-700 dark:bg-white/8 dark:text-gray-400
           dark:hover:border-gray-500 dark:hover:bg-white/12
           ${focusOutlineClass}
         `}
       >
-        <Icon name="tabler:search" class="size-3.5 shrink-0 opacity-70" aria-hidden="true" />
+        <Icon name="tabler:search" class="size-3.5 shrink-0 text-gray-500 dark:text-gray-400" aria-hidden="true" />
         <span class="hidden md:inline">{controls.searchAndTagsLabel}</span>
         <span class="md:hidden">{controls.browseKeywordsTitle}</span>
         <kbd
           data-search-shortcut-hint
           class="
             ml-0.5 hidden rounded-sm border border-gray-300/80 bg-white/70 px-1
-            py-px font-mono text-[10px]/3.5 font-normal text-gray-500
+            py-px font-mono text-2xs/3.5 font-normal text-gray-500
             lg:inline-flex
             dark:border-gray-700 dark:bg-black/30 dark:text-gray-400
           "
@@ -96,8 +96,8 @@ const focusOutlineClass = 'focus-visible:outline-2 focus-visible:outline-offset-
     >
       {featuredChips.map((keyword, index) => (
         <li class={index >= 4
-? 'shrink-0 hidden lg:block'
-: 'shrink-0'}
+          ? 'shrink-0 hidden lg:block'
+          : 'shrink-0'}
         >
           <button type="button" data-keyword={keyword} class={`${KEYWORD_CHIP_SURFACE_CLASS} inline-flex h-8 items-center px-3`}>
             {keyword}
@@ -119,92 +119,78 @@ document.getElementById('search-keyword-list')?.addEventListener('click', (event
 </script>
   </div>
 
-  {/* Active filter row: swaps in place of #search-popular-keywords when a query or tag is active. */}
+  {/* Active search bar: full-width restrained rounded-lg bar; contracts right-to-left back to the trigger on clear. */}
   <div
     id="search-active-bar"
-    class="hidden min-h-8.5 w-full items-center justify-between gap-2 [&:not(.hidden)]:flex"
+    class="hidden min-h-8.5 w-full items-center [&:not(.hidden)]:flex"
   >
-    <div class="flex min-w-0 items-center gap-1.5">
-      <div
+    <div
+      data-search-active-pill="true"
+      class="
+        flex h-8 w-full items-center rounded-lg border border-gray-300/90
+        bg-gray-900/5 text-gray-900 transition-colors
+        has-[#search-active-edit:hover]:border-gray-400
+        has-[#search-active-edit:hover]:bg-gray-900/8
+        has-[#search-active-edit:focus-visible]:outline-2
+        has-[#search-active-edit:focus-visible]:outline-offset-2
+        has-[#search-active-edit:focus-visible]:outline-gray-500
+        dark:border-gray-600/80 dark:bg-white/8 dark:text-gray-100
+        dark:has-[#search-active-edit:hover]:border-gray-500
+        dark:has-[#search-active-edit:hover]:bg-white/12
+        dark:has-[#search-active-edit:focus-visible]:outline-gray-400
+      "
+    >
+      <button
+        id="search-active-edit"
+        type="button"
+        aria-label={controls.searchCommissions}
+        aria-describedby="search-active-query-text search-active-count"
         class="
-          inline-flex h-8 max-w-[min(100%,18rem)] items-center rounded-full
-          bg-gray-900 text-white
-          dark:bg-gray-100 dark:text-gray-950
+          flex h-full min-w-0 flex-1 items-center gap-2 rounded-l-lg
+          pr-2 pl-3 text-left text-caption font-medium
+          focus-visible:outline-none
+          md:cursor-text
         "
       >
-        <button
-          id="search-active-edit"
-          type="button"
-          aria-label={controls.searchCommissions}
-          class={`
-            inline-flex h-full min-w-0 items-center gap-1.5 rounded-l-full
-            pl-3 pr-1.5 text-caption font-medium transition-opacity
-            hover:opacity-80
-            ${focusOutlineClass}
-          `}
-        >
-          <Icon name="tabler:search" class="size-3.5 shrink-0 opacity-75" aria-hidden="true" />
-          <span id="search-active-query-text" class="truncate"></span>
-        </button>
-        <button
-          id="search-clear"
-          type="button"
-          disabled
-          aria-label={controls.clearSearch}
-          class={`
-            inline-flex size-7 shrink-0 items-center justify-center rounded-full
-            mr-0.5 transition-opacity
-            hover:opacity-70
-            ${focusOutlineClass}
-          `}
-        >
-          <Icon name="tabler:x" class="size-3.5" aria-hidden="true" />
-        </button>
-      </div>
-
-      <button
-        id="search-add-filter"
-        type="button"
-        class={`${KEYWORD_CHIP_SURFACE_CLASS} inline-flex h-8 shrink-0 items-center px-3 text-gray-500 dark:text-gray-400`}
-      >
-        {controls.addFilterLabel}
+        <Icon
+          name="tabler:search"
+          class="size-3.5 shrink-0 text-gray-500 dark:text-gray-400"
+          aria-hidden="true"
+        />
+        <span id="search-active-query-text" class="min-w-0 flex-1 truncate"></span>
+        <span
+          id="search-active-count"
+          class="shrink-0 text-xs font-normal text-gray-500 tabular-nums dark:text-gray-400"
+        ></span>
       </button>
-    </div>
-
-    <div class="flex shrink-0 items-center gap-1.5">
-      <span
-        id="search-active-count"
-        class="font-mono text-xs text-gray-500 tabular-nums dark:text-gray-400"
-      ></span>
       <button
-        id="search-copy-url"
+        id="search-clear"
         type="button"
         disabled
-        class={`
-          inline-flex size-7 items-center justify-center rounded-full
-          text-gray-500 transition-opacity duration-150
-          pointer-events-none opacity-0
+        aria-label={controls.clearSearch}
+        class="
+          mr-0.5 inline-flex size-7 shrink-0 items-center justify-center
+          rounded-md text-gray-500 transition-opacity
           hover:opacity-70
-          dark:text-gray-400
-          ${focusOutlineClass}
-        `}
-        aria-label={controls.copySearchUrl}
+          focus-visible:outline-2 focus-visible:outline-offset-0
+          focus-visible:outline-gray-500
+          dark:text-gray-400 dark:focus-visible:outline-gray-400
+        "
       >
-        <Icon name="tabler:share-3" data-copy-icon="share" class="size-4.5" aria-hidden="true" />
-        <Icon name="tabler:check" data-copy-icon="check" class="size-4.5 hidden" aria-hidden="true" />
+        <Icon name="tabler:x" class="size-3.5" aria-hidden="true" />
       </button>
     </div>
   </div>
 
-  {/* Unified Search + Tags panel: anchored under the first-screen strip on desktop, spotlight-centered when triggered
-      mid-page via Cmd+K / sidebar, and full-screen frosted sheet on mobile (<48rem). */}
+  {/* Unified Search + Tags command palette: centered Spotlight over an airy frosted backdrop on desktop/tablet
+      (>= 48rem), and full-screen frosted sheet on mobile (< 48rem). */}
   <div
     id="search-browse-popover"
     popover
     role="dialog"
     aria-label={controls.searchAndTagsLabel}
     class="
-      m-auto max-h-[min(70dvh,36rem)] w-(--search-browse-width)
+      m-auto max-h-[min(74dvh,36rem)] w-(--search-browse-width)
       menu-glass flex-col overflow-hidden p-0
       open:flex
     "
@@ -212,19 +198,20 @@ document.getElementById('search-keyword-list')?.addEventListener('click', (event
     {/* On mobile this surface owns the full-screen frosted backdrop and opacity fade so [data-browse-close] stays
         opaque during its 6rem <-> 2.5rem capsule morph. */}
     <div data-browse-surface="true" class="flex min-h-0 flex-1 flex-col overflow-hidden">
-      {/* Apple-style borderless typographic search header */}
+      {/* Borderless search header aligned to the 24px (px-6) chip wall & footer rail */}
       <div
         data-search-panel-header="true"
         class="
-          flex shrink-0 items-center gap-3 border-b border-gray-200/75 px-5 py-3.5
-          max-md:px-6 max-md:pt-14 max-md:pb-4
+          flex shrink-0 items-center gap-2.5 border-b border-gray-200/75 px-6
+          max-md:gap-3 max-md:pt-14 max-md:pb-4
+          md:h-12 md:py-0
           dark:border-gray-800/90
         "
       >
         <Icon
           name="tabler:search"
           aria-hidden="true"
-          class="size-5 shrink-0 text-gray-400 dark:text-gray-500"
+          class="size-4 shrink-0 text-gray-400 max-md:size-5 dark:text-gray-500"
         />
         <label for="commission-search-input" class="sr-only">
           {controls.searchCommissions}
@@ -242,20 +229,24 @@ document.getElementById('search-keyword-list')?.addEventListener('click', (event
           aria-label={controls.searchCommissions}
           class="
             min-w-0 flex-1 appearance-none bg-transparent p-0
-            text-[1.1875rem]/7 font-semibold tracking-[-0.02em] text-gray-900
-            outline-none
-            placeholder:font-medium placeholder:text-gray-400
-            max-md:text-[1.125rem]/7
-            dark:text-gray-100 dark:placeholder:text-gray-500
+            text-[0.9375rem]/[1.375rem] font-medium tracking-[-0.01em]
+            text-gray-900 outline-none
+            placeholder:font-normal placeholder:text-gray-500
+            max-md:text-base/6
+            dark:text-gray-100 dark:placeholder:text-gray-400
           "
         />
+        <span
+          id="search-panel-count"
+          class="hidden shrink-0 text-xs text-gray-500 tabular-nums dark:text-gray-400"
+        ></span>
         <button
           id="search-panel-clear"
           type="button"
           disabled
           aria-label={controls.clearSearch}
           class={`
-            hidden size-7 shrink-0 items-center justify-center rounded-full
+            hidden size-7 shrink-0 items-center justify-center rounded-md
             text-gray-500 transition-opacity [&:not(.hidden)]:inline-flex
             hover:opacity-70
             dark:text-gray-400
@@ -268,7 +259,7 @@ document.getElementById('search-keyword-list')?.addEventListener('click', (event
           data-search-esc-hint
           class="
             hidden shrink-0 items-center rounded-sm border border-gray-300/80
-            bg-gray-100/70 px-1.5 py-0.5 font-mono text-[10px]/3.5 text-gray-500
+            bg-gray-100/70 px-1.5 py-0.5 font-mono text-2xs/3.5 text-gray-500
             md:inline-flex
             dark:border-gray-700 dark:bg-white/6 dark:text-gray-400
           "
@@ -280,12 +271,12 @@ document.getElementById('search-keyword-list')?.addEventListener('click', (event
         <ul
           id="search-suggestion-list"
           role="listbox"
-          class="hidden space-y-0.5 p-2.5 max-md:px-4 max-md:pb-24"
+          class="hidden space-y-0.5 px-3 py-2.5 max-md:px-4 max-md:pb-24"
         ></ul>
 
         <p
           id="search-panel-empty-hint"
-          class="hidden px-5 py-6 text-sm text-gray-500 max-md:px-6 dark:text-gray-400"
+          class="hidden px-6 py-6 text-sm text-gray-500 dark:text-gray-400"
         ></p>
 
         {keywordBrowseSections.length > 0 && (
@@ -374,7 +365,7 @@ document.getElementById('search-keyword-list')?.addEventListener('click', (event
         data-search-panel-footer="true"
         class="
           hidden shrink-0 items-center justify-between gap-3 border-t
-          border-gray-200/75 px-5 py-2.5 font-mono text-2xs text-gray-500
+          border-gray-200/75 px-6 py-2.5 font-mono text-2xs text-gray-500
           md:flex
           dark:border-gray-800/90 dark:text-gray-400
         "
@@ -420,87 +411,137 @@ document.getElementById('search-keyword-list')?.addEventListener('click', (event
     display: none;
   }
 
-  #search-browse-popover {
-    /* The page column plus the 1.5rem overhang on each side (fallback width without anchor positioning). */
-    --search-browse-width: min(calc(100vw - 1rem), calc(var(--container-2xl) + 3rem));
-    transform-origin: top center;
-    opacity: 0;
-    transform: scale(0.97);
-    transition:
-      opacity 120ms var(--ease-exit),
-      transform 120ms var(--ease-exit),
-      display 120ms allow-discrete,
-      overlay 120ms allow-discrete;
+  @keyframes search-panel-view-in {
+    from {
+      opacity: 0;
+      transform: translateY(3px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
   }
 
-  /* Chromium keeps a closed popover in the top layer for its exit transition; it must not catch taps meanwhile. */
-  #search-browse-popover:not(:popover-open) {
+  #search-suggestion-list:not(.hidden) {
+    animation: search-panel-view-in 150ms var(--ease-enter);
+  }
+
+  /* Keep the listing container tall ONLY while the search panel is open and actively filtering so typing cannot
+     clamp window.scrollY. Once closed, short result sets collapse cleanly to natural height with no empty void. */
+  :global(html:has(#search-browse-popover:popover-open) #--------Commissions--------[data-search-active='true']) {
+    min-height: 100dvh;
+  }
+
+  /* Closed or closing popovers must never catch pointer events. */
+  #search-browse-popover:not(:popover-open),
+  #search-browse-popover:popover-open[data-closing] {
     pointer-events: none;
   }
 
-  #search-browse-popover:popover-open {
-    opacity: 1;
-    transform: scale(1);
-    transition-duration: 180ms;
-    transition-timing-function: var(--ease-enter);
-  }
-
-  @starting-style {
-    #search-browse-popover:popover-open {
-      opacity: 0;
-      transform: scale(0.97);
-    }
-  }
-
-  /* Anchored desktop popover: attaches to #commission-search (always laid out in both idle and active states)
-     and overhangs the column by 1.5rem on each side while clearing both sidebars. */
-  @supports (position-anchor: --search-column) {
-    #commission-search {
-      anchor-name: --search-column;
-    }
-
-    #search-browse-popover:not([data-search-panel-mode='spotlight']) {
-      position-anchor: --search-column;
-      inset: auto;
-      top: calc(anchor(bottom) + 0.5rem);
-      right: calc(anchor(--search-column right) - 1.5rem);
-      left: calc(anchor(--search-column left) - 1.5rem);
-      width: auto;
-      margin: 0;
-      transform-origin: top center;
-      position-try-fallbacks: flip-block;
-    }
-  }
-
-  /* Spotlight desktop mode: triggered mid-page via Cmd+K, `/`, or sidebar Search without scrolling back to top. */
+  /* Desktop & tablet (>= 48rem): unified centered Spotlight over an airy frosted backdrop.
+     The 720px width (672px main column + 1.5rem each side) lets the inner px-6 grid align cleanly with the
+     page column spine underneath while every trigger (first-screen bar, active bar, Cmd+K, `/`, sidebar,
+     or tablet floating capsule) shares one consistent modal surface and motion language. */
   @media (width >= 48rem) {
-    #search-browse-popover[data-search-panel-mode='spotlight'] {
-      position-anchor: none;
+    #search-browse-popover {
+      --search-browse-width: min(calc(100vw - 2rem), calc(var(--container-2xl) + 3rem));
       position: fixed;
       inset: auto;
-      top: min(14dvh, 7.5rem);
+      top: clamp(4.5rem, 13dvh, 7.5rem);
       left: 50%;
       width: var(--search-browse-width);
       max-height: min(74dvh, 36rem);
       margin: 0;
+      border-color: transparent;
+      border-radius: 1rem;
+      background-color: rgb(255 255 255 / 0.97);
+      /* The card is nearly opaque and scaled by WAAPI; clear menu-glass blur so Safari does not resample it per frame. */
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
+      box-shadow:
+        0 0 0 1px rgb(0 0 0 / 0.07),
+        0 22px 60px -12px rgb(0 0 0 / 0.16),
+        0 2px 10px rgb(0 0 0 / 0.05);
       translate: -50% 0;
-      position-try-fallbacks: none;
+      transform-origin: top center;
+      opacity: 0;
+      transform: translateY(-4px) scale(0.985);
+      transition:
+        opacity 155ms cubic-bezier(0.32, 0.72, 0, 1),
+        transform 155ms cubic-bezier(0.32, 0.72, 0, 1);
     }
 
-    #search-browse-popover[data-search-panel-mode='spotlight']::backdrop {
-      background-color: rgb(0 0 0 / 0.14);
-      backdrop-filter: blur(2px);
-      -webkit-backdrop-filter: blur(2px);
+    #search-browse-popover:popover-open {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+      transition:
+        opacity 210ms var(--ease-enter),
+        transform 210ms var(--ease-enter);
+    }
+
+    #search-browse-popover:popover-open[data-closing] {
+      opacity: 0;
+      transform: translateY(-4px) scale(0.985);
+      transition:
+        opacity 155ms cubic-bezier(0.32, 0.72, 0, 1),
+        transform 155ms cubic-bezier(0.32, 0.72, 0, 1);
+    }
+
+    @starting-style {
+      #search-browse-popover:popover-open {
+        opacity: 0;
+        transform: translateY(-7px) scale(0.978);
+      }
+    }
+
+    /* While GPU-only WAAPI owns Spotlight open/close, suppress CSS transitions so there is zero contention. */
+    #search-browse-popover[data-gpu-anim],
+    #search-browse-popover:popover-open[data-gpu-anim] {
+      opacity: 1;
+      transform: none;
+      transition: none;
+      will-change: transform, opacity;
+    }
+
+    /* Neutral achromatic frosted veil (no hue shift or saturate) so the bright Spotlight card leads visually. */
+    #search-browse-popover::backdrop {
+      background-color: rgb(240 240 240 / 0.55);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      opacity: 1;
+      transition: opacity 210ms var(--ease-enter);
+    }
+
+    #search-browse-popover[data-closing]::backdrop,
+    #search-browse-popover:not(:popover-open)::backdrop {
+      opacity: 0;
+      transition: opacity 155ms cubic-bezier(0.32, 0.72, 0, 1);
+    }
+
+    @starting-style {
+      #search-browse-popover:popover-open::backdrop {
+        opacity: 0;
+      }
     }
 
     @media (prefers-color-scheme: dark) {
-      #search-browse-popover[data-search-panel-mode='spotlight']::backdrop {
-        background-color: rgb(0 0 0 / 0.45);
+      #search-browse-popover {
+        background-color: rgb(23 23 23 / 0.96);
+        box-shadow:
+          0 0 0 1px rgb(255 255 255 / 0.08),
+          0 24px 64px -12px rgb(0 0 0 / 0.65),
+          0 2px 10px rgb(0 0 0 / 0.35);
+      }
+
+      #search-browse-popover::backdrop {
+        background-color: rgb(10 10 10 / 0.52);
+        backdrop-filter: blur(14px);
+        -webkit-backdrop-filter: blur(14px);
       }
     }
   }
 
-  /* Narrow screens get a full-screen panel instead of an anchored popover (Apple HIG: no popovers in compact width). */
+  /* Narrow screens get a full-screen panel instead of Spotlight (Apple HIG: compact width uses full-screen sheets). */
   @media (width < 48rem) {
     #search-browse-popover,
     #search-browse-popover:popover-open {
@@ -515,7 +556,6 @@ document.getElementById('search-keyword-list')?.addEventListener('click', (event
       box-shadow: none;
       backdrop-filter: none;
       -webkit-backdrop-filter: none;
-      position-try-fallbacks: none;
       transform: none;
       opacity: 1;
       transition: none;
@@ -639,20 +679,6 @@ document.getElementById('search-keyword-list')?.addEventListener('click', (event
     }
   }
 
-  /* On tablet portrait (48rem..64rem), when scrolled past the top strip and opened from the floating capsule,
-     pin the popover above the centered capsule instead of anchoring to the offscreen strip. */
-  @media (48rem <= width < 64rem) {
-    :global(html:has([data-mobile-hamburger]:not([data-floating-search-visible]))) #search-browse-popover:not([data-search-panel-mode='spotlight']) {
-      position-anchor: --search-column;
-      position-visibility: always;
-      top: auto;
-      bottom: calc(max(1.25rem, env(safe-area-inset-bottom)) + 3.25rem);
-      max-height: min(70dvh, calc(100dvh - max(1.25rem, env(safe-area-inset-bottom)) - 4.25rem));
-      transform-origin: bottom center;
-      position-try-fallbacks: none;
-    }
-  }
-
   /* Chip field layout */
   [data-browse-sections],
   [data-browse-column] {
@@ -729,7 +755,7 @@ document.getElementById('search-keyword-list')?.addEventListener('click', (event
   }
 
   button[data-browse-name] {
-    transition-property: background-color;
+    transition-property: background-color, border-color, color;
     transition-duration: var(--default-transition-duration);
     transition-timing-function: var(--default-transition-timing-function);
   }
@@ -745,7 +771,7 @@ document.getElementById('search-keyword-list')?.addEventListener('click', (event
   }
 
   [data-browse-keyword] {
-    transition-property: color, border-color;
+    transition-property: background-color, color, border-color;
     transition-duration: var(--default-transition-duration);
     transition-timing-function: var(--default-transition-timing-function);
   }
@@ -757,6 +783,24 @@ document.getElementById('search-keyword-list')?.addEventListener('click', (event
 
   [data-browse-keyword] > span {
     color: var(--color-gray-500);
+  }
+
+  button[data-browse-name][data-browse-active='true'],
+  [data-browse-keyword][data-browse-active='true'] {
+    border-color: var(--color-gray-900);
+    background-color: var(--color-gray-900);
+    color: #fff;
+  }
+
+  button[data-browse-name][data-browse-active='true']:hover,
+  [data-browse-keyword][data-browse-active='true']:hover {
+    border-color: var(--color-gray-800);
+    background-color: var(--color-gray-800);
+    color: #fff;
+  }
+
+  [data-browse-keyword][data-browse-active='true'] > span {
+    color: var(--color-gray-300);
   }
 
   @media (prefers-color-scheme: dark) {
@@ -789,6 +833,24 @@ document.getElementById('search-keyword-list')?.addEventListener('click', (event
     [data-browse-keyword] > span {
       color: var(--color-gray-400);
     }
+
+    button[data-browse-name][data-browse-active='true'],
+    [data-browse-keyword][data-browse-active='true'] {
+      border-color: var(--color-gray-100);
+      background-color: var(--color-gray-100);
+      color: var(--color-gray-950);
+    }
+
+    button[data-browse-name][data-browse-active='true']:hover,
+    [data-browse-keyword][data-browse-active='true']:hover {
+      border-color: #fff;
+      background-color: #fff;
+      color: var(--color-gray-950);
+    }
+
+    [data-browse-keyword][data-browse-active='true'] > span {
+      color: var(--color-gray-600);
+    }
   }
 
   /* Matches the featured row's 13px chips at desktop widths; below md chips stay 14px for touch. */
@@ -798,6 +860,30 @@ document.getElementById('search-keyword-list')?.addEventListener('click', (event
       padding: 0.25rem 0.75rem;
       font-size: 0.8125rem;
       line-height: 1.25rem;
+    }
+  }
+
+  @media (width >= 48rem) and (prefers-reduced-motion: reduce) {
+    #search-browse-popover,
+    #search-browse-popover:popover-open,
+    #search-browse-popover:popover-open[data-closing] {
+      transform: none;
+    }
+
+    @starting-style {
+      #search-browse-popover:popover-open {
+        transform: none;
+      }
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    #search-suggestion-list:not(.hidden) {
+      animation: none;
+    }
+
+    #search-browse-popover::backdrop {
+      transition: none;
     }
   }
 

@@ -258,6 +258,15 @@ describe('search strict and fuzzy matching', () => {
     expect(sortedIds(getMatchedEntryIds('susei', warm))).toEqual([1])
     expect(sortedIds(getMatchedEntryIds('vacaton', warm))).toEqual([2])
 
+    // Word-start fuzzy prefixes and 2-char-anchored subsequences match misspelled/abbreviated long names
+    const longNameIndex = buildStrictIndex([
+      { id: 1, searchText: 'saizenrian character' },
+      { id: 2, searchText: 'sailor uniform' },
+    ])
+    expect(sortedIds(getMatchedEntryIds('saza', longNameIndex))).toEqual([1])
+    expect(sortedIds(getMatchedEntryIds('saze', longNameIndex))).toEqual([1])
+    expect(sortedIds(getMatchedEntryIds('sazen', longNameIndex))).toEqual([1])
+
     // Masked character names match unmasked/prefix/literal forms without leaking half-words
     expect(sortedIds(getMatchedEntryIds('akashi', warm))).toEqual([3])
     expect(sortedIds(getMatchedEntryIds('akas', warm))).toEqual([3])
@@ -517,6 +526,10 @@ describe('search suggestions and date helpers', () => {
           ['Character', 'Kanaut Nishe'],
           ['Character', 'Ak*shi Myu'],
           ['Character', 'n*yuta'],
+          ['Creator', 'Saizenrian'],
+          ['Creator', 'Saizen Rian'],
+          ['Keyword', 'sailor uniform'],
+          ['Character', 'AZKi'],
         ]),
       },
     ]
@@ -533,12 +546,25 @@ describe('search suggestions and date helpers', () => {
     // Mid-word ASCII substrings must not match suggestions
     expect(termsFor('ise')).toEqual([])
     expect(termsFor('is')).toEqual([])
+    expect(termsFor('isek')).toEqual([])
     // Word-start ASCII prefixes, masked names, and CJK substrings match cleanly
     expect(termsFor('sui')).toEqual(['Hoshimachi Suisei'])
     expect(termsFor('nishe')).toEqual(['Kanaut Nishe'])
     expect(termsFor('akashi')).toEqual(['Ak*shi Myu'])
     expect(termsFor('nayu')).toEqual(['n*yuta'])
     expect(termsFor('すいせい')).toEqual(['星街すいせい'])
+    // Fuzzy suggestions handle typos, fuzzy prefixes, and 2-char-anchored subsequences without cross-word false positives
+    expect(termsFor('Saza')).toEqual(['Saizenrian'])
+    expect(termsFor('saze')).toEqual(['Saizen Rian', 'Saizenrian'])
+    const parityIndex = buildStrictIndex([
+      { id: 1, searchText: 'saizenrian' },
+      { id: 2, searchText: 'saizen rian' },
+    ])
+    expect(sortedIds(getMatchedEntryIds('saza', parityIndex))).toEqual([1])
+    expect(termsFor('susei')).toEqual(['Hoshimachi Suisei'])
+    expect(termsFor('kanut')).toEqual(['Kanaut Nishe'])
+    expect(termsFor('azik')).toEqual(['AZKi'])
+    expect(termsFor('星街すせい')).toEqual(['星街すいせい'])
 
     expect(isExactSuggestionMatch('AZKi', 'azki')).toBe(true)
     expect(isExactSuggestionMatch('n*yuta', 'nayuta')).toBe(true)

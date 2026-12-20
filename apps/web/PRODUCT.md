@@ -37,7 +37,7 @@ metadata, illustrator attribution, search vocabulary, and original-platform link
 - English is the default language at `/`; Traditional Chinese and Japanese are available at
   `/zh-tw/` and `/ja/`.
 - Readers can browse by character or date, search the collection, navigate to individual entries,
-  copy search URLs, and subscribe through `/rss.xml`.
+  share search URLs via `?q=`, and subscribe through `/rss.xml`.
 - Source posts may be on Twitter, Pixiv, Fantia, or other linked platforms. External access and
   availability are governed by those platforms; a link does not promise unrestricted full-image access.
 - Data and source images are maintained through the private admin and published into a static build.

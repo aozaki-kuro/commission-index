@@ -3,7 +3,6 @@ import { isImeComposingKeyEvent } from '@features/home/search/commissionSearchKe
 import {
   OPEN_COMMISSION_SEARCH_PANEL_EVENT,
   openCommissionSearchPanel,
-  resolveSearchPanelMode,
 } from '@lib/navigation/jumpToCommissionSearch'
 
 // The controller chunk is loaded lazily and mounted in an idle callback so the search UI
@@ -163,7 +162,7 @@ export function mountCommissionSearchIsland({
     }
     else if (newState === 'open') {
       focusDesktopEarlyInput()
-      pendingOpen = pendingOpen ?? { mode: 'anchored' }
+      pendingOpen = pendingOpen ?? {}
     }
   }
 
@@ -179,11 +178,6 @@ export function mountCommissionSearchIsland({
         loadController()
         return
       }
-      const mode = resolveSearchPanelMode(detail.mode, searchRoot)
-      if (mode === 'spotlight')
-        browsePopover.setAttribute('data-search-panel-mode', 'spotlight')
-      else
-        browsePopover.removeAttribute('data-search-panel-mode')
       if (!alreadyOpen)
         browsePopover.showPopover()
       if (detail.focusInput !== false)
@@ -209,7 +203,7 @@ export function mountCommissionSearchIsland({
       && event.key.toLowerCase() === 'k'
     if (isModK) {
       event.preventDefault()
-      openCommissionSearchPanel({ mode: 'auto', toggle: true })
+      openCommissionSearchPanel({ toggle: true })
       return
     }
 
@@ -220,7 +214,7 @@ export function mountCommissionSearchIsland({
       && !isEditableElement(event.target)
     if (isSlash) {
       event.preventDefault()
-      openCommissionSearchPanel({ mode: 'auto' })
+      openCommissionSearchPanel()
     }
   }
 
