@@ -1,10 +1,11 @@
-import type { DragEvent } from 'react'
-import { useCallback, useRef, useState } from 'react'
+import type { DragEvent, RefObject } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 interface UseNativeDragReorderOptions {
   itemCount: number
   onReorder: (fromIndex: number, toIndex: number) => void
   disabled?: boolean
+  scrollContainerRef?: RefObject<HTMLElement | null>
 }
 
 export type DragHandleProps
@@ -20,14 +21,51 @@ export function arrayMove<T>(array: T[], fromIndex: number, toIndex: number): T[
 
 const DRAG_ITEM_ATTR = 'data-drag-item-index'
 
+function isNoOpDrop(draggingIndex: number, dropIndex: number): boolean {
+  return dropIndex === draggingIndex || dropIndex === draggingIndex + 1
+}
+
 export function useNativeDragReorder({
   itemCount,
   onReorder,
   disabled = false,
+  scrollContainerRef,
 }: UseNativeDragReorderOptions) {
   const [draggingIndex, setDraggingIndex] = useState<number | null>(null)
   const [dropIndicatorIndex, setDropIndicatorIndex] = useState<number | null>(null)
-  const containerRef = useRef<HTMLDivElement | null>(null)
+  const draggingIndexRef = useRef<number | null>(null)
+  const dropIndicatorIndexRef = useRef<number | null>(null)
+  const containerRef = useRef<HTMLElement | null>(null)
+
+  const setContainerRef = useCallback((node: HTMLElement | null) => {
+    containerRef.current = node
+  }, [])
+
+  const clearDragState = useCallback(() => {
+    draggingIndexRef.current = null
+    dropIndicatorIndexRef.current = null
+    setDraggingIndex(null)
+    setDropIndicatorIndex(null)
+  }, [])
+
+  if (disabled && (draggingIndex !== null || dropIndicatorIndex !== null)) {
+    setDraggingIndex(null)
+    setDropIndicatorIndex(null)
+  }
+
+  useEffect(() => {
+    if (disabled) {
+      draggingIndexRef.current = null
+      dropIndicatorIndexRef.current = null
+    }
+  }, [disabled])
+
+  const updateDropIndicator = useCallback((nextIndex: number | null) => {
+    if (dropIndicatorIndexRef.current === nextIndex)
+      return
+    dropIndicatorIndexRef.current = nextIndex
+    setDropIndicatorIndex(nextIndex)
+  }, [])
 
   const computeDropIndex = useCallback((clientY: number, currentDraggingIndex: number): number | null => {
     const container = containerRef.current
@@ -38,22 +76,40 @@ export function useNativeDragReorder({
     if (items.length === 0)
       return null
 
+    const scrollEl = scrollContainerRef?.current ?? null
+    const scrollRect = scrollEl?.getBoundingClientRect() ?? null
+    // Avoid blind drops onto scrolled-off items when dragging outside a scrolled viewport.
+    if (scrollEl && scrollRect) {
+      if (clientY < scrollRect.top && scrollEl.scrollTop > 0)
+        return null
+      if (clientY > scrollRect.bottom && scrollEl.scrollTop + scrollEl.clientHeight < scrollEl.scrollHeight - 1)
+        return null
+    }
+
+    let rawDropIndex = itemCount
     for (const item of items) {
       const index = Number(item.getAttribute(DRAG_ITEM_ATTR))
-      if (index === currentDraggingIndex)
-        continue
-
       const rect = item.getBoundingClientRect()
+      if (scrollRect) {
+        if (rect.bottom <= scrollRect.top)
+          continue
+        if (rect.top >= scrollRect.bottom) {
+          rawDropIndex = index
+          break
+        }
+      }
       const midpoint = rect.top + rect.height / 2
 
       if (clientY < midpoint) {
-        return index
+        rawDropIndex = index
+        break
       }
     }
 
-    // Below all items — drop at the end
-    return itemCount
-  }, [itemCount])
+    return isNoOpDrop(currentDraggingIndex, rawDropIndex)
+      ? null
+      : rawDropIndex
+  }, [itemCount, scrollContainerRef])
 
   const dragHandleProps = useCallback((index: number) => {
     if (disabled) {
@@ -69,55 +125,80 @@ export function useNativeDragReorder({
         e.dataTransfer.effectAllowed = 'move'
         // Set minimal data so the drag is recognized
         e.dataTransfer.setData('text/plain', String(index))
+        draggingIndexRef.current = index
+        dropIndicatorIndexRef.current = null
         setDraggingIndex(index)
+        setDropIndicatorIndex(null)
       },
       onDragEnd: () => {
-        setDraggingIndex(null)
-        setDropIndicatorIndex(null)
+        clearDragState()
       },
     }
-  }, [disabled])
+  }, [clearDragState, disabled])
 
   const containerProps = {
-    ref: containerRef,
+    ref: setContainerRef,
     onDragOver: (e: DragEvent) => {
+      const currentDraggingIndex = draggingIndexRef.current
+      if (disabled) {
+        if (currentDraggingIndex !== null || dropIndicatorIndexRef.current !== null)
+          clearDragState()
+        return
+      }
+      if (currentDraggingIndex === null)
+        return
       e.preventDefault()
       e.dataTransfer.dropEffect = 'move'
-
-      if (draggingIndex === null)
-        return
-      const targetIndex = computeDropIndex(e.clientY, draggingIndex)
-      setDropIndicatorIndex(targetIndex)
+      const targetIndex = computeDropIndex(e.clientY, currentDraggingIndex)
+      updateDropIndicator(targetIndex)
     },
     onDragLeave: (e: DragEvent) => {
-      // Only clear if leaving the container itself, not entering a child
-      if (containerRef.current && !containerRef.current.contains(e.relatedTarget as Node)) {
-        setDropIndicatorIndex(null)
+      const container = containerRef.current
+      if (!container)
+        return
+      if (e.relatedTarget instanceof Node && container.contains(e.relatedTarget))
+        return
+      // WebKit/Safari often reports relatedTarget as null when crossing child elements.
+      if (e.relatedTarget === null && (e.clientX !== 0 || e.clientY !== 0)) {
+        const rect = container.getBoundingClientRect()
+        if (
+          e.clientX > rect.left
+          && e.clientX < rect.right
+          && e.clientY > rect.top
+          && e.clientY < rect.bottom
+        ) {
+          return
+        }
       }
+      updateDropIndicator(null)
     },
     onDrop: (e: DragEvent) => {
+      const currentDraggingIndex = draggingIndexRef.current
+      if (disabled || currentDraggingIndex === null) {
+        clearDragState()
+        return
+      }
       e.preventDefault()
 
-      if (draggingIndex === null || dropIndicatorIndex === null) {
-        setDraggingIndex(null)
-        setDropIndicatorIndex(null)
+      const currentDropIndex = dropIndicatorIndexRef.current
+      if (currentDropIndex === null) {
+        clearDragState()
         return
       }
 
       // Convert dropIndicatorIndex (visual position) to actual move target
-      let toIndex = dropIndicatorIndex
+      let toIndex = currentDropIndex
       // If dropping below the original position, adjust because the dragged
       // item will be removed first, shifting indices down
-      if (toIndex > draggingIndex) {
+      if (toIndex > currentDraggingIndex) {
         toIndex -= 1
       }
 
-      if (toIndex !== draggingIndex) {
-        onReorder(draggingIndex, toIndex)
+      if (toIndex !== currentDraggingIndex) {
+        onReorder(currentDraggingIndex, toIndex)
       }
 
-      setDraggingIndex(null)
-      setDropIndicatorIndex(null)
+      clearDragState()
     },
   }
 

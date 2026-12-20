@@ -118,8 +118,13 @@ export function AdminSuggestionDashboard({ featuredKeywords, keywordOptions, isR
       values: arrayMove(previous.values, fromIndex, toIndex),
     }))
   }, [])
-  const { containerProps, dragHandleProps, dragItemAttr, draggingIndex, dropIndicatorIndex } = useNativeDragReorder({ itemCount: selectedKeywords.length, onReorder: handleReorder, disabled })
   const orderListRef = useRef<HTMLDivElement>(null)
+  const { containerProps, dragHandleProps, dragItemAttr, draggingIndex, dropIndicatorIndex } = useNativeDragReorder({
+    itemCount: selectedKeywords.length,
+    onReorder: handleReorder,
+    disabled,
+    scrollContainerRef: orderListRef,
+  })
   const pendingMoveFocusRef = useRef<{ direction: MoveDirection, keyword: string } | null>(null)
   const [orderAnnouncement, setOrderAnnouncement] = useState('')
   const moveKeyword = (keyword: string, index: number, direction: MoveDirection, button: HTMLButtonElement) => {
@@ -184,26 +189,35 @@ export function AdminSuggestionDashboard({ featuredKeywords, keywordOptions, isR
       <fieldset disabled={disabled} aria-busy={!isReady && isLoading} className="min-w-0 space-y-6">
         <div className="grid min-w-0 gap-8 @min-[48rem]/workspace:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
           <section className="min-w-0 space-y-3" aria-labelledby="suggestion-order-title">
-            <div className="flex items-center justify-between gap-3">
-              <h3 id="suggestion-order-title" className={labelStyles}>Display order</h3>
-              <span className="text-caption text-gray-500 dark:text-gray-400">First to last</span>
-            </div>
-            <div ref={orderListRef} className="h-80 overflow-y-auto border-y border-gray-200 dark:border-gray-800">
-              {!isReady
-                ? <p className="p-3 text-sm text-gray-500 dark:text-gray-400">{isLoading ? 'Loading featured keywords…' : 'Featured keywords are unavailable.'}</p>
-                : selectedKeywords.length === 0
-                  ? <p className="p-3 text-sm text-gray-500 dark:text-gray-400">No featured keywords. Choose from the keyword pool or add your own below.</p>
-                  : (
-                      <div role="list" aria-label="Featured keyword order" className="divide-y divide-gray-200 dark:divide-gray-800" {...containerProps}>
-                        {selectedKeywords.map((keyword, index) => (
-                          <div key={keyword} role="listitem" className="relative" {...dragItemAttr(index)}>
-                            {dropIndicatorIndex === index && <DropIndicator offsetClass="-top-1.5" />}
-                            <KeywordItem keyword={keyword} index={index} count={selectedKeywords.length} onRemove={removeKeyword} onMove={moveKeyword} dragHandleProps={dragHandleProps(index)} isDragging={draggingIndex === index} />
-                          </div>
-                        ))}
-                        {dropIndicatorIndex === selectedKeywords.length && <DropIndicator offsetClass="-top-1.5" />}
-                      </div>
-                    )}
+            <div className="space-y-3" {...containerProps}>
+              <div className="flex items-center justify-between gap-3">
+                <h3 id="suggestion-order-title" className={labelStyles}>Display order</h3>
+                <span className="text-caption text-gray-500 dark:text-gray-400">First to last</span>
+              </div>
+              <div ref={orderListRef} className="h-80 overflow-y-auto border-y border-gray-200 dark:border-gray-800">
+                {!isReady
+                  ? <p className="p-3 text-sm text-gray-500 dark:text-gray-400">{isLoading ? 'Loading featured keywords…' : 'Featured keywords are unavailable.'}</p>
+                  : selectedKeywords.length === 0
+                    ? <p className="p-3 text-sm text-gray-500 dark:text-gray-400">No featured keywords. Choose from the keyword pool or add your own below.</p>
+                    : (
+                        <div role="list" aria-label="Featured keyword order" className="min-h-full divide-y divide-gray-200 dark:divide-gray-800">
+                          {selectedKeywords.map((keyword, index) => (
+                            <div key={keyword} role="listitem" className="relative" {...dragItemAttr(index)}>
+                              {dropIndicatorIndex === index && (
+                                <DropIndicator offsetClass={index === 0
+                                  ? 'top-0.5'
+                                  : '-top-px'}
+                                />
+                              )}
+                              <KeywordItem keyword={keyword} index={index} count={selectedKeywords.length} onRemove={removeKeyword} onMove={moveKeyword} dragHandleProps={dragHandleProps(index)} isDragging={draggingIndex === index} />
+                              {index === selectedKeywords.length - 1 && dropIndicatorIndex === selectedKeywords.length && (
+                                <DropIndicator offsetClass="bottom-0.5" />
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+              </div>
             </div>
             <p className="sr-only" aria-live="polite" data-keyword-order-status>{orderAnnouncement}</p>
             <p className="text-caption text-gray-500 dark:text-gray-400">
