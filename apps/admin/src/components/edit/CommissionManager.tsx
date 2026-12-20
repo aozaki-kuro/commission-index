@@ -653,6 +653,9 @@ export function CommissionManager({
                             <div key="divider" className="relative" {...dragItemAttr(index)}>
                               {dropIndicatorIndex === index && <DropIndicator />}
                               <SortableDivider archivedCount={list.length - dividerIndex - 1} />
+                              {index === list.length - 1 && dropIndicatorIndex === list.length && (
+                                <DropIndicator offsetClass="-bottom-2.5" />
+                              )}
                             </div>
                           )
                         }
@@ -714,10 +717,12 @@ export function CommissionManager({
                                 ? undefined
                                 : () => moveCharacter(index, index + 1, character, 'down')}
                             />
+                            {index === list.length - 1 && dropIndicatorIndex === list.length && (
+                              <DropIndicator offsetClass="-bottom-2.5" />
+                            )}
                           </div>
                         )
                       })}
-                      {dropIndicatorIndex === list.length && <DropIndicator />}
                     </div>
                   </div>
                 )}

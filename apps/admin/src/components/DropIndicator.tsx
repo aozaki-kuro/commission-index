@@ -7,6 +7,7 @@ export function DropIndicator({ offsetClass = '-top-2.5' }: DropIndicatorProps) 
   return (
     <div
       aria-hidden="true"
+      data-drop-indicator="true"
       className={`
         pointer-events-none absolute inset-x-0 z-10 flex h-0.5
         items-center
