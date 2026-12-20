@@ -210,4 +210,32 @@ test.describe('mobile navigation and restore', () => {
     await expect.poll(async () => Math.abs((await page.evaluate(() => window.scrollY)) - before)).toBeLessThanOrEqual(40)
     await expectNearTop(entry)
   })
+
+  test('expanding archived from the bottom expands downward without scroll-anchoring to the footer', async ({ page }) => {
+    await page.goto('/')
+    await expectFixtureData(page)
+
+    await page.evaluate(() => {
+      window.scrollTo(0, document.documentElement.scrollHeight)
+    })
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+
+    const scrollBefore = await page.evaluate(() => window.scrollY)
+    expect(scrollBefore).toBeGreaterThan(0)
+
+    await expandArchived(page)
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+
+    const scrollAfter = await page.evaluate(() => window.scrollY)
+    expect(Math.abs(scrollAfter - scrollBefore)).toBeLessThanOrEqual(2)
+
+    const firstArchivedHeading = characterPanel(page)
+      .locator('[data-archived-sections-container="true"] h2')
+      .first()
+    await expect(firstArchivedHeading).toBeVisible()
+    const headingBox = await firstArchivedHeading.boundingBox()
+    expect(headingBox).not.toBeNull()
+    expect(headingBox!.y).toBeGreaterThanOrEqual(0)
+    expect(headingBox!.y).toBeLessThan(844)
+  })
 })
