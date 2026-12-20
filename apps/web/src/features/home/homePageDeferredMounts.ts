@@ -1,5 +1,4 @@
 import { mountMobileViewModeTabs } from '@features/home/commission/mobileViewModeTabs'
-import { mountScrollDepthTracker } from '@features/home/commission/scrollDepthTracker'
 import { mountUnpublishedInterestButtons } from '@features/home/commission/unpublishedInterestClient'
 import { mountFloatingButtonsAutoHide } from '@features/home/nav/hamburger/floatingButtonsAutoHide'
 import { mountMobileHamburgerMenu } from '@features/home/nav/hamburger/mobileHamburgerMenu'
@@ -22,12 +21,6 @@ export const deferredMounts = {
       },
     }),
   mountFloatingButtonsAutoHide: () => mountFloatingButtonsAutoHide(),
-  mountScrollDepthTracker: () =>
-    mountScrollDepthTracker({
-      trackEvent: (properties) => {
-        trackRybbitEvent(ANALYTICS_EVENTS.scrollDepthReached, { ...properties })
-      },
-    }),
 } satisfies Record<string, () => () => void>
 
 export type DeferredMounts = typeof deferredMounts

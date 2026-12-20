@@ -69,8 +69,8 @@ scripts and their static imports (never lazy `import(...)` / `__vite__mapDeps` c
 - **Generated-data getters:** `data/cachedOutsideDev.ts` is the one "re-read in dev, cache in a build" wrapper; use it
   for a plain getter and keep bespoke caches (per-limit, path/mtime keyed) as they are.
 - **Deferred mounts:** `homePageClient.ts` mounts the critical group statically and loads every other mount
-  (sidebar, hamburger, mobile tabs, interest buttons, floating-button auto-hide,
-  scroll depth) from `homePageDeferredMounts.ts` through one `import()` at idle, so they stay out of the eager entry
+  (sidebar, hamburger, mobile tabs, interest buttons, floating-button auto-hide)
+  from `homePageDeferredMounts.ts` through one `import()` at idle, so they stay out of the eager entry
   chunk. A teardown before the chunk resolves skips the mounts; order lives in `DEFERRED_MOUNT_ORDER`. Do not import
   a deferred module statically from a critical one, or the chunk split is lost.
 - **Floating buttons auto-hide:** below `lg` the bottom-center dual-slot floating capsule (`[data-mobile-hamburger="true"]` in `MobileHamburgerMenu.astro`, `bottom-[max(1.25rem,env(safe-area-inset-bottom))]`, left `Tags` opening `#search-browse-popover` and right `Menu` opening `#mobile-character-menu`, sharing one single frosted glass shell `[data-mobile-floating-shell="true"]` that contracts `6rem -> 2.5rem` into the centered `×` close button `[data-mobile-hamburger-close="true"]` with asymmetric icon timing so glass rings never stack mid-transition) gets `data-floating-hidden` (`nav/hamburger/floatingButtonsAutoHide.ts`, mounted from `homePageClient.ts`) while scrolling down; never hidden near the top/bottom, while the menu is open, keyboard focus is inside, or the age gate is open. CSS-only hide (no `aria-hidden`/`inert`). The root also sets `data-floating-search-visible` until `#search-browse-trigger` (falling back to `#commission-search`) scrolls past the top edge (`rect.bottom <= 0`, clearing while `data-mobile-hamburger-open="true"` via `HAMBURGER_MENU_OPEN_CHANGE_EVENT`, or when keyboard-focused) so the capsule never collides with the first-screen search/tag/tab rows on any mobile viewport height; on the first screen `<lg`, the masthead inline trigger beside `<h1>` (`[data-mobile-hamburger-inline-toggle="true"]` in `Description.astro`) opens the same menu (an inline script queues pre-`astro:page-load` clicks via `data-pending-open` and `homePageClient.ts` starts deferred loading immediately when set, and `[data-mobile-floating-shell]` stays `2.5rem` while `data-floating-search-visible` + `data-mobile-hamburger-mounted="true"` so first-screen open/close glides as a pure 40px circle without expanding to 96px). Keep auto-hide transforms on `[data-mobile-hamburger-toggle-wrap="true"]`, never on `[data-mobile-hamburger]`, so the `fixed inset-0` panel/backdrop never inherit a transformed containing block; never put `pointer-events-auto` directly on `[data-mobile-floating-capsule]` or its buttons.
@@ -150,29 +150,16 @@ scripts and their static imports (never lazy `import(...)` / `__vite__mapDeps` c
 - **Hash cleanup:** a hash left in the address bar wins over the saved scroll position on reload. `clearHashIfTargetOffscreen`
   drops it once the target's top edge leaves the viewport, not when the whole target does: character sections span
   many screens.
-- **Scroll depth analytics:** `scroll_depth_reached` (5/10/25/50/75/100, `commission/scrollDepthTracker.ts`) measures
-  reached entries against each view panel's server-rendered `data-total-entries` — active characters only for the
-  character view (archived stays out), every entry for the timeline. Keep that count equal to what the panel
-  renders statically. Silent while `?q=` filters the list. `reached_by` turns `jump` for the rest of the mount once
-  a nav character link or a deep-linked hash moved the reader (`markScrollJump`); a new jump path must call
-  `markScrollJump` too. It observes one target per milestone (the `ceil(total × pct / 100)`-th entry of each panel)
-  with an IntersectionObserver whose root extends far upward, so "reached" means the entry's top entered the
-  viewport even when a jump carried it straight past; a viewport-sized root would miss jumped milestones. Nothing
-  reports before the first scroll, and nothing while any entry in the active panel has search's `hidden` class
-  (search filters ~300 ms before it writes `?q=`). Do not go back to a per-frame scan of every entry.
 - **Analytics events are decision-driven:** `@lib/analytics/events.ts` keeps only events a pending question or a
-  standing signal reads (depth funnel, first-screen actions, nav jumps that inflate depth, `age_gate`
-  `shown`/`confirmed`, unpublished interest). Drop an event once its question is answered instead of keeping it
-  "just in case". `age_gate` has no `left` action: the leave button navigates away immediately, so the event would
-  be lost; derive it as `shown − confirmed`.
+  standing signal reads (first-screen actions, nav usage, `age_gate` `shown`/`confirmed`, unpublished interest). Drop
+  an event once its question is answered instead of keeping it "just in case" (`scroll_depth_reached` was removed on
+  2026-12-20 after 50 days of post-Nov-1 data confirmed strong scroll retention past 5%). `age_gate` has no `left`
+  action: the leave button navigates away immediately, so the event would be lost; derive it as `shown − confirmed`.
 - **Analytics properties are filter dimensions:** Rybbit's event list only counts events and breaks each property
   down on its own; per-session counts with exact property filters come from Goals and Funnels. So properties stay
   low-cardinality and shared: home events use `view_mode` and `layout` (`desktop`/`mobile` at `lg`); never add
   counts, ids or names that change with content (`total_entries`, `character_name` were removed for fragmenting
-  breakdowns). Read depth as one Goal per milestone (`scroll_depth_reached`, `depth`=5…100, `view_mode=character`,
-  plus `reached_by=scroll` for data from 2026-11-01). Do not chain milestones in a Funnel: its steps need a strictly
-  later server-arrival `timestamp_ms`, and milestones crossed in one scroll update are sent together, so later steps
-  undercount. Renaming an event or changing a property's values breaks comparison with older data; adding or removing
+  breakdowns). Renaming an event or changing a property's values breaks comparison with older data; adding or removing
   a property does not.
 - **Search entry points:** `search_used.source` is `input`, `keyword` (featured row or browse popover) or
   `url_query`. Before 2026-11-01 it was always `url_query` (the model never got the real source), so older values

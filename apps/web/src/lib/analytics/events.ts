@@ -3,6 +3,5 @@ export const ANALYTICS_EVENTS = {
   popularKeywordClicked: 'popular_keyword_clicked',
   sidebarNavUsed: 'sidebar_nav_used',
   iWantToSeeIt: 'i_want_to_see_it',
-  scrollDepthReached: 'scroll_depth_reached',
   ageGate: 'age_gate',
 } as const

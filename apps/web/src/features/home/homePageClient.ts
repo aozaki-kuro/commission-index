@@ -27,7 +27,6 @@ const DEFERRED_MOUNT_ORDER: readonly DeferredMountName[] = [
   'mountMobileViewModeTabs',
   'mountUnpublishedInterestButtons',
   'mountFloatingButtonsAutoHide',
-  'mountScrollDepthTracker',
 ]
 
 interface HomePageClientDeps {
