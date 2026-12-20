@@ -83,17 +83,22 @@ vi.mock('@features/home/search/commissionSearchDeferred', async (importOriginal)
 function mountControllerDom() {
   document.body.innerHTML = `
     <div id="commission-search" data-featured-keywords='["Summer","Rain"]' data-suggestion-alias-groups='[]'>
-      <input id="commission-search-input" role="combobox" aria-controls="search-suggestion-list" />
-      <ul id="search-suggestion-list" role="listbox" class="hidden"></ul>
-      <button id="search-help-trigger" type="button">Help</button>
-      <button id="search-copy-url" type="button" class="hidden">
-        <span data-copy-icon="share"></span>
-        <span data-copy-icon="check" class="hidden"></span>
-      </button>
-      <button id="search-clear" type="button" class="hidden">Clear</button>
       <div id="search-popular-keywords">
+        <button id="search-browse-trigger" type="button">Search &amp; Tags</button>
         <ul id="search-keyword-list"></ul>
       </div>
+      <div id="search-active-bar" class="hidden">
+        <button id="search-active-edit" type="button"><span id="search-active-query-text"></span></button>
+        <button id="search-clear" type="button">Clear</button>
+        <button id="search-add-filter" type="button">+ Filter</button>
+        <span id="search-active-count"></span>
+        <button id="search-copy-url" type="button" class="hidden">
+          <span data-copy-icon="share"></span>
+          <span data-copy-icon="check" class="hidden"></span>
+        </button>
+      </div>
+      <input id="commission-search-input" role="combobox" aria-controls="search-suggestion-list" />
+      <ul id="search-suggestion-list" role="listbox" class="hidden"></ul>
       <div id="search-live-region"></div>
     </div>
     <div id="--------Commissions--------">
@@ -496,6 +501,188 @@ describe('commissionSearchController', () => {
     await flushSearchFrames()
     expect(input.getAttribute('aria-expanded')).toBe('true')
 
+    cleanup()
+  })
+
+  it('swaps idle discovery row with active filter bar and restores idle row on clear', async () => {
+    const cleanup = initSearchController(mountControllerDom())!
+    await flushSearchFrames()
+
+    const popularRow = document.getElementById('search-popular-keywords')!
+    const activeBar = document.getElementById('search-active-bar')!
+    const activeQueryText = document.getElementById('search-active-query-text')!
+    const activeCount = document.getElementById('search-active-count')!
+
+    expect(popularRow.classList.contains('hidden')).toBe(false)
+    expect(activeBar.classList.contains('hidden')).toBe(true)
+
+    document.querySelector<HTMLElement>('[data-keyword="Summer"]')!.click()
+    await flushSearchFrames()
+
+    expect(popularRow.classList.contains('hidden')).toBe(true)
+    expect(activeBar.classList.contains('hidden')).toBe(false)
+    expect(activeQueryText.textContent).toBe('Summer')
+    expect(activeCount.textContent).toBe('1 match')
+
+    document.getElementById('search-clear')!.click()
+    await flushSearchFrames()
+
+    expect(popularRow.classList.contains('hidden')).toBe(false)
+    expect(activeBar.classList.contains('hidden')).toBe(true)
+    expect(activeQueryText.textContent).toBe('')
+    cleanup()
+  })
+
+  it('keeps the browse chip wall visible when reopened with an active filter until the user types', async () => {
+    const root = mountControllerDom()
+    const popover = document.createElement('div')
+    popover.id = 'search-browse-popover'
+    popover.innerHTML = `
+      <div data-browse-sections="true">
+        <button type="button" data-browse-term="Rain">Rain</button>
+      </div>
+    `
+    const input = document.getElementById('commission-search-input') as HTMLInputElement
+    const list = document.getElementById('search-suggestion-list')!
+    popover.prepend(list)
+    popover.prepend(input)
+    root.appendChild(popover)
+
+    let popoverOpen = false
+    Object.assign(popover, {
+      showPopover: vi.fn(() => {
+        popoverOpen = true
+        popover.dispatchEvent(new Event('toggle'))
+      }),
+      hidePopover: vi.fn(() => {
+        popoverOpen = false
+        popover.dispatchEvent(new Event('toggle'))
+      }),
+      matches: vi.fn((selector: string) => selector === ':popover-open' && popoverOpen),
+    })
+
+    const cleanup = initSearchController(root)!
+    await flushSearchFrames()
+
+    // Click a featured chip first so a query is active.
+    document.querySelector<HTMLElement>('[data-keyword="Summer"]')!.click()
+    await flushSearchFrames()
+
+    const sections = popover.querySelector<HTMLElement>('[data-browse-sections="true"]')!
+    // Opening the panel with an active query keeps the chip wall immediately clickable.
+    expect(sections.classList.contains('hidden')).toBe(false)
+    expect(list.classList.contains('hidden')).toBe(true)
+
+    // Typing inside the panel switches from chip wall to live suggestions.
+    input.value = 'Sum'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    await flushSearchFrames()
+
+    expect(sections.classList.contains('hidden')).toBe(true)
+    expect(list.classList.contains('hidden')).toBe(false)
+
+    // Submitting a non-matching custom query with Enter closes the panel cleanly.
+    popoverOpen = true
+    input.value = 'nomatch'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    await flushSearchFrames()
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+    expect(popoverOpen).toBe(false)
+
+    cleanup()
+  })
+
+  it('scrolls [data-search-panel-body] to keep keyboard-selected suggestions visible and syncs aria-selected', async () => {
+    const root = mountControllerDom()
+    const popover = document.createElement('div')
+    popover.id = 'search-browse-popover'
+    const panelBody = document.createElement('div')
+    panelBody.dataset.searchPanelBody = 'true'
+    const input = document.getElementById('commission-search-input') as HTMLInputElement
+    const list = document.getElementById('search-suggestion-list')!
+    panelBody.appendChild(list)
+    popover.appendChild(input)
+    popover.appendChild(panelBody)
+    root.appendChild(popover)
+
+    Object.defineProperty(panelBody, 'scrollHeight', { configurable: true, value: 300 })
+    Object.defineProperty(panelBody, 'clientHeight', { configurable: true, value: 100 })
+    panelBody.scrollTop = 0
+    vi.spyOn(panelBody, 'getBoundingClientRect').mockReturnValue({
+      top: 0,
+      bottom: 100,
+      left: 0,
+      right: 300,
+      width: 300,
+      height: 100,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    })
+
+    const cleanup = initSearchController(root)!
+    input.focus()
+    input.value = 's'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    await flushSearchFrames()
+
+    const options = list.querySelectorAll<HTMLElement>('[role="option"]')
+    expect(options.length).toBeGreaterThanOrEqual(2)
+    expect(options[0].getAttribute('aria-selected')).toBe('true')
+    expect(options[1].getAttribute('aria-selected')).toBe('false')
+
+    vi.spyOn(options[1], 'getBoundingClientRect').mockReturnValue({
+      top: 120,
+      bottom: 160,
+      left: 0,
+      right: 300,
+      width: 300,
+      height: 40,
+      x: 0,
+      y: 120,
+      toJSON: () => ({}),
+    })
+
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }))
+    expect(options[0].getAttribute('aria-selected')).toBe('false')
+    expect(options[1].getAttribute('aria-selected')).toBe('true')
+    expect(panelBody.scrollTop).toBe(60)
+
+    cleanup()
+  })
+
+  it('does not select-all already typed text during lazy-load pendingOpen handoff', async () => {
+    const root = mountControllerDom()
+    const popover = document.createElement('div')
+    popover.id = 'search-browse-popover'
+    const input = document.getElementById('commission-search-input') as HTMLInputElement
+    popover.appendChild(input)
+    root.appendChild(popover)
+
+    Object.assign(popover, {
+      showPopover: vi.fn(),
+      hidePopover: vi.fn(),
+      matches: vi.fn((selector: string) => selector === ':popover-open'),
+    })
+    vi.stubGlobal('matchMedia', vi.fn((query: string) => ({ matches: query === '(min-width: 48rem)' })))
+
+    input.value = 'Sum'
+    input.focus()
+    const selectSpy = vi.spyOn(input, 'select')
+
+    const cleanup = initSearchController(root, {
+      pendingOpen: { mode: 'auto', toggle: false },
+    })!
+    await flushSearchFrames()
+
+    // A delayed native `toggle` event arriving after controller handoff must also skip select-all.
+    const delayedToggle = new Event('toggle')
+    Object.defineProperty(delayedToggle, 'newState', { value: 'open' })
+    popover.dispatchEvent(delayedToggle)
+    await flushSearchFrames()
+
+    expect(selectSpy).not.toHaveBeenCalled()
+    expect(input.value).toBe('Sum')
     cleanup()
   })
 })

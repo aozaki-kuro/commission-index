@@ -14,15 +14,15 @@ Vanilla TS search for the home page. Goals: stable first paint, precise filterin
   `aria-activedescendant` sit on `#commission-search-input` (the wrapper div only positions). Suggestions are
   `<li role="option">` direct children of `#search-suggestion-list`; the load-archived option sits in a
   `<li role="presentation">` divider wrapper. Code finds options by `[role="option"]`, never by tag or child index.
-- Keyword row: the admin-curated featured keywords (the entry-derived pool only when none are set) plus a fixed
-  "All" trigger for the browse popover; there is no rotation. Featured chips are server-rendered from
-  `computeFeaturedKeywordChips` (`commissionSearchIndex.ts`), the same function the controller runs, so hydration
+- First-screen strip (`#commission-search`): swaps cleanly in place between the idle single-row discovery strip (`#search-popular-keywords`: unified `#search-browse-trigger` with `Search & Tags ⌘K` on desktop / `Tags` on mobile + server-rendered featured chips `#search-keyword-list`) and the active filter strip (`#search-active-bar`: inverted active pill `#search-active-edit` + `#search-clear`, `#search-add-filter`, match count `#search-active-count`, and `#search-copy-url`). There is no permanent first-screen `<input>` or separate `?` syntax help popover.
+- Unified Search + Tags panel (`#search-browse-popover`): houses both the Apple-style borderless `#commission-search-input` header and the scrollable body that switches between `[data-browse-sections]` (the `3fr 2fr` desktop / single-field mobile Characters + Co-appearance `w/` + Tags | Artists chip wall) and in-flow `#search-suggestion-list` live suggestions when actively typing (`isTypingInPanel`). Opening with an existing filter keeps the chip wall immediately clickable for 1-click tag switching until the user types or opens via `#search-add-filter`. Desktop anchors below `#commission-search` (`anchor-name: --search-column`) on screen 1 and switches to centered Spotlight mode (`data-search-panel-mode="spotlight"`, with subtle `::backdrop`) when triggered mid-page via `Cmd/Ctrl+K`, `/`, or sidebar Search. Desktop footer carries the single-line monospace syntax hint (`space AND · | OR · ! exclude`) and keyboard hint. On mobile (`< 48rem`), opening via `Tags` or the floating capsule never auto-focuses `#commission-search-input` so the virtual keyboard does not cover the chip wall; tapping the header input focuses normally.
+- Featured chips are server-rendered from `computeFeaturedKeywordChips` (`commissionSearchIndex.ts`), the same function the controller runs, so hydration
   seeds its last-rendered key from the chips' `data-keyword` and keeps the nodes; chip clicks are delegated on
   `#search-keyword-list`. A chip tapped before the controller chunk loads is queued by `commissionSearchIsland.ts`,
   which loads the controller at once and passes it `pendingKeyword` (still `from: 'row'`). The chips paint before
   `astro:page-load` mounts the island, so an inline script after the list stores an earlier tap in
   `data-pending-keyword`, which the mount adopts instead of scheduling idle. Only the entry-pool
-  fallback is client-rendered, and only then does the row stay `invisible` until filled. The browse popover is server-rendered from
+  fallback is client-rendered, and only then does the row stay `invisible` until filled. The browse chip wall is server-rendered from
   `buildKeywordBrowseGroups` (`@lib/home/keywordBrowseGroups`): characters in sidebar order (active, then archived),
   each with its keywords (aliases collapsed). A keyword naming another listed character (or its
   character alias) is a co-appearance: it renders first as `w/ Name` with `data-browse-scope` and searches both
@@ -59,22 +59,12 @@ Vanilla TS search for the home page. Goals: stable first paint, precise filterin
   `popovertarget` run (its click is cancelled); a native close mid-fade only resets the state. Closed popovers take
   no pointer events, because Chromium keeps them in the top layer for the exit transition.
   The left slot of the mobile floating capsule (`[data-mobile-keyword-trigger="true"]` in `nav/hamburger/MobileHamburgerMenu.astro`) opens it from outside this island, so index
-  warm-up (which also starts the index fetch) runs on the popover's `beforetoggle`. On tablet portrait (`48rem <= width < 64rem`), when scrolled past `#search-browse-trigger`, `#search-browse-popover` pins above the bottom-center capsule instead of anchoring to the offscreen trigger. The list scrolls inside `[data-browse-surface]` rather than the popover itself so the fixed popover stays the stationary containing block of `[data-browse-close]` and, below `48rem`, `[data-browse-surface]` isolates the full-screen frosted backdrop and opacity fade from `[data-browse-close]`. It sits outside `#search-popular-keywords`, because that row is `invisible` until populated in the entry-pool fallback and
-  visibility inherits into a popover. A term click closes the popover before applying the query: the desktop popover
-  hides at once, so focus does not return to the trigger and steal it back from the input.
-- Help and browse popovers: native `popover` does not position or animate itself. Their anchor positioning, 8px gap, collision fallbacks and transitions live together in the scoped CSS of `CommissionSearchIsland.astro`. Without CSS anchor support, keep the centered `m-auto` fallback.
-  The help trigger makes room for the copy/clear buttons with `transform`, never `right` (a layout transition runs on
-  WebKit's main thread every frame), and it is an anchor only while its popover is open: WebKit also keeps an anchor
-  element's transform transition on the main thread. It keeps `anchor-name` through the popover's 120ms exit (a
-  delayed discrete `anchor-name` transition on the trigger, none on open): Chromium keeps the closing popover in the
-  top layer while it fades, and with the anchor gone it fades out at the viewport's top-left. The trigger's whole
-  transition therefore lives in the scoped CSS; a `transition-*` utility on it would drop the delay.
-  `anchor()` follows the transformed box in Chromium and WebKit.
+  warm-up (which also starts the index fetch) runs on the popover's `beforetoggle`. On tablet portrait (`48rem <= width < 64rem`), when scrolled past `#commission-search` and opened from the capsule (not Spotlight mode), `#search-browse-popover` pins above the bottom-center capsule instead of anchoring to the offscreen strip. The body scrolls inside `[data-search-panel-body]` while `[data-browse-surface]` isolates the mobile full-screen frosted backdrop and opacity fade from `[data-browse-close]`. It sits outside `#search-popular-keywords`, because that row is `invisible` until populated in the entry-pool fallback and `hidden` while a filter is active. A term click closes the popover before applying the query.
+- Unified popover positioning: native `popover` does not position or animate itself. Its anchor positioning (`--search-column`), Spotlight fixed mode (`[data-search-panel-mode="spotlight"]`), 8px gap, collision fallbacks and transitions live together in the scoped CSS of `CommissionSearchIsland.astro`. Without CSS anchor support, keep the centered `m-auto` fallback.
   No per-row entrance stagger on the browse popover: it is opened repeatedly while picking tags, so a cascade reads
   as lag (apple.com also cascades only on a cold open). The mobile hamburger menu keeps its stagger.
 - Browse popover chip looks and hovers live in the scoped CSS; a color-hover or `transition-colors` utility on these
-  buttons overrides it and must stay off. The popover never auto-opens while typing: the suggestion
-  list is the type-to-narrow surface.
+  buttons overrides it and must stay off.
 - Any suggestion, stale or timeline interaction change needs regression test updates.
 - Lifecycle: ClientRouter soft navigation never fires `pagehide` and runs bundled module scripts only once. Mount
   through `bindSoftNavMount` (`@lib/astro/softNavMount`) on `astro:page-load` and tear down on `astro:before-swap`.

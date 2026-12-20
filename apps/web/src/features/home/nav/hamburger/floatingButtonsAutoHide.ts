@@ -28,8 +28,9 @@ export function mountFloatingButtonsAutoHide({
   doc = document,
 }: MountFloatingButtonsAutoHideOptions = {}) {
   const hamburger = doc.querySelector<HTMLElement>(HAMBURGER_SELECTOR)
-  const topControlAnchor = doc.querySelector<HTMLElement>(SEARCH_BROWSE_TRIGGER_SELECTOR)
-    ?? doc.querySelector<HTMLElement>(SEARCH_SECTION_SELECTOR)
+  const primaryAnchor = doc.querySelector<HTMLElement>(SEARCH_BROWSE_TRIGGER_SELECTOR)
+  const fallbackAnchor = doc.querySelector<HTMLElement>(SEARCH_SECTION_SELECTOR)
+  const topControlAnchor = primaryAnchor ?? fallbackAnchor
   if (!hamburger)
     return () => {}
 
@@ -53,10 +54,16 @@ export function mountFloatingButtonsAutoHide({
 
   // Keep the floating capsule hidden until the top search/tags row has scrolled past the top edge of the viewport;
   // checking bottom > 0 also prevents a flash on short phones where the tag row starts just below the initial fold.
+  // When an active search swaps out #search-browse-trigger for #search-active-bar, fall back to #commission-search.
   const isTopControlNotScrolledPast = () => {
-    if (!topControlAnchor)
+    if (primaryAnchor) {
+      const rect = primaryAnchor.getBoundingClientRect()
+      if (rect.height > 0)
+        return rect.bottom > 0
+    }
+    if (!fallbackAnchor)
       return false
-    const rect = topControlAnchor.getBoundingClientRect()
+    const rect = fallbackAnchor.getBoundingClientRect()
     return rect.height > 0 && rect.bottom > 0
   }
 
@@ -140,6 +147,8 @@ export function mountFloatingButtonsAutoHide({
       syncSearchVisible()
     })
     observer.observe(topControlAnchor)
+    if (fallbackAnchor && fallbackAnchor !== topControlAnchor)
+      observer.observe(fallbackAnchor)
   }
 
   win.addEventListener('scroll', onScroll, { passive: true })

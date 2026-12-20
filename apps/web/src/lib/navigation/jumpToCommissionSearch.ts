@@ -1,3 +1,13 @@
+export const OPEN_COMMISSION_SEARCH_PANEL_EVENT = 'commission:open-search-panel'
+
+export interface OpenCommissionSearchPanelDetail {
+  mode?: 'auto' | 'anchored' | 'spotlight'
+  focusInput?: boolean
+  appendSpace?: boolean
+  showSuggestions?: boolean
+  toggle?: boolean
+}
+
 interface JumpToCommissionSearchOptions {
   topGap?: number
   focusDelayMs?: number
@@ -5,74 +15,78 @@ interface JumpToCommissionSearchOptions {
 }
 
 const DEFAULT_TOP_GAP = 24
-const DEFAULT_FOCUS_DELAY_MS = 160
-const DEFAULT_FOCUS_MODE: JumpToCommissionSearchOptions['focusMode'] = 'deferred'
-function shouldUseTapLikeFocus() {
-  if (typeof window === 'undefined' || typeof navigator === 'undefined')
+const DESKTOP_PANEL_QUERY = '(min-width: 48rem)'
+
+function isSearchColumnInTopViewport(searchSection: HTMLElement | null) {
+  if (!searchSection)
     return false
-  const hasTouchPoints = navigator.maxTouchPoints > 0
-  const hasCoarsePointer = window.matchMedia?.('(pointer: coarse)').matches ?? false
-  return hasTouchPoints || hasCoarsePointer
+  const rect = searchSection.getBoundingClientRect()
+  return rect.height > 0 && rect.bottom > 48 && rect.top >= 0 && rect.top < window.innerHeight * 0.65
+}
+
+export function resolveSearchPanelMode(
+  requestedMode: OpenCommissionSearchPanelDetail['mode'] = 'auto',
+  searchSection: HTMLElement | null = document.getElementById('commission-search'),
+): 'anchored' | 'spotlight' {
+  if (requestedMode === 'anchored' || requestedMode === 'spotlight')
+    return requestedMode
+  if (!window.matchMedia?.(DESKTOP_PANEL_QUERY).matches)
+    return 'anchored'
+  return isSearchColumnInTopViewport(searchSection)
+    ? 'anchored'
+    : 'spotlight'
+}
+
+export function openCommissionSearchPanel(detail: OpenCommissionSearchPanelDetail = {}) {
+  if (typeof window === 'undefined' || typeof document === 'undefined')
+    return false
+  if (document.documentElement.dataset.ageGateOpen === 'true')
+    return false
+
+  const event = new CustomEvent<OpenCommissionSearchPanelDetail>(
+    OPEN_COMMISSION_SEARCH_PANEL_EVENT,
+    { detail, cancelable: true },
+  )
+  window.dispatchEvent(event)
+  return event.defaultPrevented
 }
 
 export function jumpToCommissionSearch({
   topGap = DEFAULT_TOP_GAP,
-  focusDelayMs = DEFAULT_FOCUS_DELAY_MS,
-  focusMode = DEFAULT_FOCUS_MODE,
+  focusMode = 'deferred',
 }: JumpToCommissionSearchOptions = {}) {
   const searchSection = document.getElementById('commission-search')
   if (!searchSection)
     return
 
-  const prefersReducedMotion = typeof window !== 'undefined'
-    && (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false)
-  const getTargetTop = () =>
-    Math.max(0, window.scrollY + searchSection.getBoundingClientRect().top - topGap)
-  const scrollToTarget = (behavior: ScrollBehavior = prefersReducedMotion
-    ? 'auto'
-    : 'smooth') => {
-    window.scrollTo({
-      top: getTargetTop(),
-      behavior,
+  if (focusMode !== 'none') {
+    // Omit explicit focusInput so desktop auto-focuses while mobile/touch keeps the chip wall unobstructed.
+    const handled = openCommissionSearchPanel({
+      mode: 'auto',
     })
-  }
-
-  const getSearchInput = () => {
-    const searchInput = document.getElementById('commission-search-input')
-    return searchInput instanceof HTMLInputElement
-      ? searchInput
-      : null
-  }
-
-  const focusInput = (preventScroll: boolean) => {
-    const input = getSearchInput()
-    if (!input)
+    if (handled)
       return
 
-    input.focus({ preventScroll })
-    // iOS Safari can ignore plain focus unless input receives a direct tap-like activation.
-    if (shouldUseTapLikeFocus()) {
-      input.click()
+    const popover = document.getElementById('search-browse-popover')
+    if (popover && typeof popover.showPopover === 'function') {
+      const resolvedMode = resolveSearchPanelMode('auto', searchSection)
+      if (resolvedMode === 'spotlight')
+        popover.setAttribute('data-search-panel-mode', 'spotlight')
+      else
+        popover.removeAttribute('data-search-panel-mode')
+      if (!popover.matches(':popover-open'))
+        popover.showPopover()
+      return
     }
-    const cursor = input.value.length
-    input.setSelectionRange(cursor, cursor)
   }
 
-  if (focusMode === 'immediate') {
-    // Keep focus in the same user activation turn on mobile keyboards.
-    scrollToTarget('auto')
-    focusInput(true)
-    return
-  }
-
-  scrollToTarget()
-
-  if (focusMode === 'none')
-    return
-
-  window.setTimeout(() => {
-    focusInput(true)
-    requestAnimationFrame(() => scrollToTarget('auto'))
-    window.setTimeout(scrollToTarget, 100, 'auto')
-  }, focusDelayMs)
+  const prefersReducedMotion = typeof window !== 'undefined'
+    && (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false)
+  const targetTop = Math.max(0, window.scrollY + searchSection.getBoundingClientRect().top - topGap)
+  window.scrollTo({
+    top: targetTop,
+    behavior: prefersReducedMotion
+      ? 'auto'
+      : 'smooth',
+  })
 }

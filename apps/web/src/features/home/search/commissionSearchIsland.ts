@@ -1,3 +1,11 @@
+import type { OpenCommissionSearchPanelDetail } from '@lib/navigation/jumpToCommissionSearch'
+import { isImeComposingKeyEvent } from '@features/home/search/commissionSearchKeyboard'
+import {
+  OPEN_COMMISSION_SEARCH_PANEL_EVENT,
+  openCommissionSearchPanel,
+  resolveSearchPanelMode,
+} from '@lib/navigation/jumpToCommissionSearch'
+
 // The controller chunk is loaded lazily and mounted in an idle callback so the search UI
 // does not compete with first paint. Teardown must cancel the pending callback: a mount that
 // fires after the swap would bind to a detached DOM.
@@ -17,6 +25,14 @@ function scheduleIdle(task: () => void): CancelScheduled {
   return () => clearTimeout(id)
 }
 
+function isEditableElement(target: EventTarget | null) {
+  if (!(target instanceof Element))
+    return false
+  if (target instanceof HTMLElement && target.isContentEditable)
+    return true
+  return target.closest('input, textarea, select, [contenteditable="true"], [contenteditable=""]') !== null
+}
+
 type ControllerModule = Pick<typeof import('@features/home/search/commissionSearchController'), 'initSearchController'>
 
 interface MountCommissionSearchIslandOptions {
@@ -32,6 +48,7 @@ export function mountCommissionSearchIsland({
   let loading = false
   let pendingKeyword: string | undefined
   let pendingScope: string | undefined
+  let pendingOpen: OpenCommissionSearchPanelDetail | undefined
   let teardownController: (() => void) | undefined
   let cancelIdle: CancelScheduled | undefined
   let hasLoggedLoadFailure = false
@@ -44,7 +61,9 @@ export function mountCommissionSearchIsland({
     searchRoot?.removeEventListener('focusin', onEarlyInteraction)
     searchRoot?.removeEventListener('input', onEarlyInteraction)
     browsePopover?.removeEventListener('beforetoggle', onEarlyInteraction)
+    browsePopover?.removeEventListener('toggle', onEarlyPopoverToggle)
     browsePopover?.removeEventListener('click', onEarlyBrowseClick)
+    window.removeEventListener(OPEN_COMMISSION_SEARCH_PANEL_EVENT, onEarlyOpenPanel)
   }
 
   function loadController() {
@@ -61,15 +80,24 @@ export function mountCommissionSearchIsland({
       const root = document.getElementById('commission-search')
       if (!root)
         return
-      const options = pendingScope !== undefined
-        ? { pendingKeyword, pendingScope }
-        : { pendingKeyword }
+      const options: {
+        pendingKeyword?: string
+        pendingScope?: string
+        pendingOpen?: OpenCommissionSearchPanelDetail
+      } = {}
+      if (pendingKeyword !== undefined)
+        options.pendingKeyword = pendingKeyword
+      if (pendingScope !== undefined)
+        options.pendingScope = pendingScope
+      if (pendingOpen !== undefined)
+        options.pendingOpen = pendingOpen
       teardownController = initSearchController(root, options)
     }, (error: unknown) => {
       loading = false
       // A retry triggered by focus/input must not replay a chip tapped before the failure.
       pendingKeyword = undefined
       pendingScope = undefined
+      pendingOpen = undefined
       if (disposed)
         return
       if (!hasLoggedLoadFailure) {
@@ -79,7 +107,7 @@ export function mountCommissionSearchIsland({
     })
   }
 
-  // Load as soon as the user focuses, types, or opens the browse popover so early input does not wait for idle.
+  // Load as soon as the user focuses, types, or opens the unified search panel so early input does not wait for idle.
   function onEarlyInteraction() {
     cancelIdle?.()
     loadController()
@@ -118,18 +146,103 @@ export function mountCommissionSearchIsland({
     loadController()
   }
 
+  function focusDesktopEarlyInput() {
+    const isDesktop = window.matchMedia?.('(min-width: 48rem)').matches ?? false
+    const isTouch = navigator.maxTouchPoints > 0 || (window.matchMedia?.('(pointer: coarse)').matches ?? false)
+    if (!isDesktop || isTouch)
+      return
+    const input = searchRoot?.querySelector<HTMLInputElement>('#commission-search-input')
+    if (input && document.activeElement !== input)
+      input.focus({ preventScroll: true })
+  }
+
+  function onEarlyPopoverToggle(event: Event) {
+    const newState = (event as ToggleEvent).newState
+    if (newState === 'closed') {
+      pendingOpen = undefined
+    }
+    else if (newState === 'open') {
+      focusDesktopEarlyInput()
+      pendingOpen = pendingOpen ?? { mode: 'anchored' }
+    }
+  }
+
+  function onEarlyOpenPanel(event: Event) {
+    const detail = (event as CustomEvent<OpenCommissionSearchPanelDetail>).detail ?? {}
+    event.preventDefault()
+    if (browsePopover && typeof browsePopover.showPopover === 'function') {
+      const alreadyOpen = browsePopover.matches(':popover-open')
+      if (detail.toggle && alreadyOpen) {
+        browsePopover.hidePopover()
+        pendingOpen = undefined
+        cancelIdle?.()
+        loadController()
+        return
+      }
+      const mode = resolveSearchPanelMode(detail.mode, searchRoot)
+      if (mode === 'spotlight')
+        browsePopover.setAttribute('data-search-panel-mode', 'spotlight')
+      else
+        browsePopover.removeAttribute('data-search-panel-mode')
+      if (!alreadyOpen)
+        browsePopover.showPopover()
+      if (detail.focusInput !== false)
+        focusDesktopEarlyInput()
+    }
+    // Never replay `toggle: true` during controller handoff after we already opened the popover.
+    pendingOpen = { ...detail, toggle: false }
+    cancelIdle?.()
+    loadController()
+  }
+
+  // Global keyboard shortcuts (Cmd/Ctrl+K to toggle, `/` outside inputs to open) live on the island mount so they
+  // work from frame 1 and stay active across the whole page lifecycle without double-binding.
+  function onGlobalKeyDown(event: KeyboardEvent) {
+    if (event.defaultPrevented || isImeComposingKeyEvent(event))
+      return
+    if (document.documentElement.dataset.ageGateOpen === 'true')
+      return
+
+    const isModK = (event.metaKey || event.ctrlKey)
+      && !event.altKey
+      && !event.shiftKey
+      && event.key.toLowerCase() === 'k'
+    if (isModK) {
+      event.preventDefault()
+      openCommissionSearchPanel({ mode: 'auto', toggle: true })
+      return
+    }
+
+    const isSlash = event.key === '/'
+      && !event.metaKey
+      && !event.ctrlKey
+      && !event.altKey
+      && !isEditableElement(event.target)
+    if (isSlash) {
+      event.preventDefault()
+      openCommissionSearchPanel({ mode: 'auto' })
+    }
+  }
+
   keywordList?.addEventListener('click', onEarlyChipClick)
   searchRoot?.addEventListener('focusin', onEarlyInteraction)
   searchRoot?.addEventListener('input', onEarlyInteraction)
   browsePopover?.addEventListener('beforetoggle', onEarlyInteraction)
+  browsePopover?.addEventListener('toggle', onEarlyPopoverToggle)
   browsePopover?.addEventListener('click', onEarlyBrowseClick)
+  window.addEventListener(OPEN_COMMISSION_SEARCH_PANEL_EVENT, onEarlyOpenPanel)
+  document.addEventListener('keydown', onGlobalKeyDown)
 
   // A tap that landed before this mount (the chips paint while the document is still parsing) was stored on the list
-  // by the inline script in CommissionSearchIsland.astro.
+  // by the inline script in CommissionSearchIsland.astro. An initial `?q=` also hydrates immediately to show the active bar.
   const caughtKeyword = keywordList?.dataset.pendingKeyword
+  const hasInitialUrlQuery = Boolean(new URLSearchParams(window.location.search).get('q')?.trim())
   if (caughtKeyword) {
     delete keywordList.dataset.pendingKeyword
     pendingKeyword = caughtKeyword
+    loadController()
+  }
+  else if (hasInitialUrlQuery) {
     loadController()
   }
   else {
@@ -140,7 +253,9 @@ export function mountCommissionSearchIsland({
     disposed = true
     pendingKeyword = undefined
     pendingScope = undefined
+    pendingOpen = undefined
     removeEarlyListeners()
+    document.removeEventListener('keydown', onGlobalKeyDown)
     cancelIdle?.()
     teardownController?.()
     teardownController = undefined

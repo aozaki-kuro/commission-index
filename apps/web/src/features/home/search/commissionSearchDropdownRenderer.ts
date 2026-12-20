@@ -23,9 +23,6 @@ interface RenderDropdownOptions {
   onLoadArchivedCharacters: () => void
 }
 
-// ==================== 操作符 badge 文本解析 ====================
-// 根据排除标志和操作符类型决定显示的 badge，返回 null 表示不显示
-
 function resolveOperatorBadge(
   isExclusion: boolean,
   operator: SuggestionTokenOperator,
@@ -39,7 +36,6 @@ function resolveOperatorBadge(
   return null
 }
 
-// Inherits the sans face: the badge sits on one line with the sans search term.
 const BADGE_CLASS = [
   'shrink-0 rounded-sm border border-gray-300/90',
   'bg-gray-100/85 px-1 py-0.5 text-[10px] leading-none',
@@ -48,7 +44,7 @@ const BADGE_CLASS = [
 ].join(' ')
 
 const DROPDOWN_ITEM_BASE_CLASS = [
-  'relative flex cursor-pointer rounded-sm',
+  'relative flex cursor-pointer rounded-lg',
   'text-sm outline-none select-none',
   'data-[disabled=true]:pointer-events-none',
   'data-[disabled=true]:opacity-50',
@@ -62,8 +58,7 @@ const DROPDOWN_ITEM_BASE_CLASS = [
   'dark:data-[selected=true]:text-white',
 ].join(' ')
 
-// Same row geometry as the language menu rows (36px touch height)
-const SUGGESTION_ITEM_CLASS = `${DROPDOWN_ITEM_BASE_CLASS} items-center`
+const SUGGESTION_ITEM_CLASS = `${DROPDOWN_ITEM_BASE_CLASS} items-center gap-2.5`
 const ARCHIVED_ITEM_CLASS = `${DROPDOWN_ITEM_BASE_CLASS} items-start gap-3`
 
 function createSuggestionItem(
@@ -73,62 +68,63 @@ function createSuggestionItem(
   sourcePrefix: string,
   onSelect: (term: string) => void,
 ): HTMLLIElement {
-  // An li straight under the listbox: ARIA 1.2 wants options owned directly by it. Preflight's
-  // `ul { list-style: none }` plus the `flex` display leave no marker, so the box matches the old div.
+  // An li straight under the listbox: ARIA 1.2 wants options owned directly by it.
   const item = document.createElement('li')
   item.role = 'option'
   item.id = `search-suggestion-${index}`
   item.dataset.value = vm.term
   item.dataset.selected = 'false'
+  item.setAttribute('aria-selected', 'false')
   item.className = SUGGESTION_ITEM_CLASS
   item.addEventListener('click', () => onSelect(vm.term))
 
-  // grid container
-  const grid = document.createElement('div')
-  grid.className = 'grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-0.5'
+  const arrow = document.createElement('span')
+  arrow.setAttribute('aria-hidden', 'true')
+  arrow.className = 'w-3.5 shrink-0 text-center text-xs text-gray-400 dark:text-gray-500'
+  arrow.textContent = '→'
+  item.appendChild(arrow)
 
-  // row 1 left: operator badge + term + related terms
-  const termRow = document.createElement('span')
-  termRow.className = 'flex min-w-0 items-center gap-1.5'
+  const row = document.createElement('div')
+  row.className = 'flex min-w-0 flex-1 items-baseline justify-between gap-3'
+
+  const left = document.createElement('span')
+  left.className = 'flex min-w-0 items-baseline gap-1.5 truncate'
 
   if (badgeText) {
     const badge = document.createElement('span')
     badge.className = BADGE_CLASS
     badge.textContent = badgeText
-    termRow.appendChild(badge)
+    left.appendChild(badge)
   }
 
-  const termGroup = document.createElement('span')
-  termGroup.className = 'flex min-w-0 items-baseline gap-1 truncate'
-
   const termSpan = document.createElement('span')
-  termSpan.className = 'truncate'
+  termSpan.className = 'truncate font-medium'
   termSpan.textContent = vm.term
-  termGroup.appendChild(termSpan)
+  left.appendChild(termSpan)
 
   if (vm.relatedTerms.length > 0) {
     const related = document.createElement('span')
-    related.className = 'truncate text-2xs/4 text-gray-500 dark:text-gray-400'
+    related.className = 'truncate text-xs text-gray-500 dark:text-gray-400'
     related.textContent = `(${vm.relatedTerms.join(' / ')})`
-    termGroup.appendChild(related)
+    left.appendChild(related)
   }
 
-  termRow.appendChild(termGroup)
-  grid.appendChild(termRow)
+  row.appendChild(left)
 
-  // row 1-2 right: match count
-  const countSpan = document.createElement('span')
-  countSpan.className = 'col-start-2 row-span-2 self-center text-right text-2xs/4 text-gray-500 tabular-nums dark:text-gray-400'
-  countSpan.textContent = vm.matchCountLabel
-  grid.appendChild(countSpan)
+  const right = document.createElement('span')
+  right.className = 'flex shrink-0 items-baseline gap-2 font-mono text-2xs/4 text-gray-500 tabular-nums dark:text-gray-400'
 
-  // row 2 left: source label
   const sourceSpan = document.createElement('span')
-  sourceSpan.className = 'truncate text-2xs/4 text-gray-500 dark:text-gray-400'
+  sourceSpan.className = 'hidden sm:inline'
   sourceSpan.textContent = `${sourcePrefix} ${vm.sourcesLabel}`
-  grid.appendChild(sourceSpan)
+  right.appendChild(sourceSpan)
 
-  item.appendChild(grid)
+  const countSpan = document.createElement('span')
+  countSpan.textContent = vm.matchCountLabel
+  right.appendChild(countSpan)
+
+  row.appendChild(right)
+  item.appendChild(row)
   return item
 }
 
@@ -139,9 +135,6 @@ function createArchivedNoticeItem(
   label: string,
   onLoad: () => void,
 ): HTMLLIElement {
-  // Divider wrapper: a presentational li keeps `ul > li` valid HTML and drops out of the accessibility tree,
-  // so the listbox still owns only options. Its border and padding cannot sit on the option, whose
-  // selected background would cover them.
   const wrapper = document.createElement('li')
   wrapper.role = 'presentation'
   wrapper.className = 'mt-1 border-t border-gray-200/80 pt-1 dark:border-gray-700/80'
@@ -151,10 +144,10 @@ function createArchivedNoticeItem(
   item.id = `search-suggestion-${index}`
   item.dataset.value = LOAD_ARCHIVED_COMMAND_VALUE
   item.dataset.selected = 'false'
+  item.setAttribute('aria-selected', 'false')
   item.className = ARCHIVED_ITEM_CLASS
   item.addEventListener('click', () => onLoad())
 
-  // left content
   const content = document.createElement('div')
   content.className = 'min-w-0 flex-1'
 
@@ -170,7 +163,6 @@ function createArchivedNoticeItem(
   content.appendChild(statusP)
   item.appendChild(content)
 
-  // right label
   const labelSpan = document.createElement('span')
   labelSpan.className = 'shrink-0 text-2xs/4 text-gray-500 dark:text-gray-400'
   labelSpan.textContent = label

@@ -3,23 +3,23 @@ import { normalizeWebLocale } from '../../../config/locales'
 
 type HomeSearchLocale = WebLocale
 
-interface SearchHelpRow {
-  syntax: string
-  description: string
-  example: string
-}
-
 export interface HomeSearchControls {
   searchPlaceholder: string
+  searchInputPlaceholder: string
   searchCommissions: string
-  searchHelp: string
+  searchAndTagsLabel: string
   browseKeywordsLabel: string
   browseKeywordsTitle: string
+  addFilterLabel: string
   clearSearch: string
   copySearchUrl: string
   searchUrlCopied: string
   searchUrlCopyFailed: string
   loadArchivedCharacters: string
+  closeSearchPanel: string
+  searchSyntaxHint: string
+  searchBrowseHint: string
+  searchTypingHint: string
   sourceCharacter: string
   sourceCreator: string
   sourceKeyword: string
@@ -29,29 +29,26 @@ export interface HomeSearchControls {
   formatSearchResultsStatus: (matchedCount: number, entriesCount: number) => string
   formatSearchClearedStatus: (entriesCount: number) => string
   formatHiddenArchivedResultsNotice: (count: number) => string
-  searchHelpTitle: string
-  searchHelpIntro: string
-  searchHelpSyntaxHeader: string
-  searchHelpMeaningHeader: string
-  searchHelpExampleLabel: string
-  searchHelpCombinedExampleLabel: string
-  searchHelpAliasHint: string
-  searchHelpClose: string
-  searchHelpRows: SearchHelpRow[]
 }
 
 const HOME_SEARCH_CONTROLS: Record<HomeSearchLocale, HomeSearchControls> = {
   'en': {
     searchPlaceholder: 'Search',
+    searchInputPlaceholder: 'Search works, artists, tags...',
     searchCommissions: 'Search commissions',
-    searchHelp: 'Search help',
+    searchAndTagsLabel: 'Search & Tags',
     browseKeywordsLabel: 'All',
     browseKeywordsTitle: 'Tags',
+    addFilterLabel: '+ Filter',
     clearSearch: 'Clear search',
     copySearchUrl: 'Copy search URL',
     searchUrlCopied: 'Search URL copied',
     searchUrlCopyFailed: 'Failed to copy search URL.',
     loadArchivedCharacters: 'Load',
+    closeSearchPanel: 'Close',
+    searchSyntaxHint: 'space AND · | OR · ! exclude',
+    searchBrowseHint: 'click chip or type to filter',
+    searchTypingHint: '↑↓ navigate · ↵ apply · esc close',
     sourceCharacter: 'character',
     sourceCreator: 'creator',
     sourceKeyword: 'keyword',
@@ -68,44 +65,24 @@ const HOME_SEARCH_CONTROLS: Record<HomeSearchLocale, HomeSearchControls> = {
       `${count} archived match${count === 1
         ? ''
         : 'es'} hidden.`,
-    searchHelpTitle: 'Search Help',
-    searchHelpIntro: 'Type one or more keywords to filter commissions.',
-    searchHelpSyntaxHeader: 'Syntax',
-    searchHelpMeaningHeader: 'Meaning',
-    searchHelpExampleLabel: 'Example',
-    searchHelpCombinedExampleLabel: 'Combined example',
-    searchHelpAliasHint:
-      'Creator search also matches registered aliases (for example, romanized names).',
-    searchHelpClose: 'Close',
-    searchHelpRows: [
-      {
-        syntax: 'space',
-        description: 'All terms must match',
-        example: 'blue hair',
-      },
-      {
-        syntax: '|',
-        description: 'Either side can match',
-        example: 'blue | silver',
-      },
-      {
-        syntax: '!',
-        description: 'Exclude a term',
-        example: '!sketch',
-      },
-    ],
   },
   'zh-tw': {
     searchPlaceholder: '搜尋',
+    searchInputPlaceholder: '搜尋角色、繪師或標籤...',
     searchCommissions: '搜尋委託',
-    searchHelp: '搜尋說明',
+    searchAndTagsLabel: '搜尋與標籤',
     browseKeywordsLabel: '全部',
     browseKeywordsTitle: '標籤',
+    addFilterLabel: '+ 篩選',
     clearSearch: '清除搜尋',
     copySearchUrl: '複製搜尋網址',
     searchUrlCopied: '已複製搜尋網址',
     searchUrlCopyFailed: '複製搜尋網址失敗。',
     loadArchivedCharacters: '載入',
+    closeSearchPanel: '關閉',
+    searchSyntaxHint: '空格 AND · | OR · ! 排除',
+    searchBrowseHint: '點擊標籤或輸入以篩選',
+    searchTypingHint: '↑↓ 選擇 · ↵ 套用 · esc 關閉',
     sourceCharacter: '角色',
     sourceCreator: '繪師',
     sourceKeyword: '關鍵字',
@@ -116,43 +93,24 @@ const HOME_SEARCH_CONTROLS: Record<HomeSearchLocale, HomeSearchControls> = {
       `搜尋結果：顯示 ${matchedCount} / ${entriesCount} 筆委託。`,
     formatSearchClearedStatus: entriesCount => `已清除搜尋，顯示全部 ${entriesCount} 筆委託。`,
     formatHiddenArchivedResultsNotice: count => `另有 ${count} 筆停更結果未展開。`,
-    searchHelpTitle: '搜尋說明',
-    searchHelpIntro: '輸入一個或多個關鍵字來篩選委託。',
-    searchHelpSyntaxHeader: '語法',
-    searchHelpMeaningHeader: '說明',
-    searchHelpExampleLabel: '範例',
-    searchHelpCombinedExampleLabel: '組合範例',
-    searchHelpAliasHint: '搜尋繪師時也會比對已登記別名（例如羅馬拼音）。',
-    searchHelpClose: '關閉',
-    searchHelpRows: [
-      {
-        syntax: 'space',
-        description: '所有關鍵字都必須符合',
-        example: 'blue hair',
-      },
-      {
-        syntax: '|',
-        description: '任一側符合即可',
-        example: 'blue | silver',
-      },
-      {
-        syntax: '!',
-        description: '排除此關鍵字',
-        example: '!sketch',
-      },
-    ],
   },
   'ja': {
     searchPlaceholder: '検索',
+    searchInputPlaceholder: 'キャラ・作者・タグを検索...',
     searchCommissions: 'コミッションを検索',
-    searchHelp: '検索ヘルプ',
+    searchAndTagsLabel: '検索とタグ',
     browseKeywordsLabel: 'すべて',
     browseKeywordsTitle: 'タグ',
+    addFilterLabel: '+ 絞り込み',
     clearSearch: '検索をクリア',
     copySearchUrl: '検索URLをコピー',
     searchUrlCopied: '検索URLをコピーしました',
     searchUrlCopyFailed: '検索URLのコピーに失敗しました。',
     loadArchivedCharacters: '読み込む',
+    closeSearchPanel: '閉じる',
+    searchSyntaxHint: 'スペース AND · | OR · ! 除外',
+    searchBrowseHint: 'タグ選択または入力で絞り込み',
+    searchTypingHint: '↑↓ 選択 · ↵ 適用 · esc 閉じる',
     sourceCharacter: 'キャラクター',
     sourceCreator: '作者',
     sourceKeyword: 'キーワード',
@@ -163,31 +121,6 @@ const HOME_SEARCH_CONTROLS: Record<HomeSearchLocale, HomeSearchControls> = {
       `検索結果：${entriesCount}件中 ${matchedCount}件を表示。`,
     formatSearchClearedStatus: entriesCount => `検索をクリアしました。全 ${entriesCount}件を表示。`,
     formatHiddenArchivedResultsNotice: count => `停止中の一致 ${count} 件が未展開です。`,
-    searchHelpTitle: '検索ヘルプ',
-    searchHelpIntro: '1つ以上のキーワードでコミッションを絞り込みます。',
-    searchHelpSyntaxHeader: '構文',
-    searchHelpMeaningHeader: '意味',
-    searchHelpExampleLabel: '例',
-    searchHelpCombinedExampleLabel: '組み合わせ例',
-    searchHelpAliasHint: '作者検索では、登録済みの別名（例：ローマ字表記）にも一致します。',
-    searchHelpClose: '閉じる',
-    searchHelpRows: [
-      {
-        syntax: 'space',
-        description: 'すべての語句が一致する必要があります',
-        example: 'blue hair',
-      },
-      {
-        syntax: '|',
-        description: 'どちらか一方が一致すればOKです',
-        example: 'blue | silver',
-      },
-      {
-        syntax: '!',
-        description: '語句を除外します',
-        example: '!sketch',
-      },
-    ],
   },
 }
 
