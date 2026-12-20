@@ -100,8 +100,8 @@ scripts and their static imports (never lazy `import(...)` / `__vite__mapDeps` c
   the landed section instead of pulling keyboard users back to the top. Crossing `min-width: 64rem` (`lg`) while open
   closes the menu and releases `<html>` scroll lock. The panel is `inert` whenever it is not open, the close transition included. The search
   action runs on `click` (pointerdown only prevents default), so a touch that becomes a scroll never fires it.
-  `STYLES.floatingButton` (blur included; no inline `backdrop-filter`) is shared with the mobile browse panel's centered `×` and the desktop back-to-top button
-  (every 40px round button, icons `size-5`, dark surface `gray-900/80` like the menus); `STYLES.floatingCapsule` and `STYLES.floatingCapsuleSlot` share the same neutral frosted material for `[data-mobile-floating-shell]` (which contracts to 40px for `[data-mobile-hamburger-close="true"]`). Its hairline ring plus a tight
+  `STYLES.floatingButton` (blur included; no inline `backdrop-filter`) is shared by the desktop back-to-top button and as the base geometry for `[data-browse-close]`
+  (every 40px round button, icons `size-5`, dark surface `gray-900/80` like the menus); `STYLES.floatingCapsule` and `STYLES.floatingCapsuleSlot` share the same neutral frosted material for `[data-mobile-floating-shell]` (which contracts to 40px and shifts to the soft-gray solid sheet-close disc `gray-200/95` / dark `gray-700/92` with a 48px `::after` hit area when `[data-mobile-hamburger-open="true"]`, matching `[data-browse-close]`). Its hairline ring plus a tight
   and a wide shadow keep the controls apart from artwork behind them; do not soften them back. Only `listItem` belongs
   to this menu.
 - **Desktop sidebars:** landmark section ids are `#home-controls` and `#character-list`. Both sidebars are left-aligned, so `#character-list` (and its back-to-top wrapper) keep `pl-[clamp(1rem,calc(50vw-31rem),3rem)]` to preserve the `4rem` (`64px`) optical gap from `<main>` at `>= 1088px` while scaling down to `1rem` at `1024px` without clipping. Every link and toggle is one ink, `gray-700`/`gray-200` (the selected view toggle
