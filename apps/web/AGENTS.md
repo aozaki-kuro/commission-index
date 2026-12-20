@@ -127,14 +127,12 @@ scripts and their static imports (never lazy `import(...)` / `__vite__mapDeps` c
   it means one thing (admin's mobile nav relies on it not scaling). z-index uses bare Tailwind steps (`z-70`), never
   `z-[70]`; current layers: page 10–30 (image overlay, suggestion list, sidebars, back-to-top), image notice 50,
   hamburger backdrop/panel/toggle 60/65/70, floating capsule root 80, age gate 90.
-- **Menu material and motion:** every floating menu (browse and help popovers, suggestion list) uses the
+- **Menu material and motion:** every floating menu (unified search/tags popover, language disclosures) uses the
   `menu-glass` utility in `globals.css`; do not restate its classes. A breakpoint or variant utility layered on top
   wins over its `dark:` tint, so put per-breakpoint tints in scoped CSS with a dark override (the mobile browse panel does).
   Motion uses the two `@theme static` tokens in `globals.css`: `--ease-enter` (`cubic-bezier(0.22,1,0.36,1)`) and
-  `--ease-exit` (`ease-in`). Popovers and the suggestion list open in 180ms enter and close in
-  120ms exit; sidebar disclosures open in 240ms enter and close in 120ms exit. The suggestion list swaps its
-  duration/ease utility pairs in the controller instead of stacking them (two same-property utilities resolve by
-  stylesheet order). The mobile hamburger panel and rows are excluded: they keep apple.com's curve and stagger. The
+  `--ease-exit` (`ease-in`). Popovers open in 180ms enter and close in
+  120ms exit; sidebar disclosures open in 240ms enter and close in 120ms exit. The mobile hamburger panel and rows are excluded: they keep apple.com's curve and stagger. The
   full-screen browse panel below `48rem` is excluded too: it fades like the hamburger panel (220ms ease-out both ways),
   its close driven by `search/browsePopoverClose.ts` because WebKit cuts a closing popover.
   The `<details>` menus (sidebar locale and archived) slide through `nav/sidebarDisclosureSlide.ts`: the summary click
@@ -193,7 +191,7 @@ JSON / HTML, or the archived toggle / hash navigation contract change.
 - Production search index: `/search/home-search-entries.<v>.json` (not DOM metadata), `v` from the root `data-search-index-version` attribute (`#--------Commissions--------`); a 404 retries once with `v` from `/search/home-search-version.json` (`no-cache`); no unversioned index route exists
 - The index is fetched only when needed: at controller init for a `?q=` load, pre-hydration typing (`earlyInputQuery` from `input.value`), or when there are no featured keywords
   (the keyword row is built from the entry pool), otherwise on the first search interaction
-  (`prepareSearchInteraction`: input focus/pointerdown/typing, chip, browse popover) or a `popstate` onto `?q=`. Early `focusin`, `input`, or browse-popover `beforetoggle` on the unhydrated island cancels the idle callback and loads the controller immediately. A
+  (`prepareSearchInteraction`: input focus/pointerdown/typing, chip, unified search/tags popover, `Cmd/Ctrl+K` or `/`) or a `popstate` onto `?q=`. Early `focusin`, `input`, `Cmd/Ctrl+K`, `/`, or popover `beforetoggle` on the unhydrated island cancels the idle callback and loads the controller immediately. A
   query applied while the index is in flight is held, not run against the index-less DOM (that would hide every
   entry and announce no results); a failed load falls back to the DOM index and retries on the next interaction
 - Copy-link feedback toggles `data-copy-icon="share|check"` (`data-icon` is reserved by `astro-icon`)

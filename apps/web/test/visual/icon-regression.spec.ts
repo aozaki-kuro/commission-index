@@ -92,7 +92,7 @@ test.beforeEach(async ({ page }) => {
 test.describe('home desktop shells', () => {
   test('search shell stays visually stable', async ({ page }) => {
     await page.goto('/')
-    await page.locator('#commission-search-input').waitFor()
+    await page.locator('#search-browse-trigger').waitFor()
     await prepareStablePage(page)
 
     await expect(page.locator('#commission-search')).toHaveScreenshot('home-search-shell.png', {
@@ -103,7 +103,7 @@ test.describe('home desktop shells', () => {
 
   test('desktop sidebars keep icon and spacing alignment', async ({ page }) => {
     await page.goto('/')
-    await page.locator('#commission-search-input').waitFor()
+    await page.locator('#search-browse-trigger').waitFor()
     await prepareStablePage(page)
 
     await expect(page.locator('#home-controls')).toHaveScreenshot(
@@ -143,7 +143,7 @@ test.describe('home mobile floating menus', () => {
 
   test('mobile home shell stays visually stable', async ({ page }) => {
     await page.goto('/')
-    await page.locator('#commission-search-input').waitFor()
+    await page.locator('#search-browse-trigger').waitFor()
     await prepareStablePage(page)
 
     const heading = page.locator('#--------Description-------- h1')
@@ -328,7 +328,7 @@ test.describe('home tablet portrait floating capsule', () => {
         const cs = getComputedStyle(el)
         return {
           opacity: cs.opacity,
-          supportsAnchor: CSS.supports('position-anchor: --search-browse'),
+          supportsAnchor: CSS.supports('position-anchor: --search-column'),
           positionVisibility: (cs as CSSStyleDeclaration & { positionVisibility?: string }).positionVisibility,
         }
       }),

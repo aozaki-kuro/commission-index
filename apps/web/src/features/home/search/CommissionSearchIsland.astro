@@ -29,296 +29,27 @@ const controls = resolveHomeSearchControls(locale)
 const featuredChips = computeFeaturedKeywordChips(featuredKeywords, suggestionAliasGroups)
 // Chip looks and hovers live in the scoped CSS; a color hover or transition utility here would beat those rules. Keep single-line: repeated per browse chip.
 const browseTermClass = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gray-500 dark:focus-visible:outline-gray-400'
+const focusOutlineClass = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gray-500 dark:focus-visible:outline-gray-400'
 ---
 
 <section
   id="commission-search"
   class="
-    mt-4 mb-8
-    md:mt-4 md:mb-10
-    lg:mt-6 lg:mb-12
+    mt-4 mb-6
+    md:mt-4 md:mb-8
+    lg:mt-6 lg:mb-10
   "
   data-locale={locale}
   data-featured-keywords={JSON.stringify(featuredKeywords)}
   data-suggestion-alias-groups={JSON.stringify(suggestionAliasGroups)}
 >
-  <div class="flex h-12 items-center justify-end">
-    <div class="
-      relative h-11 w-full overflow-visible border-b border-gray-300/80
-      bg-transparent text-gray-700 transition-colors
-      focus-within:border-gray-500
-      dark:border-gray-700 dark:text-gray-300 dark:focus-within:border-gray-400
-    "
-    >
-      {/* Search icon */}
-      <Icon
-        name="tabler:search"
-        aria-hidden="true"
-        class="
-          absolute top-1/2 left-2.5 size-3.5 shrink-0 -translate-y-1/2
-          opacity-70
-        "
-      />
-
-      <div class="
-        absolute inset-y-0 right-2 left-8 flex items-center gap-2
-      "
-      >
-        {/* Positioning wrapper for the input and its listbox; the combobox role lives on the input (ARIA 1.2) */}
-        <div class="relative size-full overflow-visible bg-transparent">
-          <label for="commission-search-input" class="sr-only">
-            {controls.searchCommissions}
-          </label>
-
-          <input
-            id="commission-search-input"
-            type="text"
-            value=""
-            placeholder={controls.searchPlaceholder}
-            autocomplete="off"
-            role="combobox"
-            aria-expanded="false"
-            aria-controls="search-suggestion-list"
-            aria-autocomplete="list"
-            aria-label={controls.searchCommissions}
-            class="
-              peer m-0 flex h-10 w-[calc(100%/0.875)] origin-left
-              scale-[0.875] appearance-none bg-transparent p-0 pr-28 text-base/5
-              outline-none
-              placeholder:text-gray-500 dark:placeholder:text-gray-400
-            "
-          />
-
-          {/* Suggestion dropdown (starts collapsed, animated open/close by controller) */}
-          <ul
-            id="search-suggestion-list"
-            role="listbox"
-            class="
-              absolute inset-x-0 top-[calc(100%+0.5rem)] z-20 max-h-[min(70dvh,28rem)]
-              menu-glass overflow-y-auto overscroll-contain py-1 text-sm
-              pointer-events-none origin-top scale-y-[0.96] opacity-0
-              motion-safe:transition-[opacity,scale] motion-safe:duration-120
-              motion-safe:ease-exit
-              motion-reduce:transition-none
-            "
-          ></ul>
-        </div>
-
-        {/* Help trigger button */}
-        <button
-          id="search-help-trigger"
-          type="button"
-          class="
-            absolute right-0 inline-flex size-7 items-center justify-center
-            rounded-full text-gray-500
-            hover:opacity-70
-            focus-visible:outline-2 focus-visible:outline-offset-2
-            focus-visible:outline-gray-500
-            dark:text-gray-400
-            dark:focus-visible:outline-gray-400
-          "
-          aria-label={controls.searchHelp}
-          popovertarget="search-help-popover"
-        >
-          <Icon name="tabler:help-circle" class="size-5" aria-hidden="true" />
-        </button>
-
-        {/* Help popover */}
-        <div
-          id="search-help-popover"
-          popover
-          class="
-            menu-glass m-auto w-[min(calc(100vw-1rem),26rem)] overflow-auto p-0 text-gray-700
-            dark:text-gray-300
-          "
-        >
-          <div data-help-content class="space-y-3 p-4">
-            <h2 class="
-              text-base font-bold text-gray-900
-              md:text-lg
-              dark:text-gray-100
-            "
-            >
-              {controls.searchHelpTitle}
-            </h2>
-            <p class="
-              text-xs text-gray-700
-              md:text-sm
-              dark:text-gray-300
-            "
-            >
-              {controls.searchHelpIntro}
-            </p>
-
-            <div class="
-              max-h-[min(50dvh,22rem)] overflow-auto rounded-lg border
-              border-gray-200/90
-              dark:border-gray-700/90
-            "
-            >
-              <table class="
-                w-full min-w-[18rem] border-separate border-spacing-0 text-left
-                text-xs/relaxed
-                md:text-sm
-              "
-              >
-                <thead class="
-                  sticky top-0 bg-gray-100/90 text-gray-600
-                  dark:bg-gray-800/90 dark:text-gray-300
-                "
-                >
-                  <tr>
-                    <th class="px-3 py-2 font-semibold">{controls.searchHelpSyntaxHeader}</th>
-                    <th class="px-3 py-2 font-semibold">{controls.searchHelpMeaningHeader}</th>
-                  </tr>
-                </thead>
-
-                <tbody class="
-                  divide-y divide-gray-200/80
-                  dark:divide-gray-700/80
-                "
-                >
-                  {controls.searchHelpRows.map(row => (
-                    <tr class="align-top">
-                      <td class="w-20 px-3 py-2.5">
-                        <code class="
-                          rounded-sm bg-gray-100 px-1.5 py-0.5 font-mono text-xs
-                          text-gray-700
-                          dark:bg-gray-800 dark:text-gray-200
-                        "
-                        >
-                          {row.syntax}
-                        </code>
-                      </td>
-                      <td class="
-                        px-3 py-2.5 text-xs
-                        md:text-sm
-                      "
-                      >
-                        <p>{row.description}</p>
-                        <p class="
-                          mt-0.5 wrap-break-word text-gray-500
-                          dark:text-gray-400
-                        "
-                        >
-                          {controls.searchHelpExampleLabel}:
-                          {' '}
-                          <code class="
-                            rounded-sm bg-gray-100 px-1.5 py-0.5 font-mono
-                            text-xs text-gray-600
-                            dark:bg-gray-800 dark:text-gray-300
-                          "
-                          >
-                            {row.example}
-                          </code>
-                        </p>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-
-            <p class="
-              text-xs wrap-break-word text-gray-500
-              md:text-sm
-              dark:text-gray-400
-            "
-            >
-              {controls.searchHelpCombinedExampleLabel}:
-              {' '}
-              <code class="
-                rounded-sm bg-gray-100 px-1.5 py-0.5 font-mono text-xs
-                text-gray-600
-                dark:bg-gray-800 dark:text-gray-300
-              "
-              >
-                blue hair | silver !sketch
-              </code>
-            </p>
-            <p class="
-              text-xs wrap-break-word text-gray-500
-              md:text-sm
-              dark:text-gray-400
-            "
-            >
-              {controls.searchHelpAliasHint}
-            </p>
-            <div class="flex justify-end">
-              <button
-                type="button"
-                class="
-                  rounded-md border border-gray-300/80 bg-white/85 px-3 py-1.5
-                  text-caption font-semibold text-gray-700 transition-colors
-                  hover:bg-gray-900/6
-                  focus-visible:outline-2 focus-visible:outline-offset-2
-                  focus-visible:outline-gray-500
-                  dark:border-gray-600 dark:bg-gray-900/80 dark:text-gray-200
-                  dark:hover:bg-white/10
-                  dark:focus-visible:outline-gray-400
-                "
-                popovertarget="search-help-popover"
-                popovertargetaction="hide"
-              >
-                {controls.searchHelpClose}
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {/* Copy URL button (hidden until query exists) */}
-        <button
-          id="search-copy-url"
-          type="button"
-          disabled
-          class="
-            absolute right-8 inline-flex size-7 items-center justify-center
-            rounded-full text-gray-500 transition-opacity duration-150
-            pointer-events-none opacity-0
-            hover:opacity-70
-            focus-visible:outline-2 focus-visible:outline-offset-2
-            focus-visible:outline-gray-500
-            dark:text-gray-400
-            dark:focus-visible:outline-gray-400
-          "
-          aria-label={controls.copySearchUrl}
-        >
-          {/* Share icon (visible by default) */}
-          <Icon name="tabler:share-3" data-copy-icon="share" class="size-4.5" aria-hidden="true" />
-          {/* Check icon (hidden, shown on copy success) */}
-          <Icon name="tabler:check" data-copy-icon="check" class="size-4.5 hidden" aria-hidden="true" />
-        </button>
-
-        {/* Clear button (hidden until query exists) */}
-        <button
-          id="search-clear"
-          type="button"
-          disabled
-          class="
-            absolute right-0 inline-flex size-7 items-center justify-center
-            rounded-full text-gray-500 transition-opacity
-            pointer-events-none opacity-0
-            hover:opacity-70
-            focus-visible:outline-2 focus-visible:outline-offset-2
-            focus-visible:outline-gray-500
-            dark:text-gray-400
-            dark:focus-visible:outline-gray-400
-          "
-          aria-label={controls.clearSearch}
-        >
-          <Icon name="tabler:x" class="size-5" aria-hidden="true" />
-        </button>
-      </div>
-    </div>
-  </div>
-
-  {/* Popular keywords row: server-rendered featured chips; without them it stays invisible (reserving space) until
-      the controller fills it from the search entries */}
+  {/* Idle discovery row: compact Search & Tags trigger + featured tag chips on one baseline.
+      Without featured keywords the row stays invisible (reserving space) until the controller fills it from entries. */}
   <div
     id="search-popular-keywords"
     class:list={[
       `
-        mt-2 flex min-h-8 w-full items-center gap-2 text-xs
+        flex min-h-8.5 w-full items-center gap-2 text-xs
         text-gray-500
         motion-safe:transition-[visibility,opacity] motion-safe:duration-200 motion-safe:ease-out
         dark:text-gray-400
@@ -326,20 +57,36 @@ const browseTermClass = 'focus-visible:outline-2 focus-visible:outline-offset-2 
       featuredChips.length === 0 && 'invisible opacity-0',
     ]}
   >
-    {/* Opens the full character/keyword list; anchored on the left so featured chips scroll cleanly to the right. */}
-    {keywordBrowseSections.length > 0 && (
-      <div class="flex shrink-0 gap-1.5">
-        <button
-          id="search-browse-trigger"
-          type="button"
-          popovertarget="search-browse-popover"
-          class={`${KEYWORD_CHIP_SURFACE_CLASS} inline-flex h-8 shrink-0 items-center gap-0.5 pr-2.5 pl-3`}
-        >
-          {controls.browseKeywordsLabel}
-          <Icon name="tabler:chevron-down" class="size-3.5" aria-hidden="true" />
-        </button>
-      </div>
-    )}
+    <div class="flex shrink-0">
+      <button
+        id="search-browse-trigger"
+        type="button"
+        popovertarget="search-browse-popover"
+        class={`
+          inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border
+          border-gray-300/80 bg-gray-900/5 px-3 text-caption font-medium
+          text-gray-800 transition-colors
+          hover:border-gray-400 hover:bg-gray-900/8
+          dark:border-gray-700 dark:bg-white/8 dark:text-gray-100
+          dark:hover:border-gray-500 dark:hover:bg-white/12
+          ${focusOutlineClass}
+        `}
+      >
+        <Icon name="tabler:search" class="size-3.5 shrink-0 opacity-70" aria-hidden="true" />
+        <span class="hidden md:inline">{controls.searchAndTagsLabel}</span>
+        <span class="md:hidden">{controls.browseKeywordsTitle}</span>
+        <kbd
+          data-search-shortcut-hint
+          class="
+            ml-0.5 hidden rounded-sm border border-gray-300/80 bg-white/70 px-1
+            py-px font-mono text-[10px]/3.5 font-normal text-gray-500
+            lg:inline-flex
+            dark:border-gray-700 dark:bg-black/30 dark:text-gray-400
+          "
+        >⌘K</kbd>
+      </button>
+    </div>
+
     <ul
       id="search-keyword-list"
       class="
@@ -358,6 +105,7 @@ const browseTermClass = 'focus-visible:outline-2 focus-visible:outline-offset-2 
         </li>
       ))}
     </ul>
+
     {/* The chips paint before `astro:page-load` mounts the island; keep a tap from that window for the mount to replay.
         Writes after the mount are never read: the island reads this once and a soft navigation swaps the list. */}
     <script is:inline data-astro-rerun>
@@ -371,136 +119,290 @@ document.getElementById('search-keyword-list')?.addEventListener('click', (event
 </script>
   </div>
 
-  {/* Browse popover: outside the keyword row, whose hidden-until-populated visibility would inherit into it */}
-  {keywordBrowseSections.length > 0 && (
-    <div
-      id="search-browse-popover"
-      popover
-      role="dialog"
-      aria-label={controls.browseKeywordsTitle}
-      class="
-        m-auto max-h-[min(70dvh,34rem)] w-(--search-browse-width)
-        menu-glass flex-col overflow-hidden p-0
-        open:flex
-      "
-    >
-      {/* The list scrolls inside, not the popover: on mobile this surface owns the full-screen frosted backdrop and
-          opacity fade so [data-browse-close] can stay opaque during its 6rem <-> 2.5rem capsule morph. */}
-      <div data-browse-surface="true" class="min-h-0 flex-1 overflow-auto overscroll-contain">
-        {/* One field of chips at every width, styled in the scoped CSS (see there) */}
-        <div
-          data-browse-sections="true"
-          class="
-            px-6 pt-6
-            pb-[max(1.5rem,env(safe-area-inset-bottom))]
-            max-md:px-12 max-md:pt-16 max-md:pb-28
-          "
-        >
-          {/* The full-screen panel names itself at the hamburger rows' size; the dialog's aria-label already does for
-              assistive tech. */}
-          <p
-            data-browse-title="true"
-            aria-hidden="true"
-            class="
-              text-[28px]/tight font-semibold text-gray-800
-              md:hidden
-              dark:text-gray-100
-            "
-          >
-            {controls.browseKeywordsTitle}
-          </p>
-          <div data-browse-column="true">
-          {keywordBrowseSections.map(section => (
-            <section>
-              <h2 class="sr-only">{section.label}</h2>
-              <ul class="space-y-5">
-                {section.groups.map(group => (
-                  <li
-                    data-browse-group="true"
-                    data-browse-name-only={group.coCharacters.length + group.keywords.length === 0 || undefined}
-                  >
-                    <button
-                      type="button"
-                      data-browse-term={group.character}
-                      data-browse-name="true"
-                      class={browseTermClass}
-                    >
-                      {group.character}
-                    </button>
-                    {(group.coCharacters.length > 0 || group.keywords.length > 0) && (
-                      <ul>
-                        {/* A co-appearance ("w/ Name") searches both characters, so it finds the shared works instead of everything of the other */}
-                        {group.coCharacters.map(coCharacter => (
-                          <li>
-                            <button
-                              type="button"
-                              data-browse-term={coCharacter}
-                              data-browse-scope={group.character}
-                              aria-label={`${group.character} ${coCharacter}`}
-                              data-browse-keyword="true"
-                              class={browseTermClass}
-                            >
-                              <span aria-hidden="true">w/</span>
-                              {' '}
-                              {coCharacter}
-                            </button>
-                          </li>
-                        ))}
-                        {group.keywords.map(keyword => (
-                          <li>
-                            <button type="button" data-browse-term={keyword} data-browse-keyword="true" class={browseTermClass}>
-                              {keyword}
-                            </button>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </section>
-          ))}
-          </div>
-          {/* A category leads its row like a character: a tinted, non-interactive name chip, then its terms */}
-          {keywordBrowseArtists && keywordBrowseArtists.creators.length > 0 && (
-            <div data-browse-column="true">
-            <div data-browse-group="true">
-              <h2 data-browse-name="true">{keywordBrowseArtists.label}</h2>
-              <ul>
-                {keywordBrowseArtists.creators.map(creator => (
-                  <li>
-                    <button type="button" data-browse-term={creator} data-browse-keyword="true" class={browseTermClass}>
-                      {creator}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </div>
-            </div>
-          )}
-        </div>
-      </div>
-      {/* Full screen has no backdrop to tap, so the sheet carries its own X, aligned with the centered floating capsule
-          and the hamburger panel's X. It turns in like the hamburger close icon. */}
-      <div class="
-        absolute bottom-[max(1.25rem,env(safe-area-inset-bottom))] left-1/2
-        flex -translate-x-1/2
-        md:hidden
-      "
+  {/* Active filter row: swaps in place of #search-popular-keywords when a query or tag is active. */}
+  <div
+    id="search-active-bar"
+    class="hidden min-h-8.5 w-full items-center justify-between gap-2 [&:not(.hidden)]:flex"
+  >
+    <div class="flex min-w-0 items-center gap-1.5">
+      <div
+        class="
+          inline-flex h-8 max-w-[min(100%,18rem)] items-center rounded-full
+          bg-gray-900 text-white
+          dark:bg-gray-100 dark:text-gray-950
+        "
       >
         <button
+          id="search-active-edit"
           type="button"
-          popovertarget="search-browse-popover"
-          popovertargetaction="hide"
-          data-browse-close="true"
-          aria-label={controls.searchHelpClose}
-          class={STYLES.floatingButton}
+          aria-label={controls.searchCommissions}
+          class={`
+            inline-flex h-full min-w-0 items-center gap-1.5 rounded-l-full
+            pl-3 pr-1.5 text-caption font-medium transition-opacity
+            hover:opacity-80
+            ${focusOutlineClass}
+          `}
         >
-          <Icon data-browse-close-icon="true" name="tabler:x" class="size-5" aria-hidden="true" />
+          <Icon name="tabler:search" class="size-3.5 shrink-0 opacity-75" aria-hidden="true" />
+          <span id="search-active-query-text" class="truncate"></span>
+        </button>
+        <button
+          id="search-clear"
+          type="button"
+          disabled
+          aria-label={controls.clearSearch}
+          class={`
+            inline-flex size-7 shrink-0 items-center justify-center rounded-full
+            mr-0.5 transition-opacity
+            hover:opacity-70
+            ${focusOutlineClass}
+          `}
+        >
+          <Icon name="tabler:x" class="size-3.5" aria-hidden="true" />
         </button>
       </div>
+
+      <button
+        id="search-add-filter"
+        type="button"
+        class={`${KEYWORD_CHIP_SURFACE_CLASS} inline-flex h-8 shrink-0 items-center px-3 text-gray-500 dark:text-gray-400`}
+      >
+        {controls.addFilterLabel}
+      </button>
     </div>
-  )}
+
+    <div class="flex shrink-0 items-center gap-1.5">
+      <span
+        id="search-active-count"
+        class="font-mono text-xs text-gray-500 tabular-nums dark:text-gray-400"
+      ></span>
+      <button
+        id="search-copy-url"
+        type="button"
+        disabled
+        class={`
+          inline-flex size-7 items-center justify-center rounded-full
+          text-gray-500 transition-opacity duration-150
+          pointer-events-none opacity-0
+          hover:opacity-70
+          dark:text-gray-400
+          ${focusOutlineClass}
+        `}
+        aria-label={controls.copySearchUrl}
+      >
+        <Icon name="tabler:share-3" data-copy-icon="share" class="size-4.5" aria-hidden="true" />
+        <Icon name="tabler:check" data-copy-icon="check" class="size-4.5 hidden" aria-hidden="true" />
+      </button>
+    </div>
+  </div>
+
+  {/* Unified Search + Tags panel: anchored under the first-screen strip on desktop, spotlight-centered when triggered
+      mid-page via Cmd+K / sidebar, and full-screen frosted sheet on mobile (<48rem). */}
+  <div
+    id="search-browse-popover"
+    popover
+    role="dialog"
+    aria-label={controls.searchAndTagsLabel}
+    class="
+      m-auto max-h-[min(70dvh,36rem)] w-(--search-browse-width)
+      menu-glass flex-col overflow-hidden p-0
+      open:flex
+    "
+  >
+    {/* On mobile this surface owns the full-screen frosted backdrop and opacity fade so [data-browse-close] stays
+        opaque during its 6rem <-> 2.5rem capsule morph. */}
+    <div data-browse-surface="true" class="flex min-h-0 flex-1 flex-col overflow-hidden">
+      {/* Apple-style borderless typographic search header */}
+      <div
+        data-search-panel-header="true"
+        class="
+          flex shrink-0 items-center gap-3 border-b border-gray-200/75 px-5 py-3.5
+          max-md:px-6 max-md:pt-14 max-md:pb-4
+          dark:border-gray-800/90
+        "
+      >
+        <Icon
+          name="tabler:search"
+          aria-hidden="true"
+          class="size-5 shrink-0 text-gray-400 dark:text-gray-500"
+        />
+        <label for="commission-search-input" class="sr-only">
+          {controls.searchCommissions}
+        </label>
+        <input
+          id="commission-search-input"
+          type="text"
+          value=""
+          placeholder={controls.searchInputPlaceholder}
+          autocomplete="off"
+          role="combobox"
+          aria-expanded="false"
+          aria-controls="search-suggestion-list"
+          aria-autocomplete="list"
+          aria-label={controls.searchCommissions}
+          class="
+            min-w-0 flex-1 appearance-none bg-transparent p-0
+            text-[1.1875rem]/7 font-semibold tracking-[-0.02em] text-gray-900
+            outline-none
+            placeholder:font-medium placeholder:text-gray-400
+            max-md:text-[1.125rem]/7
+            dark:text-gray-100 dark:placeholder:text-gray-500
+          "
+        />
+        <button
+          id="search-panel-clear"
+          type="button"
+          disabled
+          aria-label={controls.clearSearch}
+          class={`
+            hidden size-7 shrink-0 items-center justify-center rounded-full
+            text-gray-500 transition-opacity [&:not(.hidden)]:inline-flex
+            hover:opacity-70
+            dark:text-gray-400
+            ${focusOutlineClass}
+          `}
+        >
+          <Icon name="tabler:x" class="size-4.5" aria-hidden="true" />
+        </button>
+        <kbd
+          data-search-esc-hint
+          class="
+            hidden shrink-0 items-center rounded-sm border border-gray-300/80
+            bg-gray-100/70 px-1.5 py-0.5 font-mono text-[10px]/3.5 text-gray-500
+            md:inline-flex
+            dark:border-gray-700 dark:bg-white/6 dark:text-gray-400
+          "
+        >ESC</kbd>
+      </div>
+
+      {/* Scrollable body: switches seamlessly between live typing suggestions and the character/artist chip field */}
+      <div data-search-panel-body="true" class="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        <ul
+          id="search-suggestion-list"
+          role="listbox"
+          class="hidden space-y-0.5 p-2.5 max-md:px-4 max-md:pb-24"
+        ></ul>
+
+        <p
+          id="search-panel-empty-hint"
+          class="hidden px-5 py-6 text-sm text-gray-500 max-md:px-6 dark:text-gray-400"
+        ></p>
+
+        {keywordBrowseSections.length > 0 && (
+          <div
+            data-browse-sections="true"
+            class="
+              px-6 py-5
+              max-md:px-6 max-md:pt-5 max-md:pb-28
+            "
+          >
+            <div data-browse-column="true">
+              {keywordBrowseSections.map(section => (
+                <section>
+                  <h2 class="sr-only">{section.label}</h2>
+                  <ul class="space-y-5">
+                    {section.groups.map(group => (
+                      <li
+                        data-browse-group="true"
+                        data-browse-name-only={group.coCharacters.length + group.keywords.length === 0 || undefined}
+                      >
+                        <button
+                          type="button"
+                          data-browse-term={group.character}
+                          data-browse-name="true"
+                          class={browseTermClass}
+                        >
+                          {group.character}
+                        </button>
+                        {(group.coCharacters.length > 0 || group.keywords.length > 0) && (
+                          <ul>
+                            {/* A co-appearance ("w/ Name") searches both characters, so it finds the shared works instead of everything of the other */}
+                            {group.coCharacters.map(coCharacter => (
+                              <li>
+                                <button
+                                  type="button"
+                                  data-browse-term={coCharacter}
+                                  data-browse-scope={group.character}
+                                  aria-label={`${group.character} ${coCharacter}`}
+                                  data-browse-keyword="true"
+                                  class={browseTermClass}
+                                >
+                                  <span aria-hidden="true">w/</span>
+                                  {' '}
+                                  {coCharacter}
+                                </button>
+                              </li>
+                            ))}
+                            {group.keywords.map(keyword => (
+                              <li>
+                                <button type="button" data-browse-term={keyword} data-browse-keyword="true" class={browseTermClass}>
+                                  {keyword}
+                                </button>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              ))}
+            </div>
+            {/* A category leads its row like a character: a tinted, non-interactive name chip, then its terms */}
+            {keywordBrowseArtists && keywordBrowseArtists.creators.length > 0 && (
+              <div data-browse-column="true">
+                <div data-browse-group="true">
+                  <h2 data-browse-name="true">{keywordBrowseArtists.label}</h2>
+                  <ul>
+                    {keywordBrowseArtists.creators.map(creator => (
+                      <li>
+                        <button type="button" data-browse-term={creator} data-browse-keyword="true" class={browseTermClass}>
+                          {creator}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Desktop quiet footer: replaces the removed syntax help modal */}
+      <div
+        data-search-panel-footer="true"
+        class="
+          hidden shrink-0 items-center justify-between gap-3 border-t
+          border-gray-200/75 px-5 py-2.5 font-mono text-2xs text-gray-500
+          md:flex
+          dark:border-gray-800/90 dark:text-gray-400
+        "
+      >
+        <span>{controls.searchSyntaxHint}</span>
+        <span data-search-footer-hint>{controls.searchBrowseHint}</span>
+      </div>
+    </div>
+
+    {/* Full screen has no backdrop to tap, so the mobile sheet carries its own centered X matching the hamburger panel. */}
+    <div class="
+      absolute bottom-[max(1.25rem,env(safe-area-inset-bottom))] left-1/2
+      flex -translate-x-1/2
+      md:hidden
+    "
+    >
+      <button
+        type="button"
+        popovertarget="search-browse-popover"
+        popovertargetaction="hide"
+        data-browse-close="true"
+        aria-label={controls.closeSearchPanel}
+        class={STYLES.floatingButton}
+      >
+        <Icon data-browse-close-icon="true" name="tabler:x" class="size-5" aria-hidden="true" />
+      </button>
+    </div>
+  </div>
 
   {/* Live region for screen reader announcements */}
   <p id="search-live-region" aria-live="polite" class="sr-only" />
@@ -518,36 +420,10 @@ document.getElementById('search-keyword-list')?.addEventListener('click', (event
     display: none;
   }
 
-  #search-help-popover {
-    --search-help-width: min(calc(100vw - 1rem), 26rem);
-    max-height: calc(100dvh - 1rem);
-  }
-
-  /* anchor-name is dropped only after the popover's 120ms exit: Chromium keeps the closing popover in the top layer
-     while it fades, and without its anchor it would fade out at the viewport's top-left corner. */
-  #search-help-trigger {
-    transition-property: transform, opacity, anchor-name;
-    transition-duration: 200ms, 200ms, 0s;
-    transition-delay: 0s, 0s, 120ms;
-    transition-timing-function: var(--default-transition-timing-function);
-    transition-behavior: normal, normal, allow-discrete;
-  }
-
   #search-browse-popover {
     /* The page column plus the 1.5rem overhang on each side (fallback width without anchor positioning). */
     --search-browse-width: min(calc(100vw - 1rem), calc(var(--container-2xl) + 3rem));
-  }
-
-  #search-help-popover {
-    transform-origin: top right;
-  }
-
-  #search-browse-popover {
     transform-origin: top center;
-  }
-
-  #search-help-popover,
-  #search-browse-popover {
     opacity: 0;
     transform: scale(0.97);
     transition:
@@ -558,12 +434,10 @@ document.getElementById('search-keyword-list')?.addEventListener('click', (event
   }
 
   /* Chromium keeps a closed popover in the top layer for its exit transition; it must not catch taps meanwhile. */
-  #search-help-popover:not(:popover-open),
   #search-browse-popover:not(:popover-open) {
     pointer-events: none;
   }
 
-  #search-help-popover:popover-open,
   #search-browse-popover:popover-open {
     opacity: 1;
     transform: scale(1);
@@ -572,53 +446,23 @@ document.getElementById('search-keyword-list')?.addEventListener('click', (event
   }
 
   @starting-style {
-    #search-help-popover:popover-open,
     #search-browse-popover:popover-open {
       opacity: 0;
       transform: scale(0.97);
     }
   }
 
-  @supports (position-anchor: --search-help) {
-    /* An anchor only while its popover is open: WebKit keeps an anchor's transform transition on the main thread, and
-       the trigger slides aside on every first keystroke and clear. */
-    #commission-search:has(#search-help-popover:popover-open) #search-help-trigger {
-      anchor-name: --search-help;
-      /* Opening takes the anchor at once; only the close below waits. */
-      transition-property: transform, opacity;
-    }
-
-    #search-help-popover {
-      position-anchor: --search-help;
-      inset: auto;
-      top: calc(anchor(bottom) + 0.5rem);
-      right: clamp(0.5rem, anchor(right), calc(100vw - var(--search-help-width) - 0.5rem));
-      margin: 0;
-      position-try-fallbacks: flip-block, --search-help-constrained;
-    }
-
-    /* Keep the close control reachable when neither side has room for the full panel. */
-    @position-try --search-help-constrained {
-      bottom: 0.5rem;
-      height: auto;
-    }
-  }
-
-  @supports (position-anchor: --search-browse) {
-    #search-browse-trigger {
-      anchor-name: --search-browse;
-    }
-
+  /* Anchored desktop popover: attaches to #commission-search (always laid out in both idle and active states)
+     and overhangs the column by 1.5rem on each side while clearing both sidebars. */
+  @supports (position-anchor: --search-column) {
     #commission-search {
       anchor-name: --search-column;
     }
 
-    #search-browse-popover {
-      position-anchor: --search-browse;
+    #search-browse-popover:not([data-search-panel-mode='spotlight']) {
+      position-anchor: --search-column;
       inset: auto;
       top: calc(anchor(bottom) + 0.5rem);
-      /* Overhangs the page column by 1.5rem a side: two columns of chips need the width, and a layer that overhangs
-         the control that opened it reads as a layer, not as part of the column. That still clears both sidebars. */
       right: calc(anchor(--search-column right) - 1.5rem);
       left: calc(anchor(--search-column left) - 1.5rem);
       width: auto;
@@ -628,15 +472,40 @@ document.getElementById('search-keyword-list')?.addEventListener('click', (event
     }
   }
 
-  /* Narrow screens get a full-screen panel instead of an anchored popover (Apple HIG: no popovers in compact width).
-     Not a bottom sheet: a sheet promises swipe-down to dismiss, and its sliver of page is too thin to tap or read.
-     It matches the hamburger menu and apple.com's mobile nav submenus, which are full screen too. */
+  /* Spotlight desktop mode: triggered mid-page via Cmd+K, `/`, or sidebar Search without scrolling back to top. */
+  @media (width >= 48rem) {
+    #search-browse-popover[data-search-panel-mode='spotlight'] {
+      position-anchor: none;
+      position: fixed;
+      inset: auto;
+      top: min(14dvh, 7.5rem);
+      left: 50%;
+      width: var(--search-browse-width);
+      max-height: min(74dvh, 36rem);
+      margin: 0;
+      translate: -50% 0;
+      position-try-fallbacks: none;
+    }
+
+    #search-browse-popover[data-search-panel-mode='spotlight']::backdrop {
+      background-color: rgb(0 0 0 / 0.14);
+      backdrop-filter: blur(2px);
+      -webkit-backdrop-filter: blur(2px);
+    }
+
+    @media (prefers-color-scheme: dark) {
+      #search-browse-popover[data-search-panel-mode='spotlight']::backdrop {
+        background-color: rgb(0 0 0 / 0.45);
+      }
+    }
+  }
+
+  /* Narrow screens get a full-screen panel instead of an anchored popover (Apple HIG: no popovers in compact width). */
   @media (width < 48rem) {
     #search-browse-popover,
     #search-browse-popover:popover-open {
       inset: 0;
       width: 100%;
-      /* The UA popover height is fit-content, which leaves a short list hanging from the top instead of reaching the bottom. */
       height: auto;
       max-height: none;
       margin: 0;
@@ -652,8 +521,6 @@ document.getElementById('search-keyword-list')?.addEventListener('click', (event
       transition: none;
     }
 
-    /* The exit fade runs on [data-browse-surface] while still open: WebKit cuts a closing popover to display: none
-       on its first frame (browsePopoverClose.ts hides it once this fade ends). */
     #search-browse-popover:popover-open[data-closing] {
       pointer-events: none;
     }
@@ -675,7 +542,7 @@ document.getElementById('search-keyword-list')?.addEventListener('click', (event
 
     @media (prefers-color-scheme: dark) {
       [data-browse-surface] {
-        background-color: rgb(23 23 23 / 0.8); /* gray-900 (#171717), the page ink */
+        background-color: rgb(23 23 23 / 0.85);
       }
     }
 
@@ -693,22 +560,16 @@ document.getElementById('search-keyword-list')?.addEventListener('click', (event
       }
     }
 
-    /* A popover does not lock page scroll: a drag that chains out of a list too short to scroll would move the
-       listing behind it. Same lock as the hamburger menu, keyed on the open state so every close path (Esc, the X,
-       a term click) releases it. */
     :global(html:has(#search-browse-popover:popover-open)) {
       overflow: hidden;
       touch-action: none;
     }
 
-    /* Hand off cleanly to the top-layer close pill with zero double-glass frame: visibility is not transitioned,
-       so [data-browse-close] owns the full 6rem <-> 2.5rem morph across open and [data-closing]. */
     :global(html:has(#search-browse-popover:popover-open) [data-mobile-hamburger-toggle-wrap]) {
       visibility: hidden;
       pointer-events: none;
     }
 
-    /* Mirror the hamburger single-shell morph: contracts 6rem -> 2.5rem on open, expands 2.5rem -> 6rem on close. */
     #search-browse-popover [data-browse-close] {
       width: 2.5rem;
       contain: layout style;
@@ -732,7 +593,6 @@ document.getElementById('search-keyword-list')?.addEventListener('click', (event
       }
     }
 
-    /* When opened from the first-screen All chip (no bottom capsule visible), enter/exit as a 40px circle. */
     :global(html:has([data-mobile-hamburger][data-floating-search-visible])) #search-browse-popover:popover-open[data-closing] [data-browse-close] {
       width: 2.5rem;
       opacity: 0;
@@ -749,7 +609,6 @@ document.getElementById('search-keyword-list')?.addEventListener('click', (event
       }
     }
 
-    /* Matching asymmetric X bloom: 60-75ms delayed enter, crisp 90ms exit. */
     :global([data-browse-close-icon]) {
       opacity: 1;
       scale: none;
@@ -780,11 +639,10 @@ document.getElementById('search-keyword-list')?.addEventListener('click', (event
     }
   }
 
-  /* On tablet portrait (48rem..64rem), the floating capsule is visible while #search-browse-popover stays an anchored
-     two-column popover; once scrolled past #search-browse-trigger, pin the popover above the centered capsule and
-     detach from --search-browse so anchors-visible never hides it when the trigger is offscreen or invisible. */
+  /* On tablet portrait (48rem..64rem), when scrolled past the top strip and opened from the floating capsule,
+     pin the popover above the centered capsule instead of anchoring to the offscreen strip. */
   @media (48rem <= width < 64rem) {
-    :global(html:has([data-mobile-hamburger]:not([data-floating-search-visible]))) #search-browse-popover {
+    :global(html:has([data-mobile-hamburger]:not([data-floating-search-visible]))) #search-browse-popover:not([data-search-panel-mode='spotlight']) {
       position-anchor: --search-column;
       position-visibility: always;
       top: auto;
@@ -795,11 +653,7 @@ document.getElementById('search-keyword-list')?.addEventListener('click', (event
     }
   }
 
-  /* The sidebar and the hamburger already list characters to jump to, so at every width the panel is one field of
-     chips (filters), sections merged in sidebar order: a character with terms takes a full row led by its tinted name
-     chip, consecutive name-only characters share rows, and Artists closes the field the same way with a non-interactive
-     category chip. Each row is therefore all tinted (names), one tinted chip plus outlined ones (a character and its
-     terms) or all outlined (their wrap). The surface matches KEYWORD_CHIP_SURFACE_CLASS. */
+  /* Chip field layout */
   [data-browse-sections],
   [data-browse-column] {
     display: flex;
@@ -826,16 +680,9 @@ document.getElementById('search-keyword-list')?.addEventListener('click', (event
     flex-basis: auto;
   }
 
-  /* Full screen, the columns merge into one field; the popover sets characters and artists side by side and tightens
-     the rows, because it has a height cap the panel lacks. */
   @media (width < 48rem) {
     [data-browse-column] {
       display: contents;
-    }
-
-    [data-browse-title] {
-      flex-basis: 100%;
-      margin-bottom: 0.5rem;
     }
   }
 
@@ -850,6 +697,11 @@ document.getElementById('search-keyword-list')?.addEventListener('click', (event
     [data-browse-column] {
       row-gap: 0.75rem;
     }
+  }
+
+  /* Keep hidden winning over the flex/grid layout rules above when switching to typing suggestions. */
+  [data-browse-sections].hidden {
+    display: none;
   }
 
   [data-browse-name],
@@ -876,7 +728,6 @@ document.getElementById('search-keyword-list')?.addEventListener('click', (event
     color: var(--color-gray-900);
   }
 
-  /* Character chips darken their tint on hover: the link opacity fade barely shows on a tinted chip. */
   button[data-browse-name] {
     transition-property: background-color;
     transition-duration: var(--default-transition-duration);
@@ -887,14 +738,12 @@ document.getElementById('search-keyword-list')?.addEventListener('click', (event
     background-color: var(--color-gray-300);
   }
 
-  /* The Artists category chip is a heading, not a filter: same tint, quieter type and no pointer. */
   h2[data-browse-name] {
     cursor: default;
     font-weight: 400;
     color: var(--color-gray-600);
   }
 
-  /* Outlined chips hover like the featured row's chips (KEYWORD_CHIP_SURFACE_CLASS): they are the same control. */
   [data-browse-keyword] {
     transition-property: color, border-color;
     transition-duration: var(--default-transition-duration);
@@ -906,7 +755,6 @@ document.getElementById('search-keyword-list')?.addEventListener('click', (event
     color: var(--color-gray-900);
   }
 
-  /* "w/" one tone lower, so the co-appearing name reads first. */
   [data-browse-keyword] > span {
     color: var(--color-gray-500);
   }
