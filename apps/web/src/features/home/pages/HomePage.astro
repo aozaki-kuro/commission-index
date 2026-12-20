@@ -280,7 +280,9 @@ catch {
         archived={payload.characterStatus.archived}
         monthNavItems={payload.monthNavItems}
       />
-      <div data-home-scroll-restore-shell="true">
+      {/* Exclude both the listing and sibling Footer from scroll anchoring: disabling it only on the listing
+          lets Chrome anchor to Footer when archived expands or search clears, jumping the viewport to the bottom. */}
+      <div data-home-scroll-restore-shell="true" class="[overflow-anchor:none]">
         <CommissionImageNoticeScript />
         <StaticCommissionSections
           locale={resolvedLocale}
