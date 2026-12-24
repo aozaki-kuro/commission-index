@@ -18,7 +18,7 @@ Standalone admin Cloudflare Worker: API router, D1/R2 CRUD, asset serving. Produ
 ## API behavior
 
 - Contract docs: `docs/api-reference.md`, `docs/ai-agent-guide.md` (sync rule lives in root `AGENTS.md`).
-- Missing `DB` / `IMAGES` bindings return 503 via `createMissingBindingResponses` in `adminApi.ts`.
+- Missing `DB` / `IMAGES` bindings return 503 via `missingDbBinding` / `missingDbAndImages` (`adminData.ts` / `adminApi.ts`).
 - `GET /api/admin/interest` (`adminInterest.ts`) proxies Rybbit vote counts by `commission` publicId; it is matched before any D1/R2 access, needs only the `RYBBIT_API_KEY` secret (503 if missing, 502 on Rybbit failure, single attempt) and must never echo the key. `GET /api/admin/link-clicks` follows the same contract and returns
   raw outbound `{ url, count }` for the calendar year to date (UTC); matching URLs to commissions is admin's job. Both return `Cache-Control: private, max-age=60` on `200 OK` (errors stay `no-store`).
 - CORS: same-origin on every method; `localhost`, `*.localhost`, or `127.0.0.1` `Origin`s receive CORS headers (`getAllowedCorsOrigin`) and pass non-GET write checks (`isForgedWrite`) only when `ALLOW_LOCAL_ORIGINS=1` (`dev` `--var`; never add it to `wrangler.jsonc`). Do not infer "local" from `request.url`: `wrangler dev` reports the route host there.
@@ -48,7 +48,7 @@ Standalone admin Cloudflare Worker: API router, D1/R2 CRUD, asset serving. Produ
   other upstream faults return `502`. Outbound requests never include images, character names/aliases, descriptions, or
   non-allowlisted URLs.
 - D1 allows at most 100 bound parameters per statement (the sqlite test double enforces it); never bind one
-  parameter per row of an unbounded list. A `db.batch()` counts as one query toward the per-invocation limit. Read endpoints (`/api/admin/bootstrap`, `/api/admin/aliases/bootstrap`, `/api/admin/suggestion`) batch their read queries in a single `queryBatch()` call (`adminPersistence.ts`), and `/bootstrap` + `/characters/:id/commissions` project `sourceImageHash` (`source_images.sha256`).
+  parameter per row of an unbounded list. A `db.batch()` counts as one query toward the per-invocation limit. Read endpoints (`/api/admin/bootstrap`, `/api/admin/aliases/bootstrap`, `/api/admin/suggestion`, `/api/admin/aliases/suggest`) batch their read queries in a single `queryBatch()` call (`adminPersistence.ts`), and `/bootstrap` + `/characters/:id/commissions` project `sourceImageHash` (`source_images.sha256`).
 - Renaming a character re-homes its `character_aliases` row in the same atomic batch (the table is keyed by the exact
   name); an existing row under the new name is merged, not replaced.
 - Editing date/creator only updates D1; it never renames, copies, moves, or deletes R2 objects. Replacing an image is a separate explicit operation.

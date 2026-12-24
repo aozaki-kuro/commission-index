@@ -6,10 +6,10 @@ export type {
   CommissionRow,
   HomeSuggestionAdminData,
 } from './admin'
+export { ALIAS_SPLIT_PATTERN } from './aliasCore'
 export type {
   AliasSuggestionItem,
   AliasSuggestionKind,
-  AliasSuggestionMode,
   AliasSuggestionResponse,
   AliasSuggestionSource,
   CharacterAliasEntry,
@@ -19,20 +19,16 @@ export type {
   KeywordAliasEntry,
   KeywordAliasRow,
 } from './aliases'
-export type {
-  CreatorLinkHandle,
-  CreatorLinkHints,
-  DeterministicCreatorSuggestion,
-} from './aliasSuggestions'
 export {
   buildDeterministicCreatorSuggestion,
   extractCreatorLinkHints,
   formatLinkHandleAsAlias,
   romanizePureKana,
 } from './aliasSuggestions'
-export type { BuildInfo, BuildMeta } from './buildInfo'
+export type { BuildInfo } from './buildInfo'
 export { createPublicBuildInfo } from './buildInfo'
 export {
+  mergeCharacterAliasRows,
   normalizeCharacterAliases,
   normalizeCharacterAliasKey,
   normalizeCharacterAliasName,
@@ -56,11 +52,11 @@ export type {
 } from './content'
 export {
   hasCjkCharacter,
+  mergeCreatorAliasRows,
   normalizeAliases,
   normalizeCreatorName,
   parseAliasesJson,
 } from './creatorAliases'
-export type { DateSearchParts } from './dateSearch'
 export { buildDateSearchTokensFromCompactDate } from './dateSearch'
 export {
   GENERATED_FACT_SOURCE_SCHEMA_VERSION,
@@ -75,6 +71,7 @@ export type {
 } from './factSource'
 export {
   dedupeKeywords,
+  mergeKeywordAliasRows,
   normalizeKeyword,
   normalizeKeywordAliases,
   normalizeKeywordAliasKey,
@@ -126,4 +123,4 @@ export {
 } from './search'
 export type { TimelineYearGroup } from './timeline'
 export { buildCommissionTimeline, sortCommissionsByDate } from './timeline'
-export { CANONICAL_UUID_PATTERN, isUuidV4, UUID_V4_PATTERN } from './uuid'
+export { CANONICAL_UUID_PATTERN, isUuidV4 } from './uuid'

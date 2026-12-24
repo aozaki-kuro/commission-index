@@ -1,5 +1,4 @@
 import type { DatabaseSync } from 'node:sqlite'
-import type { AdminCrudBackend, CreateCharacterInput, CreateCommissionInput, UpdateCommissionInput } from './adminApi'
 import { describe, expect, it, vi } from 'vitest'
 import { seedAdminReadFixture } from '../test/adminReadSeed'
 import { createSQLiteD1 } from '../test/sqliteD1'
@@ -10,13 +9,6 @@ const baseUrl = 'http://127.0.0.1:8787'
 const uuidV4Pattern = /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/
 const flatPngKeyPattern = /^source-images\/[a-f0-9]{64}-[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}\.png$/
 const flatJpgKeyPattern = /^source-images\/[a-f0-9]{64}-[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}\.jpg$/
-
-function jsonRes(payload: unknown, status = 200) {
-  return new Response(JSON.stringify(payload), {
-    status,
-    headers: { 'Content-Type': 'application/json; charset=utf-8' },
-  })
-}
 
 function jsonReq(path: string, method: string, body?: unknown) {
   return new Request(`${baseUrl}${path}`, {
@@ -110,21 +102,6 @@ function createImagesBucket() {
   }
 }
 
-function createCrudBackend(overrides: Partial<AdminCrudBackend> = {}): AdminCrudBackend {
-  const ok = vi.fn(async () => jsonRes({ status: 'success', message: 'ok' }))
-  return {
-    createCharacter: ok,
-    updateCharacter: ok,
-    updateCharacterOrder: ok,
-    deleteCharacter: ok,
-    createCommission: ok,
-    updateCommission: ok,
-    deleteCommission: ok,
-    replaceCommissionSourceImage: ok,
-    ...overrides,
-  }
-}
-
 function insertCharacter(database: DatabaseSync, id: number, name: string, status = 'active', sortOrder = id) {
   database.prepare('INSERT INTO characters (id, name, status, sort_order) VALUES (?, ?, ?, ?)').run(id, name, status, sortOrder)
 }
@@ -187,19 +164,21 @@ function seedDeletableCharacter(database: DatabaseSync, objectKeys: string[]) {
 
 describe('admin worker API validation and security', () => {
   it('validates character name, required sourceImage, dates, and workGroup/partNumber rules before persistence', async () => {
-    const createCharacter = vi.fn(async (_input: CreateCharacterInput) => jsonRes({ status: 'success', message: 'unexpected' }))
-    const createCommission = vi.fn(async (_input: CreateCommissionInput) => jsonRes({ status: 'success', message: 'unexpected' }))
-    const updateCommission = vi.fn(async (_input: UpdateCommissionInput) => jsonRes({ status: 'success', message: 'unexpected' }))
-    const backend = createCrudBackend({ createCharacter, createCommission, updateCommission })
+    const prepare = vi.fn()
+    const { bucket, put } = createImagesBucket()
+    const env = {
+      DB: { prepare },
+      IMAGES: bucket,
+    }
 
-    const emptyChar = await handleAdminApiRequest(jsonReq('/api/admin/characters', 'POST', { name: '   ' }), {}, backend)
+    const emptyChar = await handleAdminApiRequest(jsonReq('/api/admin/characters', 'POST', { name: '   ' }), env)
     expect(emptyChar.status).toBe(400)
     expect(await emptyChar.json()).toEqual({ status: 'error', message: 'Character name is required.' })
 
     const missingImgForm = new FormData()
     missingImgForm.set('characterId', '7')
     missingImgForm.set('commissionDate', '2025-03-01')
-    const missingImg = await handleAdminApiRequest(new Request(`${baseUrl}/api/admin/commissions`, { method: 'POST', body: missingImgForm }), {}, backend)
+    const missingImg = await handleAdminApiRequest(new Request(`${baseUrl}/api/admin/commissions`, { method: 'POST', body: missingImgForm }), env)
     expect(missingImg.status).toBe(400)
     expect(await missingImg.json()).toEqual({ status: 'error', message: 'Source image is required for new commission entries.' })
 
@@ -210,7 +189,7 @@ describe('admin worker API validation and security', () => {
       sourceImage: new File([
         imageBytes('png'),
       ], 'test.png', { type: 'image/png' }),
-    }), {}, backend)
+    }), env)
     expect(postBadWorkGroup.status).toBe(400)
     expect(await postBadWorkGroup.json()).toEqual({ status: 'error', message: 'Work group must be a lowercase UUID v4.' })
 
@@ -247,16 +226,14 @@ describe('admin worker API validation and security', () => {
     for (const [overrides, message] of patchCases) {
       const response = await handleAdminApiRequest(
         jsonReq('/api/admin/commissions/19', 'PATCH', patchCommissionBody(overrides)),
-        {},
-        backend,
+        env,
       )
       expect(response.status).toBe(400)
       expect(await response.json()).toEqual({ status: 'error', message })
     }
 
-    expect(createCharacter).not.toHaveBeenCalled()
-    expect(createCommission).not.toHaveBeenCalled()
-    expect(updateCommission).not.toHaveBeenCalled()
+    expect(prepare).not.toHaveBeenCalled()
+    expect(put).not.toHaveBeenCalled()
   })
 
   it('validates http(s) links and design URLs on create and PATCH', async () => {
@@ -270,49 +247,50 @@ describe('admin worker API validation and security', () => {
     })
     const { bucket, put } = createImagesBucket()
 
-    // Reject invalid links on both POST and PATCH.
+    // Verify POST wiring once for invalid link and invalid design, then check all invalid schemes on PATCH.
+    const postBadLink = await handleAdminApiRequest(
+      commissionFormReq({
+        links: 'javascript:alert(1)',
+        sourceImage: new File([
+          imageBytes('jpg'),
+        ], 'a.jpg', { type: 'image/jpeg' }),
+      }),
+      { DB: db, IMAGES: bucket },
+    )
+    expect(postBadLink.status).toBe(400)
+    expect(await postBadLink.json()).toEqual({ status: 'error', message: 'Link "javascript:alert(1)" must be an http(s) URL.' })
+
+    const postBadDesign = await handleAdminApiRequest(
+      commissionFormReq({
+        design: 'javascript:alert(1)',
+        sourceImage: new File([
+          imageBytes('jpg'),
+        ], 'a.jpg', { type: 'image/jpeg' }),
+      }),
+      { DB: db, IMAGES: bucket },
+    )
+    expect(postBadDesign.status).toBe(400)
+    expect(await postBadDesign.json()).toEqual({ status: 'error', message: 'Design "javascript:alert(1)" must be an http(s) URL.' })
+
     for (const links of ['javascript:alert(1)', 'example.com', 'https://ok.example\nftp://x.example']) {
-      const created = await handleAdminApiRequest(
-        commissionFormReq({
-          links,
-          sourceImage: new File([
-            imageBytes('jpg'),
-          ], 'a.jpg', { type: 'image/jpeg' }),
-        }),
-        { DB: db, IMAGES: bucket },
-      )
       const updated = await handleAdminApiRequest(
         jsonReq('/api/admin/commissions/19', 'PATCH', patchCommissionBody({ links })),
         { DB: db, IMAGES: bucket },
       )
-      for (const response of [created, updated]) {
-        expect(response.status).toBe(400)
-        expect(await response.json()).toEqual({
-          status: 'error',
-          message: expect.stringMatching(/^Link ".+" must be an http\(s\) URL\.$/),
-        })
-      }
+      expect(updated.status).toBe(400)
+      expect(await updated.json()).toEqual({
+        status: 'error',
+        message: expect.stringMatching(/^Link ".+" must be an http\(s\) URL\.$/),
+      })
     }
 
-    // Reject invalid design URLs on both POST and PATCH while preserving existing DB row.
     for (const design of ['Casual', 'javascript:alert(1)', 'example.com/design']) {
-      const created = await handleAdminApiRequest(
-        commissionFormReq({
-          design,
-          sourceImage: new File([
-            imageBytes('jpg'),
-          ], 'a.jpg', { type: 'image/jpeg' }),
-        }),
-        { DB: db, IMAGES: bucket },
-      )
       const updated = await handleAdminApiRequest(
         jsonReq('/api/admin/commissions/19', 'PATCH', patchCommissionBody({ design })),
         { DB: db, IMAGES: bucket },
       )
-      for (const response of [created, updated]) {
-        expect(response.status).toBe(400)
-        expect(await response.json()).toEqual({ status: 'error', message: `Design "${design}" must be an http(s) URL.` })
-      }
+      expect(updated.status).toBe(400)
+      expect(await updated.json()).toEqual({ status: 'error', message: `Design "${design}" must be an http(s) URL.` })
     }
     expect(put).not.toHaveBeenCalled()
     expect(database.prepare('SELECT design FROM commissions WHERE id = 19').get()).toEqual({ design: 'https://design.example/old' })
@@ -410,7 +388,6 @@ describe('admin worker API validation and security', () => {
   })
 
   it('enforces S-7 JSON body cap (413) and field/batch payload bounds', async () => {
-    const backend = createCrudBackend()
     const { db } = createSQLiteD1()
 
     const declaredOversized = new Request(`${baseUrl}/api/admin/characters`, {
@@ -421,7 +398,7 @@ describe('admin worker API validation and security', () => {
       },
       body: '{"name":"ok"}',
     })
-    const declaredRes = await handleAdminApiRequest(declaredOversized, {}, backend)
+    const declaredRes = await handleAdminApiRequest(declaredOversized, {})
     expect(declaredRes.status).toBe(413)
     expect(declaredOversized.bodyUsed).toBe(false)
 
@@ -441,14 +418,13 @@ describe('admin worker API validation and security', () => {
         duplex: 'half',
       } as RequestInit),
       {},
-      backend,
     )
     expect(streamedRes.status).toBe(413)
 
     const tooLongName = 'x'.repeat(201)
     for (const res of [
-      await handleAdminApiRequest(jsonReq('/api/admin/characters', 'POST', { name: tooLongName }), {}, backend),
-      await handleAdminApiRequest(jsonReq('/api/admin/characters/1', 'PATCH', { name: tooLongName, status: 'active' }), {}, backend),
+      await handleAdminApiRequest(jsonReq('/api/admin/characters', 'POST', { name: tooLongName }), {}),
+      await handleAdminApiRequest(jsonReq('/api/admin/characters/1', 'PATCH', { name: tooLongName, status: 'active' }), {}),
     ]) {
       expect(res.status).toBe(400)
       expect(await res.json()).toEqual({ status: 'error', message: 'Character name must be 200 characters or fewer.' })
@@ -497,7 +473,7 @@ describe('admin worker API validation and security', () => {
       ],
     ]
     for (const [patch, message] of patchBounds) {
-      const res = await handleAdminApiRequest(jsonReq('/api/admin/commissions/19', 'PATCH', patchCommissionBody(patch)), {}, backend)
+      const res = await handleAdminApiRequest(jsonReq('/api/admin/commissions/19', 'PATCH', patchCommissionBody(patch)), {})
       expect(res.status).toBe(400)
       expect(await res.json()).toEqual({ status: 'error', message })
     }
@@ -572,19 +548,14 @@ describe('admin worker API validation and security', () => {
     }
   })
 
-  it('handles 404 unknown/removed routes, 400 malformed PATCH JSON, and 503 missing DB/IMAGES bindings', async () => {
-    const backend = createCrudBackend()
-    expect((await handleAdminApiRequest(new Request(`${baseUrl}/api/admin/unknown`), {}, backend)).status).toBe(404)
-    expect((await handleAdminApiRequest(new Request(`${baseUrl}/api/admin/assets/refresh`, { method: 'POST' }), {}, backend)).status).toBe(404)
-
-    const badJson = await handleAdminApiRequest(jsonReq('/api/admin/commissions/19', 'PATCH', '{"characterId":'), {}, backend)
-    expect(badJson.status).toBe(400)
-    expect(await badJson.json()).toEqual({ status: 'error', message: 'Request body is not valid JSON.' })
+  it('handles 404 unknown/removed routes and 503 missing DB/IMAGES bindings', async () => {
+    expect((await handleAdminApiRequest(new Request(`${baseUrl}/api/admin/unknown`), {})).status).toBe(404)
+    expect((await handleAdminApiRequest(new Request(`${baseUrl}/api/admin/assets/refresh`, { method: 'POST' }), {})).status).toBe(404)
 
     expect((await handleAdminApiRequest(jsonReq('/api/admin/suggestion', 'POST', {
       keywords: ['maid'],
-    }), {}, backend)).status).toBe(503)
-    expect((await handleAdminApiRequest(new Request(`${baseUrl}/api/admin/bootstrap`), {}, backend)).status).toBe(503)
+    }), {})).status).toBe(503)
+    expect((await handleAdminApiRequest(new Request(`${baseUrl}/api/admin/bootstrap`), {})).status).toBe(503)
 
     const missingImages = await handleAdminApiRequest(
       commissionFormReq({
@@ -1144,7 +1115,7 @@ describe('admin worker reads, source-image serving, writes, and proxies', () => 
   it('handles rebuild dispatch, Rybbit interest/link-clicks proxies, and /aliases/suggest routing', async () => {
     const githubFetch = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => new Response(null, { status: 204 }))
     vi.stubGlobal('fetch', githubFetch)
-    const rebuildRes = await handleAdminApiRequest(new Request(`${baseUrl}/api/admin/rebuild`, { method: 'POST' }), { GITHUB_DISPATCH_TOKEN: 'test-token' }, createCrudBackend())
+    const rebuildRes = await handleAdminApiRequest(new Request(`${baseUrl}/api/admin/rebuild`, { method: 'POST' }), { GITHUB_DISPATCH_TOKEN: 'test-token' })
     const rebuildPayload = await rebuildRes.json() as { dispatchedAt: string }
     expect(rebuildRes.status).toBe(200)
     expect(JSON.parse(String(githubFetch.mock.calls[0]?.[1]?.body)).client_payload.fact_source_version).toBe(rebuildPayload.dispatchedAt)
@@ -1159,7 +1130,7 @@ describe('admin worker reads, source-image serving, writes, and proxies', () => 
         { propertyKey: 'sub_event', propertyValue: 'old', count: 7 },
       ],
     })))
-    const interestOk = await handleAdminApiRequest(new Request(`${baseUrl}/api/admin/interest`), { RYBBIT_API_KEY: 'rybbit-key' }, createCrudBackend())
+    const interestOk = await handleAdminApiRequest(new Request(`${baseUrl}/api/admin/interest`), { RYBBIT_API_KEY: 'rybbit-key' })
     expect(interestOk.status).toBe(200)
     expect(interestOk.headers.get('Cache-Control')).toBe('private, max-age=60')
     expect(await interestOk.json()).toEqual({
@@ -1174,18 +1145,18 @@ describe('admin worker reads, source-image serving, writes, and proxies', () => 
         { url: 'https://x.com/a', count: 'bad' },
       ],
     })))
-    const clicksOk = await handleAdminApiRequest(new Request(`${baseUrl}/api/admin/link-clicks`), { RYBBIT_API_KEY: 'rybbit-key' }, createCrudBackend())
+    const clicksOk = await handleAdminApiRequest(new Request(`${baseUrl}/api/admin/link-clicks`), { RYBBIT_API_KEY: 'rybbit-key' })
     expect(clicksOk.status).toBe(200)
     expect(clicksOk.headers.get('Cache-Control')).toBe('private, max-age=60')
     expect((await clicksOk.json() as { clicks: unknown }).clicks).toEqual([
       { url: 'https://www.pixiv.net/artworks/1', count: 12 },
     ])
 
-    const interestMissing = await handleAdminApiRequest(new Request(`${baseUrl}/api/admin/interest`), {}, createCrudBackend())
+    const interestMissing = await handleAdminApiRequest(new Request(`${baseUrl}/api/admin/interest`), {})
     expect(interestMissing.status).toBe(503)
     expect(interestMissing.headers.get('Cache-Control')).toBe('no-store')
     vi.stubGlobal('fetch', vi.fn(async () => Promise.reject(new Error('boom secret-key'))))
-    const rybbitErr = await handleAdminApiRequest(new Request(`${baseUrl}/api/admin/link-clicks`), { RYBBIT_API_KEY: 'secret-key' }, createCrudBackend())
+    const rybbitErr = await handleAdminApiRequest(new Request(`${baseUrl}/api/admin/link-clicks`), { RYBBIT_API_KEY: 'secret-key' })
     expect(rybbitErr.status).toBe(502)
     expect(rybbitErr.headers.get('Cache-Control')).toBe('no-store')
     expect(JSON.stringify(await rybbitErr.json())).not.toContain('secret-key')

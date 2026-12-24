@@ -4,10 +4,10 @@ import { normalizeCreatorName } from './creatorAliases'
 import { buildDateSearchTokensFromCompactDate } from './dateSearch'
 import { normalizeKeywordAliasKey, splitKeywordTerms } from './keywordAliases'
 
-export type CreatorMode = 'normalized' | 'raw'
-export type CreatorSearchTextMode = CreatorMode | 'both'
+type CreatorMode = 'normalized' | 'raw'
+type CreatorSearchTextMode = CreatorMode | 'both'
 
-export interface BuildCommissionSearchMetadataInput {
+interface BuildCommissionSearchMetadataInput {
   characterName: string
   commissionDate: string | null
   creatorName: string | null
@@ -26,7 +26,7 @@ export interface BuildCommissionSearchMetadataInput {
   caseInsensitiveCreatorAliases?: boolean
 }
 
-export interface CommissionSearchMetadata {
+interface CommissionSearchMetadata {
   searchText: string
   searchSuggestionText: string
 }

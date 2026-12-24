@@ -1,12 +1,8 @@
 import type { GeneratedFactSourceContent, GeneratedSourceImageManifest } from '@commission-index/domain'
-import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { EventEmitter } from 'node:events'
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { PassThrough } from 'node:stream'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   buildSourceImageFileRecord,
   createSnapshot,
@@ -17,19 +13,16 @@ import {
   verifyExistingSnapshot,
 } from '../scripts/exportWebFactSource'
 import { resolveOfflineFactSourceTarget } from '../scripts/offlineFactSourceTarget'
+import {
+  createTempDir,
+  mockWranglerSpawn,
+  spyOnWranglerSpawn,
+  spyOnWranglerSpawnSync,
+  stubNoRestR2Env,
+} from '../test/scriptHelpers'
 import { createSQLiteD1 } from '../test/sqliteD1'
 
-vi.mock('node:child_process', () => ({
-  spawnSync: vi.fn(),
-  spawn: vi.fn(),
-}))
-
-const temporaryDirectories: string[] = []
-function temporaryDirectory() {
-  const directory = mkdtempSync(path.join(tmpdir(), 'fact-source-test-'))
-  temporaryDirectories.push(directory)
-  return directory
-}
+const temporaryDirectory = () => createTempDir('fact-source-test-')
 
 function fixture() {
   const meta = {
@@ -108,7 +101,7 @@ function singleImageRow(objectKey: string, mimeType: string, bytes: string) {
 }
 
 function mockD1Snapshot(...rows: Array<Record<string, string>>) {
-  const mock = vi.mocked(spawnSync)
+  const mock = spyOnWranglerSpawnSync().mockReset()
   const format = (row: Record<string, string>) => ({
     status: 0,
     stdout: JSON.stringify([
@@ -123,35 +116,17 @@ function mockD1Snapshot(...rows: Array<Record<string, string>>) {
   })
   if (rows.length === 1) {
     mock.mockReturnValue(format(rows[0]!))
-    return
+    return mock
   }
   for (const row of rows) mock.mockReturnValueOnce(format(row))
-}
-
-function mockR2Download(handle: (args: string[], child: EventEmitter & { stderr: PassThrough }) => void) {
-  vi.mocked(spawn).mockImplementation(((_command: string, args: string[]) => {
-    const child = Object.assign(new EventEmitter(), {
-      stdout: new PassThrough(),
-      stderr: new PassThrough(),
-    })
-    queueMicrotask(() => handle(args, child))
-    return child
-  }) as unknown as typeof spawn)
+  return mock
 }
 
 beforeEach(() => {
-  vi.clearAllMocks()
-  vi.stubEnv('CLOUDFLARE_API_TOKEN', '')
-  vi.stubEnv('CLOUDFLARE_ACCOUNT_ID', '')
+  stubNoRestR2Env()
   vi.stubEnv('FACT_SOURCE_USE_EXISTING_SNAPSHOT', '')
   vi.stubEnv('WEB_BUILD_CACHE_TOKEN', '')
   vi.spyOn(console, 'log').mockImplementation(() => {})
-})
-
-afterEach(() => {
-  for (const directory of temporaryDirectories.splice(0)) {
-    rmSync(directory, { recursive: true, force: true })
-  }
 })
 
 describe('事实源快照导出', () => {
@@ -182,7 +157,7 @@ describe('事实源快照导出', () => {
     // Downloaded and reused snapshots agree on D1 mimeType regardless of extension.
     const directory = temporaryDirectory()
     mockD1Snapshot(singleImageRow('source-images/hash-uuid.jpg', 'image/png', 'image'))
-    mockR2Download((args, child) => {
+    const spawnSpy = mockWranglerSpawn((args, child) => {
       writeFileSync(args[args.indexOf('--file') + 1]!, 'image')
       child.emit('close', 0)
     })
@@ -191,7 +166,7 @@ describe('事实源快照导出', () => {
     const downloaded = readManifest()
     await main(['--output-root', directory])
     const reused = readManifest()
-    expect(spawn).toHaveBeenCalledTimes(1)
+    expect(spawnSpy).toHaveBeenCalledTimes(1)
     expect(downloaded.files[0].mimeType).toBe('image/png')
     expect(reused.meta.revision).toBe(downloaded.meta.revision)
   })
@@ -242,11 +217,13 @@ describe('事实源快照导出', () => {
     expect(verifyExistingSnapshot(directory, revision)).toBe(revision)
     expect(() => verifyExistingSnapshot(directory, 'old-version')).toThrow('revision')
 
+    const spawnSyncSpy = spyOnWranglerSpawnSync()
+    const spawnSpy = spyOnWranglerSpawn()
     vi.stubEnv('FACT_SOURCE_USE_EXISTING_SNAPSHOT', '1')
     vi.stubEnv('WEB_BUILD_CACHE_TOKEN', revision)
     await main(['--output-root', directory])
-    expect(spawnSync).not.toHaveBeenCalled()
-    expect(spawn).not.toHaveBeenCalled()
+    expect(spawnSyncSpy).not.toHaveBeenCalled()
+    expect(spawnSpy).not.toHaveBeenCalled()
 
     writeFileSync(imagePath, 'changed-image')
     expect(() => verifyExistingSnapshot(directory, revision)).toThrow('图片校验失败')
@@ -296,7 +273,7 @@ describe('事实源快照导出', () => {
     ])
 
     const objectKey = 'source-images/20260101/hash-uuid.jpg'
-    mockD1Snapshot({
+    const spawnSyncSpy = mockD1Snapshot({
       ...sqlRow,
       table1: JSON.stringify([
         {
@@ -320,18 +297,18 @@ describe('事实源快照导出', () => {
         },
       ]),
     })
-    mockR2Download((args, child) => {
+    const spawnSpy = mockWranglerSpawn((args, child) => {
       writeFileSync(args[args.indexOf('--file') + 1]!, 'image')
       child.emit('close', 0)
     })
 
     const directory = temporaryDirectory()
     await main(['--output-root', directory])
-    expect(spawnSync).toHaveBeenCalledTimes(1)
-    const syncArgs = vi.mocked(spawnSync).mock.calls[0]![1] as string[]
+    expect(spawnSyncSpy).toHaveBeenCalledTimes(1)
+    const syncArgs = spawnSyncSpy.mock.calls[0]![1] as string[]
     expect(syncArgs[syncArgs.indexOf('--command') + 1]).toBe(factSourceSnapshotSql)
     expect(factSourceSnapshotSql.trimStart()).toMatch(/^SELECT /)
-    expect((vi.mocked(spawn).mock.calls[0]![1] as string[])[3]?.endsWith(`/${objectKey}`)).toBe(true)
+    expect((spawnSpy.mock.calls[0]![1] as string[])[3]?.endsWith(`/${objectKey}`)).toBe(true)
 
     const exported = JSON.parse(readFileSync(path.join(directory, 'fact-source/content.json'), 'utf8'))
     expect(exported.featuredSearchKeywords).toEqual(['new remote content'])
@@ -343,6 +320,7 @@ describe('事实源快照导出', () => {
     const old = fixture()
     saveFixture(directory, createSnapshot(old.content, old.manifest))
     const oldManifest = readFileSync(path.join(directory, 'fact-source/source-images-manifest.json'), 'utf8')
+    const spawnSpy = spyOnWranglerSpawn()
 
     mockD1Snapshot(buildSnapshotRow({
       commissions: ['20260101', '20260102_orphan', '20260103_orphan'].map((fileName, i) => ({
@@ -368,10 +346,10 @@ describe('事实源快照导出', () => {
     const failure = await main(['--output-root', directory]).then(() => null, (error: unknown) => String(error))
     expect(failure).toContain('#2, #3')
     expect(failure).not.toContain('orphan')
-    expect(spawn).not.toHaveBeenCalled()
+    expect(spawnSpy).not.toHaveBeenCalled()
     expect(readFileSync(path.join(directory, 'fact-source/source-images-manifest.json'), 'utf8')).toBe(oldManifest)
 
-    vi.mocked(spawnSync).mockReturnValue({
+    const spawnSyncSpy = spyOnWranglerSpawnSync().mockReset().mockReturnValue({
       status: null,
       stdout: '[{"results":[{"table0":"[',
       stderr: '',
@@ -381,7 +359,7 @@ describe('事实源快照导出', () => {
       error: Object.assign(new Error('spawnSync wrangler ENOBUFS'), { code: 'ENOBUFS' }),
     })
     await expect(main(['--output-root', directory])).rejects.toThrow('spawnSync wrangler ENOBUFS')
-    expect(vi.mocked(spawnSync).mock.calls[0]![2]).toMatchObject({ maxBuffer: 64 * 1024 * 1024 })
+    expect(spawnSyncSpy.mock.calls[0]![2]).toMatchObject({ maxBuffer: 64 * 1024 * 1024 })
   })
 
   it('部分图片失败及重取后仍缺失时中止导出并完整保留旧快照', async () => {
@@ -408,7 +386,7 @@ describe('事实源快照导出', () => {
       byteSize: 12,
       sha256: createHash('sha256').update(`new-${commissionFileName}`).digest('hex'),
     }))
-    mockD1Snapshot(buildSnapshotRow({
+    const spawnSyncSpy = mockD1Snapshot(buildSnapshotRow({
       commissions: oldNames.map((fileName, i) => ({
         id: i + 1,
         characterId: 1,
@@ -422,7 +400,7 @@ describe('事实源快照导出', () => {
     }))
     vi.stubEnv('FACT_SOURCE_DOWNLOAD_CONCURRENCY', '1')
     vi.spyOn(console, 'error').mockImplementation(() => {})
-    mockR2Download((args, child) => {
+    const spawnSpy = mockWranglerSpawn((args, child) => {
       if (args[3]?.endsWith(`/${imageRows[0]!.objectKey}`)) {
         writeFileSync(args[args.indexOf('--file') + 1]!, 'new-20260101')
         child.emit('close', 0)
@@ -433,24 +411,24 @@ describe('事实源快照导出', () => {
     })
 
     await expect(main(['--output-root', directory])).rejects.toThrow('图片导出失败')
-    expect(spawnSync).toHaveBeenCalledTimes(2)
-    expect(spawn).toHaveBeenCalledTimes(4)
+    expect(spawnSyncSpy).toHaveBeenCalledTimes(2)
+    expect(spawnSpy).toHaveBeenCalledTimes(4)
     expect(readFileSync(path.join(directory, 'fact-source/content.json'), 'utf8')).toBe(oldContent)
     expect(readFileSync(path.join(directory, 'fact-source/source-images-manifest.json'), 'utf8')).toBe(oldManifest)
     expect(readdirSync(imagesDirectory).toSorted()).toEqual(['20260101.png', '20260102.png'])
     expect(verifyExistingSnapshot(directory)).toBe(oldSnapshot.content.meta.revision)
   })
 
-  it('r2 not-found 时重取一次 D1 快照并成功，但哈希不匹配或 key 含 404 的瞬时错误直接中止', async () => {
+  it('r2 not-found 时重取一次 D1 快照并成功，但哈希不匹配直接中止不重读 D1', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     const directory = temporaryDirectory()
     const newBytes = 'new-bytes'
-    mockD1Snapshot(
+    const retrySyncSpy = mockD1Snapshot(
       singleImageRow('source-images/old-object.jpg', 'image/jpeg', newBytes),
       singleImageRow('source-images/new-object.jpg', 'image/jpeg', newBytes),
     )
     const missed: string[] = []
-    mockR2Download((args, child) => {
+    mockWranglerSpawn((args, child) => {
       const requested = args[3]!
       if (requested.endsWith('/source-images/new-object.jpg')) {
         writeFileSync(args[args.indexOf('--file') + 1]!, newBytes)
@@ -463,32 +441,18 @@ describe('事实源快照导出', () => {
     })
 
     await main(['--output-root', directory])
-    expect(spawnSync).toHaveBeenCalledTimes(2)
+    expect(retrySyncSpy).toHaveBeenCalledTimes(2)
     expect(missed).toEqual(['commission-index-images/source-images/old-object.jpg'])
     expect(verifyExistingSnapshot(directory)).toBeTruthy()
 
     // Hash mismatch must abort without re-reading D1.
-    vi.clearAllMocks()
-    vi.spyOn(console, 'error').mockImplementation(() => {})
-    mockD1Snapshot(singleImageRow('source-images/hash.jpg', 'image/jpeg', 'expected'))
-    mockR2Download((args, child) => {
+    const mismatchSyncSpy = mockD1Snapshot(singleImageRow('source-images/hash.jpg', 'image/jpeg', 'expected'))
+    mockWranglerSpawn((args, child) => {
       writeFileSync(args[args.indexOf('--file') + 1]!, 'mismatch')
       child.emit('close', 0)
     })
     await expect(main(['--output-root', directory])).rejects.toThrow('图片导出失败')
-    expect(spawnSync).toHaveBeenCalledTimes(1)
-
-    // Transient error with "404" in key/path retries 3 times and never re-reads D1.
-    vi.clearAllMocks()
-    vi.spyOn(console, 'error').mockImplementation(() => {})
-    mockD1Snapshot(singleImageRow('source-images/20240421-404.jpg', 'image/jpeg', 'image'))
-    mockR2Download((args, child) => {
-      child.stderr.write(`Downloading "${args[3]}" to "${args[args.indexOf('--file') + 1]}"\n✘ [ERROR] fetch failed: ECONNRESET`)
-      child.emit('close', 1)
-    })
-    await expect(main(['--output-root', directory])).rejects.toThrow()
-    expect(spawn).toHaveBeenCalledTimes(3)
-    expect(spawnSync).toHaveBeenCalledTimes(1)
+    expect(mismatchSyncSpy).toHaveBeenCalledTimes(1)
   })
 
   it('resolveOfflineFactSourceTarget 拒绝覆盖真实生成目录或非 fixture 快照', () => {

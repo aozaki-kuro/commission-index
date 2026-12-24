@@ -1,50 +1,28 @@
-const CHARACTER_ALIAS_SPLIT_PATTERN = /[,\n，、;；]/
-const NORMALIZE_SPACES_PATTERN = /\s+/g
+import type { CharacterAliasEntry } from './aliases'
+import {
+  mergeNormalizedAliasRows,
+  normalizeCaseInsensitiveAliases,
+  normalizeCollapsedKey,
+  normalizeCollapsedName,
+  parseAliasesJsonWith,
+} from './aliasCore'
 
-export function normalizeCharacterAliasName(value: string): string | null {
-  const normalized = value.trim().replace(NORMALIZE_SPACES_PATTERN, ' ')
-  return normalized || null
-}
-
-export function normalizeCharacterAliasKey(value: string): string | null {
-  const normalized = normalizeCharacterAliasName(value)
-  return normalized
-    ? normalized.toLowerCase()
-    : null
-}
-
-export function normalizeCharacterAliases(aliases: string[] | string): string[] {
-  const values = Array.isArray(aliases)
-    ? aliases
-    : aliases.split(CHARACTER_ALIAS_SPLIT_PATTERN)
-  const normalized = values
-    .map(value => normalizeCharacterAliasName(value))
-    .filter((value): value is string => Boolean(value))
-
-  const deduped = new Map<string, string>()
-  normalized.forEach((value) => {
-    const key = value.toLowerCase()
-    if (!deduped.has(key))
-      deduped.set(key, value)
-  })
-
-  return [
-    ...deduped.values(),
-  ]
-}
+export const normalizeCharacterAliasName = normalizeCollapsedName
+export const normalizeCharacterAliasKey = normalizeCollapsedKey
+export const normalizeCharacterAliases = normalizeCaseInsensitiveAliases
 
 export function parseCharacterAliasesJson(value: string): string[] {
-  try {
-    const parsed = JSON.parse(value) as unknown
-    if (Array.isArray(parsed)) {
-      return normalizeCharacterAliases(
-        parsed.filter(alias => typeof alias === 'string') as string[],
-      )
-    }
-  }
-  catch {
-    // 回退到分隔符解析，兼容历史手填值。
-  }
+  return parseAliasesJsonWith(value, normalizeCharacterAliases)
+}
 
-  return normalizeCharacterAliases(value)
+export function mergeCharacterAliasRows(
+  rows: Iterable<{ characterName: string, aliases: string[] | string }>,
+): Map<string, CharacterAliasEntry> {
+  return mergeNormalizedAliasRows(
+    rows,
+    row => row.characterName,
+    row => row.aliases,
+    (characterName, aliases) => ({ characterName, aliases }),
+    entry => entry.characterName,
+  )
 }
