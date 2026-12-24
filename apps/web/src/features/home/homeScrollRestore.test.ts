@@ -14,8 +14,8 @@ describe('mountHomeScrollRestore', () => {
   })
 
   it('persists scroll state on unload and restores it across matching reloads', () => {
-    Object.defineProperty(window, 'scrollX', { configurable: true, value: 10 })
-    Object.defineProperty(window, 'scrollY', { configurable: true, value: 420 })
+    vi.stubGlobal('scrollX', 10)
+    vi.stubGlobal('scrollY', 420)
     const restoreScrollPosition = vi.fn()
 
     const firstCleanup = mountHomeScrollRestore({

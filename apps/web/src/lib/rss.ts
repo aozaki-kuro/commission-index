@@ -1,19 +1,87 @@
-import type { RssItem } from './rssItem'
+import type { CommissionWithCharacter } from '@lib/commissions/index'
+import { SiteMeta } from '@config/siteMeta'
 import { getCommissionData } from '@data/commissionData'
+import { getCommissionEntryAnchorId } from '@lib/characters/nav'
 import {
   collectUniqueCommissions,
   flattenCommissions,
 } from '@lib/commissions/index'
-import { renderRssFeed } from './rssFeed'
-import { buildRssItem } from './rssItem'
+import { formatCommissionDate, parseIsoDate } from '@lib/date/format'
 
-function buildRssItems(): RssItem[] {
-  const flattened = flattenCommissions(getCommissionData())
-  const sorted = collectUniqueCommissions(flattened)
+const SITE_TITLE = 'Crystallize\'s Commission Index'
+const SITE_URL = SiteMeta.canonicalUrl
 
-  return sorted.map(buildRssItem)
+export interface RssItem {
+  title: string
+  link: string
+  guid: string
+  pubDate: string | null
+  creator: string
+  description: string
+}
+
+function escapeXml(value: string): string {
+  return value
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll('\'', '&apos;')
+}
+
+export function buildRssItem(commission: CommissionWithCharacter): RssItem {
+  const artistName = commission.creatorName?.trim() || 'Anon'
+  const dateObj = parseIsoDate(commission.commissionDate)
+  const pubDate = dateObj?.toUTCString() ?? null
+  const formatted = dateObj
+    ? formatCommissionDate(commission.commissionDate)
+    : null
+  const link = `${SITE_URL}/#${encodeURIComponent(getCommissionEntryAnchorId(commission.character, commission.publicId))}`
+  const dateText = formatted
+    ? `, published on ${formatted}`
+    : ''
+  // Split any `]]>` so creator-supplied text cannot terminate the CDATA section early.
+  const cdataSafe = `Illustrator: ${artistName}${dateText}`.replaceAll(']]>', ']]]]><![CDATA[>')
+  const description = `<![CDATA[${cdataSafe}]]>`
+
+  return {
+    title: commission.character,
+    link,
+    guid: `commission-${commission.publicId}`,
+    pubDate,
+    creator: artistName,
+    description,
+  }
+}
+
+export function renderRssFeed(rssItems: RssItem[]): string {
+  const items = rssItems
+    .map(
+      item =>
+        `\n    <item>\n      <title>${escapeXml(item.title)}</title>\n      <link>${escapeXml(item.link)}</link>\n      <guid isPermaLink="false">${escapeXml(item.guid)}</guid>${item.pubDate
+          ? `\n      <pubDate>${escapeXml(item.pubDate)}</pubDate>`
+          : ''}\n      <dc:creator>${escapeXml(item.creator)}</dc:creator>\n      <description>${item.description}</description>\n    </item>`,
+    )
+    .join('')
+
+  // Newest item date instead of the wall clock keeps the feed byte-identical across rebuilds of the same data.
+  const newest = rssItems
+    .map(item => (item.pubDate
+      ? Date.parse(item.pubDate)
+      : Number.NaN))
+    .filter(time => !Number.isNaN(time))
+    .reduce<number | null>((max, time) => (max === null || time > max
+      ? time
+      : max), null)
+  const lastBuildDate = newest === null
+    ? ''
+    : `\n    <lastBuildDate>${new Date(newest).toUTCString()}</lastBuildDate>`
+
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:dc="http://purl.org/dc/elements/1.1/">\n  <channel>\n    <title>${escapeXml(SITE_TITLE)}</title>\n    <link>${escapeXml(SITE_URL)}</link>\n    <atom:link href="${escapeXml(`${SITE_URL}/rss.xml`)}" rel="self" type="application/rss+xml" />\n    <description>Feed from Crystallize</description>\n    <language>en-US</language>\n    <ttl>60</ttl>${lastBuildDate}${items}\n  </channel>\n</rss>`
 }
 
 export function generateRssFeed(): string {
-  return renderRssFeed(buildRssItems())
+  const flattened = flattenCommissions(getCommissionData())
+  const sorted = collectUniqueCommissions(flattened)
+  return renderRssFeed(sorted.map(buildRssItem))
 }

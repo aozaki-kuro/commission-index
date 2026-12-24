@@ -60,22 +60,8 @@ export function resolveGeneratedFactSourcePath(fileName: string) {
   return cwdPath
 }
 
-export function hasGeneratedFactSourceFile(fileName: string) {
+function hasGeneratedFactSourceFile(fileName: string) {
   return fs.existsSync(resolveGeneratedFactSourcePath(fileName))
-}
-
-export function hasGeneratedFactSourceContent() {
-  if (!hasGeneratedFactSourceFile('content.json')) {
-    return false
-  }
-
-  try {
-    const content = readGeneratedJsonFile<GeneratedFactSourceContent>('content.json')
-    return content.meta?.schemaVersion === GENERATED_FACT_SOURCE_SCHEMA_VERSION
-  }
-  catch {
-    return false
-  }
 }
 
 function readGeneratedJsonFile<T>(fileName: string): T {
@@ -117,14 +103,14 @@ export function validateGeneratedFactSourceSnapshot(
   contentValue: unknown,
   manifestValue: unknown,
 ): asserts contentValue is GeneratedFactSourceContent {
-  if (!isRecord(contentValue) || !isRecord(contentValue.meta)) {
+  if (!isRecord(contentValue)) {
+    throw new Error('Generated fact-source content has an invalid shape.')
+  }
+  const contentMeta = contentValue.meta
+  if (!isRecord(contentMeta)) {
     throw new Error('Generated fact-source content has an invalid shape.')
   }
   const content = contentValue
-  const contentMeta = content.meta
-  if (!isRecord(contentMeta)) {
-    throw new TypeError('Generated fact-source content has invalid metadata.')
-  }
   if (contentMeta.schemaVersion !== GENERATED_FACT_SOURCE_SCHEMA_VERSION) {
     throw new Error(`Unsupported generated fact-source schema version: ${contentMeta.schemaVersion}`)
   }
@@ -136,6 +122,7 @@ export function validateGeneratedFactSourceSnapshot(
   const publicIds = new Set<string>()
   const characterIds = new Set<number>()
   const characterNames = new Set<string>()
+  const fileNameById = new Map<number, string>()
   for (const character of content.characters) {
     if (!isRecord(character) || !Array.isArray(character.commissions)) {
       throw new Error('Generated fact-source content has an invalid character record.')
@@ -193,24 +180,18 @@ export function validateGeneratedFactSourceSnapshot(
       }
       ids.add(id as number)
       publicIds.add(publicId)
+      fileNameById.set(id as number, commission.fileName)
     }
   }
 
-  const fileNameById = new Map<number, string>()
-  for (const character of content.characters as Array<Record<string, unknown>>) {
-    for (const commission of character.commissions as Array<Record<string, unknown>>) {
-      fileNameById.set(commission.id as number, commission.fileName as string)
-    }
+  if (!isRecord(manifestValue)) {
+    throw new Error('Generated source-image manifest has an invalid shape.')
   }
-
-  if (!isRecord(manifestValue) || !isRecord(manifestValue.meta)) {
+  const manifestMeta = manifestValue.meta
+  if (!isRecord(manifestMeta)) {
     throw new Error('Generated source-image manifest has an invalid shape.')
   }
   const manifest = manifestValue
-  const manifestMeta = manifest.meta
-  if (!isRecord(manifestMeta)) {
-    throw new TypeError('Generated source-image manifest has invalid metadata.')
-  }
   if (manifestMeta.schemaVersion !== GENERATED_FACT_SOURCE_SCHEMA_VERSION) {
     throw new Error(`Unsupported source-image manifest schema version: ${manifestMeta.schemaVersion}`)
   }

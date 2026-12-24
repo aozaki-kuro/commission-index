@@ -48,7 +48,7 @@ describe('createSearchBarTransition', () => {
     }
   }
 
-  it('contracts trigger right-to-left from active bar width while pulling featured tags in and cleans up on finish', async () => {
+  it('contracts trigger from active bar width, isolates strip overflow, and cleans up inline styles on finish', async () => {
     const dom = buildStripDom()
     vi.spyOn(dom.browseTriggerEl, 'getBoundingClientRect').mockReturnValue(makeRect(156))
 
@@ -57,48 +57,14 @@ describe('createSearchBarTransition', () => {
       finished: new Promise<void>(r => (finishTrigger = r)),
       cancel: vi.fn(),
     } as unknown as Animation
-    const triggerAnimate = vi.fn(() => triggerAnim)
-    const listAnimate = vi.fn(() => ({
-      finished: Promise.resolve(),
-      cancel: vi.fn(),
-    }) as unknown as Animation)
-    const childAnimate = vi.fn(() => ({
-      finished: Promise.resolve(),
-      cancel: vi.fn(),
-    }) as unknown as Animation)
-
-    Object.assign(dom.browseTriggerEl, { animate: triggerAnimate })
-    Object.assign(dom.keywordListEl, { animate: listAnimate })
-    for (const child of dom.browseTriggerEl.children) {
-      if (child.tagName.toLowerCase() !== 'svg')
-        Object.assign(child, { animate: childAnimate })
-    }
+    Object.assign(dom.browseTriggerEl, {
+      animate: vi.fn(() => triggerAnim),
+    })
 
     const ctrl = createSearchBarTransition(dom)
     expect(ctrl.animateContractToIdle(672)).toBe(true)
     expect(ctrl.isAnimating()).toBe(true)
     expect(dom.popularRowEl.style.overflowX).toBe('clip')
-    expect(triggerAnimate).toHaveBeenCalledWith(
-      [
-        { width: '672px' },
-        { width: '156px' },
-      ],
-      expect.objectContaining({ duration: 280 }),
-    )
-    expect(childAnimate).toHaveBeenCalledWith(
-      [
-        { opacity: 0 },
-        { opacity: 1 },
-      ],
-      expect.objectContaining({ duration: 160, delay: 0 }),
-    )
-    expect(listAnimate).toHaveBeenCalledWith(
-      [
-        { opacity: 0 },
-        { opacity: 1 },
-      ],
-      expect.objectContaining({ duration: 220, delay: 20 }),
-    )
 
     finishTrigger()
     await Promise.resolve()

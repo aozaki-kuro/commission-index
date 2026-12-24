@@ -1,3 +1,5 @@
+import { prefersReducedMotion } from '@lib/utils/prefersReducedMotion'
+
 export const OPEN_COMMISSION_SEARCH_PANEL_EVENT = 'commission:open-search-panel'
 
 export interface OpenCommissionSearchPanelDetail {
@@ -9,7 +11,6 @@ export interface OpenCommissionSearchPanelDetail {
 
 interface JumpToCommissionSearchOptions {
   topGap?: number
-  focusDelayMs?: number
   focusMode?: 'deferred' | 'immediate' | 'none'
 }
 
@@ -51,12 +52,11 @@ export function jumpToCommissionSearch({
     }
   }
 
-  const prefersReducedMotion = typeof window !== 'undefined'
-    && (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false)
+  const reducedMotion = typeof window !== 'undefined' && prefersReducedMotion(window)
   const targetTop = Math.max(0, window.scrollY + searchSection.getBoundingClientRect().top - topGap)
   window.scrollTo({
     top: targetTop,
-    behavior: prefersReducedMotion
+    behavior: reducedMotion
       ? 'auto'
       : 'smooth',
   })

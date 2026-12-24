@@ -1,19 +1,16 @@
-const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)'
+import { prefersReducedMotion } from '@lib/utils/prefersReducedMotion'
+
 // Apple spring deceleration shared across the search strip and mobile capsule morph.
 const BAR_EASE = 'cubic-bezier(0.32, 0.72, 0, 1)'
 const CONTENT_EASE = 'cubic-bezier(0.22, 1, 0.36, 1)'
 const CONTRACT_MS = 280
 const EXPAND_MS = 260
 
-function prefersReducedMotion(win: Window) {
-  return win.matchMedia?.(REDUCED_MOTION_QUERY).matches ?? false
-}
-
 function hasUsableWidth(rect: DOMRect | null | undefined): rect is DOMRect {
   return Boolean(rect && rect.width > 0 && rect.height > 0)
 }
 
-export interface SearchBarTransitionController {
+interface SearchBarTransitionController {
   /**
    * Contracts `#search-browse-trigger` from the full active-bar width right-to-left back to its compact width,
    *  pulling the featured tag row smoothly into view right behind the contracting edge.

@@ -38,6 +38,7 @@ describe('homeHashTarget', () => {
     expect(scrollToHashWithoutWrite).not.toHaveBeenCalled()
     queuedFrame!(0)
     expect(scrollToHashWithoutWrite).toHaveBeenCalledWith('#archived-item')
+    window.removeEventListener(ARCHIVED_CHARACTERS_SHOW_REQUEST_EVENT, showSpy)
     cleanup()
   })
 

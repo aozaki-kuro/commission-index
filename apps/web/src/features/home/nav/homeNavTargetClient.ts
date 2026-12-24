@@ -7,17 +7,20 @@ interface RevealArchivedHomeNavTargetOptions {
   onVisible: () => void
   requestArchivedVisibility: (win: Window, visibility: ArchivedCharactersVisibility) => void
   win: Window
+  signal?: AbortSignal
 }
 
 export function revealArchivedHomeNavTarget({
   onVisible,
   requestArchivedVisibility,
   win,
+  signal,
 }: RevealArchivedHomeNavTargetOptions) {
   let timeoutHandle: number | null = null
 
   function cleanup() {
     win.removeEventListener(ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT, handleShown)
+    signal?.removeEventListener('abort', cleanup)
     if (timeoutHandle !== null) {
       win.clearTimeout(timeoutHandle)
       timeoutHandle = null
@@ -33,7 +36,11 @@ export function revealArchivedHomeNavTarget({
     onVisible()
   }
 
+  if (signal?.aborted)
+    return cleanup
+
   win.addEventListener(ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT, handleShown)
+  signal?.addEventListener('abort', cleanup, { once: true })
   // Leak guard: a show request that never answers must not leave the listener behind.
   timeoutHandle = win.setTimeout(cleanup, HOME_NAV_TARGET_WAIT_TIMEOUT_MS)
 
@@ -44,4 +51,6 @@ export function revealArchivedHomeNavTarget({
     cleanup()
     throw error
   }
+
+  return cleanup
 }

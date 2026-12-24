@@ -4,9 +4,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mountFloatingButtonsAutoHide } from './floatingButtonsAutoHide'
 
 describe('floatingButtonsAutoHide', () => {
+  let originalScrollY: PropertyDescriptor | undefined
+  let originalInnerHeight: PropertyDescriptor | undefined
+  let originalScrollHeight: PropertyDescriptor | undefined
   let scrollY = 0
   let triggerTop = 580
   let pendingRafs: FrameRequestCallback[] = []
+
+  const restoreDescriptor = (target: object, key: PropertyKey, descriptor?: PropertyDescriptor) => {
+    if (descriptor)
+      Object.defineProperty(target, key, descriptor)
+    else
+      Reflect.deleteProperty(target, key)
+  }
 
   const flushRaf = () => {
     const callbacks = pendingRafs
@@ -29,6 +39,9 @@ describe('floatingButtonsAutoHide', () => {
       </div>
     `
 
+    originalScrollY = Object.getOwnPropertyDescriptor(window, 'scrollY')
+    originalInnerHeight = Object.getOwnPropertyDescriptor(window, 'innerHeight')
+    originalScrollHeight = Object.getOwnPropertyDescriptor(document.documentElement, 'scrollHeight')
     Object.defineProperty(window, 'scrollY', {
       configurable: true,
       get: () => scrollY,
@@ -54,6 +67,11 @@ describe('floatingButtonsAutoHide', () => {
       y: triggerTop,
       toJSON: () => ({}),
     }))
+    vi.stubGlobal('matchMedia', vi.fn(() => ({
+      matches: false,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    })))
     vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
       pendingRafs.push(cb)
       return pendingRafs.length
@@ -61,6 +79,9 @@ describe('floatingButtonsAutoHide', () => {
   })
 
   afterEach(() => {
+    restoreDescriptor(window, 'scrollY', originalScrollY)
+    restoreDescriptor(window, 'innerHeight', originalInnerHeight)
+    restoreDescriptor(document.documentElement, 'scrollHeight', originalScrollHeight)
     vi.restoreAllMocks()
     document.body.innerHTML = ''
   })
@@ -174,6 +195,49 @@ describe('floatingButtonsAutoHide', () => {
       relatedTarget: outside,
     }))
     expect(hamburger.hasAttribute('data-floating-search-visible')).toBe(true)
+
+    dispose()
+  })
+
+  it('clears stale data-floating-hidden when transitioning mobile -> desktop -> mobile', () => {
+    const mediaListeners: Array<(event: MediaQueryListEvent) => void> = []
+    let isDesktop = false
+    vi.stubGlobal('matchMedia', vi.fn(() => ({
+      get matches() {
+        return isDesktop
+      },
+      addEventListener: (_type: string, listener: (event: MediaQueryListEvent) => void) => {
+        mediaListeners.push(listener)
+      },
+      removeEventListener: vi.fn(),
+    })))
+
+    const hamburger = document.querySelector<HTMLElement>('[data-mobile-hamburger="true"]')!
+    const dispose = mountFloatingButtonsAutoHide()
+
+    // Scroll down past the trigger on mobile so the capsule auto-hides.
+    triggerTop = -40
+    scrollY = 820
+    window.dispatchEvent(new Event('scroll'))
+    flushRaf()
+    expect(hamburger.hasAttribute('data-floating-hidden')).toBe(true)
+    expect(hamburger.hasAttribute('data-floating-search-visible')).toBe(false)
+
+    // Switch to desktop and scroll to the bottom; mobile listeners are detached.
+    isDesktop = true
+    for (const listener of mediaListeners)
+      listener({ matches: true } as MediaQueryListEvent)
+    scrollY = 2400
+    window.dispatchEvent(new Event('scroll'))
+    flushRaf()
+    expect(hamburger.hasAttribute('data-floating-hidden')).toBe(true)
+
+    // Return to mobile: stale data-floating-hidden must be cleared immediately.
+    isDesktop = false
+    for (const listener of mediaListeners)
+      listener({ matches: false } as MediaQueryListEvent)
+    expect(hamburger.hasAttribute('data-floating-hidden')).toBe(false)
+    expect(hamburger.hasAttribute('data-floating-search-visible')).toBe(false)
 
     dispose()
   })

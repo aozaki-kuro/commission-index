@@ -35,11 +35,15 @@ describe('sidebarNavEnhancer', () => {
       cb(0)
       return 1
     })
-    vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: false })))
+    vi.stubGlobal('matchMedia', vi.fn((query: string) => ({
+      matches: query === '(min-width: 64rem)',
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    })))
   })
 
   it('toggles back-to-top button availability across scroll threshold and scrolls to top', () => {
-    Object.defineProperty(window, 'scrollY', { configurable: true, writable: true, value: 0 })
+    vi.stubGlobal('scrollY', 0)
     const scrollToSpy = vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
     const cleanup = mountSidebarNavEnhancer()
     const button = document.querySelector<HTMLButtonElement>('[data-sidebar-back-to-top-button="true"]')!
@@ -83,6 +87,7 @@ describe('sidebarNavEnhancer', () => {
     link.click()
 
     expect(showSpy).toHaveBeenCalledOnce()
+    window.removeEventListener(ARCHIVED_CHARACTERS_SHOW_REQUEST_EVENT, showSpy)
     cleanup()
   })
 })

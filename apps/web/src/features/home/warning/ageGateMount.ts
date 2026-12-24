@@ -1,9 +1,11 @@
 import { ANALYTICS_EVENTS } from '@lib/analytics/events'
 import { trackRybbitEvent } from '@lib/analytics/track'
-import { CONFIRMED_AGE_KEY, CONFIRMED_IN_MEMORY_FLAG, hasValidAgeConfirmation, readStoredAgeConfirmation, writeStoredAgeConfirmation } from './ageGate'
+import { prefersReducedMotion } from '@lib/utils/prefersReducedMotion'
+import { AGE_GATE_STATE_EVENT, CONFIRMED_AGE_KEY, CONFIRMED_IN_MEMORY_FLAG, hasValidAgeConfirmation, readStoredAgeConfirmation, writeStoredAgeConfirmation } from './ageGate'
+
+export { AGE_GATE_STATE_EVENT }
 
 const AGE_CONFIRM_EVENT = 'age-confirm-changed'
-export const AGE_GATE_STATE_EVENT = 'age-gate-state-change'
 const INITIAL_ATTRIBUTE = 'ageGateInitial'
 const EXIT_ANIMATION_MS = 220
 
@@ -50,15 +52,6 @@ export function mountAgeGate(): (() => void) | null {
       return
     window.clearTimeout(closeTimerId)
     closeTimerId = null
-  }
-
-  const prefersReducedMotion = () => {
-    try {
-      return window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    }
-    catch {
-      return false
-    }
   }
 
   const hideRoot = () => {

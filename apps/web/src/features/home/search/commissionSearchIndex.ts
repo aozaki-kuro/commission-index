@@ -246,23 +246,11 @@ function getDomSearchContext(viewMode: 'character' | 'timeline') {
   }
 }
 
-export function buildSearchIndex(viewMode: 'character' | 'timeline', externalEntries?: CommissionSearchEntrySource[], options?: {
-  skipDomContext?: boolean
-}): SearchIndex {
+export function buildSearchIndex(viewMode: 'character' | 'timeline', externalEntries?: CommissionSearchEntrySource[]): SearchIndex {
   if (typeof window === 'undefined')
     return createEmptySearchIndex()
 
-  const shouldSkipDomContext = options?.skipDomContext === true
-  const domContext = shouldSkipDomContext
-    ? {
-        domEntries: [] as Array<{ element: HTMLElement, sectionId?: string, domKey?: string }>,
-        sections: [] as Section[],
-        archivedDivider: null as HTMLElement | null,
-        archivedPlaceholder: null as HTMLElement | null,
-        collapsedArchivedContainer: null as HTMLElement | null,
-      }
-    : getDomSearchContext(viewMode)
-  const { domEntries, sections, archivedDivider, archivedPlaceholder, collapsedArchivedContainer } = domContext
+  const { domEntries, sections, archivedDivider, archivedPlaceholder, collapsedArchivedContainer } = getDomSearchContext(viewMode)
 
   if (externalEntries) {
     const domEntryByKey = new Map(

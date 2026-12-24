@@ -1,11 +1,16 @@
-import type { CommissionViewMode } from './CommissionViewModeSearch'
 import { COMMISSION_VIEW_MODE_CHANGE_EVENT } from '@features/home/events'
-import {
 
-  parseCommissionViewModeFromSearch,
-} from './CommissionViewModeSearch'
+export type CommissionViewMode = 'character' | 'timeline'
 
-export function readCommissionViewMode(win: Window): CommissionViewMode {
+const VIEW_MODE_QUERY_PARAM = 'view'
+
+function parseCommissionViewModeFromSearch(search: string): CommissionViewMode {
+  return new URLSearchParams(search).get(VIEW_MODE_QUERY_PARAM) === 'timeline'
+    ? 'timeline'
+    : 'character'
+}
+
+export function readCommissionViewMode(win: Window = window): CommissionViewMode {
   return parseCommissionViewModeFromSearch(win.location.search)
 }
 
@@ -30,4 +35,17 @@ export function replaceCommissionViewModeInAddress(win: Window, mode: Commission
 
   win.history.replaceState(win.history.state, '', `${url.pathname}${url.search}${url.hash}`)
   win.dispatchEvent(new Event(COMMISSION_VIEW_MODE_CHANGE_EVENT))
+}
+
+export function subscribeCommissionViewMode(
+  onChange: (mode: CommissionViewMode) => void,
+  win: Window = window,
+): () => void {
+  const notify = () => onChange(readCommissionViewMode(win))
+  win.addEventListener('popstate', notify)
+  win.addEventListener(COMMISSION_VIEW_MODE_CHANGE_EVENT, notify)
+  return () => {
+    win.removeEventListener('popstate', notify)
+    win.removeEventListener(COMMISSION_VIEW_MODE_CHANGE_EVENT, notify)
+  }
 }

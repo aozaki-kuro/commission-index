@@ -77,60 +77,35 @@ test.describe('desktop deep links and sidebar', () => {
     await expectNearTop(characterPanel(page).locator(hash))
   })
 
-  test('legacy UUID deep link expands archived pre-paint and lands on the entry', async ({ page }) => {
+  test('short and legacy UUID deep links to an archived entry expand archived pre-paint and land on it', async ({ page }) => {
     await page.goto('/')
     await expectFixtureData(page)
     const shortHash = await entryHash(page, 'Orion Vale', 302)
     const legacyHash = await legacyEntryHash(page, 'Orion Vale', 302)
 
-    await page.route('**/*', route => route.request().resourceType() === 'script'
-      ? route.abort()
-      : route.continue())
-    await gotoFreshDocument(page, `/${legacyHash}`)
-    await expectFixtureData(page)
-    const inlineOnly = await page.evaluate(() => ({
-      visibility: document.querySelector<HTMLElement>('[data-commission-view-panel="character"]')
-        ?.dataset
-        .archivedVisibility,
-      scrollY: window.scrollY,
-    }))
-    expect(inlineOnly.visibility).toBe('visible')
-    expect(inlineOnly.scrollY).toBeGreaterThan(0)
-    await expectNearTop(characterPanel(page).locator(shortHash))
-    await page.unrouteAll()
+    for (const targetHash of [shortHash, legacyHash]) {
+      // Block script requests to isolate pre-paint expand in StaticCommissionSections.astro.
+      await page.route('**/*', route => route.request().resourceType() === 'script'
+        ? route.abort()
+        : route.continue())
+      await gotoFreshDocument(page, `/${targetHash}`)
+      await expectFixtureData(page)
+      const inlineOnly = await page.evaluate(() => ({
+        visibility: document.querySelector<HTMLElement>('[data-commission-view-panel="character"]')
+          ?.dataset
+          .archivedVisibility,
+        scrollY: window.scrollY,
+      }))
+      expect(inlineOnly.visibility).toBe('visible')
+      expect(inlineOnly.scrollY).toBeGreaterThan(0)
+      await expectNearTop(characterPanel(page).locator(shortHash))
+      await page.unrouteAll()
 
-    await gotoFreshDocument(page, `/${legacyHash}`)
-    await expectFixtureData(page)
-    await expect(characterPanel(page)).toHaveAttribute('data-archived-visibility', 'visible')
-    await expectNearTop(characterPanel(page).locator(shortHash))
-  })
-
-  test('deep link to an archived entry expands archived and lands on it', async ({ page }) => {
-    await page.goto('/')
-    await expectFixtureData(page)
-    const hash = await entryHash(page, 'Orion Vale', 302)
-
-    // Block script requests to isolate pre-paint expand in StaticCommissionSections.astro.
-    await page.route('**/*', route => route.request().resourceType() === 'script'
-      ? route.abort()
-      : route.continue())
-    await gotoFreshDocument(page, `/${hash}`)
-    await expectFixtureData(page)
-    const inlineOnly = await page.evaluate(() => ({
-      visibility: document.querySelector<HTMLElement>('[data-commission-view-panel="character"]')
-        ?.dataset
-        .archivedVisibility,
-      scrollY: window.scrollY,
-    }))
-    expect(inlineOnly.visibility).toBe('visible')
-    expect(inlineOnly.scrollY).toBeGreaterThan(0)
-    await expectNearTop(characterPanel(page).locator(hash))
-    await page.unrouteAll()
-
-    await gotoFreshDocument(page, `/${hash}`)
-    await expectFixtureData(page)
-    await expect(characterPanel(page)).toHaveAttribute('data-archived-visibility', 'visible')
-    await expectNearTop(characterPanel(page).locator(hash))
+      await gotoFreshDocument(page, `/${targetHash}`)
+      await expectFixtureData(page)
+      await expect(characterPanel(page)).toHaveAttribute('data-archived-visibility', 'visible')
+      await expectNearTop(characterPanel(page).locator(shortHash))
+    }
   })
 
   test('sidebar jumps to deferred character, reveals back-to-top in viewport, and toggles archived', async ({ page }) => {

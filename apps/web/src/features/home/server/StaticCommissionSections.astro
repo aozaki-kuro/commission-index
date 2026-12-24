@@ -1,6 +1,5 @@
 ---
-import type { TimelineYearGroup } from '@commission-index/domain'
-import type { CharacterCommissions } from '@data/types'
+import type { CharacterCommissions, TimelineYearGroup } from '@commission-index/domain'
 import Listing from '@features/home/commission/Listing.astro'
 import TimelineView from '@features/home/commission/TimelineView.astro'
 import { getHomeLocaleMessages, normalizeHomeLocale } from '@features/home/i18n/homeLocale'
@@ -22,9 +21,9 @@ interface StaticCommissionSectionsProps {
   firstVisibleActiveIndex?: number
   commissionMap: Map<string, CharacterCommissions>
   timelineGroups: TimelineYearGroup[]
-  characterAliasesMap: Map<string, string[]>
-  creatorAliasesMap: Map<string, string[]>
-  keywordAliasesMap: Map<string, string[]>
+  characterAliasesMap: Map<string, string[]> | null
+  creatorAliasesMap: Map<string, string[]> | null
+  keywordAliasesMap: Map<string, string[]> | null
 }
 
 const {

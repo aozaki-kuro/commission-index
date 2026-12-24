@@ -1,14 +1,19 @@
 // @vitest-environment jsdom
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   buildSearchEntriesFromDom,
-  collapseAliasKeywordVariants,
-  getPopularKeywordBatch,
+  ensureHomeSearchEntriesPromise,
+  getCachedHomeSearchEntries,
+  resetHomeSearchEntriesCache,
 } from './commissionSearchDeferred'
 
 const PUBLIC_ID_1 = '00000000-0000-4000-8000-000000000001'
 
 describe('commissionSearchDeferred', () => {
+  afterEach(() => {
+    resetHomeSearchEntriesCache()
+  })
+
   it('extracts deduplicated search entries from DOM markers', () => {
     document.body.innerHTML = `
       <article data-commission-entry="true" data-commission-search-key="k1" data-search-text="Alpha Artist" data-search-suggest="keyword\tSummer"></article>
@@ -33,7 +38,7 @@ describe('commissionSearchDeferred', () => {
   })
 
   it('caches resolved search entries, deduplicates in-flight fetches, and recovers from 404 or transient errors', async () => {
-    await vi.resetModules()
+    resetHomeSearchEntriesCache()
     document.body.innerHTML = '<div id="--------Commissions--------" data-search-index-version="v1"></div>'
 
     let callCount = 0
@@ -59,42 +64,14 @@ describe('commissionSearchDeferred', () => {
       }
     }))
 
-    const mod = await import('./commissionSearchDeferred')
-    await expect(mod.ensureHomeSearchEntriesPromise()).rejects.toThrow('Failed to load search index: 500')
+    await expect(ensureHomeSearchEntriesPromise()).rejects.toThrow('Failed to load search index: 500')
 
     const [a, b] = await Promise.all([
-      mod.ensureHomeSearchEntriesPromise(),
-      mod.ensureHomeSearchEntriesPromise(),
+      ensureHomeSearchEntriesPromise(),
+      ensureHomeSearchEntriesPromise(),
     ])
     expect(a).toHaveLength(1)
     expect(b).toBe(a)
-    expect(mod.getCachedHomeSearchEntries()).toBe(a)
-  })
-
-  it('returns deterministic seeded popular keyword batches', () => {
-    const pool = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h']
-    expect(getPopularKeywordBatch(pool, 0, 4)).toEqual(getPopularKeywordBatch(pool, 0, 4))
-    expect(getPopularKeywordBatch(pool, 0, 4)).toHaveLength(4)
-    expect(getPopularKeywordBatch(['only', 'two'], 0, 4)).toEqual(['only', 'two'])
-  })
-
-  it('collapses alias keyword variants down to one representative per alias group', () => {
-    const collapsed = collapseAliasKeywordVariants(
-      [
-        'Sailor Uniform',
-        '水手服',
-        'Rooftop',
-        'セーラー服',
-      ],
-      [
-        {
-          term: 'Sailor Uniform',
-          aliases: ['水手服', 'セーラー服'],
-        },
-      ],
-      0x9E3779B9,
-    )
-    expect(collapsed).toHaveLength(2)
-    expect(collapsed).toContain('Rooftop')
+    expect(getCachedHomeSearchEntries()).toBe(a)
   })
 })

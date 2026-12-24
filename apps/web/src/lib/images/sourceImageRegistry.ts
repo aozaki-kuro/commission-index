@@ -1,4 +1,4 @@
-import process from 'node:process'
+import { cachedOutsideDev } from '@data/cachedOutsideDev'
 import {
   collectHiddenCommissionIds,
   getGeneratedFactSourceContent,
@@ -9,21 +9,19 @@ interface SourceImageModule {
   default: ImageMetadata
 }
 
-export interface SourceImageRecord {
+interface SourceImageRecord {
   commissionId: number
   metadata: ImageMetadata
 }
 
-export interface SourceImageLookup {
+interface SourceImageLookup {
   byCommissionId: Map<number, ImageMetadata>
 }
 
-const isDevelopment = process.env.NODE_ENV === 'development'
 const generatedImageModulePrefix = '/generated/'
 const SOURCE_IMAGE_MODULES = import.meta.glob<SourceImageModule>('/generated/source-images/**/*.{jpg,jpeg,png}', {
   eager: true,
 })
-let cachedSourceImageLookup: SourceImageLookup | null = null
 
 function buildSourceImageRecords(): SourceImageRecord[] {
   // The manifest links each image to its commission by integer ID. Filenames are
@@ -51,17 +49,7 @@ export function requireSourceImageMetadata(modulePath: string, module: SourceIma
   return module.default
 }
 
-function getSourceImageLookup() {
-  if (isDevelopment) {
-    return buildSourceImageLookup(buildSourceImageRecords())
-  }
-
-  if (!cachedSourceImageLookup) {
-    cachedSourceImageLookup = buildSourceImageLookup(buildSourceImageRecords())
-  }
-
-  return cachedSourceImageLookup
-}
+const getSourceImageLookup = cachedOutsideDev(() => buildSourceImageLookup(buildSourceImageRecords()))
 
 export function buildSourceImageLookup(records: SourceImageRecord[]): SourceImageLookup {
   const byCommissionId = new Map<number, ImageMetadata>()

@@ -1,15 +1,14 @@
-export interface DisplayLinksInput {
+interface DisplayLinksInput {
   links: string[]
   designLink?: string | null
 }
 
-export interface DisplayLink {
+interface DisplayLink {
   type: string
   url: string
 }
 
-export interface DisplayLinksSelection {
-  hasDesign: boolean
+interface DisplayLinksSelection {
   mainLinks: DisplayLink[]
   designLink: string | null
 }
@@ -75,8 +74,9 @@ export function selectDisplayLinks({
   const designLink = rawDesignLink && isWebUrl(rawDesignLink)
     ? rawDesignLink
     : null
-  const hasDesign = designLink !== null
-  const maxLinks = hasDesign ? 2 : 3
+  const maxLinks = designLink !== null
+    ? 2
+    : 3
 
   const buckets: Record<string, string[]> = {}
   const otherBuckets = new Map<string, string[]>()
@@ -112,13 +112,7 @@ export function selectDisplayLinks({
   }
 
   return {
-    hasDesign,
     mainLinks: flat.slice(0, maxLinks),
     designLink,
   }
-}
-
-export function hasDisplayableLinks(props: DisplayLinksInput) {
-  const { mainLinks, designLink } = selectDisplayLinks(props)
-  return mainLinks.length > 0 || Boolean(designLink)
 }

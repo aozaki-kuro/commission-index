@@ -4,7 +4,6 @@ import {
   normalizeCharacterAliases,
   normalizeCharacterAliasKey,
   normalizeCharacterAliasName,
-  parseCharacterAliasesJson,
 } from '@commission-index/domain'
 import { cachedOutsideDev } from './cachedOutsideDev'
 import { getGeneratedFactSourceContent } from './generatedFactSource'
@@ -20,7 +19,7 @@ function loadCharacterAliases(): CharacterAliasEntry[] {
     if (!key)
       return
 
-    const aliases = parseCharacterAliasesJson(JSON.stringify(row.aliases))
+    const aliases = normalizeCharacterAliases(row.aliases)
     const previous = aliasMap.get(key)
     aliasMap.set(key, {
       characterName: previous?.characterName ?? normalizedCharacterName,
@@ -39,6 +38,6 @@ function loadCharacterAliases(): CharacterAliasEntry[] {
 
 export const getCharacterAliases: () => CharacterAliasEntry[] = cachedOutsideDev(loadCharacterAliases)
 
-export function getCharacterAliasesMap() {
-  return buildCharacterAliasesMap(getCharacterAliases())
-}
+export const getCharacterAliasesMap: () => Map<string, string[]> = cachedOutsideDev(() =>
+  buildCharacterAliasesMap(getCharacterAliases()),
+)

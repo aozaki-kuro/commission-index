@@ -3,12 +3,10 @@ import { normalizeWebLocale } from '../../../config/locales'
 
 type HomeSearchLocale = WebLocale
 
-export interface HomeSearchControls {
-  searchPlaceholder: string
+interface HomeSearchControls {
   searchInputPlaceholder: string
   searchCommissions: string
   searchAndTagsLabel: string
-  browseKeywordsLabel: string
   browseKeywordsTitle: string
   clearSearch: string
   loadArchivedCharacters: string
@@ -29,11 +27,9 @@ export interface HomeSearchControls {
 
 const HOME_SEARCH_CONTROLS: Record<HomeSearchLocale, HomeSearchControls> = {
   'en': {
-    searchPlaceholder: 'Search',
     searchInputPlaceholder: 'Search works, artists, tags...',
     searchCommissions: 'Search commissions',
     searchAndTagsLabel: 'Search & Tags',
-    browseKeywordsLabel: 'All',
     browseKeywordsTitle: 'Tags',
     clearSearch: 'Clear search',
     loadArchivedCharacters: 'Load',
@@ -59,11 +55,9 @@ const HOME_SEARCH_CONTROLS: Record<HomeSearchLocale, HomeSearchControls> = {
         : 'es'} hidden.`,
   },
   'zh-tw': {
-    searchPlaceholder: '搜尋',
     searchInputPlaceholder: '搜尋角色、繪師或標籤...',
     searchCommissions: '搜尋委託',
     searchAndTagsLabel: '搜尋與標籤',
-    browseKeywordsLabel: '全部',
     browseKeywordsTitle: '標籤',
     clearSearch: '清除搜尋',
     loadArchivedCharacters: '載入',
@@ -83,11 +77,9 @@ const HOME_SEARCH_CONTROLS: Record<HomeSearchLocale, HomeSearchControls> = {
     formatHiddenArchivedResultsNotice: count => `另有 ${count} 筆停更結果未展開。`,
   },
   'ja': {
-    searchPlaceholder: '検索',
     searchInputPlaceholder: 'キャラ・作者・タグを検索...',
     searchCommissions: 'コミッションを検索',
     searchAndTagsLabel: '検索とタグ',
-    browseKeywordsLabel: 'すべて',
     browseKeywordsTitle: 'タグ',
     clearSearch: '検索をクリア',
     loadArchivedCharacters: '読み込む',
@@ -108,8 +100,6 @@ const HOME_SEARCH_CONTROLS: Record<HomeSearchLocale, HomeSearchControls> = {
   },
 }
 
-export const normalizeHomeSearchLocale: (locale?: string | null) => HomeSearchLocale = normalizeWebLocale
-
 export function resolveHomeSearchControls(locale?: string | null) {
-  return HOME_SEARCH_CONTROLS[normalizeHomeSearchLocale(locale)]
+  return HOME_SEARCH_CONTROLS[normalizeWebLocale(locale)]
 }

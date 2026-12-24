@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { hasDisplayableLinks, selectDisplayLinks } from './linkDisplay'
+import { selectDisplayLinks } from './linkDisplay'
 
 describe('linkDisplay', () => {
   it('orders links by platform priority and numbers duplicate hosts', () => {
@@ -13,7 +13,6 @@ describe('linkDisplay', () => {
     })
 
     expect(result).toEqual({
-      hasDesign: false,
       designLink: null,
       mainLinks: [
         { type: 'Twitter 1', url: 'https://x.com/user/status/1' },
@@ -33,7 +32,6 @@ describe('linkDisplay', () => {
       ],
     })
 
-    expect(result.hasDesign).toBe(true)
     expect(result.designLink).toBe('https://example.com/design')
     expect(result.mainLinks).toEqual([
       { type: 'Twitter', url: 'https://x.com/a' },
@@ -47,13 +45,8 @@ describe('linkDisplay', () => {
       links: ['javascript:alert(1)', '/relative/path', 'mailto:test@example.com'],
     }
     expect(selectDisplayLinks(invalid)).toEqual({
-      hasDesign: false,
       designLink: null,
       mainLinks: [],
     })
-    expect(hasDisplayableLinks(invalid)).toBe(false)
-    expect(hasDisplayableLinks({
-      links: ['https://example.com/post'],
-    })).toBe(true)
   })
 })

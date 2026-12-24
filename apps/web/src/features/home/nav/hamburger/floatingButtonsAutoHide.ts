@@ -1,11 +1,12 @@
 import { HAMBURGER_MENU_MOUNTED_CHANGE_EVENT, HAMBURGER_MENU_OPEN_CHANGE_EVENT } from '@features/home/events'
+import { isAgeGateOpen } from '@features/home/warning/ageGate'
 
 const HAMBURGER_SELECTOR = '[data-mobile-hamburger="true"]'
 const SEARCH_BROWSE_TRIGGER_SELECTOR = '#search-browse-trigger'
 const SEARCH_SECTION_SELECTOR = '#commission-search'
-const AGE_GATE_ROOT_SELECTOR = '[data-age-gate-root]'
 const HIDDEN_ATTRIBUTE = 'data-floating-hidden'
 const SEARCH_VISIBLE_ATTRIBUTE = 'data-floating-search-visible'
+const DESKTOP_MEDIA_QUERY = '(min-width: 64rem)'
 
 // Cumulative travel in one direction before the state flips; absorbs touch jitter.
 const DIRECTION_THRESHOLD_PX = 8
@@ -15,12 +16,6 @@ const BOTTOM_TOLERANCE_PX = 1
 interface MountFloatingButtonsAutoHideOptions {
   win?: Window
   doc?: Document
-}
-
-function isAgeGateOpen(doc: Document) {
-  if (doc.documentElement.dataset.ageGateOpen === 'true')
-    return true
-  return doc.querySelector<HTMLElement>(AGE_GATE_ROOT_SELECTOR)?.dataset.state === 'open'
 }
 
 export function mountFloatingButtonsAutoHide({
@@ -34,10 +29,16 @@ export function mountFloatingButtonsAutoHide({
   if (!hamburger)
     return () => {}
 
+  const desktopMedia = typeof win.matchMedia === 'function'
+    ? win.matchMedia(DESKTOP_MEDIA_QUERY)
+    : null
+  const isDesktop = () => desktopMedia?.matches ?? false
+
   let lastY = win.scrollY
   let travel = 0
   let rafId: number | null = null
   let observer: IntersectionObserver | null = null
+  let active = false
 
   const isHamburgerActive = () =>
     hamburger.dataset.mobileHamburgerMounted === 'true'
@@ -93,16 +94,18 @@ export function mountFloatingButtonsAutoHide({
   const isPinnedVisible = () => {
     if (isHamburgerActive())
       return true
-    const active = doc.activeElement
+    const activeEl = doc.activeElement
     // Pointer taps also focus buttons/summaries (Chrome) and scrolling never blurs them, so only
     // keyboard-originated focus may pin; otherwise one toggle tap would disable auto-hide for good.
-    if (active && hamburger.contains(active) && active.matches(':focus-visible'))
+    if (activeEl && hamburger.contains(activeEl) && activeEl.matches(':focus-visible'))
       return true
     return isAgeGateOpen(doc)
   }
 
   const update = () => {
     rafId = null
+    if (!active)
+      return
     syncSearchVisible()
     const y = win.scrollY
     const delta = y - lastY
@@ -141,24 +144,32 @@ export function mountFloatingButtonsAutoHide({
     syncSearchVisible()
   }
 
-  syncSearchVisible()
-  if (topControlAnchor && typeof IntersectionObserver === 'function') {
-    observer = new IntersectionObserver(() => {
-      syncSearchVisible()
-    })
-    observer.observe(topControlAnchor)
-    if (fallbackAnchor && fallbackAnchor !== topControlAnchor)
-      observer.observe(fallbackAnchor)
+  const attachMobile = () => {
+    if (active)
+      return
+    active = true
+    lastY = win.scrollY
+    showNow()
+    if (topControlAnchor && typeof IntersectionObserver === 'function') {
+      observer = new IntersectionObserver(() => {
+        syncSearchVisible()
+      })
+      observer.observe(topControlAnchor)
+      if (fallbackAnchor && fallbackAnchor !== topControlAnchor)
+        observer.observe(fallbackAnchor)
+    }
+    win.addEventListener('scroll', onScroll, { passive: true })
+    win.addEventListener('resize', onResize, { passive: true })
+    win.addEventListener(HAMBURGER_MENU_MOUNTED_CHANGE_EVENT, showNow)
+    win.addEventListener(HAMBURGER_MENU_OPEN_CHANGE_EVENT, showNow)
+    hamburger.addEventListener('focusin', showNow)
+    hamburger.addEventListener('focusout', onRootFocusOut)
   }
 
-  win.addEventListener('scroll', onScroll, { passive: true })
-  win.addEventListener('resize', onResize, { passive: true })
-  win.addEventListener(HAMBURGER_MENU_MOUNTED_CHANGE_EVENT, showNow)
-  win.addEventListener(HAMBURGER_MENU_OPEN_CHANGE_EVENT, showNow)
-  hamburger.addEventListener('focusin', showNow)
-  hamburger.addEventListener('focusout', onRootFocusOut)
-
-  return () => {
+  const detachMobile = () => {
+    if (!active)
+      return
+    active = false
     observer?.disconnect()
     observer = null
     win.removeEventListener('scroll', onScroll)
@@ -170,5 +181,21 @@ export function mountFloatingButtonsAutoHide({
     if (rafId !== null)
       win.cancelAnimationFrame(rafId)
     rafId = null
+  }
+
+  const onDesktopMediaChange = (event: MediaQueryListEvent) => {
+    if (event.matches)
+      detachMobile()
+    else
+      attachMobile()
+  }
+
+  if (!isDesktop())
+    attachMobile()
+  desktopMedia?.addEventListener?.('change', onDesktopMediaChange)
+
+  return () => {
+    desktopMedia?.removeEventListener?.('change', onDesktopMediaChange)
+    detachMobile()
   }
 }

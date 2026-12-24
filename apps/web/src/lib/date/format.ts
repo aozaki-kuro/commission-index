@@ -1,17 +1,19 @@
-const COMPACT_DATE_PATTERN = /^\d{8}$/
-const DASH_PATTERN = /-/g
+const ISO_DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/
 
 /**
- * Parse a date string in "yyyyMMdd" format.
+ * Parse a validated ISO "yyyy-MM-dd" date string into a UTC Date.
  */
-export function parseDateString(dateStr: string): Date | null {
-  if (!COMPACT_DATE_PATTERN.test(dateStr))
+export function parseIsoDate(dateStr: string | null | undefined): Date | null {
+  if (!dateStr)
     return null
 
-  const year = Number.parseInt(dateStr.slice(0, 4), 10)
-  const month = Number.parseInt(dateStr.slice(4, 6), 10) - 1
-  const day = Number.parseInt(dateStr.slice(6, 8), 10)
+  const match = ISO_DATE_PATTERN.exec(dateStr)
+  if (!match)
+    return null
 
+  const year = Number.parseInt(match[1], 10)
+  const month = Number.parseInt(match[2], 10) - 1
+  const day = Number.parseInt(match[3], 10)
   const date = new Date(Date.UTC(year, month, day))
 
   return date.getUTCFullYear() === year && date.getUTCMonth() === month && date.getUTCDate() === day
@@ -20,21 +22,11 @@ export function parseDateString(dateStr: string): Date | null {
 }
 
 /**
- * Format a Date object.
+ * Format an ISO "yyyy-MM-dd" commission date as "yyyy/MM/dd", or "" if missing/invalid.
  */
-export function formatDate(date: Date, format: 'yyyy/MM/dd'): string {
-  if (format === 'yyyy/MM/dd') {
-    return date.toISOString().slice(0, 10).replace(DASH_PATTERN, '/')
-  }
-  throw new Error(`Unsupported date format: ${format}`)
-}
-
-/**
- * Parse and format a "yyyyMMdd" date string.
- */
-export function parseAndFormatDate(dateStr: string, format: 'yyyy/MM/dd'): string {
-  const date = parseDateString(dateStr)
+export function formatCommissionDate(dateStr: string | null | undefined): string {
+  const date = parseIsoDate(dateStr)
   return date
-    ? formatDate(date, format)
+    ? date.toISOString().slice(0, 10).replaceAll('-', '/')
     : ''
 }

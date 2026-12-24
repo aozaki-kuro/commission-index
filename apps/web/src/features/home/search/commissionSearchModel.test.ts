@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { resolveHomeSearchControls } from '@features/home/i18n/homeSearchControls'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { buildSearchIndex, computeFeaturedKeywordChips } from './commissionSearchIndex'
-import { computeSearchModel, getDomSnapshotKeyForMode, markAutoShowArchivedDone, resetModelState } from './commissionSearchModel'
+import { buildSearchIndex } from './commissionSearchIndex'
+import { computeSearchModel, markAutoShowArchivedDone, resetModelState } from './commissionSearchModel'
 
 vi.mock('@lib/analytics/track', () => ({
   trackRybbitEvent: vi.fn(),
@@ -14,12 +14,6 @@ describe('commissionSearchModel and index', () => {
   beforeEach(() => {
     document.body.innerHTML = ''
     resetModelState()
-  })
-
-  it('computes stable DOM snapshot keys across view modes and archived visibility', () => {
-    expect(getDomSnapshotKeyForMode({ mode: 'character', archivedVisible: false })).toBe('character:archived-hidden')
-    expect(getDomSnapshotKeyForMode({ mode: 'character', archivedVisible: true })).toBe('character:archived-visible')
-    expect(getDomSnapshotKeyForMode({ mode: 'timeline', archivedVisible: false })).toBe('timeline')
   })
 
   it('counts visible vs hidden archived matches and flags auto-show only for complete queries', () => {
@@ -136,37 +130,5 @@ describe('commissionSearchModel and index', () => {
     expect(second.entries).toBe(first.entries)
     expect(second.entries[0].element).toBeUndefined()
     expect(second.entries[1].sectionId).toBe('beta')
-  })
-
-  it('computes featured keyword chips collapsing aliases and capping at 6 items', () => {
-    expect(computeFeaturedKeywordChips([], [])).toEqual([])
-    expect(
-      computeFeaturedKeywordChips(
-        [
-          'Sailor Uniform',
-          'Rooftop',
-          '水手服',
-          'Orchard',
-        ],
-        [
-          {
-            term: 'Sailor Uniform',
-            aliases: ['水手服'],
-          },
-        ],
-      ),
-    ).toHaveLength(3)
-    expect(
-      computeFeaturedKeywordChips([
-        'k1',
-        'k2',
-        'k3',
-        'k4',
-        'k5',
-        'k6',
-        'k7',
-        'k8',
-      ], []),
-    ).toHaveLength(6)
   })
 })

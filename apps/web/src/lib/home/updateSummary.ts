@@ -1,12 +1,12 @@
-import type { Props } from '@data/types'
+import type { Props } from '@commission-index/domain'
 import { getCommissionEntryAnchorId } from '@lib/characters/nav'
 import {
   collectUniqueCommissions,
   flattenCommissions,
 } from '@lib/commissions'
-import { parseAndFormatDate } from '@lib/date/format'
+import { formatCommissionDate } from '@lib/date/format'
 
-export interface HomeUpdateEntry {
+interface HomeUpdateEntry {
   key: string
   character: string
   href: string
@@ -29,17 +29,12 @@ export function buildHomeUpdateSummary(commissionData: Props, activeCharacters: 
     activeCharacterSet.has(Character))
   const uniqueEntries = collectUniqueCommissions(latestEntries)
 
-  const entries = uniqueEntries.slice(0, 3).map((commission) => {
-    const compactDate = commission.commissionDate?.replaceAll('-', '') ?? ''
-    return {
-      key: commission.publicId,
-      character: commission.character,
-      href: `#${getCommissionEntryAnchorId(commission.character, commission.publicId)}`,
-      dateLabel: compactDate
-        ? parseAndFormatDate(compactDate, 'yyyy/MM/dd')
-        : '',
-    }
-  })
+  const entries = uniqueEntries.slice(0, 3).map(commission => ({
+    key: commission.publicId,
+    character: commission.character,
+    href: `#${getCommissionEntryAnchorId(commission.character, commission.publicId)}`,
+    dateLabel: formatCommissionDate(commission.commissionDate),
+  }))
 
   return {
     totalCommissions,

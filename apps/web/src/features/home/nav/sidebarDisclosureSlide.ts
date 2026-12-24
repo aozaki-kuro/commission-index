@@ -1,3 +1,5 @@
+import { prefersReducedMotion } from '@lib/utils/prefersReducedMotion'
+
 // Mirrors --ease-enter / --ease-exit in globals.css: the open uses the 240ms enter token, the close a quick exit.
 const OPEN_MS = 240
 const CLOSE_MS = 120
@@ -6,7 +8,7 @@ const CLOSE_EASING = 'ease-in'
 
 const CLIP_SELECTOR = '[data-sidebar-disclosure-clip]'
 
-export interface SidebarDisclosureSlide {
+interface SidebarDisclosureSlide {
   setOpen: (open: boolean) => void
   dispose: () => void
 }
@@ -28,7 +30,7 @@ export function mountSidebarDisclosureSlide(
   const canSlide = () => typeof details.animate === 'function'
     && typeof CSS !== 'undefined'
     && CSS.supports('selector(::details-content)')
-    && !win.matchMedia('(prefers-reduced-motion: reduce)').matches
+    && !prefersReducedMotion(win)
 
   const setOpen = (open: boolean) => {
     settleSlide?.()

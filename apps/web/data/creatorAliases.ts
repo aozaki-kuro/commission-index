@@ -1,5 +1,5 @@
 import type { CreatorAliasEntry } from '@commission-index/domain'
-import { normalizeCreatorName, parseAliasesJson } from '@commission-index/domain'
+import { buildCreatorAliasesMap, normalizeAliases, normalizeCreatorName } from '@commission-index/domain'
 import { cachedOutsideDev } from './cachedOutsideDev'
 import { getGeneratedFactSourceContent } from './generatedFactSource'
 
@@ -10,7 +10,7 @@ function loadCreatorAliases(): CreatorAliasEntry[] {
     if (!creatorName)
       return
 
-    const aliases = parseAliasesJson(JSON.stringify(row.aliases))
+    const aliases = normalizeAliases(row.aliases)
     aliasMap.set(
       creatorName,
       [
@@ -27,4 +27,6 @@ function loadCreatorAliases(): CreatorAliasEntry[] {
 
 export const getCreatorAliases: () => CreatorAliasEntry[] = cachedOutsideDev(loadCreatorAliases)
 
-export const normalizeCreatorSearchName = (value: string) => normalizeCreatorName(value)
+export const getCreatorAliasesMap: () => Map<string, string[]> = cachedOutsideDev(() =>
+  buildCreatorAliasesMap(getCreatorAliases()),
+)

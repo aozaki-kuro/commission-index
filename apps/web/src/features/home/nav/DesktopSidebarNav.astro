@@ -2,16 +2,11 @@
 import type { HomeLocaleMessages, HomeLocaleOption } from '@features/home/i18n/homeLocale'
 import type { CharacterNavItem } from '@lib/characters/nav'
 import { STYLES } from '@features/home/nav/hamburger/constants'
-import { buildCharacterNavItems } from '@lib/characters/nav'
 import { Icon } from 'astro-icon/components'
 
-interface CharacterDisplay {
-  DisplayName: string
-}
-
 interface DesktopSidebarNavProps {
-  active: CharacterDisplay[]
-  archived: CharacterDisplay[]
+  activeNavItems: CharacterNavItem[]
+  archivedNavItems: CharacterNavItem[]
   monthNavItems: CharacterNavItem[]
   locale: string
   localeOptions: HomeLocaleOption[]
@@ -19,11 +14,15 @@ interface DesktopSidebarNavProps {
   controls: HomeLocaleMessages['controls']
 }
 
-const { active, archived, monthNavItems, locale, localeOptions, localeSwitcherLabel, controls }
-  = Astro.props as DesktopSidebarNavProps
-
-const activeCharacterNavItems = buildCharacterNavItems(active)
-const archivedCharacterNavItems = buildCharacterNavItems(archived)
+const {
+  activeNavItems: activeCharacterNavItems,
+  archivedNavItems: archivedCharacterNavItems,
+  monthNavItems,
+  locale,
+  localeOptions,
+  localeSwitcherLabel,
+  controls,
+} = Astro.props as DesktopSidebarNavProps
 const sidebarLeadSlotClass = 'flex h-5 w-4 shrink-0 items-center justify-center'
 const sidebarIconClass = 'h-3.5 w-3.5'
 // Sidebar links and toggles share one ink and hover only through the site link opacity (`a`/`data-link-style`); a
