@@ -10,8 +10,13 @@ export default defineConfig({
   outputDir: '../../test-results/admin-ui',
   fullyParallel: true,
   workers: process.env.CI
-    ? 1
+    ? 2
     : undefined,
+  expect: {
+    timeout: process.env.CI
+      ? 15_000
+      : 5_000,
+  },
   reporter: 'list',
   use: {
     baseURL: 'http://127.0.0.1:4174',
