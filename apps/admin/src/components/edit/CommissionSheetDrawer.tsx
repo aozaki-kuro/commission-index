@@ -20,6 +20,7 @@ interface CommissionSheetDrawerProps {
   discardDescription: string
   discardGuardRef?: RefObject<DiscardGuard | null>
   onClose: () => void
+  onCloseAutoFocus?: (event: Event) => void
   open: boolean
   title: ReactNode
   titleAriaLabel?: string
@@ -31,6 +32,7 @@ export function CommissionSheetDrawer({
   discardDescription,
   discardGuardRef,
   onClose,
+  onCloseAutoFocus,
   open,
   title,
   titleAriaLabel,
@@ -75,7 +77,12 @@ export function CommissionSheetDrawer({
             handleRequestClose()
         }}
       >
-        <DialogContent variant="sheet" aria-describedby={undefined} onOverlayClick={handleRequestClose}>
+        <DialogContent
+          variant="sheet"
+          aria-describedby={undefined}
+          onCloseAutoFocus={onCloseAutoFocus}
+          onOverlayClick={handleRequestClose}
+        >
           <DialogHeader className="pt-[max(1rem,env(safe-area-inset-top))] sm:pt-4">
             <DialogTitle
               aria-label={titleAriaLabel}

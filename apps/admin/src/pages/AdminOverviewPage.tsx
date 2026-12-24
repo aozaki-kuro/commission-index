@@ -1,20 +1,33 @@
-import type { AdminCommissionSearchRow } from '@commission-index/domain'
+import type { AdminCommissionSearchRow, CharacterRow, CommissionRow } from '@commission-index/domain'
 import type { KeyboardEvent, ReactNode } from 'react'
+import type { DiscardGuard } from '../components/edit/CommissionSheetDrawer'
 import type { AdminOverviewPayload } from '../lib/adminApi'
-import { IconPencil } from '@tabler/icons-react'
+import { IconLoader2, IconPencil } from '@tabler/icons-react'
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { buttonStyles } from '../app/ui'
 import { AdminBootstrapStatus } from '../components/AdminBootstrapStatus'
+import { commissionEditDrawerCache, loadCommissionEditDrawer } from '../components/edit/commissionEditDrawerLoader'
 import { FloatingNotice } from '../components/FloatingNotice'
+import { useHasOpened } from '../hooks/useHasOpened'
 import { useWebsiteRebuildStatus } from '../hooks/useWebsiteRebuildStatus'
+import { fetchCharacterCommissionsAction } from '../lib/adminActions'
 import { AdminAnalyticsNotConfiguredError, fetchAdminInterest, fetchAdminLinkClicks, fetchAdminOverviewPayload, getAdminApiBaseUrl, readCachedAdminJson } from '../lib/adminApi'
+import { cn } from '../lib/cn'
 import { compareCommissionsByDate, formatCommissionPublicId, getCommissionAccessibleLabel, getCommissionTitle } from '../lib/commissionPresentation'
-import { requestCommissionEdit } from '../lib/editIntent'
+import { subscribeToDataUpdates } from '../lib/dataUpdateSignal'
 import { rankPopularCommissions } from '../lib/popularCommissions'
 import { getCommissionSourceImageUrl, readPreviewImageVersion, subscribePreviewImageVersion } from '../lib/sourceImagePreview'
 import { handleTabListKeyDown } from '../lib/tablistKeyboard'
 import { rankUnpublishedInterest } from '../lib/unpublishedInterest'
 import { dismissWebsiteRebuildNotice, queueWebsiteRebuild } from '../lib/websiteRebuild'
+
+const emptyCharacters: CharacterRow[] = []
+const emptySearchRows: AdminCommissionSearchRow[] = []
+
+interface EditSession {
+  commission: CommissionRow
+  seq: number
+}
 
 interface OverviewState {
   errorMessage: string | null
@@ -41,7 +54,9 @@ function createInitialOverviewState(): OverviewState {
 
 function overviewReducer(state: OverviewState, action: OverviewAction): OverviewState {
   switch (action.type) {
-    case 'loading': return { ...state, isLoading: true, errorMessage: null }
+    case 'loading': return state.isLoading && state.errorMessage === null
+      ? state
+      : { ...state, isLoading: true, errorMessage: null }
     case 'partial': return {
       ...state,
       partialPayload: {
@@ -141,27 +156,73 @@ const rankingTabs: Array<{ key: RankingKey, label: string }> = [
 ]
 const rankingTabKeys: readonly RankingKey[] = rankingTabs.map(tab => tab.key)
 
-export function AdminOverviewPage({ onNavigate }: { onNavigate: (path: string) => void }) {
+export function AdminOverviewPage() {
   const [state, dispatch] = useReducer(overviewReducer, undefined, createInitialOverviewState)
-  const [reloadToken, setReloadToken] = useState(0)
+  const [overviewReloadToken, setOverviewReloadToken] = useState(0)
+  const [analyticsReloadToken, setAnalyticsReloadToken] = useState(0)
+  const [editSession, setEditSession] = useState<EditSession | null>(null)
+  const [loadingCommissionId, setLoadingCommissionId] = useState<number | null>(null)
+  const [loadError, setLoadError] = useState<{ item: AdminCommissionSearchRow, message: string, retryable: boolean } | null>(null)
+  const editingCommission = editSession?.commission ?? null
+  const activeSessionSeq = editSession?.seq ?? null
+  const hasOpenedEditDrawer = useHasOpened(editSession !== null)
   const {
     hasPending,
     isDispatching,
     message: rebuildMessage,
     status: visibleRebuildStatus,
   } = useWebsiteRebuildStatus()
-  const reload = useCallback(() => setReloadToken(value => value + 1), [])
   const [activeRanking, setActiveRanking] = useState<RankingKey>('latest')
   const tablistRef = useRef<HTMLDivElement>(null)
-  const [interest, retryInterest] = useAnalyticsFeed('/api/admin/interest', fetchAdminInterest, reloadToken)
-  const [linkClicks, retryLinkClicks] = useAnalyticsFeed('/api/admin/link-clicks', fetchAdminLinkClicks, reloadToken)
+  const openRequestSeqRef = useRef(0)
+  const editSessionSeqRef = useRef(0)
+  const activeEditSessionSeqRef = useRef<number | null>(null)
+  const mountedRef = useRef(true)
+  const drawerDiscardGuardRef = useRef<DiscardGuard | null>(null)
+  const activeRankingRef = useRef<RankingKey>(activeRanking)
+  const loadingCommissionIdRef = useRef<number | null>(null)
+  const isOverviewLoadingRef = useRef(state.isLoading)
+  const lastOpenedRef = useRef<{ commissionId: number, tab: RankingKey } | null>(null)
+  const pendingFocusRestoreRef = useRef<{ commissionId: number, tab: RankingKey } | null>(null)
+  const reloadOverview = useCallback(() => {
+    isOverviewLoadingRef.current = true
+    dispatch({ type: 'loading' })
+    setOverviewReloadToken(value => value + 1)
+  }, [])
+  const reloadAll = useCallback(() => {
+    isOverviewLoadingRef.current = true
+    dispatch({ type: 'loading' })
+    setOverviewReloadToken(value => value + 1)
+    setAnalyticsReloadToken(value => value + 1)
+  }, [])
+  const [interest, retryInterest] = useAnalyticsFeed('/api/admin/interest', fetchAdminInterest, analyticsReloadToken)
+  const [linkClicks, retryLinkClicks] = useAnalyticsFeed('/api/admin/link-clicks', fetchAdminLinkClicks, analyticsReloadToken)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      openRequestSeqRef.current += 1
+      activeEditSessionSeqRef.current = null
+    }
+  }, [])
+
+  useEffect(() => {
+    activeRankingRef.current = activeRanking
+  }, [activeRanking])
+
+  useEffect(() => {
+    isOverviewLoadingRef.current = state.isLoading
+  }, [state.isLoading])
+
+  useEffect(() => subscribeToDataUpdates(reloadOverview), [reloadOverview])
 
   useEffect(() => {
     const controller = new AbortController()
     dispatch({ type: 'loading' })
     void fetchAdminOverviewPayload({
       signal: controller.signal,
-      preferPreloaded: reloadToken === 0,
+      preferPreloaded: overviewReloadToken === 0,
       onPartial: (partial) => {
         if (!controller.signal.aborted)
           dispatch({ type: 'partial', partial })
@@ -182,13 +243,13 @@ export function AdminOverviewPage({ onNavigate }: { onNavigate: (path: string) =
         }
       })
     return () => controller.abort()
-  }, [reloadToken])
+  }, [overviewReloadToken])
 
   const { payload, partialPayload } = state
-  const resolvedBootstrap = payload?.bootstrap ?? partialPayload.bootstrap ?? null
-  const resolvedAliases = payload?.aliases ?? partialPayload.aliases ?? null
-  const resolvedSuggestion = payload?.suggestion ?? partialPayload.suggestion ?? null
-  const resolvedHealth = payload?.health ?? partialPayload.health ?? null
+  const resolvedBootstrap = partialPayload.bootstrap ?? payload?.bootstrap ?? null
+  const resolvedAliases = partialPayload.aliases ?? payload?.aliases ?? null
+  const resolvedSuggestion = partialPayload.suggestion ?? payload?.suggestion ?? null
+  const resolvedHealth = partialPayload.health ?? payload?.health ?? null
   const characters = resolvedBootstrap?.characters
   const metrics = useMemo(() => {
     const count = (value: number | undefined) => value === undefined
@@ -237,11 +298,190 @@ export function AdminOverviewPage({ onNavigate }: { onNavigate: (path: string) =
       : [],
     [interest.payload, linkClicks.payload, searchRows],
   )
+  const activePanelRows = useMemo(() => {
+    if (activeRanking === 'latest') {
+      return latest
+    }
+    if (activeRanking === 'wanted') {
+      return mostWanted.map(entry => entry.row)
+    }
+    return popular.map(entry => entry.row)
+  }, [
+    activeRanking,
+    latest,
+    mostWanted,
+    popular,
+  ])
   const overviewLoading = !payload && state.isLoading
-  const openInEdit = (item: AdminCommissionSearchRow) => {
-    requestCommissionEdit({ commissionId: item.id, characterId: item.characterId })
-    onNavigate('/edit')
-  }
+
+  const cancelPendingOpen = useCallback(() => {
+    openRequestSeqRef.current += 1
+    loadingCommissionIdRef.current = null
+    setLoadingCommissionId(null)
+    setLoadError(null)
+  }, [])
+
+  const handleSelectRanking = useCallback((tab: RankingKey) => {
+    if (tab === activeRankingRef.current) {
+      return
+    }
+    activeRankingRef.current = tab
+    cancelPendingOpen()
+    pendingFocusRestoreRef.current = null
+    setActiveRanking(tab)
+  }, [cancelPendingOpen])
+
+  const prefetchEditDrawer = useCallback(() => {
+    void loadCommissionEditDrawer().catch(() => {})
+  }, [])
+
+  const fetchAndOpenCommission = useCallback((item: AdminCommissionSearchRow) => {
+    const seq = openRequestSeqRef.current + 1
+    openRequestSeqRef.current = seq
+    pendingFocusRestoreRef.current = null
+    loadingCommissionIdRef.current = item.id
+    setLoadingCommissionId(item.id)
+    setLoadError(null)
+
+    void Promise.all([
+      fetchCharacterCommissionsAction(item.characterId),
+      loadCommissionEditDrawer(),
+    ])
+      .then(([commissions]) => {
+        if (!mountedRef.current || openRequestSeqRef.current !== seq) {
+          return
+        }
+        const found = commissions.find(commission => commission.id === item.id)
+        loadingCommissionIdRef.current = null
+        setLoadingCommissionId(null)
+        if (found) {
+          lastOpenedRef.current = { commissionId: item.id, tab: activeRankingRef.current }
+          const sessionSeq = editSessionSeqRef.current + 1
+          editSessionSeqRef.current = sessionSeq
+          activeEditSessionSeqRef.current = sessionSeq
+          setEditSession({ commission: found, seq: sessionSeq })
+          return
+        }
+        setLoadError({
+          item,
+          message: 'This commission is no longer available.',
+          retryable: false,
+        })
+        reloadOverview()
+      })
+      .catch((error) => {
+        if (!mountedRef.current || openRequestSeqRef.current !== seq) {
+          return
+        }
+        loadingCommissionIdRef.current = null
+        setLoadingCommissionId(null)
+        setLoadError({
+          item,
+          message: error instanceof Error
+            ? error.message
+            : 'Could not load commission details.',
+          retryable: true,
+        })
+      })
+  }, [reloadOverview])
+
+  const handleOpenCommission = useCallback((item: AdminCommissionSearchRow) => {
+    if (editingCommission?.id === item.id || loadingCommissionIdRef.current === item.id) {
+      return
+    }
+    const startOpen = () => {
+      activeEditSessionSeqRef.current = null
+      setEditSession(null)
+      fetchAndOpenCommission(item)
+    }
+    const guard = drawerDiscardGuardRef.current
+    if (editingCommission !== null && guard) {
+      guard(startOpen)
+      return
+    }
+    startOpen()
+  }, [editingCommission, fetchAndOpenCommission])
+
+  const handleCloseDrawer = useCallback(() => {
+    cancelPendingOpen()
+    activeEditSessionSeqRef.current = null
+    setEditSession(null)
+  }, [cancelPendingOpen])
+
+  const handleDrawerSaveSuccessForSession = useCallback((sessionSeq: number | null, updated: CommissionRow) => {
+    if (sessionSeq !== null && activeEditSessionSeqRef.current === sessionSeq) {
+      setEditSession(current => current && current.seq === sessionSeq && current.commission.id === updated.id
+        ? { ...current, commission: updated }
+        : current)
+    }
+    reloadOverview()
+  }, [reloadOverview])
+
+  const handleDrawerDeleteForSession = useCallback((sessionSeq: number | null) => {
+    if (sessionSeq !== null && activeEditSessionSeqRef.current === sessionSeq) {
+      cancelPendingOpen()
+      activeEditSessionSeqRef.current = null
+      setEditSession(null)
+    }
+    reloadOverview()
+  }, [cancelPendingOpen, reloadOverview])
+
+  const handleDrawerSaveSuccess = useCallback((updated: CommissionRow) => {
+    handleDrawerSaveSuccessForSession(activeSessionSeq, updated)
+  }, [activeSessionSeq, handleDrawerSaveSuccessForSession])
+
+  const handleDrawerDelete = useCallback(() => {
+    handleDrawerDeleteForSession(activeSessionSeq)
+  }, [activeSessionSeq, handleDrawerDeleteForSession])
+
+  const handleDrawerCloseAutoFocus = useCallback((event: Event) => {
+    if (loadingCommissionIdRef.current !== null) {
+      return
+    }
+    const target = lastOpenedRef.current
+    if (!target) {
+      return
+    }
+    event.preventDefault()
+    const panel = document.getElementById(`overview-panel-${target.tab}`)
+    const card = panel?.querySelector<HTMLButtonElement>(
+      `button[data-overview-commission-id="${target.commissionId}"]`,
+    )
+    if (card) {
+      card.focus()
+      // Keep watching while an overview reload is in flight (e.g. immediately after delete/save)
+      // in case the card disappears when the fresh payload arrives.
+      pendingFocusRestoreRef.current = isOverviewLoadingRef.current
+        ? target
+        : null
+      return
+    }
+    document.getElementById(`overview-tab-${target.tab}`)?.focus()
+    pendingFocusRestoreRef.current = null
+  }, [])
+
+  useEffect(() => {
+    if (editingCommission !== null || pendingFocusRestoreRef.current === null) {
+      return
+    }
+    const pending = pendingFocusRestoreRef.current
+    const stillVisible = activePanelRows.some(row => row.id === pending.commissionId)
+    if (!stillVisible) {
+      const active = document.activeElement
+      if (!active || active === document.body || active === document.documentElement) {
+        document.getElementById(`overview-tab-${pending.tab}`)?.focus()
+      }
+      pendingFocusRestoreRef.current = null
+    }
+    else if (!state.isLoading) {
+      pendingFocusRestoreRef.current = null
+    }
+  }, [
+    activePanelRows,
+    editingCommission,
+    state.isLoading,
+  ])
+
   const renderItems = (items: Array<{ row: AdminCommissionSearchRow, metrics?: ListMetric[] }>, isVisiblePanel: boolean) => (
     <ol className={galleryStyles}>
       {items.map(({ row, metrics: itemMetrics }, index) => (
@@ -249,7 +489,10 @@ export function AdminOverviewPage({ onNavigate }: { onNavigate: (path: string) =
           key={row.id}
           item={row}
           metrics={itemMetrics}
-          onEdit={openInEdit}
+          isLoading={loadingCommissionId === row.id}
+          isSelected={editingCommission?.id === row.id}
+          onEdit={handleOpenCommission}
+          onPrefetch={prefetchEditDrawer}
           isVisiblePanel={isVisiblePanel}
           priority={isVisiblePanel && index < 3}
         />
@@ -262,7 +505,7 @@ export function AdminOverviewPage({ onNavigate }: { onNavigate: (path: string) =
       activeTab: activeRanking,
       event,
       getTabId: key => `overview-tab-${key}`,
-      onSelect: setActiveRanking,
+      onSelect: handleSelectRanking,
       tablistRef,
       tabs: rankingTabKeys,
     })
@@ -317,9 +560,11 @@ export function AdminOverviewPage({ onNavigate }: { onNavigate: (path: string) =
     },
   }
 
+  const EditDrawer = commissionEditDrawerCache.Component
+
   return (
     <div className="grid min-w-0 items-start gap-7 @min-[50rem]/workspace:grid-cols-[minmax(0,1fr)_17rem] @min-[50rem]/workspace:gap-x-8">
-      <AdminBootstrapStatus errorMessage={state.errorMessage} isLoading={state.isLoading} hasPayload={payload !== null} onRetry={reload} />
+      <AdminBootstrapStatus errorMessage={state.errorMessage} isLoading={state.isLoading} hasPayload={payload !== null} onRetry={reloadAll} />
       {(visibleRebuildStatus === 'success' || visibleRebuildStatus === 'error' || visibleRebuildStatus === 'unconfirmed') && (
         <FloatingNotice
           placement={visibleRebuildStatus === 'success'
@@ -331,6 +576,20 @@ export function AdminOverviewPage({ onNavigate }: { onNavigate: (path: string) =
           onDismiss={dismissWebsiteRebuildNotice}
         >
           {rebuildMessage}
+        </FloatingNotice>
+      )}
+      {loadError && (
+        <FloatingNotice tone="error" onDismiss={() => setLoadError(null)}>
+          <p className="text-inherit">{loadError.message}</p>
+          {loadError.retryable && (
+            <button
+              type="button"
+              onClick={() => handleOpenCommission(loadError.item)}
+              className="mt-2 rounded-sm font-medium underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2"
+            >
+              Try again
+            </button>
+          )}
         </FloatingNotice>
       )}
 
@@ -396,7 +655,7 @@ export function AdminOverviewPage({ onNavigate }: { onNavigate: (path: string) =
                 </div>
               )}
             </dl>
-            <button type="button" onClick={reload} disabled={state.isLoading} className={`${buttonStyles.secondary} mt-3 min-w-28`}>{state.isLoading ? 'Checking…' : 'Refresh data'}</button>
+            <button type="button" onClick={reloadAll} disabled={state.isLoading} className={`${buttonStyles.secondary} mt-3 min-w-28`}>{state.isLoading ? 'Checking…' : 'Refresh data'}</button>
           </details>
         </div>
       </section>
@@ -422,7 +681,7 @@ export function AdminOverviewPage({ onNavigate }: { onNavigate: (path: string) =
                 tabIndex={activeRanking === tab.key
                   ? 0
                   : -1}
-                onClick={() => setActiveRanking(tab.key)}
+                onClick={() => handleSelectRanking(tab.key)}
                 className={`
                   inline-flex min-h-11 min-w-0 items-center justify-center rounded-md px-2 py-2 text-caption font-medium transition
                   focus-visible:outline-2 focus-visible:outline-offset-2 sm:px-4 sm:text-sm
@@ -452,6 +711,20 @@ export function AdminOverviewPage({ onNavigate }: { onNavigate: (path: string) =
           </div>
         ))}
       </section>
+
+      {hasOpenedEditDrawer && EditDrawer && (
+        <EditDrawer
+          open={editSession !== null}
+          commission={editingCommission}
+          characters={characters ?? emptyCharacters}
+          commissionSearchRows={searchRows ?? emptySearchRows}
+          discardGuardRef={drawerDiscardGuardRef}
+          onClose={handleCloseDrawer}
+          onCloseAutoFocus={handleDrawerCloseAutoFocus}
+          onDelete={handleDrawerDelete}
+          onSaveSuccess={handleDrawerSaveSuccess}
+        />
+      )}
     </div>
   )
 }
@@ -490,11 +763,23 @@ interface ListMetric {
   value: number | null
 }
 
-// The whole card opens the commission in the edit drawer; the pencil only marks it as editable.
-function CommissionCard({ item, metrics = [], onEdit, isVisiblePanel = true, priority = false }: {
+// Standalone elevated surface card: the whole button opens the inline edit drawer; the right icon signals edit/loading/selected state.
+function CommissionCard({
+  item,
+  metrics = [],
+  isLoading = false,
+  isSelected = false,
+  onEdit,
+  onPrefetch,
+  isVisiblePanel = true,
+  priority = false,
+}: {
   item: AdminCommissionSearchRow
   metrics?: ListMetric[]
+  isLoading?: boolean
+  isSelected?: boolean
   onEdit: (item: AdminCommissionSearchRow) => void
+  onPrefetch: () => void
   isVisiblePanel?: boolean
   priority?: boolean
 }) {
@@ -507,9 +792,20 @@ function CommissionCard({ item, metrics = [], onEdit, isVisiblePanel = true, pri
     <li className="min-w-0">
       <button
         type="button"
+        data-overview-commission-id={item.id}
+        aria-busy={isLoading || undefined}
         onClick={() => onEdit(item)}
+        onMouseEnter={onPrefetch}
+        onFocus={onPrefetch}
         aria-label={`Edit ${getCommissionAccessibleLabel(item)}`}
-        className="group block w-full min-w-0 rounded-md text-left focus-visible:outline-2 focus-visible:outline-offset-4"
+        className={cn(
+          'group admin-surface flex h-full w-full min-w-0 flex-col overflow-hidden rounded-xl border text-left transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2',
+          isSelected
+            ? 'border-blue-500 ring-2 ring-blue-500 dark:border-blue-400 dark:ring-blue-400'
+            : isLoading
+              ? 'cursor-progress border-gray-400 dark:border-gray-600'
+              : 'border-gray-200 hover:border-gray-400 dark:border-gray-800 dark:hover:border-gray-600',
+        )}
       >
         <img
           src={getCommissionSourceImageUrl(item.id, imageVersion, item.sourceImageHash)}
@@ -519,25 +815,39 @@ function CommissionCard({ item, metrics = [], onEdit, isVisiblePanel = true, pri
           fetchPriority={priority ? 'high' : undefined}
           width={1280}
           height={525}
-          className="aspect-1280/525 w-full rounded-md bg-gray-100 object-cover dark:bg-gray-800"
+          className="block aspect-1280/525 w-full border-b border-gray-200 bg-gray-100 object-cover dark:border-gray-800 dark:bg-gray-800"
         />
-        <span className="mt-2.5 flex min-w-0 items-center justify-between gap-3">
-          <span className="min-w-0 truncate text-sm font-medium tabular-nums text-gray-800 dark:text-gray-100" title={title}>{title}</span>
-          <IconPencil className="size-4 shrink-0 text-gray-400 transition group-hover:text-gray-900 dark:text-gray-500 dark:group-hover:text-gray-100" stroke={1.8} aria-hidden="true" />
-        </span>
-        <span className="mt-1 flex min-w-0 items-center justify-between gap-3 text-caption text-gray-500 dark:text-gray-400">
-          <span className="min-w-0 truncate">{item.characterName}</span>
-          {/* The short ID stays flush right on every card; metrics sit to its left. */}
-          <span className="flex shrink-0 items-center gap-3 tabular-nums">
-            {metrics.map(metric => (
-              <span key={metric.label}>
-                <span className="font-medium text-gray-900 dark:text-gray-100">{metric.value ?? '—'}</span>
-                {` ${metric.value === 1
-                  ? metric.label
-                  : `${metric.label}s`}`}
-              </span>
-            ))}
-            <span title={item.publicId}>{`#${formatCommissionPublicId(item.publicId)}`}</span>
+        <span className="flex w-full min-w-0 flex-1 flex-col gap-1 px-3.5 py-3">
+          <span className="flex min-w-0 items-center justify-between gap-2">
+            <span className="min-w-0 truncate text-sm font-medium tabular-nums text-gray-900 dark:text-gray-100" title={title}>{title}</span>
+            {isLoading
+              ? <IconLoader2 className="size-4 shrink-0 text-gray-500 motion-safe:animate-spin dark:text-gray-400" stroke={1.8} aria-hidden="true" />
+              : (
+                  <IconPencil
+                    className={cn(
+                      'size-4 shrink-0',
+                      isSelected
+                        ? 'text-blue-600 dark:text-blue-400'
+                        : 'text-gray-400 transition-colors group-hover:text-gray-900 group-focus-visible:text-gray-900 dark:text-gray-500 dark:group-hover:text-gray-100 dark:group-focus-visible:text-gray-100',
+                    )}
+                    stroke={1.8}
+                    aria-hidden="true"
+                  />
+                )}
+          </span>
+          <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-caption text-gray-500 dark:text-gray-400">
+            <span className="min-w-0 truncate">{item.characterName}</span>
+            <span className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-1 tabular-nums">
+              {metrics.map(metric => (
+                <span key={metric.label}>
+                  <span className="font-medium text-gray-900 dark:text-gray-100">{metric.value ?? '—'}</span>
+                  {` ${metric.value === 1
+                    ? metric.label
+                    : `${metric.label}s`}`}
+                </span>
+              ))}
+              <span className="whitespace-nowrap" title={item.publicId}>{`#${formatCommissionPublicId(item.publicId)}`}</span>
+            </span>
           </span>
         </span>
       </button>

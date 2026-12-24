@@ -275,7 +275,7 @@ export function App() {
   }
 
   const page = {
-    overview: <AdminOverviewPage onNavigate={navigateTo} />,
+    overview: <AdminOverviewPage />,
     edit: <AdminEditPage onReady={handlePageReady} />,
     aliases: <AdminAliasesPage />,
     suggestion: <AdminSuggestionPage />,

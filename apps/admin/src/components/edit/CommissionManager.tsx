@@ -26,7 +26,6 @@ import { useHasOpened } from '../../hooks/useHasOpened'
 import { arrayMove, useNativeDragReorder } from '../../hooks/useNativeDragReorder'
 import { compareCommissionsByDate, formatCommissionPublicId, getCommissionAccessibleLabel } from '../../lib/commissionPresentation'
 import { notifyDataUpdate } from '../../lib/dataUpdateSignal'
-import { consumeCommissionEditRequest } from '../../lib/editIntent'
 import { markPendingRebuild } from '../../lib/pendingRebuildSignal'
 import { normalizeAdminSearchQuery } from '../../lib/search/adminCommissionSearch'
 import { DropIndicator } from '../DropIndicator'
@@ -332,19 +331,6 @@ export function CommissionManager({
     loadedCommissions,
     markCharacterLoadFailed,
   ])
-
-  // Overview's Edit buttons hand over a commission to open once this page has data.
-  useEffect(() => {
-    if (isInitialLoading) {
-      return
-    }
-    const request = consumeCommissionEditRequest()
-    if (request && !isInitialError) {
-      void loadCommissionEditDrawer()
-      // Deferred so the selection is an event-like update, not a state write during the effect.
-      queueMicrotask(() => handleSearchResultSelect(request.commissionId, request.characterId))
-    }
-  }, [handleSearchResultSelect, isInitialError, isInitialLoading])
 
   // Switching records unmounts the open form, so a dirty draft must be confirmed first.
   const requestSearchResultSelect = useCallback((commissionId: number, characterId: number) => {

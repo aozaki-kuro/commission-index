@@ -2,7 +2,6 @@
 import type { AdminCommissionSearchRow, CharacterRow, CommissionRow } from '@commission-index/domain'
 import { act, createElement } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { consumeCommissionEditRequest, requestCommissionEdit } from '../../lib/editIntent'
 import { createDomHarness, setInputValue } from '../../test/domHarness'
 import { FloatingNoticeProvider } from '../FloatingNotice'
 import { CommissionManager } from './CommissionManager'
@@ -218,19 +217,12 @@ describe('commission manager search and disclosure lifecycle', () => {
     expect(api.refresh).not.toHaveBeenCalled()
   })
 
-  it('searches bootstrap rows without fetching, updates local save/delete overlay even across refresh, and handles editIntent', async () => {
-    requestCommissionEdit({ commissionId: 2, characterId: 2 })
+  it('searches bootstrap rows without fetching and updates local save/delete overlay even across refresh', async () => {
     await render()
-    await vi.waitFor(() => expect(dom.container.querySelector('[role="dialog"]')?.textContent).toContain('Editing 2'))
-    expect(consumeCommissionEditRequest()).toBeNull()
-    await act(async () => [
-      ...dom.container.querySelectorAll('button'),
-    ].find(b => b.textContent === 'Close editor')!.click())
-    api.load.mockClear()
-
-    expect(api.load).not.toHaveBeenCalled()
     await search('Second')
+    expect(api.load).not.toHaveBeenCalled()
     await act(async () => dom.container.querySelector<HTMLButtonElement>('[aria-label="Search results"] button')!.click())
+    await vi.waitFor(() => expect(dom.container.querySelector('[role="dialog"]')?.textContent).toContain('Editing 2'))
     await act(async () => [
       ...dom.container.querySelectorAll('button'),
     ].find(b => b.textContent === 'Start delayed save')!.click())

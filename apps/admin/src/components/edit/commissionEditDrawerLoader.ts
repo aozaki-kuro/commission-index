@@ -1,0 +1,50 @@
+import type { ComponentProps, ComponentType } from 'react'
+import type { CommissionEditDrawer as CommissionEditDrawerComponent } from './CommissionEditDrawer'
+
+export type CommissionEditDrawerType = ComponentType<ComponentProps<typeof CommissionEditDrawerComponent>>
+export type CommissionEditDrawerLoader = () => Promise<{ CommissionEditDrawer: CommissionEditDrawerType }>
+
+const defaultImportEditDrawer: CommissionEditDrawerLoader = () =>
+  import('./CommissionEditDrawer')
+
+let editDrawerImporter: CommissionEditDrawerLoader = defaultImportEditDrawer
+let editDrawerModule: Promise<CommissionEditDrawerType> | null = null
+
+// Kept as a module-level property read (not React state or a render-time getter call)
+// so react-hooks/static-components does not treat the loaded component as created during render.
+export const commissionEditDrawerCache: { Component: CommissionEditDrawerType | null } = {
+  Component: null,
+}
+
+// Cache success only: a failed chunk fetch must stay retryable on the next click, not poison the session.
+export function loadCommissionEditDrawer(): Promise<CommissionEditDrawerType> {
+  if (commissionEditDrawerCache.Component) {
+    return Promise.resolve(commissionEditDrawerCache.Component)
+  }
+  if (!editDrawerModule) {
+    const pending = editDrawerImporter().then(
+      (module) => {
+        if (editDrawerModule === pending) {
+          commissionEditDrawerCache.Component = module.CommissionEditDrawer
+        }
+        return module.CommissionEditDrawer
+      },
+      (error: unknown) => {
+        if (editDrawerModule === pending) {
+          editDrawerModule = null
+        }
+        throw error
+      },
+    )
+    editDrawerModule = pending
+  }
+  return editDrawerModule
+}
+
+export function resetCommissionEditDrawerLoaderForTest(
+  importer: CommissionEditDrawerLoader = defaultImportEditDrawer,
+) {
+  editDrawerImporter = importer
+  editDrawerModule = null
+  commissionEditDrawerCache.Component = null
+}
