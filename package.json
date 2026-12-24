@@ -5,6 +5,7 @@
   "private": true,
   "packageManager": "pnpm@12.30.1",
   "author": "Crystallize",
+  "license": "SEE LICENSE IN LICENSE",
   "scripts": {
     "web:fact-source:export": "pnpm -C apps/admin-worker web:fact-source:export",
     "web:fact-source:sync-images": "pnpm -C apps/web fact-source:sync-images",
