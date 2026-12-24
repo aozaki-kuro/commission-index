@@ -1,4 +1,4 @@
-import type { AdminBootstrapData, AdminCommissionSearchRow } from '@commission-index/domain'
+import type { AdminBootstrapData, AdminCommissionSearchRow, CommissionRow } from '@commission-index/domain'
 import type { Page } from '@playwright/test'
 import { expect, test } from '@playwright/test'
 import { mockAdminApi } from './helpers'
@@ -161,23 +161,198 @@ test('overview analytics isolate 502 failures and recover on retry', async ({ pa
   await expect(popular.getByRole('listitem')).toHaveCount(4)
 })
 
-test('an overview card opens its commission in the edit drawer without a full reload', async ({ page }) => {
-  await mockAdminApi(page)
-  await page.goto('/')
-  await page.getByRole('heading', { level: 1, name: 'Admin Overview' }).waitFor()
-  const card = page.getByRole('tabpanel', { name: 'Latest' }).getByRole('button', { name: /^Edit 2026-08-15 · Nanashi/ })
-  await card.waitFor()
+function createInlineEditFixtures(): CommissionRow[] {
+  return [
+    {
+      id: 1,
+      publicId: '00000000-0000-4000-8000-000000000001',
+      characterId: 1,
+      characterName: 'Aster',
+      commissionDate: '2026-09-29',
+      creatorName: 'Nanashi',
+      workGroupId: 'fixture-group',
+      partNumber: 1,
+      fileName: '20260929_Nanashi_Aster_1',
+      links: ['https://example.com/work/1'],
+      design: 'https://example.com/design/1',
+      description: 'Full body',
+      keyword: 'Summer, Studio, Rain',
+      hidden: false,
+    },
+    {
+      id: 2,
+      publicId: '00000000-0000-4000-8000-000000000002',
+      characterId: 1,
+      characterName: 'Aster',
+      commissionDate: '2026-08-15',
+      creatorName: 'Nanashi',
+      workGroupId: 'fixture-group',
+      partNumber: 2,
+      fileName: '20260815_Nanashi_Aster_2',
+      links: [],
+      design: null,
+      description: null,
+      keyword: 'Summer, Winter',
+      hidden: false,
+    },
+  ]
+}
 
-  await page.evaluate(() => {
-    sessionStorage.removeItem('__admin-beforeunload')
-    window.addEventListener('beforeunload', () => {
-      sessionStorage.setItem('__admin-beforeunload', '1')
-    }, { once: true })
+async function mockInlineOverviewApi(page: Page) {
+  const liveCommissions = createInlineEditFixtures()
+  const counts = {
+    interestRequests: 0,
+    linkClickRequests: 0,
+  }
+
+  await mockAdminApi(page, {
+    bootstrap: () => ({
+      characters: [
+        {
+          id: 1,
+          name: 'Aster',
+          status: 'active',
+          sortOrder: 1,
+          commissionCount: liveCommissions.length,
+        },
+      ],
+      commissionSearchRows: liveCommissions.map(item => ({
+        ...item,
+        links: JSON.stringify(item.links),
+      })),
+      creatorAliases: [],
+    }),
+    commissions: () => liveCommissions,
+    onRoute: async (route, pathname, method) => {
+      if (method === 'GET' && pathname.endsWith('/interest')) {
+        counts.interestRequests += 1
+        return false
+      }
+      if (method === 'GET' && pathname.endsWith('/link-clicks')) {
+        counts.linkClickRequests += 1
+        return false
+      }
+      const commissionMatch = /\/commissions\/(\d+)$/.exec(pathname)
+      if (commissionMatch && method === 'PATCH') {
+        const id = Number(commissionMatch[1])
+        const body = route.request().postDataJSON() as {
+          creatorName?: string | null
+          links?: string
+        }
+        const target = liveCommissions.find(item => item.id === id)!
+        if (body.creatorName !== undefined) {
+          target.creatorName = body.creatorName
+        }
+        if (typeof body.links === 'string') {
+          target.links = body.links.split('\n').map(line => line.trim()).filter(Boolean)
+        }
+        await route.fulfill({
+          json: { status: 'success', message: 'Commission updated.' },
+        })
+        return true
+      }
+      if (commissionMatch && method === 'DELETE') {
+        const id = Number(commissionMatch[1])
+        const index = liveCommissions.findIndex(item => item.id === id)
+        if (index !== -1) {
+          liveCommissions.splice(index, 1)
+        }
+        await route.fulfill({
+          json: { status: 'success', message: 'Commission deleted.' },
+        })
+        return true
+      }
+      return false
+    },
   })
 
-  await card.click()
-  await page.getByRole('heading', { level: 1, name: 'Create & Edit' }).waitFor()
-  await expect(page).toHaveURL(/\/edit$/)
-  await expect(page.getByRole('dialog').getByLabel(/^Keywords/)).toHaveValue('Summer, Winter')
-  await expect.poll(async () => page.evaluate(() => sessionStorage.getItem('__admin-beforeunload'))).toBeNull()
+  return counts
+}
+
+test('an overview card edits inline without navigating away, updates lists, and flags pending rebuild', async ({ page }) => {
+  const counts = await mockInlineOverviewApi(page)
+
+  await page.goto('/')
+  await page.getByRole('heading', { level: 1, name: 'Admin Overview' }).waitFor()
+
+  // Opening and closing from Most wanted stays on `/`, preserves the active tab, and restores focus to the card.
+  const mostWanted = await openList(page, 'Most wanted')
+  const wantedCard = mostWanted.getByRole('button', { name: /^Edit 2026-08-15 · Nanashi/ })
+  await wantedCard.click()
+
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toBeVisible()
+  await expect(page).toHaveURL(/\/$/)
+  await expect(page.locator('h1')).toHaveText('Admin Overview')
+  await expect(dialog.getByLabel(/^Keywords/)).toHaveValue('Summer, Winter')
+
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(dialog).toBeHidden()
+  await expect(page).toHaveURL(/\/$/)
+  await expect(page.getByRole('heading', { level: 1, name: 'Admin Overview' })).toBeVisible()
+  await expect(page.getByRole('tab', { name: 'Most wanted', exact: true })).toHaveAttribute('aria-selected', 'true')
+  await expect(wantedCard).toBeVisible()
+  await expect(wantedCard).toBeFocused()
+
+  await expect(page.locator('#overview-panel-wanted')).toHaveAttribute('aria-busy', 'false')
+  await expect(page.locator('#overview-panel-popular')).toHaveAttribute('aria-busy', 'false')
+  const interestBeforeSave = counts.interestRequests
+  const linkClicksBeforeSave = counts.linkClickRequests
+
+  // Editing inline updates Overview lists without re-querying analytics, flags pending rebuild, and falls back focus to the active tab.
+  await wantedCard.click()
+  await expect(dialog).toBeVisible()
+  await dialog.getByLabel(/^Creator/).fill('Updated Artist')
+  await dialog.getByLabel(/^Links/).fill('https://example.com/work/2')
+  await dialog.getByRole('button', { name: 'Save changes', exact: true }).click()
+
+  await expect(dialog.getByRole('heading', { level: 2 })).toContainText('2026-08-15 · Updated Artist')
+  await expect(page.getByText('Saved changes are waiting to be published.')).toBeVisible()
+
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(dialog).toBeHidden()
+  await expect(page).toHaveURL(/\/$/)
+  await expect(page.getByRole('tab', { name: 'Most wanted', exact: true })).toHaveAttribute('aria-selected', 'true')
+  await expect(mostWanted).toContainText('No votes yet.')
+  await expect(page.getByRole('tab', { name: 'Most wanted', exact: true })).toBeFocused()
+  expect(counts.interestRequests).toBe(interestBeforeSave)
+  expect(counts.linkClickRequests).toBe(linkClicksBeforeSave)
+
+  const latest = await openList(page, 'Latest')
+  await expect(latest.getByRole('button', { name: /^Edit 2026-08-15 · Updated Artist/ })).toBeVisible()
+})
+
+test('an overview card deletes inline, refreshes the list, flags pending rebuild, and restores focus to the active tab', async ({ page }) => {
+  const counts = await mockInlineOverviewApi(page)
+
+  await page.goto('/')
+  await page.getByRole('heading', { level: 1, name: 'Admin Overview' }).waitFor()
+
+  const latest = page.getByRole('tabpanel', { name: 'Latest', exact: true })
+  const targetCard = latest.getByRole('button', { name: /^Edit 2026-08-15 · Nanashi/ })
+  await targetCard.waitFor()
+
+  await expect(page.locator('#overview-panel-wanted')).toHaveAttribute('aria-busy', 'false')
+  await expect(page.locator('#overview-panel-popular')).toHaveAttribute('aria-busy', 'false')
+  const interestBeforeDelete = counts.interestRequests
+  const linkClicksBeforeDelete = counts.linkClickRequests
+
+  await targetCard.click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toBeVisible()
+
+  await dialog.getByRole('button', { name: 'Delete', exact: true }).click()
+  const confirmDialog = page.getByRole('alertdialog')
+  await expect(confirmDialog).toBeVisible()
+  await confirmDialog.getByRole('button', { name: 'Delete', exact: true }).click()
+
+  await expect(confirmDialog).toBeHidden()
+  await expect(dialog).toBeHidden()
+  await expect(page).toHaveURL(/\/$/)
+  await expect(latest.getByRole('button', { name: /^Edit 2026-08-15 · Nanashi/ })).toHaveCount(0)
+  await expect(latest.getByRole('button', { name: /^Edit 2026-09-29 · Nanashi/ })).toBeVisible()
+  await expect(page.getByText('Saved changes are waiting to be published.')).toBeVisible()
+  await expect(page.getByRole('tab', { name: 'Latest', exact: true })).toBeFocused()
+  expect(counts.interestRequests).toBe(interestBeforeDelete)
+  expect(counts.linkClickRequests).toBe(linkClicksBeforeDelete)
 })

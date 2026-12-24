@@ -130,7 +130,7 @@ describe('shared website rebuild lifecycle', () => {
     const render = (overview: boolean) => dom.render(
       <FloatingNoticeProvider>
         {overview
-          ? <AdminOverviewPage onNavigate={() => {}} />
+          ? <AdminOverviewPage />
           : <FloatingRebuildButton />}
       </FloatingNoticeProvider>,
     )

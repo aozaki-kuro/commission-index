@@ -21,6 +21,7 @@ interface CommissionEditDrawerProps {
   /** Lets the owner route other draft-discarding actions (switching records) through the same confirmation. */
   discardGuardRef?: RefObject<DiscardGuard | null>
   onClose: () => void
+  onCloseAutoFocus?: (event: Event) => void
   onDelete: () => void
   onSaveSuccess: (updated: CommissionRow) => void
   open: boolean
@@ -32,6 +33,7 @@ export function CommissionEditDrawer({
   commissionSearchRows,
   discardGuardRef,
   onClose,
+  onCloseAutoFocus,
   onDelete,
   onSaveSuccess,
   open,
@@ -49,6 +51,7 @@ export function CommissionEditDrawer({
       discardDescription="Your edits to this commission have not been saved."
       discardGuardRef={discardGuardRef}
       onClose={onClose}
+      onCloseAutoFocus={onCloseAutoFocus}
       titleAriaLabel={displayCommission
         ? getCommissionAccessibleLabel(displayCommission)
         : undefined}
