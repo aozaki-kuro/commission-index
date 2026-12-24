@@ -27,7 +27,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup
       - name: Lint
-        run: pnpm run lint
+        run: pnpm run lint:ci
       # `admin-ui` only runs on PRs, so a new PR branch cannot read caches saved by sibling PRs.
       # Seeding the headless-shell cache on master (lookup-only when already warm) lets every PR hit cache.
       - name: Resolve Playwright version
@@ -66,25 +66,18 @@ jobs:
       - name: Typecheck all workspaces
         run: pnpm run typecheck
       # pnpm 不会把 workspace 包链接到根 node_modules，必须在声明了 domain 依赖的包内执行。
-      # 写入与视觉测试相同的 fixture；check 通过同一个 FACT_SOURCE_DIR 读取，不碰 apps/web/generated。
+      # 写入与视觉测试相同的 fixture；PR 上一步附带确定性占位图（写入干净检出里不存在的 apps/web/generated/source-images，
+      # registry 只从那里 glob），供 check:astro 与 astro build 共用，无凭证、无远端访问。master 的真实构建在 web 发布 job 中进行。
       - name: Prepare offline Astro fixture
         working-directory: apps/admin-worker
         env:
           FACT_SOURCE_DIR: generated-fixture
+          FACT_SOURCE_PLACEHOLDER_IMAGES: ${{ github.event_name == 'pull_request' && '1' || '' }}
         run: node --import tsx scripts/writeOfflineFactSource.ts
       - name: Astro check with offline fixture
         env:
           FACT_SOURCE_DIR: generated-fixture
         run: pnpm -C apps/web run check:astro
-      # PR 上构建 web：同一 fixture 改为附带确定性的占位图（写入干净检出里不存在的 apps/web/generated/source-images，
-      # registry 只从那里 glob），无凭证、无远端访问。master 的真实构建在 web 发布 job 中进行。
-      - name: Prepare fixture placeholder images
-        if: github.event_name == 'pull_request'
-        working-directory: apps/admin-worker
-        env:
-          FACT_SOURCE_DIR: generated-fixture
-          FACT_SOURCE_PLACEHOLDER_IMAGES: '1'
-        run: node --import tsx scripts/writeOfflineFactSource.ts
       - name: Build web with offline fixture
         if: github.event_name == 'pull_request'
         env:
@@ -144,17 +137,13 @@ jobs:
       - name: Unit tests
         run: pnpm run test
 
-  # Admin UI 测试全部拦截 /api/admin/**，不需要生产数据或凭证；CI 下构建后以 vite preview 启动，分 3 个 shard 并行。
+  # Admin UI 测试全部拦截 /api/admin/**，不需要生产数据或凭证；CI 下构建后以 vite preview 启动，单 job 双 worker 并行。
   # 只在 PR 上跑：master push 的合并组合由 lint/typecheck/单测覆盖，省下发布等待。
   admin-ui:
-    name: Admin UI Tests (${{ matrix.shard }}/3)
+    name: Admin UI Tests
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -177,13 +166,13 @@ jobs:
         # so skipping `--with-deps` avoids slow apt-get installs on cache miss.
         run: pnpm exec playwright install chromium --only-shell
       - name: Save Playwright Chromium
-        if: matrix.shard == 1 && steps.playwright-cache.outputs.cache-hit != 'true'
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.cache/ms-playwright
           key: playwright-chromium-shell-${{ runner.os }}-${{ steps.playwright-version.outputs.version }}
       - name: Admin UI tests (API fixtures)
-        run: pnpm run test:admin-ui --shard=${{ matrix.shard }}/3
+        run: pnpm run test:admin-ui --workers=2
       - name: Print Playwright failure context
         if: failure()
         run: |
@@ -232,6 +221,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
+        with:
+          save-cache: 'false'
       # The shared snapshot/validate/deploy sequence lives in the composite action; it runs inside
       # this job so the `release-web-production` lock above spans the whole export->deploy window.
       # `build` already ran lint/typecheck/test, so validation is not repeated here.

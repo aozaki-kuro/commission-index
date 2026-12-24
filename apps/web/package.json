@@ -6,12 +6,10 @@
   "scripts": {
     "fact-source:export": "FACT_SOURCE_WRANGLER_CONFIG=../web/wrangler.jsonc pnpm -C ../admin-worker web:fact-source:export",
     "fact-source:sync-images": "FACT_SOURCE_WRANGLER_CONFIG=../web/wrangler.jsonc pnpm -C ../admin-worker web:fact-source:sync-images",
-    "build:astro": "astro build",
     "check:astro": "astro check .",
     "dev": "pnpm run fact-source:sync-images && NODE_ENV=development astro dev",
     "dev:offline": "NODE_ENV=development astro dev",
     "build": "astro build",
-    "check": "astro check .",
     "preview": "pnpm run fact-source:export && astro build --clean && astro preview",
     "deploy": "wrangler deploy --config wrangler.jsonc",
     "typecheck": "tsc --noEmit -p tsconfig.json",
@@ -30,7 +28,6 @@
   "devDependencies": {
     "@astrojs/check": "^0.9.12",
     "astro": "^7.5.3",
-    "jsdom": "^31.3.0",
     "sharp": "^0.35.6"
   }
 }

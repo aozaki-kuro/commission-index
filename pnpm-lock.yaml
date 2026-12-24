@@ -218,6 +218,9 @@ importers:
       eslint-plugin-react-refresh:
         specifier: ^0.5.8
         version: 0.5.8(eslint@10.17.0(jiti@2.7.0)(supports-color@10.2.2))
+      jsdom:
+        specifier: ^31.3.0
+        version: 31.3.0
       lint-staged:
         specifier: ^17.7.1
         version: 17.7.1
@@ -307,9 +310,6 @@ importers:
       astro:
         specifier: ^7.5.3
         version: 7.5.3(@types/node@26.6.12)(@typescript-eslint/types@8.77.0)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.16)(yaml@2.9.1)
-      jsdom:
-        specifier: ^31.3.0
-        version: 31.3.0
       sharp:
         specifier: ^0.35.6
         version: 0.35.6(@types/node@26.6.12)
@@ -319,13 +319,6 @@ importers:
       fuse.js:
         specifier: ^7.5.0
         version: 7.5.0
-    devDependencies:
-      '@types/node':
-        specifier: ^26.6.12
-        version: 26.6.12
-      typescript:
-        specifier: ^6.0.3
-        version: 6.0.3
 
 packages:
 
