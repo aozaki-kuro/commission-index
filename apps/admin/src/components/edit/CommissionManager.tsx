@@ -1,69 +1,96 @@
 import type {
+  AdminBootstrapData,
   AdminCommissionSearchRow,
   CharacterRow,
   CommissionRow,
   CreatorAliasRow,
 } from '@commission-index/domain'
-import type { DataUpdateScope } from '../../lib/dataUpdateSignal'
 import type { DiscardGuard } from './CommissionSheetDrawer'
-import { IconArrowsSort, IconCheck, IconPlus, IconReplace, IconUserPlus } from '@tabler/icons-react'
+import { parseCommissionLinksJson } from '@commission-index/domain'
+import { IconArchiveFilled, IconPlus, IconReplace, IconUserPlus, IconUsers } from '@tabler/icons-react'
 import {
   lazy,
   Suspense,
   useCallback,
   useDeferredValue,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from 'react'
 import { buttonStyles } from '../../app/ui'
 import { useAdminCommissionSearch } from '../../hooks/useAdminCommissionSearch'
-import { useCharacterCommissionGroups } from '../../hooks/useCharacterCommissionGroups'
-import { useCommissionManager } from '../../hooks/useCommissionManager'
 import { useHasOpened } from '../../hooks/useHasOpened'
-import { arrayMove, useNativeDragReorder } from '../../hooks/useNativeDragReorder'
-import { compareCommissionsByDate, formatCommissionPublicId, getCommissionAccessibleLabel } from '../../lib/commissionPresentation'
+import { compareCommissionsByDate } from '../../lib/commissionPresentation'
 import { notifyDataUpdate } from '../../lib/dataUpdateSignal'
 import { markPendingRebuild } from '../../lib/pendingRebuildSignal'
-import { normalizeAdminSearchQuery } from '../../lib/search/adminCommissionSearch'
-import { DropIndicator } from '../DropIndicator'
 import { FloatingNotice } from '../FloatingNotice'
 import { SearchInput } from '../SearchInput'
 import { ActionMenuPopover } from '../ui/action-menu'
-import { CommissionThumbnail } from './CommissionThumbnailGrid'
-import { CharacterCardSkeleton, SortableCharacterCard } from './SortableCharacterCard'
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectLabel,
+  SelectSeparator,
+  SelectTrigger,
+  SelectValue,
+} from '../ui/select'
+import { CommissionThumbnailGrid, CommissionThumbnailGridSkeleton } from './CommissionThumbnailGrid'
 import { SortableDivider } from './SortableDivider'
 
-const loadCharacterCreateDialog = () => import('../create/CharacterCreateDialog').then(m => ({ default: m.CharacterCreateDialog }))
+const loadCharacterManagerDialog = () => import('./CharacterManagerDialog').then(m => ({ default: m.CharacterManagerDialog }))
 const loadCommissionCreateDrawer = () => import('../create/CommissionCreateDrawer').then(m => ({ default: m.CommissionCreateDrawer }))
-const loadCharacterDeleteDialog = () => import('./CharacterDeleteDialog').then(m => ({ default: m.CharacterDeleteDialog }))
 const loadCommissionEditDrawer = () => import('./CommissionEditDrawer').then(m => ({ default: m.CommissionEditDrawer }))
 const loadKeywordReplacePopover = () => import('./KeywordReplacePopover').then(m => ({ default: m.KeywordReplacePopover }))
 
-const CharacterCreateDialog = lazy(loadCharacterCreateDialog)
+const CharacterManagerDialog = lazy(loadCharacterManagerDialog)
 const CommissionCreateDrawer = lazy(loadCommissionCreateDrawer)
-const CharacterDeleteDialog = lazy(loadCharacterDeleteDialog)
 const CommissionEditDrawer = lazy(loadCommissionEditDrawer)
 const KeywordReplacePopover = lazy(loadKeywordReplacePopover)
-
-type MoveDirection = 'down' | 'up'
 
 type CommissionDrawerState
   = | { mode: 'closed' }
     | { mode: 'create', initialCharacterId: number | null, sessionId: number }
     | { mode: 'edit', commission: CommissionRow }
 
+interface SelectionErrorState {
+  commission: CommissionRow
+  reason: 'missing' | 'refresh-failed'
+}
+
 interface CommissionManagerProps {
   bootstrapState?: 'loading' | 'ready' | 'unavailable'
   characters: CharacterRow[]
   commissionSearchRows: AdminCommissionSearchRow[]
   creatorAliases: CreatorAliasRow[]
-  onOpenGroupsLoaded?: () => void
-  onRefresh?: (scope?: DataUpdateScope) => void
-  // Characters to refetch when new bootstrap rows land; null/undefined refetches every loaded group.
-  refreshScope?: ReadonlySet<number> | null
+  ensureFreshBootstrap?: (force?: boolean) => Promise<AdminBootstrapData | null> | null
+  isCharacterDataStale?: boolean
+  isRefreshing?: boolean
+  onRefresh?: () => void
+}
+
+function toCommissionRow(row: AdminCommissionSearchRow): CommissionRow {
+  return {
+    ...row,
+    links: parseCommissionLinksJson(row.links),
+  }
+}
+
+function CharacterSectionSkeleton({ thumbnailCount }: { thumbnailCount: number }) {
+  return (
+    <div data-character-skeleton="true" className="space-y-3">
+      <div className="flex items-center justify-between gap-3 border-b border-gray-200 pb-2 dark:border-gray-800">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="h-6 w-32 motion-safe:animate-pulse rounded bg-gray-200/80 dark:bg-gray-800" />
+          <span className="h-4 w-16 motion-safe:animate-pulse rounded bg-gray-200/80 dark:bg-gray-800" />
+        </div>
+        <span className="size-11 shrink-0" />
+      </div>
+      <CommissionThumbnailGridSkeleton count={thumbnailCount} />
+    </div>
+  )
 }
 
 export function CommissionManager({
@@ -71,82 +98,62 @@ export function CommissionManager({
   characters,
   commissionSearchRows,
   creatorAliases,
-  onOpenGroupsLoaded,
+  ensureFreshBootstrap,
+  isCharacterDataStale = false,
+  isRefreshing = false,
   onRefresh,
-  refreshScope,
 }: CommissionManagerProps) {
   const isInitialLoading = bootstrapState === 'loading'
   const isInitialError = bootstrapState === 'unavailable'
-  const {
-    dismissRefreshError,
-    hasInFlightLoad,
-    invalidateAllGroups,
-    invalidateCharacterLoad,
-    isCharacterStale,
-    loadCharacterCommissions,
-    loadedCharacterIds,
-    loadedCommissions,
-    loadErrors,
-    loadingCharacterIds,
-    markCharacterLoadFailed,
-    refreshError,
-    refreshLoadedGroups,
-    removeLoadedCommission,
-    replaceLoadedCommission,
-  } = useCharacterCommissionGroups({ characters, commissionSearchRows, refreshScope })
   const [drawer, setDrawer] = useState<CommissionDrawerState>({ mode: 'closed' })
   const createSessionRef = useRef(0)
   const [pendingCommissionId, setPendingCommissionId] = useState<number | null>(null)
-  const [selectionError, setSelectionError] = useState<{ commissionId: number, characterId: number } | null>(null)
   const pendingCommissionIdRef = useRef<number | null>(null)
+  const [selectionError, setSelectionError] = useState<SelectionErrorState | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
   const [isSearchActive, setIsSearchActive] = useState(false)
-  const [isReorderMode, setIsReorderMode] = useState(false)
-  const [isCharacterCreateOpen, setIsCharacterCreateOpen] = useState(false)
+  const [characterFilter, setCharacterFilter] = useState('all')
+  const [isCharacterManagerOpen, setIsCharacterManagerOpen] = useState(false)
+  const [characterManagerLaunch, setCharacterManagerLaunch] = useState<{
+    autoFocusCreate: boolean
+    source: 'empty' | 'toolbar'
+  }>({ autoFocusCreate: false, source: 'toolbar' })
   const [isKeywordReplaceOpen, setIsKeywordReplaceOpen] = useState(false)
-  const hasOpenedCharacterCreate = useHasOpened(isCharacterCreateOpen)
+  const hasOpenedCharacterManager = useHasOpened(isCharacterManagerOpen)
   const hasOpenedKeywordReplace = useHasOpened(isKeywordReplaceOpen)
   const hasOpenedCreateDrawer = useHasOpened(drawer.mode === 'create')
   const hasOpenedEditDrawer = useHasOpened(drawer.mode === 'edit')
   const toolbarMoreButtonRef = useRef<HTMLButtonElement | null>(null)
+  const emptyCreateCharacterButtonRef = useRef<HTMLButtonElement | null>(null)
   const deferredSearchQuery = useDeferredValue(searchQuery)
-  const deleteReturnFocusRef = useRef<HTMLElement | null>(null)
   const drawerDiscardGuardRef = useRef<DiscardGuard | null>(null)
-  const [lastMove, setLastMove] = useState<{ characterId: number, direction: MoveDirection } | null>(null)
-  const [moveAnnouncement, setMoveAnnouncement] = useState('')
-  const {
-    cancelEditing,
-    closeConfirmDialog,
-    commissionMap,
-    confirmingCharacter,
-    editing,
-    feedback,
-    dismissFeedback,
-    handleDeleteCommission,
-    handleRenameChange,
-    handleReorder,
-    handleRequestDelete,
-    isDeletePending,
-    list,
-    openIds,
-    orderedCharacters,
-    performDeleteCharacter,
-    startEditingName,
-    submitRename,
-    toggleCharacterOpen,
-  } = useCommissionManager({
-    characters,
-    commissions: loadedCommissions,
-    isDataReady: !isInitialLoading && !isInitialError,
-    onDataChanged: onRefresh,
-  })
-  const hasOpenedDeleteDialog = useHasOpened(Boolean(confirmingCharacter))
+
+  const orderedCharacters = useMemo(() => {
+    const active = characters
+      .filter(character => character.status === 'active')
+      .toSorted((left, right) => left.sortOrder - right.sortOrder)
+    const archived = characters
+      .filter(character => character.status !== 'active')
+      .toSorted((left, right) => left.sortOrder - right.sortOrder)
+    return [
+      ...active,
+      ...archived,
+    ]
+  }, [characters])
+
+  const activeCharacters = useMemo(
+    () => orderedCharacters.filter(character => character.status === 'active'),
+    [orderedCharacters],
+  )
+  const archivedCharacters = useMemo(
+    () => orderedCharacters.filter(character => character.status !== 'active'),
+    [orderedCharacters],
+  )
 
   const {
     currentSearchRows,
     hasAppliedSearchQuery,
     matchedCommissionIds,
-    matchedSearchRows,
     updateSearchRow,
   } = useAdminCommissionSearch({
     commissionSearchRows,
@@ -154,128 +161,189 @@ export function CommissionManager({
     query: deferredSearchQuery,
     enabled: isSearchActive,
   })
-  const sortedLoadedCommissionsByCharacter = useMemo(() => {
-    const next = new Map<number, CommissionRow[]>()
-    for (const [characterId, rows] of commissionMap) {
-      next.set(
-        characterId,
-        rows.toSorted(compareCommissionsByDate),
-      )
+
+  const commissionsByCharacter = useMemo(() => {
+    const grouped = new Map<number, CommissionRow[]>()
+    for (const row of currentSearchRows) {
+      const commission = toCommissionRow(row)
+      const list = grouped.get(row.characterId)
+      if (list) {
+        list.push(commission)
+      }
+      else {
+        grouped.set(row.characterId, [commission])
+      }
     }
-    return next
-  }, [commissionMap])
-  const dividerIndex = list.findIndex(item => item.type === 'divider')
+    for (const [characterId, rows] of grouped) {
+      grouped.set(characterId, rows.toSorted(compareCommissionsByDate))
+    }
+    return grouped
+  }, [currentSearchRows])
 
-  const {
-    containerProps: dragContainerProps,
-    dragHandleProps,
-    dragItemAttr,
-    draggingIndex,
-    dropIndicatorIndex,
-  } = useNativeDragReorder({
-    itemCount: list.length,
-    onReorder: handleReorder,
-  })
+  const getCharacterCommissionCount = useCallback(
+    (characterId: number) => commissionsByCharacter.get(characterId)?.length ?? 0,
+    [commissionsByCharacter],
+  )
 
-  const moveCharacter = (fromIndex: number, toIndex: number, character: CharacterRow, direction: MoveDirection) => {
-    const nextList = arrayMove(list, fromIndex, toIndex)
-    const nextCharacters = nextList.filter(item => item.type === 'character')
-    const position = nextCharacters.findIndex(item => item.data.id === character.id) + 1
-    const nextDividerIndex = nextList.findIndex(item => item.type === 'divider')
-    const crossedDivider = (fromIndex < dividerIndex) !== (toIndex < nextDividerIndex)
-    const status = toIndex < nextDividerIndex
-      ? 'active'
-      : 'archived'
-    handleReorder(fromIndex, toIndex)
-    setLastMove({ characterId: character.id, direction })
-    setMoveAnnouncement(`${character.name} moved to position ${position} of ${nextCharacters.length}${crossedDivider
-      ? `, ${status}`
-      : ''}`)
+  const activeCommissionCount = useMemo(
+    () => activeCharacters.reduce((sum, character) => sum + getCharacterCommissionCount(character.id), 0),
+    [activeCharacters, getCharacterCommissionCount],
+  )
+  const archivedCommissionCount = useMemo(
+    () => archivedCharacters.reduce((sum, character) => sum + getCharacterCommissionCount(character.id), 0),
+    [archivedCharacters, getCharacterCommissionCount],
+  )
+  const totalCommissionCount = activeCommissionCount + archivedCommissionCount
+
+  const effectiveCharacterFilter = useMemo(() => {
+    if (characterFilter === 'all') {
+      return 'all'
+    }
+    if (characterFilter === 'active') {
+      return activeCharacters.length > 0
+        ? 'active'
+        : 'all'
+    }
+    if (characterFilter === 'archived') {
+      return archivedCharacters.length > 0
+        ? 'archived'
+        : 'all'
+    }
+    if (characterFilter.startsWith('character:')) {
+      const id = Number(characterFilter.slice('character:'.length))
+      if (orderedCharacters.some(character => character.id === id)) {
+        return characterFilter
+      }
+      return 'all'
+    }
+    return 'all'
+  }, [
+    activeCharacters.length,
+    archivedCharacters.length,
+    characterFilter,
+    orderedCharacters,
+  ])
+
+  if (!isInitialLoading && !isInitialError && characterFilter !== effectiveCharacterFilter) {
+    setCharacterFilter(effectiveCharacterFilter)
   }
 
-  // React moves the focused card's node (or disables the pressed control at an end), which blurs it; restore it before paint.
-  useLayoutEffect(() => {
-    if (!lastMove)
-      return
-    const card = document.getElementById(`admin-character-${lastMove.characterId}`)
-    const pressed = card?.querySelector<HTMLButtonElement>(`[data-move-direction="${lastMove.direction}"]`)
-    const opposite = card?.querySelector<HTMLButtonElement>(`[data-move-direction="${lastMove.direction === 'up'
-      ? 'down'
-      : 'up'}"]`)
-    const target = pressed && !pressed.disabled
-      ? pressed
-      : opposite
-    target?.focus()
-  }, [lastMove])
+  const selectedFilterCharacterId = effectiveCharacterFilter.startsWith('character:')
+    ? Number(effectiveCharacterFilter.slice('character:'.length))
+    : null
 
-  const handleToggle = useCallback((characterId: number) => {
-    const isOpening = !openIds.has(characterId)
-    if (isOpening) {
-      void loadCharacterCommissions(characterId)
+  const scopedCharacters = useMemo(() => {
+    if (effectiveCharacterFilter === 'all') {
+      return orderedCharacters
     }
+    if (effectiveCharacterFilter === 'active') {
+      return activeCharacters
+    }
+    if (effectiveCharacterFilter === 'archived') {
+      return archivedCharacters
+    }
+    if (selectedFilterCharacterId !== null) {
+      return orderedCharacters.filter(character => character.id === selectedFilterCharacterId)
+    }
+    return orderedCharacters
+  }, [
+    activeCharacters,
+    archivedCharacters,
+    effectiveCharacterFilter,
+    orderedCharacters,
+    selectedFilterCharacterId,
+  ])
 
-    toggleCharacterOpen(characterId)
-  }, [loadCharacterCommissions, openIds, toggleCharacterOpen])
+  const visibleSections = useMemo(() => {
+    return scopedCharacters.flatMap((character) => {
+      const allCommissions = commissionsByCharacter.get(character.id) ?? []
+      const visibleCommissions = hasAppliedSearchQuery
+        ? allCommissions.filter(commission => matchedCommissionIds.has(commission.id))
+        : allCommissions
+
+      if (hasAppliedSearchQuery && visibleCommissions.length === 0) {
+        return []
+      }
+
+      return [
+        { character, visibleCommissions },
+      ]
+    })
+  }, [
+    commissionsByCharacter,
+    hasAppliedSearchQuery,
+    matchedCommissionIds,
+    scopedCharacters,
+  ])
+
+  const visibleActiveSections = useMemo(
+    () => visibleSections.filter(section => section.character.status === 'active'),
+    [visibleSections],
+  )
+  const visibleArchivedSections = useMemo(
+    () => visibleSections.filter(section => section.character.status !== 'active'),
+    [visibleSections],
+  )
+  const visibleMatchedCount = useMemo(
+    () => visibleSections.reduce((sum, section) => sum + section.visibleCommissions.length, 0),
+    [visibleSections],
+  )
 
   const clearPendingSelection = useCallback(() => {
     pendingCommissionIdRef.current = null
     setPendingCommissionId(null)
   }, [])
 
+  useEffect(() => {
+    return () => {
+      pendingCommissionIdRef.current = null
+    }
+  }, [])
+
   const handleSearchChange = (value: string) => {
     setSearchQuery(value)
     clearPendingSelection()
     setSelectionError(null)
-    if (normalizeAdminSearchQuery(value)) {
-      setIsReorderMode(false)
-    }
   }
 
-  useEffect(() => {
-    if (isInitialLoading || isInitialError) {
-      return
-    }
-    let active = true
-    const validIds = new Set(characters.map(character => character.id))
-    void Promise.all([...openIds].filter(id => validIds.has(id)).map(characterId => loadCharacterCommissions(characterId)))
-      .finally(() => {
-        if (active) {
-          onOpenGroupsLoaded?.()
-        }
-      })
-    return () => {
-      active = false
+  const handleCharacterFilterChange = (value: string) => {
+    setCharacterFilter(value)
+    clearPendingSelection()
+    setSelectionError(null)
+  }
+
+  const openCharacterManager = useCallback((autoFocusCreate: boolean, source: 'empty' | 'toolbar') => {
+    clearPendingSelection()
+    setSelectionError(null)
+    setCharacterManagerLaunch({ autoFocusCreate, source })
+    setIsCharacterManagerOpen(true)
+    if (isCharacterDataStale) {
+      void ensureFreshBootstrap?.()
     }
   }, [
-    characters,
-    isInitialError,
-    isInitialLoading,
-    loadCharacterCommissions,
-    onOpenGroupsLoaded,
-    openIds,
+    clearPendingSelection,
+    ensureFreshBootstrap,
+    isCharacterDataStale,
   ])
 
-  // 保存后立即更新作品和搜索；后台同步只刷新已加载的角色组。
-  const handleCommissionSaved = useCallback((updated: CommissionRow) => {
-    const previous = loadedCommissions.find(commission => commission.id === updated.id)
-    invalidateCharacterLoad(updated.characterId)
-    if (previous && previous.characterId !== updated.characterId) {
-      invalidateCharacterLoad(previous.characterId)
-    }
-    replaceLoadedCommission(updated)
-    updateSearchRow(updated.id, updated)
-    onRefresh?.({
-      characterIds: previous && previous.characterId !== updated.characterId
-        ? [updated.characterId, previous.characterId]
-        : [updated.characterId],
-    })
-  }, [
-    invalidateCharacterLoad,
-    loadedCommissions,
-    onRefresh,
-    replaceLoadedCommission,
-    updateSearchRow,
-  ])
+  const handleRetryCharacterRefresh = useCallback(() => {
+    void ensureFreshBootstrap?.(true)
+  }, [ensureFreshBootstrap])
+
+  const openKeywordReplace = useCallback(() => {
+    clearPendingSelection()
+    setSelectionError(null)
+    setIsKeywordReplaceOpen(true)
+  }, [clearPendingSelection])
+
+  const prefetchToolbarDialogs = useCallback(() => {
+    void loadCharacterManagerDialog()
+    void loadKeywordReplacePopover()
+  }, [])
+
+  const prefetchEditDrawer = useCallback(() => {
+    void loadCommissionEditDrawer()
+  }, [])
 
   const openCreateDrawer = useCallback((initialCharacterId: number | null) => {
     clearPendingSelection()
@@ -297,58 +365,75 @@ export function CommissionManager({
     openCreateDrawer(initialCharacterId)
   }, [drawer.mode, openCreateDrawer])
 
-  const handleSearchResultSelect = useCallback((commissionId: number, characterId: number) => {
-    const cached = loadedCommissions.find(commission => commission.id === commissionId)
+  const selectCommission = useCallback((commission: CommissionRow, forceRefresh = false) => {
     setSelectionError(null)
-    if (cached && !isCharacterStale(characterId) && !hasInFlightLoad(characterId)) {
+    const refreshPromise = ensureFreshBootstrap?.(forceRefresh) ?? null
+
+    if (!refreshPromise && !isRefreshing && !forceRefresh) {
       clearPendingSelection()
-      setDrawer({ mode: 'edit', commission: cached })
+      setDrawer({ mode: 'edit', commission })
       return
     }
-    pendingCommissionIdRef.current = commissionId
-    setPendingCommissionId(commissionId)
-    void loadCharacterCommissions(characterId, !cached && !hasInFlightLoad(characterId)).then((commissions) => {
-      if (pendingCommissionIdRef.current !== commissionId) {
+
+    if (!refreshPromise) {
+      clearPendingSelection()
+      setSelectionError({ commission, reason: 'refresh-failed' })
+      return
+    }
+
+    pendingCommissionIdRef.current = commission.id
+    setPendingCommissionId(commission.id)
+
+    void refreshPromise.then((freshBootstrap) => {
+      if (pendingCommissionIdRef.current !== commission.id) {
         return
       }
-      const selected = commissions?.find(commission => commission.id === commissionId)
-      if (selected) {
-        setDrawer({ mode: 'edit', commission: selected })
-        clearPendingSelection()
+      clearPendingSelection()
+
+      if (!freshBootstrap) {
+        setSelectionError({ commission, reason: 'refresh-failed' })
+        return
       }
-      else {
-        setSelectionError({ commissionId, characterId })
-        markCharacterLoadFailed(characterId, previous => commissions
-          ? 'Entry no longer available'
-          : previous ?? 'Current details are unavailable')
+
+      const freshRow = freshBootstrap.commissionSearchRows.find(row => row.id === commission.id)
+      if (!freshRow) {
+        setSelectionError({ commission, reason: 'missing' })
+        return
       }
+
+      setDrawer({
+        mode: 'edit',
+        commission: toCommissionRow(freshRow),
+      })
     })
   }, [
     clearPendingSelection,
-    hasInFlightLoad,
-    isCharacterStale,
-    loadCharacterCommissions,
-    loadedCommissions,
-    markCharacterLoadFailed,
+    ensureFreshBootstrap,
+    isRefreshing,
   ])
 
   // Switching records unmounts the open form, so a dirty draft must be confirmed first.
-  const requestSearchResultSelect = useCallback((commissionId: number, characterId: number) => {
-    const select = () => handleSearchResultSelect(commissionId, characterId)
+  const requestSelectCommission = useCallback((commission: CommissionRow, forceRefresh = false) => {
+    if (!forceRefresh && drawer.mode === 'edit' && drawer.commission.id === commission.id) {
+      clearPendingSelection()
+      return
+    }
+
+    const select = () => selectCommission(commission, forceRefresh)
     const guard = drawerDiscardGuardRef.current
     if (
       guard
-      && (drawer.mode === 'create' || (drawer.mode === 'edit' && drawer.commission.id !== commissionId))
+      && (drawer.mode === 'create' || (drawer.mode === 'edit' && drawer.commission.id !== commission.id))
     ) {
       guard(select)
       return
     }
     select()
-  }, [drawer, handleSearchResultSelect])
+  }, [clearPendingSelection, drawer, selectCommission])
 
   const handleSelectCommission = useCallback((commission: CommissionRow) => {
-    requestSearchResultSelect(commission.id, commission.characterId)
-  }, [requestSearchResultSelect])
+    requestSelectCommission(commission)
+  }, [requestSelectCommission])
 
   const handleCloseDrawer = useCallback(() => {
     clearPendingSelection()
@@ -357,97 +442,152 @@ export function CommissionManager({
   }, [clearPendingSelection])
 
   const handleKeywordReplaceComplete = useCallback(() => {
-    invalidateAllGroups()
     notifyDataUpdate()
     markPendingRebuild()
     onRefresh?.()
-  }, [invalidateAllGroups, onRefresh])
+  }, [onRefresh])
 
   const handleDrawerDelete = useCallback(() => {
-    if (drawer.mode !== 'edit')
+    if (drawer.mode !== 'edit') {
       return
+    }
     const target = drawer.commission
-    invalidateCharacterLoad(target.characterId)
-    removeLoadedCommission(target.id)
-    handleDeleteCommission(
-      target.characterId,
-      target.id,
-    )
     updateSearchRow(target.id, null)
     setDrawer({ mode: 'closed' })
-    onRefresh?.({
-      characterIds: [target.characterId],
-    })
-  }, [
-    drawer,
-    handleDeleteCommission,
-    invalidateCharacterLoad,
-    onRefresh,
-    removeLoadedCommission,
-    updateSearchRow,
-  ])
+    onRefresh?.()
+  }, [drawer, onRefresh, updateSearchRow])
 
   const handleDrawerSaveSuccess = useCallback((updated: CommissionRow) => {
-    handleCommissionSaved(updated)
+    updateSearchRow(updated.id, updated)
     // 保存响应不得重新打开用户已关闭的抽屉，或切换回上一条作品。
     setDrawer(current => current.mode === 'edit' && current.commission.id === updated.id
       ? { mode: 'edit', commission: updated }
       : current)
-  }, [handleCommissionSaved])
+    onRefresh?.()
+  }, [onRefresh, updateSearchRow])
 
-  const handleCommissionCreated = useCallback((characterId: number, sessionId: number) => {
-    if (characterId > 0) {
-      invalidateCharacterLoad(characterId)
-    }
+  const handleCommissionCreated = useCallback((_characterId: number, sessionId: number) => {
     setDrawer(current => current.mode === 'create' && current.sessionId === sessionId
       ? { mode: 'closed' }
       : current)
-    onRefresh?.(characterId > 0
-      ? {
-          characterIds: [characterId],
-        }
-      : undefined)
-  }, [invalidateCharacterLoad, onRefresh])
-
-  const handleCharacterCreated = useCallback(() => {
     onRefresh?.()
   }, [onRefresh])
 
   const isToolbarBusy = isInitialLoading || isInitialError
+  const isFilterDisabled = isToolbarBusy || orderedCharacters.length === 0
   const selectedEditCommission = drawer.mode === 'edit'
     ? drawer.commission
     : null
 
+  const renderCharacterSection = ({
+    character,
+    visibleCommissions,
+  }: {
+    character: CharacterRow
+    visibleCommissions: CommissionRow[]
+  }) => {
+    const isActive = character.status === 'active'
+    const sectionId = `admin-character-${character.id}`
+    const headingId = `${sectionId}-heading`
+    const statusId = `${sectionId}-status`
+    const statusLabel = isActive ? 'Active' : 'Archived'
+    const visibleCount = visibleCommissions.length
+
+    return (
+      <section
+        key={character.id}
+        id={sectionId}
+        data-character-id={character.id}
+        data-character-section="true"
+        data-character-status={isActive ? 'active' : 'archived'}
+        data-total-commissions={character.commissionCount}
+        aria-labelledby={headingId}
+        aria-describedby={statusId}
+        className="space-y-3"
+      >
+        <header className="flex items-center justify-between gap-3 border-b border-gray-200 pb-2 dark:border-gray-800">
+          <div className="flex min-w-0 items-center gap-2">
+            <h2
+              id={headingId}
+              aria-describedby={statusId}
+              className={`min-w-0 truncate text-base font-semibold ${isActive
+                ? 'text-gray-900 dark:text-gray-100'
+                : 'text-gray-500 dark:text-gray-400'}`}
+            >
+              {character.name}
+            </h2>
+            {!isActive && (
+              <IconArchiveFilled
+                data-character-status-icon="true"
+                role="img"
+                aria-label={statusLabel}
+                title={statusLabel}
+                stroke={1.8}
+                className="size-4 shrink-0 text-gray-500 dark:text-gray-400"
+              />
+            )}
+            <span
+              id={statusId}
+              data-character-status-label="true"
+              className="sr-only"
+            >
+              {statusLabel}
+            </span>
+            <span className="shrink-0 text-caption tabular-nums text-gray-500 dark:text-gray-400">
+              {visibleCount}
+              {' '}
+              {visibleCount === 1
+                ? 'entry'
+                : 'entries'}
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onMouseEnter={() => void loadCommissionCreateDrawer()}
+            onFocus={() => void loadCommissionCreateDrawer()}
+            onClick={() => requestOpenCreateDrawer(character.id)}
+            aria-label={`Add entry for ${character.name}`}
+            title="Add entry"
+            className={`${buttonStyles.icon} size-11`}
+          >
+            <IconPlus className="size-4" stroke={1.8} aria-hidden="true" />
+          </button>
+        </header>
+
+        <div onPointerEnter={prefetchEditDrawer} onFocus={prefetchEditDrawer}>
+          <CommissionThumbnailGrid
+            commissions={visibleCommissions}
+            selectedCommissionId={selectedEditCommission?.id ?? null}
+            onSelect={handleSelectCommission}
+            isExpanded
+          />
+        </div>
+      </section>
+    )
+  }
+
   return (
     <section className="space-y-5">
-      {/* Mounted before any move so the first announcement is read; sr-only keeps it out of layout. */}
-      <p role="status" aria-live="polite" className="sr-only">{moveAnnouncement}</p>
-
-      {feedback && (
-        <FloatingNotice
-          placement={feedback.type === 'success'
-            ? 'toast'
-            : 'default'}
-          tone={feedback.type}
-          onDismiss={dismissFeedback}
-        >
-          {feedback.text}
-        </FloatingNotice>
-      )}
-      {pendingCommissionId !== null && !selectionError && !hasAppliedSearchQuery && (
+      {pendingCommissionId !== null && !selectionError && (
         <FloatingNotice>Loading commission…</FloatingNotice>
       )}
-      {selectionError && !hasAppliedSearchQuery && (
+      {selectionError && (
         <FloatingNotice tone="error" onDismiss={() => setSelectionError(null)}>
-          <p className="text-inherit">Could not load the latest commission. Try again before editing.</p>
-          <button type="button" onClick={() => requestSearchResultSelect(selectionError.commissionId, selectionError.characterId)} className="mt-2 rounded-sm font-medium underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2">Retry opening commission</button>
-        </FloatingNotice>
-      )}
-      {refreshError && (
-        <FloatingNotice tone="error" onDismiss={dismissRefreshError}>
-          <p className="text-inherit">Could not refresh commissions. Showing saved data.</p>
-          <p className="mt-1 text-xs text-inherit">{refreshError}</p>
-          <button type="button" onClick={() => refreshLoadedGroups()} className="mt-2 rounded-sm font-medium underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2">Try again</button>
+          {selectionError.reason === 'missing'
+            ? <p className="text-inherit">This commission is no longer available.</p>
+            : (
+                <>
+                  <p className="text-inherit">Could not load the latest commission. Try again before editing.</p>
+                  <button
+                    type="button"
+                    onClick={() => requestSelectCommission(selectionError.commission, true)}
+                    className="mt-2 inline-flex items-center rounded-sm font-medium underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2 pointer-coarse:min-h-11"
+                  >
+                    Retry opening commission
+                  </button>
+                </>
+              )}
         </FloatingNotice>
       )}
 
@@ -463,270 +603,196 @@ export function CommissionManager({
             onClear={() => handleSearchChange('')}
             clearLabel="Clear search"
             resultCount={hasAppliedSearchQuery
-              ? matchedCommissionIds.size
+              ? visibleMatchedCount
               : null}
             resultCountSrSuffix=" matching commission entries"
-            wrapperClassName="relative min-w-0 basis-full @min-[44rem]/workspace:flex-1 @min-[44rem]/workspace:basis-0"
+            wrapperClassName="relative min-w-0 basis-full @min-[48rem]/workspace:flex-1 @min-[48rem]/workspace:basis-0"
           />
-          {isReorderMode && !hasAppliedSearchQuery
-            ? (
-                <button
-                  type="button"
-                  onClick={() => setIsReorderMode(false)}
-                  aria-label="Exit reorder mode"
-                  className={`${buttonStyles.primary} shrink-0`}
-                >
-                  <IconCheck className="size-4" stroke={1.8} aria-hidden="true" />
-                  <span>Done</span>
-                </button>
-              )
-            : (
-                <>
-                  <button
-                    type="button"
-                    onMouseEnter={() => void loadCommissionCreateDrawer()}
-                    onFocus={() => void loadCommissionCreateDrawer()}
-                    onClick={() => requestOpenCreateDrawer(null)}
-                    disabled={isToolbarBusy || orderedCharacters.length === 0}
-                    className={`${buttonStyles.primary} shrink-0`}
-                  >
-                    <IconPlus className="size-4" stroke={1.8} aria-hidden="true" />
-                    <span>New entry</span>
-                  </button>
 
-                  <ActionMenuPopover
-                    triggerRef={toolbarMoreButtonRef}
-                    triggerAriaLabel="More actions"
-                    triggerDisabled={isToolbarBusy}
-                    triggerClassName="border border-gray-300 dark:border-gray-700"
-                    menuLabel="Collection actions"
-                    menuMinWidthClass="min-w-48"
-                    items={[
-                      {
-                        label: 'New character',
-                        icon: <IconUserPlus className="size-4 shrink-0" stroke={1.8} aria-hidden="true" />,
-                        transfersFocus: true,
-                        onSelect: () => setIsCharacterCreateOpen(true),
-                      },
-                      {
-                        label: 'Reorder characters',
-                        icon: <IconArrowsSort className="size-4 shrink-0" stroke={1.8} aria-hidden="true" />,
-                        disabled: hasAppliedSearchQuery || orderedCharacters.length === 0,
-                        onSelect: () => setIsReorderMode(true),
-                      },
-                      {
-                        label: 'Replace keywords',
-                        icon: <IconReplace className="size-4 shrink-0" stroke={1.8} aria-hidden="true" />,
-                        transfersFocus: true,
-                        onSelect: () => setIsKeywordReplaceOpen(true),
-                      },
-                    ]}
-                  />
+          <Select
+            value={isFilterDisabled ? 'all' : effectiveCharacterFilter}
+            onValueChange={handleCharacterFilterChange}
+            disabled={isFilterDisabled}
+          >
+            <SelectTrigger
+              aria-label="Filter by character"
+              aria-busy={isInitialLoading}
+              className="basis-full @min-[30rem]/workspace:flex-1 @min-[48rem]/workspace:w-56 @min-[48rem]/workspace:flex-none"
+            >
+              <span className="min-w-0 flex-1 truncate">
+                <SelectValue placeholder="All characters" />
+              </span>
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                <SelectItem value="all">
+                  {isFilterDisabled
+                    ? 'All characters'
+                    : `All characters (${totalCommissionCount})`}
+                </SelectItem>
+                {activeCharacters.length > 0 && (
+                  <SelectItem value="active">
+                    {`Active only (${activeCommissionCount})`}
+                  </SelectItem>
+                )}
+                {archivedCharacters.length > 0 && (
+                  <SelectItem value="archived">
+                    {`Archived only (${archivedCommissionCount})`}
+                  </SelectItem>
+                )}
+              </SelectGroup>
+              {activeCharacters.length > 0 && (
+                <>
+                  <SelectSeparator />
+                  <SelectGroup>
+                    <SelectLabel>Active</SelectLabel>
+                    {activeCharacters.map(character => (
+                      <SelectItem key={character.id} value={`character:${character.id}`}>
+                        {`${character.name} (${getCharacterCommissionCount(character.id)})`}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
                 </>
               )}
+              {archivedCharacters.length > 0 && (
+                <>
+                  <SelectSeparator />
+                  <SelectGroup>
+                    <SelectLabel>Archived</SelectLabel>
+                    {archivedCharacters.map(character => (
+                      <SelectItem key={character.id} value={`character:${character.id}`}>
+                        {`${character.name} (${getCharacterCommissionCount(character.id)})`}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                </>
+              )}
+            </SelectContent>
+          </Select>
+
+          <button
+            type="button"
+            onMouseEnter={() => void loadCommissionCreateDrawer()}
+            onFocus={() => void loadCommissionCreateDrawer()}
+            onClick={() => requestOpenCreateDrawer(selectedFilterCharacterId)}
+            disabled={isToolbarBusy || orderedCharacters.length === 0}
+            className={`${buttonStyles.primary} shrink-0`}
+          >
+            <IconPlus className="size-4" stroke={1.8} aria-hidden="true" />
+            <span>New entry</span>
+          </button>
+
+          <div
+            className="shrink-0"
+            onMouseEnter={prefetchToolbarDialogs}
+            onFocus={prefetchToolbarDialogs}
+          >
+            <ActionMenuPopover
+              triggerRef={toolbarMoreButtonRef}
+              triggerAriaLabel="More actions"
+              triggerDisabled={isToolbarBusy}
+              triggerClassName="border border-gray-300 dark:border-gray-700"
+              menuLabel="Collection actions"
+              menuMinWidthClass="min-w-48"
+              items={[
+                {
+                  label: 'Characters',
+                  icon: <IconUsers className="size-4 shrink-0" stroke={1.8} aria-hidden="true" />,
+                  transfersFocus: true,
+                  onSelect: () => openCharacterManager(false, 'toolbar'),
+                },
+                {
+                  label: 'Replace keywords',
+                  icon: <IconReplace className="size-4 shrink-0" stroke={1.8} aria-hidden="true" />,
+                  transfersFocus: true,
+                  onSelect: openKeywordReplace,
+                },
+              ]}
+            />
+          </div>
         </div>
 
         <p className="text-caption leading-5 text-gray-500 dark:text-gray-400">
           Active characters appear first on the public site. Archived characters are folded by default.
         </p>
-        {isReorderMode && !hasAppliedSearchQuery && (
-          <p className="text-caption leading-5 text-gray-500 dark:text-gray-400">
-            Use the arrows or drag to reorder. Move below the divider to archive; move above to make active.
-          </p>
-        )}
       </div>
 
-      {hasAppliedSearchQuery
+      {isInitialLoading
         ? (
-            <div className="space-y-2" aria-label="Search results">
-              {matchedSearchRows.length === 0 && <p className="py-4 text-sm text-gray-500 dark:text-gray-400">No commissions match the current query.</p>}
-              {matchedSearchRows.map(row => (
-                <button
-                  key={row.id}
-                  type="button"
-                  title={`Public ID: ${row.publicId}`}
-                  aria-label={`${row.characterName} · ${getCommissionAccessibleLabel(row)}`}
-                  aria-busy={pendingCommissionId === row.id && loadingCharacterIds.has(row.characterId)}
-                  onMouseEnter={() => void loadCommissionEditDrawer()}
-                  onFocus={() => void loadCommissionEditDrawer()}
-                  onClick={() => requestSearchResultSelect(row.id, row.characterId)}
-                  className="group flex min-h-16 w-full min-w-0 items-center gap-3 admin-surface rounded-xl border border-gray-200 p-2 text-left transition hover:border-gray-300 hover:bg-gray-50 focus-visible:outline-2 focus-visible:outline-offset-2 dark:border-gray-800 dark:hover:bg-gray-800"
-                >
-                  <span className="w-28 shrink-0 overflow-hidden rounded-md sm:w-40">
-                    <CommissionThumbnail
-                      commissionId={row.id}
-                      alt={`Source image for ${row.characterName} · ${getCommissionAccessibleLabel(row)}`}
-                      isEnabled
-                      retryKey={row}
-                      sourceImageHash={row.sourceImageHash}
-                    />
-                  </span>
-                  <span className="flex min-w-0 flex-1 flex-col gap-1">
-                    <span className="w-full truncate text-sm font-medium tabular-nums text-gray-800 dark:text-gray-100">
-                      {row.characterName}
-                      {' · '}
-                      {row.commissionDate || 'Undated'}
-                      {' · '}
-                      {row.creatorName?.trim() || 'Anon'}
-                    </span>
-                    <span className="w-full truncate text-caption tabular-nums text-gray-500 dark:text-gray-400">
-                      {pendingCommissionId === row.id && loadingCharacterIds.has(row.characterId)
-                        ? 'Loading commission…'
-                        : pendingCommissionId === row.id && loadErrors.has(row.characterId)
-                          ? `Could not load: ${loadErrors.get(row.characterId)}. Select to retry.`
-                          : `#${formatCommissionPublicId(row.publicId)}`}
-                      {row.partNumber
-                        ? ` · Part ${row.partNumber}`
-                        : ''}
-                    </span>
-                  </span>
-                </button>
-              ))}
+            <div aria-hidden="true" className="@container/thumbnails space-y-8">
+              <CharacterSectionSkeleton thumbnailCount={5} />
+              <CharacterSectionSkeleton thumbnailCount={3} />
             </div>
           )
-        : isInitialLoading
+        : isInitialError
           ? (
-              <div aria-hidden="true" className="space-y-4">
-                {Array.from({ length: 4 }, (_, index) => (
-                  <CharacterCardSkeleton key={index} />
-                ))}
+              <div className="flex min-h-60 items-center justify-center rounded-lg border border-dashed border-gray-300 text-sm text-gray-500 dark:border-gray-700 dark:text-gray-400">
+                Commission list is unavailable.
               </div>
             )
-          : isInitialError
+          : orderedCharacters.length === 0
             ? (
-                <div className="flex min-h-60 items-center justify-center rounded-lg border border-dashed border-gray-300 text-sm text-gray-500 dark:border-gray-700 dark:text-gray-400">
-                  Commission list is unavailable.
+                <div className="admin-surface flex flex-col items-start gap-4 rounded-xl border border-gray-200 p-6 dark:border-gray-800">
+                  <div className="space-y-1">
+                    <p className="text-sm font-medium text-gray-900 dark:text-gray-100">
+                      No characters yet.
+                    </p>
+                    <p className="text-sm text-gray-500 dark:text-gray-400">
+                      Add a character first to organize and upload commissions.
+                    </p>
+                  </div>
+                  <button
+                    ref={emptyCreateCharacterButtonRef}
+                    type="button"
+                    onMouseEnter={() => void loadCharacterManagerDialog()}
+                    onFocus={() => void loadCharacterManagerDialog()}
+                    onClick={() => openCharacterManager(true, 'empty')}
+                    className={buttonStyles.primary}
+                  >
+                    <IconUserPlus className="size-4" stroke={1.8} aria-hidden="true" />
+                    <span>New character</span>
+                  </button>
                 </div>
               )
-            : orderedCharacters.length === 0
+            : hasAppliedSearchQuery && visibleSections.length === 0
               ? (
-                  <div className="admin-surface flex flex-col items-start gap-4 rounded-xl border border-gray-200 p-6 dark:border-gray-800">
-                    <div className="space-y-1">
-                      <p className="text-sm font-medium text-gray-900 dark:text-gray-100">
-                        No characters yet.
-                      </p>
-                      <p className="text-sm text-gray-500 dark:text-gray-400">
-                        Add a character first to organize and upload commissions.
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setIsCharacterCreateOpen(true)}
-                      className={buttonStyles.primary}
-                    >
-                      <IconUserPlus className="size-4" stroke={1.8} aria-hidden="true" />
-                      <span>New character</span>
-                    </button>
+                  <div className="flex flex-wrap items-center gap-3 py-4 text-sm text-gray-500 dark:text-gray-400">
+                    <p>No commissions match the current query.</p>
+                    {effectiveCharacterFilter !== 'all' && (
+                      <button
+                        type="button"
+                        onClick={() => handleCharacterFilterChange('all')}
+                        className={buttonStyles.secondary}
+                      >
+                        Show all characters
+                      </button>
+                    )}
                   </div>
                 )
               : (
-                  <div className="space-y-4">
-                    <div className="space-y-4" {...dragContainerProps}>
-                      {list.map((item, index) => {
-                        if (item.type === 'divider') {
-                          return (
-                            <div key="divider" className="relative" {...dragItemAttr(index)}>
-                              {dropIndicatorIndex === index && <DropIndicator />}
-                              <SortableDivider archivedCount={list.length - dividerIndex - 1} />
-                              {index === list.length - 1 && dropIndicatorIndex === list.length && (
-                                <DropIndicator offsetClass="-bottom-2.5" />
-                              )}
-                            </div>
-                          )
-                        }
-
-                        const character = item.data
-                        const visibleCharacterCommissions
-                          = sortedLoadedCommissionsByCharacter.get(character.id) ?? []
-                        const isActive = dividerIndex === -1
-                          ? true
-                          : index < dividerIndex
-                        return (
-                          <div
-                            key={character.id}
-                            className="relative"
-                            onPointerEnter={() => {
-                              if (openIds.has(character.id)) {
-                                void loadCommissionEditDrawer()
-                              }
-                            }}
-                            {...dragItemAttr(index)}
-                          >
-                            {dropIndicatorIndex === index && <DropIndicator />}
-                            <SortableCharacterCard
-                              character={character}
-                              isActive={isActive}
-                              commissionList={visibleCharacterCommissions}
-                              isCommissionsLoaded={loadedCharacterIds.has(character.id)}
-                              isCommissionsLoading={loadingCharacterIds.has(character.id)}
-                              commissionLoadError={loadErrors.get(character.id) ?? null}
-                              onRetryLoad={() => void loadCharacterCommissions(character.id)}
-                              isOpen={openIds.has(character.id)}
-                              onToggle={() => handleToggle(character.id)}
-                              selectedCommissionId={selectedEditCommission?.id ?? null}
-                              onSelectCommission={handleSelectCommission}
-                              onAddCommission={() => requestOpenCreateDrawer(character.id)}
-                              isEditing={editing?.id === character.id}
-                              editingValue={editing?.id === character.id
-                                ? editing.value
-                                : character.name}
-                              onStartEdit={() => startEditingName(character)}
-                              onRenameChange={handleRenameChange}
-                              onCancelEdit={cancelEditing}
-                              onSubmitRename={submitRename}
-                              onRequestDelete={(returnFocusElement) => {
-                                deleteReturnFocusRef.current = returnFocusElement
-                                  ?? (document.activeElement instanceof HTMLElement
-                                    ? document.activeElement
-                                    : null)
-                                handleRequestDelete(character)
-                              }}
-                              isDeleting={isDeletePending}
-                              isDragging={draggingIndex === index}
-                              dragHandleProps={dragHandleProps(index)}
-                              isReorderMode={isReorderMode}
-                              onMoveUp={index === 0
-                                ? undefined
-                                : () => moveCharacter(index, index - 1, character, 'up')}
-                              onMoveDown={index === list.length - 1
-                                ? undefined
-                                : () => moveCharacter(index, index + 1, character, 'down')}
-                            />
-                            {index === list.length - 1 && dropIndicatorIndex === list.length && (
-                              <DropIndicator offsetClass="-bottom-2.5" />
-                            )}
-                          </div>
-                        )
-                      })}
-                    </div>
+                  <div className="@container/thumbnails space-y-8">
+                    {visibleActiveSections.map(renderCharacterSection)}
+                    {visibleActiveSections.length > 0 && visibleArchivedSections.length > 0 && (
+                      <SortableDivider archivedCount={visibleArchivedSections.length} />
+                    )}
+                    {visibleArchivedSections.map(renderCharacterSection)}
                   </div>
                 )}
 
-      {hasOpenedDeleteDialog && (
+      {hasOpenedCharacterManager && (
         <Suspense fallback={null}>
-          <CharacterDeleteDialog
-            isOpen={Boolean(confirmingCharacter)}
-            characterName={confirmingCharacter?.name ?? ''}
-            commissionCount={confirmingCharacter?.commissionCount ?? 0}
-            returnFocusRef={deleteReturnFocusRef}
-            isDeletePending={isDeletePending}
-            onClose={closeConfirmDialog}
-            onConfirm={() => {
-              if (confirmingCharacter) {
-                performDeleteCharacter(confirmingCharacter)
-              }
-            }}
-          />
-        </Suspense>
-      )}
-
-      {hasOpenedCharacterCreate && (
-        <Suspense fallback={null}>
-          <CharacterCreateDialog
-            open={isCharacterCreateOpen}
-            onOpenChange={setIsCharacterCreateOpen}
-            onSaved={handleCharacterCreated}
-            returnFocusRef={toolbarMoreButtonRef}
+          <CharacterManagerDialog
+            open={isCharacterManagerOpen}
+            onOpenChange={setIsCharacterManagerOpen}
+            characters={orderedCharacters}
+            autoFocusCreate={characterManagerLaunch.autoFocusCreate}
+            isDataStale={isCharacterDataStale}
+            onDataChanged={onRefresh}
+            onRetryRefresh={handleRetryCharacterRefresh}
+            returnFocusRef={characterManagerLaunch.source === 'empty'
+              ? emptyCreateCharacterButtonRef
+              : toolbarMoreButtonRef}
+            fallbackReturnFocusRef={toolbarMoreButtonRef}
           />
         </Suspense>
       )}

@@ -5,6 +5,7 @@ import { formControlStyles } from '../../app/ui'
 import { cn } from '../../lib/cn'
 
 const Select = SelectPrimitive.Root
+const SelectGroup = SelectPrimitive.Group
 const SelectValue = SelectPrimitive.Value
 
 function SelectTrigger({
@@ -21,7 +22,8 @@ function SelectTrigger({
       className={cn(
         formControlStyles,
         `
-          flex items-center justify-between text-left
+          flex min-w-0 items-center justify-between gap-2 text-left
+          [&>span]:min-w-0 [&>span]:truncate
           enabled:hover:border-gray-400
           disabled:cursor-not-allowed disabled:opacity-70
           dark:enabled:hover:border-gray-600
@@ -55,11 +57,9 @@ function SelectContent({
         ref={ref}
         className={cn(
           `
-            admin-surface relative z-[80] min-w-32 overflow-hidden rounded-xl border
+            admin-surface relative z-80 min-w-32 overflow-hidden rounded-xl border
             border-gray-200 p-1 text-gray-900 shadow-xl
-            ring-1 ring-black/5
             dark:border-gray-800 dark:text-gray-100
-            dark:ring-white/10
           `,
           className,
         )}
@@ -84,6 +84,26 @@ function SelectContent({
 }
 SelectContent.displayName = SelectPrimitive.Content.displayName
 
+function SelectLabel({
+  ref,
+  className,
+  ...props
+}: React.ComponentPropsWithoutRef<typeof SelectPrimitive.Label> & {
+  ref?: React.RefObject<React.ComponentRef<typeof SelectPrimitive.Label> | null>
+}) {
+  return (
+    <SelectPrimitive.Label
+      ref={ref}
+      className={cn(
+        'px-3 py-1.5 text-caption font-medium text-gray-500 dark:text-gray-400',
+        className,
+      )}
+      {...props}
+    />
+  )
+}
+SelectLabel.displayName = SelectPrimitive.Label.displayName
+
 function SelectItem({
   ref,
   className,
@@ -98,9 +118,10 @@ function SelectItem({
       className={cn(
         `
           relative flex w-full items-center justify-between gap-3
-          rounded-md px-3 py-2 text-sm text-gray-700 transition-colors outline-none
-          select-none
+          rounded-md px-3 py-2 text-sm text-gray-700 transition-colors
+          select-none pointer-coarse:min-h-11
           focus:bg-gray-900/5 focus:text-gray-900
+          focus-visible:outline-2 focus-visible:-outline-offset-2
           data-disabled:pointer-events-none data-disabled:opacity-50
           dark:text-gray-100
           dark:focus:bg-white/10 dark:focus:text-gray-100
@@ -111,17 +132,40 @@ function SelectItem({
     >
       <SelectPrimitive.ItemText>{children}</SelectPrimitive.ItemText>
       <SelectPrimitive.ItemIndicator>
-        <IconCheck className="size-4" stroke={1.8} aria-hidden="true" />
+        <IconCheck className="size-4 shrink-0" stroke={1.8} aria-hidden="true" />
       </SelectPrimitive.ItemIndicator>
     </SelectPrimitive.Item>
   )
 }
 SelectItem.displayName = SelectPrimitive.Item.displayName
 
+function SelectSeparator({
+  ref,
+  className,
+  ...props
+}: React.ComponentPropsWithoutRef<typeof SelectPrimitive.Separator> & {
+  ref?: React.RefObject<React.ComponentRef<typeof SelectPrimitive.Separator> | null>
+}) {
+  return (
+    <SelectPrimitive.Separator
+      ref={ref}
+      className={cn(
+        '-mx-1 my-1 h-px bg-gray-200 dark:bg-gray-800',
+        className,
+      )}
+      {...props}
+    />
+  )
+}
+SelectSeparator.displayName = SelectPrimitive.Separator.displayName
+
 export {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
+  SelectSeparator,
   SelectTrigger,
   SelectValue,
 }

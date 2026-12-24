@@ -4,6 +4,7 @@ import { ConfirmAlertDialog } from '../ui/dialog'
 interface CharacterDeleteDialogProps {
   characterName: string
   commissionCount: number
+  fallbackReturnFocusRef?: RefObject<HTMLElement | null>
   returnFocusRef: RefObject<HTMLElement | null>
   isDeletePending: boolean
   isOpen: boolean
@@ -14,6 +15,7 @@ interface CharacterDeleteDialogProps {
 export function CharacterDeleteDialog({
   characterName,
   commissionCount,
+  fallbackReturnFocusRef,
   returnFocusRef,
   isDeletePending,
   isOpen,
@@ -43,6 +45,7 @@ export function CharacterDeleteDialog({
       confirmLabel="Delete"
       pending={isDeletePending}
       returnFocusRef={returnFocusRef}
+      fallbackReturnFocusRef={fallbackReturnFocusRef}
       onCancel={onClose}
       onConfirm={onConfirm}
     />

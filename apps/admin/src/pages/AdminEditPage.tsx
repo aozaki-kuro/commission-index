@@ -4,7 +4,6 @@ import type {
   CharacterRow,
   CreatorAliasRow,
 } from '@commission-index/domain'
-import type { DataUpdateScope } from '../lib/dataUpdateSignal'
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
 import { normalizeAdminPath } from '../app/sections'
 import { AdminBootstrapStatus } from '../components/AdminBootstrapStatus'
@@ -28,13 +27,12 @@ interface EditState {
   errorMessage: string | null
   isLoading: boolean
   payload: AdminBootstrapData | null
-  // Characters whose loaded groups must be refetched for this payload; null means every loaded group.
-  refreshScope: ReadonlySet<number> | null
 }
 
-// Scope requested since the last applied payload. A request can be superseded or fail, so it is consumed
-// only when a payload lands, and any unscoped request widens it to everything.
-interface PendingRefresh { all: boolean, ids: Set<number> }
+interface DeferredBootstrap {
+  promise: Promise<AdminBootstrapData | null>
+  resolve: (value: AdminBootstrapData | null) => void
+}
 
 interface StoredScrollState {
   timestamp: number
@@ -43,9 +41,17 @@ interface StoredScrollState {
 }
 
 type EditAction
-  = { type: 'loading' }
-    | { payload: AdminBootstrapData, refreshScope: ReadonlySet<number> | null, type: 'loaded' }
+  = | { type: 'loading' }
+    | { payload: AdminBootstrapData, type: 'loaded' }
     | { message: string, type: 'failed' }
+
+function createDeferredBootstrap(): DeferredBootstrap {
+  let resolve!: (value: AdminBootstrapData | null) => void
+  const promise = new Promise<AdminBootstrapData | null>((nextResolve) => {
+    resolve = nextResolve
+  })
+  return { promise, resolve }
+}
 
 function createInitialEditState(): EditState {
   const payload = readCachedAdminJson<AdminBootstrapData>(bootstrapCacheKey)
@@ -54,7 +60,6 @@ function createInitialEditState(): EditState {
     errorMessage: null,
     isLoading: payload === null,
     payload,
-    refreshScope: null,
   }
 }
 
@@ -150,7 +155,6 @@ function editReducer(state: EditState, action: EditAction): EditState {
         errorMessage: null,
         isLoading: false,
         payload: action.payload,
-        refreshScope: action.refreshScope,
       }
     case 'failed':
       return {
@@ -170,30 +174,68 @@ export function AdminEditPage({ onReady }: { onReady?: () => void }) {
   }, [])
   const [hasRestoredScroll, setHasRestoredScroll] = useState(false)
   const cancelledScrollRestoreRef = useRef(false)
-  const [areOpenGroupsLoaded, setAreOpenGroupsLoaded] = useState(false)
-  const markOpenGroupsLoaded = useCallback(() => setAreOpenGroupsLoaded(true), [])
-  const pendingRefreshRef = useRef<PendingRefresh>({
-    all: false,
-    ids: new Set(),
-  })
-  const refreshData = useCallback((scope?: DataUpdateScope) => {
-    if (scope && Array.isArray(scope.characterIds)) {
-      scope.characterIds.forEach(id => pendingRefreshRef.current.ids.add(id))
+  const inFlightBootstrapRef = useRef<DeferredBootstrap | null>(null)
+  const isBootstrapStaleRef = useRef(true)
+  const [isCharacterDataStale, setIsCharacterDataStale] = useState(false)
+  const requestVersionRef = useRef(0)
+
+  const ensureInFlightBootstrap = useCallback(() => {
+    if (!inFlightBootstrapRef.current) {
+      inFlightBootstrapRef.current = createDeferredBootstrap()
     }
-    else {
-      pendingRefreshRef.current.all = true
-    }
-    setReloadToken(token => token + 1)
+    return inFlightBootstrapRef.current
   }, [])
-  const retryLoad = useCallback(() => refreshData(), [refreshData])
+
+  const settleInFlightBootstrap = useCallback((value: AdminBootstrapData | null) => {
+    const pending = inFlightBootstrapRef.current
+    if (!pending) {
+      return
+    }
+    inFlightBootstrapRef.current = null
+    pending.resolve(value)
+  }, [])
+
+  const scheduleBootstrapReload = useCallback(() => {
+    requestVersionRef.current += 1
+    isBootstrapStaleRef.current = true
+    const pending = ensureInFlightBootstrap()
+    setReloadToken(token => token + 1)
+    return pending.promise
+  }, [ensureInFlightBootstrap])
+
+  const refreshData = useCallback(() => {
+    void scheduleBootstrapReload()
+  }, [scheduleBootstrapReload])
+
+  const handleExternalDataUpdate = useCallback(() => {
+    setIsCharacterDataStale(true)
+    void scheduleBootstrapReload()
+  }, [scheduleBootstrapReload])
+
+  const ensureFreshBootstrap = useCallback((force = false): Promise<AdminBootstrapData | null> | null => {
+    if (inFlightBootstrapRef.current) {
+      return inFlightBootstrapRef.current.promise
+    }
+    if (force || isBootstrapStaleRef.current) {
+      return scheduleBootstrapReload()
+    }
+    return null
+  }, [scheduleBootstrapReload])
+
   const [storageQuotaNotice, setStorageQuotaNotice] = useState(false)
   const handleStorageQuotaExceeded = useCallback(() => setStorageQuotaNotice(true), [])
 
   useEffect(() => {
-    if (state.payload && areOpenGroupsLoaded) {
+    return () => {
+      settleInFlightBootstrap(null)
+    }
+  }, [settleInFlightBootstrap])
+
+  useEffect(() => {
+    if (state.payload) {
       onReady?.()
     }
-  }, [areOpenGroupsLoaded, onReady, state.payload])
+  }, [onReady, state.payload])
 
   useEffect(() => {
     if (!pendingScrollState || hasRestoredScroll) {
@@ -215,12 +257,14 @@ export function AdminEditPage({ onReady }: { onReady?: () => void }) {
     }
   }, [hasRestoredScroll, pendingScrollState])
 
-  useEffect(() => subscribeToDataUpdates(refreshData), [refreshData])
+  useEffect(() => subscribeToDataUpdates(handleExternalDataUpdate), [handleExternalDataUpdate])
 
   useEffect(() => {
     const controller = new AbortController()
     let isDisposed = false
+    const version = requestVersionRef.current
 
+    ensureInFlightBootstrap()
     dispatch({ type: 'loading' })
 
     void fetchAdminJsonWithRetry<AdminBootstrapData>(bootstrapCacheKey, {
@@ -228,27 +272,20 @@ export function AdminEditPage({ onReady }: { onReady?: () => void }) {
       preferPreloaded: reloadToken === 0,
     })
       .then((payload) => {
-        if (isDisposed) {
+        if (isDisposed || requestVersionRef.current !== version) {
           return
         }
 
-        const pending = pendingRefreshRef.current
-        // Nothing queued (first landing, cached revalidation) must stay a full refresh, never an empty scope.
-        const refreshScope = pending.all || pending.ids.size === 0
-          ? null
-          : new Set(pending.ids)
-        pendingRefreshRef.current = {
-          all: false,
-          ids: new Set(),
-        }
         dispatch({
           payload,
-          refreshScope,
           type: 'loaded',
         })
+        isBootstrapStaleRef.current = false
+        setIsCharacterDataStale(false)
+        settleInFlightBootstrap(payload)
       })
       .catch((error) => {
-        if (isDisposed) {
+        if (isDisposed || requestVersionRef.current !== version) {
           return
         }
 
@@ -262,13 +299,16 @@ export function AdminEditPage({ onReady }: { onReady?: () => void }) {
             : 'Failed to load admin data.',
           type: 'failed',
         })
+        isBootstrapStaleRef.current = true
+        setIsCharacterDataStale(true)
+        settleInFlightBootstrap(null)
       })
 
     return () => {
       isDisposed = true
       controller.abort()
     }
-  }, [reloadToken])
+  }, [ensureInFlightBootstrap, reloadToken, settleInFlightBootstrap])
 
   useEffect(() => {
     if (pendingScrollState && !hasRestoredScroll) {
@@ -328,7 +368,7 @@ export function AdminEditPage({ onReady }: { onReady?: () => void }) {
   }, [handleStorageQuotaExceeded, hasRestoredScroll, pendingScrollState])
 
   useEffect(() => {
-    if (!pendingScrollState || hasRestoredScroll || !state.payload || !areOpenGroupsLoaded) {
+    if (!pendingScrollState || hasRestoredScroll || !state.payload) {
       return
     }
 
@@ -356,7 +396,7 @@ export function AdminEditPage({ onReady }: { onReady?: () => void }) {
 
     let disposed = false
     let frameId = 0
-    // 等待有限的入场/展开动画结束，避免把动画位移保存为内容坐标。
+    // 等待有限的入场动画结束，避免把动画位移保存为内容坐标。
     const animations = document.getAnimations?.().filter(animation => animation.effect?.getComputedTiming().iterations !== Infinity) ?? []
     void Promise.all(animations.map(animation => animation.finished.catch(() => {}))).then(() => {
       if (!disposed && !cancelledScrollRestoreRef.current) {
@@ -368,7 +408,6 @@ export function AdminEditPage({ onReady }: { onReady?: () => void }) {
       window.cancelAnimationFrame(frameId)
     }
   }, [
-    areOpenGroupsLoaded,
     hasRestoredScroll,
     pendingScrollState,
     state.payload,
@@ -380,11 +419,11 @@ export function AdminEditPage({ onReady }: { onReady?: () => void }) {
         errorMessage={state.errorMessage}
         isLoading={state.isLoading}
         hasPayload={state.payload !== null}
-        onRetry={retryLoad}
+        onRetry={refreshData}
       />
       {storageQuotaNotice && (
         <FloatingNotice tone="warning" onDismiss={() => setStorageQuotaNotice(false)}>
-          Browser storage is full. Scroll position and expanded groups will not persist across reloads.
+          Browser storage is full. Scroll position will not persist across reloads.
         </FloatingNotice>
       )}
       <CommissionManager
@@ -394,9 +433,10 @@ export function AdminEditPage({ onReady }: { onReady?: () => void }) {
         characters={state.payload?.characters ?? emptyCharacters}
         commissionSearchRows={state.payload?.commissionSearchRows ?? emptySearchRows}
         creatorAliases={state.payload?.creatorAliases ?? emptyCreatorAliases}
-        onOpenGroupsLoaded={markOpenGroupsLoaded}
+        ensureFreshBootstrap={ensureFreshBootstrap}
+        isCharacterDataStale={isCharacterDataStale}
+        isRefreshing={state.isLoading && state.payload !== null}
         onRefresh={refreshData}
-        refreshScope={state.refreshScope}
       />
     </>
   )

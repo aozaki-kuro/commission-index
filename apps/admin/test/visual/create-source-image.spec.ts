@@ -331,7 +331,6 @@ test('exact 1280x525 uploads skip cropper in create and edit, transparent flatte
   await page.getByRole('alertdialog', { name: 'Discard unsaved changes?' }).getByRole('button', { name: 'Discard', exact: true }).click()
 
   const character = page.locator('[data-character-section]').first()
-  await character.locator('button[aria-controls$="-panel"]').click()
   await character.locator('[data-commission-id]').first().click()
 
   const editDialog = page.getByRole('dialog')
@@ -462,7 +461,6 @@ test('crop lifecycle edit reduce Escape and Use image', async ({ page }) => {
   await page.goto('/edit')
 
   const character = page.locator('[data-character-section]').first()
-  await character.locator('button[aria-controls$="-panel"]').click()
   await character.locator('button:has(img)').first().click()
 
   const input = page.getByRole('dialog').locator('input[type="file"]').first()

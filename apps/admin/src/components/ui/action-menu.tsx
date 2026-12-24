@@ -19,6 +19,7 @@ interface ActionMenuPopoverProps {
   items: ActionMenuItem[]
   menuLabel: string
   menuMinWidthClass?: string
+  menuZIndexClass?: string
   stopTriggerPropagation?: boolean
   triggerAriaLabel: string
   triggerClassName?: string
@@ -30,6 +31,7 @@ export function ActionMenuPopover({
   items,
   menuLabel,
   menuMinWidthClass = 'min-w-44',
+  menuZIndexClass = 'z-50',
   stopTriggerPropagation = false,
   triggerAriaLabel,
   triggerClassName,
@@ -110,7 +112,8 @@ export function ActionMenuPopover({
             }
           }}
           className={cn(
-            'z-50 rounded-xl border border-gray-200 admin-surface p-1.5 shadow-xl ring-1 ring-black/5 dark:border-gray-800 dark:ring-white/10',
+            'rounded-xl border border-gray-200 admin-surface p-1.5 shadow-xl ring-1 ring-black/5 dark:border-gray-800 dark:ring-white/10',
+            menuZIndexClass,
             menuMinWidthClass,
           )}
         >

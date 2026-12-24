@@ -254,6 +254,43 @@ describe('commission edit form and drawer lifecycle', () => {
     expect(api.closed).toHaveBeenCalledTimes(2)
   })
 
+  it('mounts a fresh CommissionEditForm when closing and immediately reopening the same commission while keeping the instance on in-place save', async () => {
+    const renderDrawer = (open: boolean, currentCommission = commission) => dom.render(
+      <FloatingNoticeProvider>
+        <CommissionEditDrawer
+          open={open}
+          commission={currentCommission}
+          characters={characters}
+          commissionSearchRows={[]}
+          onClose={api.closed}
+          onDelete={vi.fn()}
+          onSaveSuccess={vi.fn()}
+        />
+      </FloatingNoticeProvider>,
+    )
+
+    await renderDrawer(true, commission)
+    const initialInput = document.querySelector<HTMLInputElement>('input[name="creatorName"]')!
+    expect(initialInput.value).toBe('Original')
+
+    // Updating the commission prop while open (e.g. after in-place save) keeps the same form instance.
+    await renderDrawer(true, {
+      ...commission,
+      creatorName: 'Saved Artist',
+    })
+    expect(document.querySelector<HTMLInputElement>('input[name="creatorName"]')).toBe(initialInput)
+
+    // Typing a dirty draft, closing, and immediately reopening the same ID mounts a fresh clean form.
+    await typeCreator('Discarded draft')
+    expect(initialInput.value).toBe('Discarded draft')
+    await renderDrawer(false, commission)
+    await renderDrawer(true, commission)
+
+    const reopenedInput = document.querySelector<HTMLInputElement>('input[name="creatorName"]')!
+    expect(reopenedInput).not.toBe(initialInput)
+    expect(reopenedInput.value).toBe('Original')
+  })
+
   it('recovers from unreadable image rejection, ignores stale rejections, and drops passthrough after isActive=false', async () => {
     const input = dom.container.querySelector<HTMLInputElement>('input[type="file"]')!
     let files = [
