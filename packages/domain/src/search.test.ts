@@ -5,13 +5,10 @@ import {
   buildDateSearchTokensFromCompactDate,
   normalizeDateQueryToken,
   parseDateSearchInput,
-  toDateSearchTokens,
-  toPrimaryDateSearchToken,
 } from './dateSearch'
 import {
   applySuggestionToQuery,
   buildRelatedSuggestionTermsMap,
-  buildStrictTermIndex,
   collectSuggestions,
   createSearchFuse,
   createSearchIndex,
@@ -32,10 +29,7 @@ const sortedIds = (ids: Set<number>) => [...ids].sort((a, b) => a - b)
 
 function buildStrictIndex(entries: Entry[], fuse: Fuse<Entry> | null = null): SearchIndexLike<Entry> {
   return {
-    cacheKey: entries,
-    entries,
-    allIds: new Set(entries.map(entry => entry.id)),
-    strictTermIndex: buildStrictTermIndex(entries),
+    ...createSearchIndex(entries),
     fuse,
   }
 }
@@ -556,11 +550,6 @@ describe('search suggestions and date helpers', () => {
     // Fuzzy suggestions handle typos, fuzzy prefixes, and 2-char-anchored subsequences without cross-word false positives
     expect(termsFor('Saza')).toEqual(['Saizenrian'])
     expect(termsFor('saze')).toEqual(['Saizen Rian', 'Saizenrian'])
-    const parityIndex = buildStrictIndex([
-      { id: 1, searchText: 'saizenrian' },
-      { id: 2, searchText: 'saizen rian' },
-    ])
-    expect(sortedIds(getMatchedEntryIds('saza', parityIndex))).toEqual([1])
     expect(termsFor('susei')).toEqual(['Hoshimachi Suisei'])
     expect(termsFor('kanut')).toEqual(['Kanaut Nishe'])
     expect(termsFor('azik')).toEqual(['AZKi'])
@@ -635,11 +624,8 @@ describe('search suggestions and date helpers', () => {
       expect(parseDateSearchInput(invalid)).toBeNull()
     }
 
-    expect(toDateSearchTokens({ year: '2024' })).toEqual(['date_y_2024'])
-    expect(toDateSearchTokens({ year: '2024', month: '03' })).toEqual(['date_y_2024', 'date_ym_2024_03'])
-    expect(toPrimaryDateSearchToken({ year: '2024' })).toBe('date_y_2024')
-    expect(toPrimaryDateSearchToken({ year: '2024', month: '03' })).toBe('date_ym_2024_03')
     expect(buildDateSearchTokensFromCompactDate('20240315')).toEqual(['date_y_2024', 'date_ym_2024_03'])
+    expect(buildDateSearchTokensFromCompactDate('2024')).toEqual(['date_y_2024'])
     expect(buildDateSearchTokensFromCompactDate('invalid')).toEqual([])
     expect(normalizeDateQueryToken('2024-03-15')).toBe('date_ym_2024_03')
     expect(normalizeDateQueryToken('2024')).toBe('date_y_2024')

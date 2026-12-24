@@ -18,22 +18,23 @@ import {
   dedupeKeywords,
   GENERATED_FACT_SOURCE_SCHEMA_VERSION,
   GENERATED_FACT_SOURCE_SOURCE,
-  normalizeAliases,
-  normalizeCharacterAliases,
-  normalizeCharacterAliasKey,
-  normalizeCharacterAliasName,
-  normalizeCreatorName,
-  normalizeKeywordAliases,
-  normalizeKeywordAliasKey,
-  normalizeKeywordBaseTerm,
-  parseAliasesJson,
-  parseCharacterAliasesJson,
+  mergeCharacterAliasRows,
+  mergeCreatorAliasRows,
+  mergeKeywordAliasRows,
   parseCommissionLinksJson,
-  parseKeywordAliasesJson,
 } from '@commission-index/domain'
 import { getSourceImageMimeType } from '../src/adminSourceImages'
 import { mapWithConcurrency, resolveDownloadConcurrency } from './lib/concurrency'
-import { downloadR2Object, runWranglerOrThrow } from './lib/wrangler'
+import {
+  adminWorkerRoot,
+  buildRemoteD1ExecuteArgs,
+  downloadR2Object,
+  hashFile,
+  resolveDefaultBucketName,
+  resolveDefaultDatabaseBinding,
+  resolveWranglerConfigPath,
+  runWranglerOrThrow,
+} from './lib/wrangler'
 
 interface ParsedArgs {
   outputRoot: string
@@ -56,7 +57,6 @@ interface CommissionRow {
   workGroupId?: string | null
   partNumber?: number | null
   fileName: string
-  seriesOrder?: string | null
   links?: string | null
   design?: string | null
   description?: string | null
@@ -118,24 +118,10 @@ interface ExportSourceImageTaskResult {
 }
 
 const invocationCwd = process.cwd()
-const scriptDir = path.dirname(fileURLToPath(import.meta.url))
-const adminWorkerRoot = path.resolve(scriptDir, '..')
-const configuredWranglerConfigPath = process.env.FACT_SOURCE_WRANGLER_CONFIG?.trim()
-const wranglerConfigPath = path.resolve(
-  adminWorkerRoot,
-  configuredWranglerConfigPath && configuredWranglerConfigPath.length > 0
-    ? configuredWranglerConfigPath
-    : './wrangler.jsonc',
-)
+const wranglerConfigPath = resolveWranglerConfigPath()
 const defaultOutputRoot = path.resolve(adminWorkerRoot, '../web/generated')
-const defaultDatabaseBinding
-  = process.env.FACT_SOURCE_DB_BINDING?.trim()
-    || process.env.ADMIN_WORKER_DB_BINDING?.trim()
-    || 'DB'
-const defaultBucketName
-  = process.env.FACT_SOURCE_IMAGES_BUCKET?.trim()
-    || process.env.ADMIN_WORKER_IMAGES_BUCKET?.trim()
-    || 'commission-index-images'
+const defaultDatabaseBinding = resolveDefaultDatabaseBinding()
+const defaultBucketName = resolveDefaultBucketName()
 const imageOutputDirectoryName = 'source-images'
 const factSourceDirectoryName = 'fact-source'
 
@@ -191,21 +177,12 @@ function executeRemoteStatements(statements: string[], {
   databaseBinding: string
   usePreview: boolean
 }): unknown[][] {
-  const args = [
-    'd1',
-    'execute',
+  const args = buildRemoteD1ExecuteArgs({
+    command: statements.join('; '),
     databaseBinding,
-    '--config',
+    usePreview,
     wranglerConfigPath,
-    '--json',
-    '--remote',
-    '--command',
-    statements.join('; '),
-  ]
-
-  if (usePreview) {
-    args.splice(6, 0, '--preview')
-  }
+  })
 
   const stdout = runWranglerOrThrow(args, `query remote D1 (${databaseBinding})`)
   const payload = JSON.parse(stdout) as Array<{ results?: unknown[] }>
@@ -229,12 +206,6 @@ function getLegacySeriesKey(fileName: string) {
   }
 
   return fileName.replace(/\s*\(preview.*?\)$/i, '')
-}
-
-function getLegacySeriesOrder(fileName: string) {
-  return getLegacySeriesKey(fileName)
-    ? fileName
-    : undefined
 }
 
 function getLegacySeriesKind(fileName: string) {
@@ -266,6 +237,8 @@ function buildCharacterRecords(
       continue
     }
 
+    const fileName = String(row.fileName)
+    const seriesKey = getLegacySeriesKey(fileName)
     character.commissions.push({
       id: Number(row.id),
       publicId: String(row.publicId),
@@ -275,16 +248,18 @@ function buildCharacterRecords(
       creatorName: row.creatorName
         ? String(row.creatorName)
         : null,
-      legacySeriesKind: getLegacySeriesKind(String(row.fileName)),
+      legacySeriesKind: getLegacySeriesKind(fileName),
       workGroupId: row.workGroupId
         ? String(row.workGroupId)
         : null,
       partNumber: row.partNumber == null
         ? null
         : Number(row.partNumber),
-      fileName: String(row.fileName),
-      seriesKey: getLegacySeriesKey(String(row.fileName)),
-      seriesOrder: getLegacySeriesOrder(String(row.fileName)),
+      fileName,
+      seriesKey,
+      seriesOrder: seriesKey
+        ? fileName
+        : undefined,
       Links: parseLinks(row.links),
       Design: row.design
         ? String(row.design)
@@ -305,23 +280,12 @@ function buildCharacterRecords(
 }
 
 function buildCreatorAliases(rows: CreatorAliasRow[]): CreatorAliasEntry[] {
-  const aliasMap = new Map<string, string[]>()
-
-  for (const row of rows) {
-    const creatorName = normalizeCreatorName(String(row.creatorName))
-    if (!creatorName) {
-      continue
-    }
-
-    const aliases = parseAliasesJson(String(row.aliasesJson ?? row.aliases ?? '[]'))
-    aliasMap.set(
-      creatorName,
-      normalizeAliases([
-        ...(aliasMap.get(creatorName) ?? []),
-        ...aliases,
-      ]),
-    )
-  }
+  const aliasMap = mergeCreatorAliasRows(
+    rows.map(row => ({
+      creatorName: String(row.creatorName),
+      aliases: String(row.aliasesJson ?? row.aliases ?? '[]'),
+    })),
+  )
 
   return Array.from(aliasMap.entries(), ([creatorName, aliases]) => ({
     creatorName,
@@ -330,29 +294,12 @@ function buildCreatorAliases(rows: CreatorAliasRow[]): CreatorAliasEntry[] {
 }
 
 function buildCharacterAliases(rows: CharacterAliasRow[]): CharacterAliasEntry[] {
-  const aliasMap = new Map<string, CharacterAliasEntry>()
-
-  for (const row of rows) {
-    const normalizedCharacterName = normalizeCharacterAliasName(String(row.characterName))
-    if (!normalizedCharacterName) {
-      continue
-    }
-
-    const key = normalizeCharacterAliasKey(normalizedCharacterName)
-    if (!key) {
-      continue
-    }
-
-    const aliases = parseCharacterAliasesJson(String(row.aliasesJson ?? row.aliases ?? '[]'))
-    const previous = aliasMap.get(key)
-    aliasMap.set(key, {
-      characterName: previous?.characterName ?? normalizedCharacterName,
-      aliases: normalizeCharacterAliases([
-        ...(previous?.aliases ?? []),
-        ...aliases,
-      ]),
-    })
-  }
+  const aliasMap = mergeCharacterAliasRows(
+    rows.map(row => ({
+      characterName: String(row.characterName),
+      aliases: String(row.aliasesJson ?? row.aliases ?? '[]'),
+    })),
+  )
 
   return [
     ...aliasMap.values(),
@@ -361,29 +308,12 @@ function buildCharacterAliases(rows: CharacterAliasRow[]): CharacterAliasEntry[]
 }
 
 function buildKeywordAliases(rows: KeywordAliasRow[]): KeywordAliasEntry[] {
-  const aliasMap = new Map<string, KeywordAliasEntry>()
-
-  for (const row of rows) {
-    const baseKeyword = normalizeKeywordBaseTerm(String(row.baseKeyword))
-    if (!baseKeyword) {
-      continue
-    }
-
-    const key = normalizeKeywordAliasKey(baseKeyword)
-    if (!key) {
-      continue
-    }
-
-    const aliases = parseKeywordAliasesJson(String(row.aliasesJson ?? row.aliases ?? '[]'))
-    const previous = aliasMap.get(key)
-    aliasMap.set(key, {
-      baseKeyword: previous?.baseKeyword ?? baseKeyword,
-      aliases: normalizeKeywordAliases([
-        ...(previous?.aliases ?? []),
-        ...aliases,
-      ]),
-    })
-  }
+  const aliasMap = mergeKeywordAliasRows(
+    rows.map(row => ({
+      baseKeyword: String(row.baseKeyword),
+      aliases: String(row.aliasesJson ?? row.aliases ?? '[]'),
+    })),
+  )
 
   return [
     ...aliasMap.values(),
@@ -402,10 +332,6 @@ function ensureOutputImagePath(outputImagesDir: string, fileName: string): strin
   }
 
   return path.join(outputImagesDir, safeName)
-}
-
-function hashFile(filePath: string) {
-  return createHash('sha256').update(readFileSync(filePath)).digest('hex')
 }
 
 export function getLocalImageName(commissionFileName: string, objectKey: string) {
@@ -716,51 +642,29 @@ async function stageSourceImages(
       }
 
       // R2 对象身份只来自 D1 的 object_key，不再按文件名猜测根目录 key。
-      const orderedCandidateObjectKeys = [sourceImageRow.objectKey]
+      const { objectKey } = sourceImageRow
       console.log(`  ↓ ${progressLabel}`)
-      let exportedRecord: GeneratedSourceImageManifestFile | null = null
-      let hardFailureMessage = ''
+      const outputPath = ensureOutputImagePath(stagingDirectory, getLocalImageName(commissionFileName, objectKey))
+      const tempOutputPath = `${outputPath}.${process.pid}.${index}.download`
+      rmSync(tempOutputPath, { force: true })
 
-      for (const objectKey of orderedCandidateObjectKeys) {
-        const outputPath = ensureOutputImagePath(stagingDirectory, getLocalImageName(commissionFileName, objectKey))
-        const tempOutputPath = `${outputPath}.${process.pid}.${index}.download`
-        rmSync(tempOutputPath, { force: true })
-
-        const downloadResult = await downloadSourceImageObject(bucketName, objectKey, tempOutputPath)
-        if (downloadResult.ok) {
-          const record = buildSourceImageFileRecord(commissionFileName, objectKey, tempOutputPath, commissionId, sourceImageRow.mimeType)
-          if (sourceImageRow.sha256 !== record.sha256 || sourceImageRow.byteSize !== record.byteSize) {
-            rmSync(tempOutputPath, { force: true })
-            hardFailureMessage = `图片内容与读取的 D1 快照不一致：作品 #${commissionId}`
-            break
-          }
+      const downloadResult = await downloadSourceImageObject(bucketName, objectKey, tempOutputPath)
+      if (downloadResult.ok) {
+        const record = buildSourceImageFileRecord(commissionFileName, objectKey, tempOutputPath, commissionId, sourceImageRow.mimeType)
+        if (sourceImageRow.sha256 === record.sha256 && sourceImageRow.byteSize === record.byteSize) {
           renameSync(tempOutputPath, outputPath)
           console.log(`  ✓ ${progressLabel} -> ${objectKey}`)
-          exportedRecord = record
-
-          break
+          return {
+            downloadedCount: 1,
+            file: record,
+            hardFailure: false,
+            missing: null,
+            reusedCount: 0,
+          }
         }
-
         rmSync(tempOutputPath, { force: true })
-
-        if (!downloadResult.missing) {
-          hardFailureMessage = downloadResult.message
-          break
-        }
-      }
-
-      if (exportedRecord) {
-        return {
-          downloadedCount: 1,
-          file: exportedRecord,
-          hardFailure: false,
-          missing: null,
-          reusedCount: 0,
-        }
-      }
-
-      if (hardFailureMessage) {
-        console.error(`  ✗ ${progressLabel}: ${hardFailureMessage}`)
+        const mismatchMessage = `图片内容与读取的 D1 快照不一致：作品 #${commissionId}`
+        console.error(`  ✗ ${progressLabel}: ${mismatchMessage}`)
         return {
           downloadedCount: 0,
           file: null,
@@ -768,9 +672,28 @@ async function stageSourceImages(
           missing: {
             commissionId,
             commissionFileName,
-            candidateObjectKeys: orderedCandidateObjectKeys,
+            candidateObjectKeys: [objectKey],
             reason: 'download_failed',
-            message: hardFailureMessage || undefined,
+            message: mismatchMessage,
+          },
+          reusedCount: 0,
+        }
+      }
+
+      rmSync(tempOutputPath, { force: true })
+
+      if (!downloadResult.missing) {
+        console.error(`  ✗ ${progressLabel}: ${downloadResult.message}`)
+        return {
+          downloadedCount: 0,
+          file: null,
+          hardFailure: true,
+          missing: {
+            commissionId,
+            commissionFileName,
+            candidateObjectKeys: [objectKey],
+            reason: 'download_failed',
+            message: downloadResult.message || undefined,
           },
           reusedCount: 0,
         }
@@ -784,7 +707,7 @@ async function stageSourceImages(
         missing: {
           commissionId,
           commissionFileName,
-          candidateObjectKeys: orderedCandidateObjectKeys,
+          candidateObjectKeys: [objectKey],
           reason: 'not_found',
         },
         reusedCount: 0,
@@ -816,7 +739,7 @@ async function stageSourceImages(
   }
 }
 
-export const factSourceSnapshotTables = [
+const factSourceSnapshotTables = [
   {
     fields: ['id', 'name', 'status', 'sortOrder'],
     query: 'SELECT id, name, status, sort_order as sortOrder FROM characters ORDER BY sort_order ASC, id ASC',

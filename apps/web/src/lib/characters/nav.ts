@@ -13,20 +13,20 @@ interface CharacterIdentity {
   sortOrder?: number
 }
 
-export interface CommissionAnchorIdentity {
+interface CommissionAnchorIdentity {
   id?: number
   publicId: string
   commissionDate?: string | null
   Hidden?: boolean
 }
 
-export interface CharacterCommissionAnchorInput extends CharacterIdentity {
+interface CharacterCommissionAnchorInput extends CharacterIdentity {
   commissions: readonly CommissionAnchorIdentity[]
 }
 
 export type { CharacterNavItem }
 
-export const MIN_COMMISSION_SHORT_HASH_LENGTH = 7
+const MIN_COMMISSION_SHORT_HASH_LENGTH = 7
 
 const STATIC_PAGE_IDS = [
   '--------Description--------',
@@ -61,7 +61,7 @@ function normalizeCompactPublicId(publicId: string): string {
   return publicId.replaceAll('-', '').trim().toLowerCase()
 }
 
-export function formatCommissionShortHash(publicId: string): string {
+function formatCommissionShortHash(publicId: string): string {
   const compact = normalizeCompactPublicId(publicId)
   return (compact || publicId.trim().toLowerCase()).slice(0, MIN_COMMISSION_SHORT_HASH_LENGTH)
 }
@@ -111,7 +111,7 @@ export function buildCharacterSectionIds(characters: readonly CharacterIdentity[
  * another visible commission shares it or when `<sectionId>-<hash>` collides with a reserved DOM id. Hidden
  * commissions are excluded so they cannot alter public anchor lengths.
  */
-export function buildCommissionShortHashes(
+function buildCommissionShortHashes(
   characters: readonly CharacterCommissionAnchorInput[],
   existingSectionIds?: ReadonlyMap<string, string>,
 ): Map<string, string> {
@@ -282,11 +282,6 @@ export const getCharacterTitleId = (name: string): string => `title-${getCharact
  * Section hash anchors to the listing wrapper.
  */
 export const getCharacterSectionHash = (name: string): string => `#${getCharacterSectionId(name)}`
-
-/**
- * Title hash anchors to the heading element.
- */
-export const getCharacterTitleHash = (name: string): string => `#${getCharacterTitleId(name)}`
 
 /**
  * Entry anchor shared by the character and timeline panels.

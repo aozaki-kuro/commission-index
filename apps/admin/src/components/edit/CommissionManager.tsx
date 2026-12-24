@@ -61,8 +61,6 @@ interface CommissionManagerProps {
   characters: CharacterRow[]
   commissionSearchRows: AdminCommissionSearchRow[]
   creatorAliases: CreatorAliasRow[]
-  isInitialLoading?: boolean
-  isInitialError?: boolean
   onOpenGroupsLoaded?: () => void
   onRefresh?: (scope?: DataUpdateScope) => void
   // Characters to refetch when new bootstrap rows land; null/undefined refetches every loaded group.
@@ -70,16 +68,16 @@ interface CommissionManagerProps {
 }
 
 export function CommissionManager({
-  bootstrapState,
+  bootstrapState = 'ready',
   characters,
   commissionSearchRows,
   creatorAliases,
-  isInitialLoading = false,
-  isInitialError = false,
   onOpenGroupsLoaded,
   onRefresh,
   refreshScope,
 }: CommissionManagerProps) {
+  const isInitialLoading = bootstrapState === 'loading'
+  const isInitialError = bootstrapState === 'unavailable'
   const {
     dismissRefreshError,
     hasInFlightLoad,
@@ -113,7 +111,6 @@ export function CommissionManager({
   const hasOpenedEditDrawer = useHasOpened(drawer.mode === 'edit')
   const toolbarMoreButtonRef = useRef<HTMLButtonElement | null>(null)
   const deferredSearchQuery = useDeferredValue(searchQuery)
-  const cancelDeleteButtonRef = useRef<HTMLButtonElement | null>(null)
   const deleteReturnFocusRef = useRef<HTMLElement | null>(null)
   const drawerDiscardGuardRef = useRef<DiscardGuard | null>(null)
   const [lastMove, setLastMove] = useState<{ characterId: number, direction: MoveDirection } | null>(null)
@@ -145,14 +142,6 @@ export function CommissionManager({
     onDataChanged: onRefresh,
   })
   const hasOpenedDeleteDialog = useHasOpened(Boolean(confirmingCharacter))
-
-  const resolvedBootstrapState = bootstrapState ?? (
-    isInitialLoading
-      ? 'loading'
-      : isInitialError
-        ? 'unavailable'
-        : 'ready'
-  )
 
   const {
     currentSearchRows,
@@ -733,7 +722,6 @@ export function CommissionManager({
             isOpen={Boolean(confirmingCharacter)}
             characterName={confirmingCharacter?.name ?? ''}
             commissionCount={confirmingCharacter?.commissionCount ?? 0}
-            cancelButtonRef={cancelDeleteButtonRef}
             returnFocusRef={deleteReturnFocusRef}
             isDeletePending={isDeletePending}
             onClose={closeConfirmDialog}
@@ -773,7 +761,7 @@ export function CommissionManager({
         <Suspense fallback={null}>
           <CommissionCreateDrawer
             open={drawer.mode === 'create'}
-            bootstrapState={resolvedBootstrapState}
+            bootstrapState={bootstrapState}
             characters={orderedCharacters}
             commissionSearchRows={currentSearchRows}
             creatorAliases={creatorAliases}

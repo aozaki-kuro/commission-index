@@ -3,7 +3,7 @@ import type { CommissionWorkGroupOption } from '../../lib/commissionWorkGroups'
 import { isFutureCommissionDate } from '@commission-index/domain'
 import * as Popover from '@radix-ui/react-popover'
 import { IconCalendar, IconChevronLeft, IconChevronRight } from '@tabler/icons-react'
-import { useRef, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { buttonStyles, fieldLabelStyles, formControlStyles } from '../../app/ui'
 import { getDefaultPartNumber } from '../../lib/commissionWorkGroups'
 import {
@@ -106,18 +106,9 @@ function getCommissionDateValidityMessage(value: string) {
     : ''
 }
 
-function bindValue<T extends HTMLInputElement | HTMLTextAreaElement = HTMLInputElement>(
-  value?: string,
-  onChange?: (value: string) => void,
-) {
-  if (value === undefined || !onChange) {
-    return undefined
-  }
-
-  return {
-    onChange: (event: ChangeEvent<T>) => onChange(event.target.value),
-    value,
-  }
+interface ControlledTextFieldProps {
+  value: string
+  onChange: (value: string) => void
 }
 
 interface CharacterSelectOption {
@@ -188,11 +179,6 @@ export function CommissionCharacterField({
   )
 }
 
-interface OptionalTextFieldProps {
-  value?: string
-  onChange?: (value: string) => void
-}
-
 interface CommissionWorkGroupFieldProps {
   options: CommissionWorkGroupOption[]
   value: string
@@ -205,13 +191,13 @@ interface CommissionWorkGroupFieldProps {
 export function CommissionDateField({
   value,
   onChange,
-}: OptionalTextFieldProps) {
+}: ControlledTextFieldProps) {
   const dateInputRef = useRef<HTMLInputElement>(null)
 
   const handleDateInput = (event: ChangeEvent<HTMLInputElement>) => {
     const nextValue = event.target.value
     event.target.setCustomValidity(getCommissionDateValidityMessage(nextValue))
-    onChange?.(nextValue)
+    onChange(nextValue)
   }
 
   return (
@@ -231,7 +217,7 @@ export function CommissionDateField({
           pattern="[0-9]{4}-[0-9]{2}-[0-9]{2}"
           title="Enter a valid date in YYYY-MM-DD format."
           required
-          value={value ?? ''}
+          value={value}
           onChange={handleDateInput}
           onBlur={(event) => {
             event.currentTarget.setCustomValidity(
@@ -245,7 +231,7 @@ export function CommissionDateField({
           value={value}
           onSelect={(dateValue) => {
             dateInputRef.current?.setCustomValidity(getCommissionDateValidityMessage(dateValue))
-            onChange?.(dateValue)
+            onChange(dateValue)
           }}
         />
       </div>
@@ -257,7 +243,7 @@ export function CommissionDateField({
 }
 
 interface CommissionDatePickerProps {
-  value?: string
+  value: string
   onSelect: (value: string) => void
 }
 
@@ -272,7 +258,12 @@ function CommissionDatePicker({ value, onSelect }: CommissionDatePickerProps) {
     () => selectedDate ?? parseIsoDate(today)!,
   )
   const [isOpen, setIsOpen] = useState(false)
-  const calendarDates = buildCalendarDates(visibleMonth)
+  const calendarDates = useMemo(
+    () => isOpen
+      ? buildCalendarDates(visibleMonth)
+      : [],
+    [isOpen, visibleMonth],
+  )
 
   const handleOpenChange = (open: boolean) => {
     if (open) {
@@ -500,7 +491,7 @@ function CalendarDay({
   )
 }
 
-export function CommissionCreatorField({ value, onChange }: OptionalTextFieldProps) {
+export function CommissionCreatorField({ value, onChange }: ControlledTextFieldProps) {
   return (
     <div className={alignedFieldStyles}>
       <label className={fieldLabelStyles} htmlFor="create-commission-creator">
@@ -513,7 +504,8 @@ export function CommissionCreatorField({ value, onChange }: OptionalTextFieldPro
         autoComplete="off"
         placeholder="Artist or studio"
         className={formControlStyles}
-        {...bindValue(value, onChange)}
+        value={value}
+        onChange={event => onChange(event.target.value)}
       />
       <p className={fieldDescriptionStyles}>
         Leave blank if unknown.
@@ -628,15 +620,10 @@ export function CommissionWorkGroupField({
   )
 }
 
-interface CommissionLinksFieldProps {
-  value?: string
-  onChange?: (value: string) => void
-}
-
 export function CommissionLinksField({
   value,
   onChange,
-}: CommissionLinksFieldProps) {
+}: ControlledTextFieldProps) {
   return (
     <div className={alignedFieldStyles}>
       <label className={fieldLabelStyles} htmlFor="create-commission-links">
@@ -648,7 +635,8 @@ export function CommissionLinksField({
         rows={3}
         placeholder="https://example.com"
         className={formControlStyles}
-        {...bindValue<HTMLTextAreaElement>(value, onChange)}
+        value={value}
+        onChange={event => onChange(event.target.value)}
       />
       <p className={fieldDescriptionStyles}>
         Paste each URL on a separate line, or leave blank if none.
@@ -658,10 +646,10 @@ export function CommissionLinksField({
 }
 
 interface CommissionDesignDescriptionFieldsProps {
-  designValue?: string
-  onDesignChange?: (value: string) => void
-  descriptionValue?: string
-  onDescriptionChange?: (value: string) => void
+  designValue: string
+  onDesignChange: (value: string) => void
+  descriptionValue: string
+  onDescriptionChange: (value: string) => void
   descriptionPlaceholder?: string
 }
 
@@ -689,7 +677,8 @@ export function CommissionDesignDescriptionFields({
           name="design"
           placeholder="https://example.com"
           className={formControlStyles}
-          {...bindValue(designValue, onDesignChange)}
+          value={designValue}
+          onChange={event => onDesignChange(event.target.value)}
         />
       </div>
 
@@ -703,14 +692,15 @@ export function CommissionDesignDescriptionFields({
           name="description"
           placeholder={descriptionPlaceholder}
           className={formControlStyles}
-          {...bindValue(descriptionValue, onDescriptionChange)}
+          value={descriptionValue}
+          onChange={event => onDescriptionChange(event.target.value)}
         />
       </div>
     </div>
   )
 }
 
-export function CommissionKeywordField({ value, onChange }: OptionalTextFieldProps) {
+export function CommissionKeywordField({ value, onChange }: ControlledTextFieldProps) {
   return (
     <div className={alignedFieldStyles}>
       <label className={fieldLabelStyles} htmlFor="create-commission-keyword">
@@ -722,7 +712,8 @@ export function CommissionKeywordField({ value, onChange }: OptionalTextFieldPro
         name="keyword"
         placeholder="e.g. studio k, skeb, private tag"
         className={formControlStyles}
-        {...bindValue(value, onChange)}
+        value={value}
+        onChange={event => onChange(event.target.value)}
       />
       <p className={fieldDescriptionStyles}>
         Separate keywords with commas. They are searchable but never rendered publicly.

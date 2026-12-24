@@ -1,17 +1,14 @@
-import type { CharacterRecord, Commission } from '@commission-index/domain'
+import type { CharacterAliasEntry, CharacterCommissions, CharacterRecord, Commission, KeywordAliasEntry } from '@commission-index/domain'
 import type { CommissionWithCharacter } from './index'
 import { buildCommissionData } from '@data/commissionData'
+import { buildCreatorBrowseTerms, buildKeywordBrowseGroups } from '@lib/home/keywordBrowseGroups'
 import { buildHomeUpdateSummary, isMilestoneCommissionCount } from '@lib/home/updateSummary'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import {
   collectUniqueCommissions,
   filterHiddenCommissions,
   flattenCommissions,
 } from './index'
-
-vi.mock('@data/commissionRecords', () => ({
-  getCharacterRecords: () => [],
-}))
 
 function makeCommission(overrides: Partial<Commission> = {}): CommissionWithCharacter {
   return {
@@ -170,5 +167,57 @@ describe('commissions aggregation and hidden filtering', () => {
     ])
     expect(isMilestoneCommissionCount(0)).toBe(false)
     expect(isMilestoneCommissionCount(50)).toBe(true)
+  })
+
+  it('groups browse keywords by character, collapses aliases, separates co-characters, and ranks creators', () => {
+    const characters: CharacterCommissions[] = [
+      {
+        Character: 'Blue',
+        Commissions: [
+          makeCommission({ id: 1, creatorName: 'Artist A', Keyword: 'Blue, 水手服, Red, cafe' }),
+          makeCommission({ id: 2, creatorName: 'Artist B', Keyword: 'Sailor Uniform, Red alias' }),
+        ],
+      },
+      {
+        Character: 'Red',
+        Commissions: [
+          makeCommission({ id: 3, creatorName: 'Artist A (part 2)', Keyword: 'Blue, café' }),
+        ],
+      },
+      {
+        Character: 'EmptyChar',
+        Commissions: [],
+      },
+    ]
+    const keywordAliases: KeywordAliasEntry[] = [
+      {
+        baseKeyword: 'Sailor Uniform',
+        aliases: ['水手服'],
+      },
+      {
+        baseKeyword: 'cafe',
+        aliases: ['café'],
+      },
+    ]
+    const characterAliases: CharacterAliasEntry[] = [
+      {
+        characterName: 'Red',
+        aliases: ['Red alias'],
+      },
+    ]
+
+    expect(buildKeywordBrowseGroups(characters, keywordAliases, characterAliases)).toEqual([
+      {
+        character: 'Blue',
+        coCharacters: ['Red'],
+        keywords: ['Sailor Uniform', 'cafe'],
+      },
+      {
+        character: 'Red',
+        coCharacters: ['Blue'],
+        keywords: ['cafe'],
+      },
+    ])
+    expect(buildCreatorBrowseTerms(characters)).toEqual(['Artist A', 'Artist B'])
   })
 })

@@ -59,7 +59,7 @@ export function getHashTarget(hash: string): HTMLElement | null {
   return activePanel?.querySelector<HTMLElement>(getExactIdSelector(id)) ?? null
 }
 
-export function getHashFromHref(rawHref: string | null): string {
+function getHashFromHref(rawHref: string | null): string {
   if (!rawHref)
     return ''
   if (rawHref.startsWith('#'))

@@ -1,86 +1,60 @@
 // @vitest-environment jsdom
 import {
+  ARCHIVED_CHARACTERS_SHOW_REQUEST_EVENT,
   ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT,
 } from '@features/home/commission/archivedCharactersState'
 import { COMMISSION_VIEW_MODE_CHANGE_EVENT } from '@features/home/events'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { LOAD_ARCHIVED_COMMAND_VALUE } from './commissionSearchConstants'
 import { initSearchController } from './commissionSearchController'
-import { getDropdownItemCount, renderDropdown } from './commissionSearchDropdownRenderer'
+import { resetHomeSearchEntriesCache } from './commissionSearchDeferred'
 
-const fixtureExternalEntries = [
+const PUBLIC_ID_1 = '00000000-0000-4000-8000-000000000001'
+const PUBLIC_ID_2 = '00000000-0000-4000-8000-000000000002'
+const PUBLIC_ID_3 = '00000000-0000-4000-8000-000000000003'
+
+const fixtureEntriesPayload = [
   {
-    id: 0,
+    publicId: PUBLIC_ID_1,
     domKey: 'k1',
     searchText: 'alpha summer artist',
     searchSuggest: 'Character\tAlpha\nKeyword\tSummer',
   },
   {
-    id: 1,
+    publicId: PUBLIC_ID_2,
     domKey: 'k2',
     searchText: 'alpha snow',
     searchSuggest: 'Character\tAlpha\nKeyword\tSnow',
   },
   {
-    id: 2,
+    publicId: PUBLIC_ID_3,
     domKey: 'k3',
     searchText: 'beta rain',
     searchSuggest: 'Character\tBeta\nKeyword\tRain',
   },
 ]
 
-const searchEntriesMock = vi.hoisted(() => ({
-  ensure: vi.fn(async () => [
-    {
-      id: 0,
-      domKey: 'k1',
-      searchText: 'alpha summer artist',
-      searchSuggest: 'Character\tAlpha\nKeyword\tSummer',
-    },
-    {
-      id: 1,
-      domKey: 'k2',
-      searchText: 'alpha snow',
-      searchSuggest: 'Character\tAlpha\nKeyword\tSnow',
-    },
-    {
-      id: 2,
-      domKey: 'k3',
-      searchText: 'beta rain',
-      searchSuggest: 'Character\tBeta\nKeyword\tRain',
-    },
-  ]),
-}))
-const requestArchivedMock = vi.hoisted(() => vi.fn())
-const archivedVisibleState = vi.hoisted(() => ({ value: false }))
+function makeEntriesResponse(entries = fixtureEntriesPayload) {
+  return {
+    ok: true,
+    status: 200,
+    json: async () => entries,
+  }
+}
 
 vi.mock('@lib/analytics/track', () => ({
   trackRybbitEvent: vi.fn(),
 }))
 
-vi.mock('@features/home/commission/archivedCharactersState', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@features/home/commission/archivedCharactersState')>()
-  return {
-    ...actual,
-    isArchivedCharactersVisible: () => archivedVisibleState.value,
-    requestArchivedCharactersVisibility: (...args: Parameters<typeof actual.requestArchivedCharactersVisibility>) => {
-      requestArchivedMock(...args)
-    },
-  }
-})
-
-vi.mock('@features/home/search/commissionSearchDeferred', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@features/home/search/commissionSearchDeferred')>()
-  return {
-    ...actual,
-    buildPopularKeywordPoolFromEntries: () => [],
-    buildSearchEntriesFromDom: () => [],
-    ensureHomeSearchEntriesPromise: () => searchEntriesMock.ensure(),
-    getCachedHomeSearchEntries: () => null,
-  }
-})
-
-function mountControllerDom() {
+function mountControllerDom({
+  withPopoverApi = false,
+  initialOpen = false,
+  dispatchToggle = false,
+}: {
+  withPopoverApi?: boolean
+  initialOpen?: boolean
+  dispatchToggle?: boolean
+} = {}) {
   document.body.innerHTML = `
     <div id="commission-search" data-featured-keywords='["Summer","Rain"]' data-suggestion-alias-groups='[]'>
       <div id="search-popular-keywords">
@@ -94,37 +68,83 @@ function mountControllerDom() {
         </button>
         <button id="search-clear" type="button">Clear</button>
       </div>
-      <span id="search-panel-count" class="hidden"></span>
-      <input id="commission-search-input" role="combobox" aria-controls="search-suggestion-list" />
-      <ul id="search-suggestion-list" role="listbox" class="hidden"></ul>
+      <div id="search-browse-popover">
+        <span id="search-panel-count" class="hidden"></span>
+        <input id="commission-search-input" role="combobox" aria-controls="search-suggestion-list" />
+        <div data-search-panel-body="true">
+          <ul id="search-suggestion-list" role="listbox" class="hidden"></ul>
+          <div data-browse-sections="true">
+            <button type="button" data-browse-term="Alpha">Alpha</button>
+            <button type="button" data-browse-term="Summer">Summer</button>
+            <button type="button" data-browse-term="Rain">Rain</button>
+          </div>
+        </div>
+      </div>
       <div id="search-live-region"></div>
     </div>
-    <div id="--------Commissions--------">
-      <div data-commission-view-panel="character" data-commission-view-active="true">
+    <div id="--------Commissions--------" data-search-index-version="v1">
+      <div data-commission-view-panel="character" data-commission-view-active="true" data-archived-visibility="hidden">
         <div data-commission-section-wrapper="true">
           <section data-character-section="true" id="alpha">
             <h2 id="title-alpha">Alpha</h2>
-            <article id="c1" data-commission-entry="true" data-character-section-id="alpha" data-commission-search-key="k1" data-search-text="alpha summer artist" data-search-suggest="Character\tAlpha\nKeyword\tSummer"></article>
-            <article id="c2" data-commission-entry="true" data-character-section-id="alpha" data-commission-search-key="k2" data-search-text="alpha snow" data-search-suggest="Character\tAlpha\nKeyword\tSnow"></article>
+            <article id="c1" data-commission-entry="true" data-character-section-id="alpha" data-commission-search-key="k1"></article>
+            <article id="c2" data-commission-entry="true" data-character-section-id="alpha" data-commission-search-key="k2"></article>
           </section>
         </div>
         <div data-archived-divider="true" class="hidden"></div>
         <div data-archived-sections-container="true" class="hidden">
           <section data-character-section="true" data-character-status="archived" id="beta">
             <h2 id="title-beta">Beta</h2>
-            <article id="c3" data-commission-entry="true" data-character-section-id="beta" data-commission-search-key="k3" data-search-text="beta rain" data-search-suggest="Character\tBeta\nKeyword\tRain"></article>
+            <article id="c3" data-commission-entry="true" data-character-section-id="beta" data-commission-search-key="k3"></article>
           </section>
         </div>
         <div data-archived-sections-placeholder="true"></div>
       </div>
       <div data-commission-view-panel="timeline" data-commission-view-active="false">
         <div class="timeline-month-group">
-          <article id="t1" data-commission-entry="true" data-commission-search-key="k1" data-search-text="alpha summer artist" data-search-suggest="Character\tAlpha\nKeyword\tSummer"></article>
+          <article id="t1" data-commission-entry="true" data-commission-search-key="k1"></article>
         </div>
       </div>
     </div>
   `
-  return document.getElementById('commission-search')!
+  const root = document.getElementById('commission-search')!
+  const popover = document.getElementById('search-browse-popover')!
+  const input = document.getElementById('commission-search-input') as HTMLInputElement
+  const list = document.getElementById('search-suggestion-list')!
+  const sections = popover.querySelector<HTMLElement>('[data-browse-sections="true"]')!
+  const panelBody = popover.querySelector<HTMLElement>('[data-search-panel-body="true"]')!
+  const panelCount = document.getElementById('search-panel-count')!
+
+  let popoverOpen = initialOpen
+  if (withPopoverApi) {
+    Object.assign(popover, {
+      showPopover: vi.fn(() => {
+        popoverOpen = true
+        if (dispatchToggle)
+          popover.dispatchEvent(new Event('toggle'))
+      }),
+      hidePopover: vi.fn(() => {
+        popoverOpen = false
+        if (dispatchToggle)
+          popover.dispatchEvent(new Event('toggle'))
+      }),
+      matches: vi.fn((selector: string) => selector === ':popover-open' && popoverOpen),
+    })
+  }
+
+  return {
+    root,
+    popover,
+    input,
+    list,
+    sections,
+    panelBody,
+    panelCount,
+    isPopoverOpen: () => popoverOpen,
+    setPopoverOpen: (next: boolean) => {
+      popoverOpen = next
+    },
+  }
 }
 
 async function flushSearchFrames() {
@@ -133,11 +153,16 @@ async function flushSearchFrames() {
 }
 
 describe('commissionSearchController', () => {
+  let fetchMock: ReturnType<typeof vi.fn>
+  let showArchivedSpy: ReturnType<typeof vi.fn<EventListener>>
+
   beforeEach(() => {
     vi.useFakeTimers()
-    archivedVisibleState.value = false
-    requestArchivedMock.mockReset()
-    searchEntriesMock.ensure.mockResolvedValue(fixtureExternalEntries)
+    resetHomeSearchEntriesCache()
+    fetchMock = vi.fn(async () => makeEntriesResponse())
+    vi.stubGlobal('fetch', fetchMock)
+    showArchivedSpy = vi.fn<EventListener>()
+    window.addEventListener(ARCHIVED_CHARACTERS_SHOW_REQUEST_EVENT, showArchivedSpy)
     history.replaceState(null, '', '/')
     vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
     Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
@@ -151,15 +176,25 @@ describe('commissionSearchController', () => {
   })
 
   afterEach(() => {
+    window.removeEventListener(ARCHIVED_CHARACTERS_SHOW_REQUEST_EVENT, showArchivedSpy)
     vi.useRealTimers()
+    resetHomeSearchEntriesCache()
     Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView')
     document.body.innerHTML = ''
   })
 
-  it('filters visible entries, updates live region status, and syncs ?q= in address bar', async () => {
-    const cleanup = initSearchController(mountControllerDom())!
-    const input = document.getElementById('commission-search-input') as HTMLInputElement
+  it('filters visible entries, swaps idle/active bars, syncs ?q=, and restores entries on Clear', async () => {
+    const { root, input } = mountControllerDom()
+    const cleanup = initSearchController(root)!
     const live = document.getElementById('search-live-region')!
+    const popularRow = document.getElementById('search-popular-keywords')!
+    const activeBar = document.getElementById('search-active-bar')!
+    const activeQueryText = document.getElementById('search-active-query-text')!
+    const activeCount = document.getElementById('search-active-count')!
+
+    await flushSearchFrames()
+    expect(popularRow.classList.contains('hidden')).toBe(false)
+    expect(activeBar.classList.contains('hidden')).toBe(true)
 
     input.value = 'Summer'
     input.dispatchEvent(new Event('input', { bubbles: true }))
@@ -169,43 +204,38 @@ describe('commissionSearchController', () => {
     expect(document.getElementById('c2')?.classList.contains('hidden')).toBe(true)
     expect(live.textContent).toContain('1 of 2')
     expect(new URLSearchParams(window.location.search).get('q')).toBe('Summer')
+    expect(popularRow.classList.contains('hidden')).toBe(true)
+    expect(activeBar.classList.contains('hidden')).toBe(false)
+    expect(activeQueryText.textContent).toBe('Summer')
+    expect(activeCount.textContent).toBe('1 match')
+
+    document.getElementById('search-clear')!.click()
+    await flushSearchFrames()
+
+    expect(input.value).toBe('')
+    expect(window.location.search).toBe('')
+    expect(document.getElementById('c2')?.classList.contains('hidden')).toBe(false)
+    expect(popularRow.classList.contains('hidden')).toBe(false)
+    expect(activeBar.classList.contains('hidden')).toBe(true)
+    expect(activeQueryText.textContent).toBe('')
     cleanup()
   })
 
-  it('renders ARIA suggestion options, navigates with ArrowDown/Enter, and supports load-archived command', async () => {
-    const container = document.createElement('ul')
-    const onSelect = vi.fn()
-    const onLoadArchived = vi.fn()
-    renderDropdown({
-      container,
-      suggestionViewModels: [
-        {
-          term: 'Summer',
-          matchCountLabel: '1 match',
-          sourcesLabel: 'keyword',
-          relatedTerms: ['Sun'],
-        },
-      ],
-      suggestionIsExclusion: false,
-      suggestionOperator: 'and',
-      sourcePrefix: 'in',
-      shouldShowHiddenArchivedNotice: true,
-      hiddenArchivedNoticeMessage: '1 archived match hidden.',
-      visibleStatusMessage: 'Showing 0 of 2.',
-      loadArchivedCharactersLabel: 'Load',
-      onSelectSuggestion: onSelect,
-      onLoadArchivedCharacters: onLoadArchived,
-    })
+  it('renders ARIA suggestion options, navigates with ArrowDown/Enter, and triggers load-archived command', async () => {
+    const { root, input, list } = mountControllerDom()
+    const cleanup = initSearchController(root)!
+    input.focus()
 
-    expect(getDropdownItemCount(container)).toBe(2)
-    const archivedOption = container.querySelector<HTMLElement>(`[data-value="${LOAD_ARCHIVED_COMMAND_VALUE}"]`)!
+    // Partial archived-only match renders the load-archived option in the listbox.
+    input.value = 'Rai'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    await flushSearchFrames()
+
+    const archivedOption = list.querySelector<HTMLElement>(`[data-value="${LOAD_ARCHIVED_COMMAND_VALUE}"]`)!
     expect(archivedOption.getAttribute('role')).toBe('option')
     archivedOption.click()
-    expect(onLoadArchived).toHaveBeenCalledOnce()
+    expect(showArchivedSpy).toHaveBeenCalledOnce()
 
-    const cleanup = initSearchController(mountControllerDom())!
-    const input = document.getElementById('commission-search-input') as HTMLInputElement
-    input.focus()
     input.value = 'Sum'
     input.dispatchEvent(new Event('input', { bubbles: true }))
     await flushSearchFrames()
@@ -219,50 +249,8 @@ describe('commissionSearchController', () => {
     cleanup()
   })
 
-  it('clears query, URL parameter, and restored entries when Clear is clicked', async () => {
-    history.replaceState(null, '', '/?q=Summer')
-    const cleanup = initSearchController(mountControllerDom())!
-    await flushSearchFrames()
-
-    expect(document.getElementById('c2')?.classList.contains('hidden')).toBe(true)
-    document.getElementById('search-clear')!.click()
-    await flushSearchFrames()
-
-    expect((document.getElementById('commission-search-input') as HTMLInputElement).value).toBe('')
-    expect(window.location.search).toBe('')
-    expect(document.getElementById('c2')?.classList.contains('hidden')).toBe(false)
-    cleanup()
-  })
-
   it('supports Tab completion in place, modifier-click multi-tag stacking, active chip highlight, and end-cursor active bar edit', async () => {
-    const root = mountControllerDom()
-    const popover = document.createElement('div')
-    popover.id = 'search-browse-popover'
-    const sections = document.createElement('div')
-    sections.dataset.browseSections = 'true'
-    sections.innerHTML = `
-      <button type="button" data-browse-term="Alpha">Alpha</button>
-      <button type="button" data-browse-term="Summer">Summer</button>
-    `
-    const input = document.getElementById('commission-search-input') as HTMLInputElement
-    const list = document.getElementById('search-suggestion-list')!
-    const panelCount = document.getElementById('search-panel-count')!
-    popover.appendChild(panelCount)
-    popover.appendChild(input)
-    popover.appendChild(list)
-    popover.appendChild(sections)
-    root.appendChild(popover)
-
-    let popoverOpen = false
-    Object.assign(popover, {
-      showPopover: vi.fn(() => {
-        popoverOpen = true
-      }),
-      hidePopover: vi.fn(() => {
-        popoverOpen = false
-      }),
-      matches: vi.fn((selector: string) => selector === ':popover-open' && popoverOpen),
-    })
+    const { root, popover, input, sections, panelCount, isPopoverOpen } = mountControllerDom({ withPopoverApi: true })
     vi.stubGlobal('matchMedia', vi.fn((query: string) => ({ matches: query === '(min-width: 48rem)' })))
 
     const cleanup = initSearchController(root)!
@@ -280,7 +268,7 @@ describe('commissionSearchController', () => {
     expect(tabEvent.defaultPrevented).toBe(true)
     await flushSearchFrames()
     expect(input.value).toBe('Summer ')
-    expect(popoverOpen).toBe(true)
+    expect(isPopoverOpen()).toBe(true)
     expect(popover.hasAttribute('data-closing')).toBe(false)
     expect(panelCount.classList.contains('hidden')).toBe(false)
     expect(panelCount.textContent).toBe('1 match')
@@ -289,7 +277,7 @@ describe('commissionSearchController', () => {
     popover.hidePopover()
     document.getElementById('search-active-edit')!.click()
     await flushSearchFrames()
-    expect(popoverOpen).toBe(true)
+    expect(isPopoverOpen()).toBe(true)
     expect(input.selectionStart).toBe(input.value.length)
     expect(input.selectionEnd).toBe(input.value.length)
     const summerChip = sections.querySelector<HTMLElement>('[data-browse-term="Summer"]')!
@@ -301,7 +289,7 @@ describe('commissionSearchController', () => {
     // Shift+Click Alpha stacks AND term while keeping the panel open.
     alphaChip.dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }))
     await flushSearchFrames()
-    expect(popoverOpen).toBe(true)
+    expect(isPopoverOpen()).toBe(true)
     expect(input.value).toBe('Summer Alpha ')
     expect(summerChip.dataset.browseActive).toBe('true')
     expect(alphaChip.dataset.browseActive).toBe('true')
@@ -309,7 +297,7 @@ describe('commissionSearchController', () => {
     // Shift+Click Alpha again removes it while keeping panel open.
     alphaChip.dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }))
     await flushSearchFrames()
-    expect(popoverOpen).toBe(true)
+    expect(isPopoverOpen()).toBe(true)
     expect(input.value).toBe('Summer ')
 
     // Normal click on sole active Summer chip clears it and closes the panel.
@@ -317,21 +305,21 @@ describe('commissionSearchController', () => {
     await vi.advanceTimersByTimeAsync(200)
     await flushSearchFrames()
     expect(input.value).toBe('')
-    expect(popoverOpen).toBe(false)
+    expect(isPopoverOpen()).toBe(false)
     cleanup()
   })
 
   it('auto-expands archived only for complete archived-only queries and never scrolls on typed input', async () => {
     const scrollToSpy = window.scrollTo as ReturnType<typeof vi.fn>
-    const cleanup = initSearchController(mountControllerDom())!
-    const input = document.getElementById('commission-search-input') as HTMLInputElement
+    const { root, input } = mountControllerDom()
+    const cleanup = initSearchController(root)!
 
     // Partial archived-only query must NOT auto-expand archived or scroll the page
     input.value = 'Rai'
     input.dispatchEvent(new Event('input', { bubbles: true }))
     await flushSearchFrames()
 
-    expect(requestArchivedMock).not.toHaveBeenCalled()
+    expect(showArchivedSpy).not.toHaveBeenCalled()
     expect(new URLSearchParams(window.location.search).get('q')).toBe('Rai')
     expect(scrollToSpy).not.toHaveBeenCalled()
 
@@ -340,10 +328,10 @@ describe('commissionSearchController', () => {
     input.dispatchEvent(new Event('input', { bubbles: true }))
     await flushSearchFrames()
 
-    expect(requestArchivedMock).toHaveBeenCalledWith(window, 'visible')
+    expect(showArchivedSpy).toHaveBeenCalledOnce()
     expect(scrollToSpy).not.toHaveBeenCalled()
 
-    archivedVisibleState.value = true
+    document.querySelector<HTMLElement>('[data-commission-view-panel="character"]')!.dataset.archivedVisibility = 'visible'
     window.dispatchEvent(new CustomEvent(ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT, {
       detail: { visibility: 'visible' },
     }))
@@ -352,22 +340,14 @@ describe('commissionSearchController', () => {
     cleanup()
   })
 
-  it('auto-jumps once when landing on a page with an initial ?q= URL parameter', async () => {
+  it('auto-jumps once on initial ?q= load and preserves query across timeline switch', async () => {
     const scrollToSpy = window.scrollTo as ReturnType<typeof vi.fn>
     history.replaceState(null, '', '/?q=Summer')
-    const cleanup = initSearchController(mountControllerDom())!
+    const { root, input } = mountControllerDom()
+    const cleanup = initSearchController(root)!
     await flushSearchFrames()
 
     expect(scrollToSpy).toHaveBeenCalledTimes(1)
-    cleanup()
-  })
-
-  it('preserves the query and recomputes when view mode switches to timeline', async () => {
-    const cleanup = initSearchController(mountControllerDom())!
-    const input = document.getElementById('commission-search-input') as HTMLInputElement
-    input.value = 'Summer'
-    input.dispatchEvent(new Event('input', { bubbles: true }))
-    await flushSearchFrames()
 
     history.replaceState(null, '', '/?view=timeline&q=Summer')
     document.querySelector('[data-commission-view-panel="character"]')?.setAttribute('data-commission-view-active', 'false')
@@ -381,49 +361,50 @@ describe('commissionSearchController', () => {
   })
 
   it('applies pendingKeyword passed from island hydration handoff immediately', async () => {
-    const cleanup = initSearchController(mountControllerDom(), { pendingKeyword: 'Summer' })!
+    const { root, input } = mountControllerDom()
+    const cleanup = initSearchController(root, { pendingKeyword: 'Summer' })!
     await flushSearchFrames()
 
-    expect((document.getElementById('commission-search-input') as HTMLInputElement).value).toBe('Summer ')
+    expect(input.value).toBe('Summer ')
     expect(document.getElementById('c2')?.classList.contains('hidden')).toBe(true)
     cleanup()
   })
 
   it('detaches listeners, cancels pending frames, and ignores late index resolution after soft-nav cleanup', async () => {
-    const root = mountControllerDom()
+    const { root, input } = mountControllerDom()
     const cleanup = initSearchController(root)!
     await flushSearchFrames()
 
     cleanup()
-    const input = document.getElementById('commission-search-input') as HTMLInputElement
     input.value = 'Summer'
     input.dispatchEvent(new Event('input', { bubbles: true }))
     await flushSearchFrames()
     expect(window.location.search).toBe('')
 
-    let resolvePendingIndex!: (value: typeof fixtureExternalEntries) => void
-    searchEntriesMock.ensure.mockImplementationOnce(() => new Promise((resolve) => {
+    resetHomeSearchEntriesCache()
+    let resolvePendingIndex!: (value: ReturnType<typeof makeEntriesResponse>) => void
+    fetchMock.mockImplementationOnce(() => new Promise((resolve) => {
       resolvePendingIndex = resolve
     }))
 
-    const raceCleanup = initSearchController(mountControllerDom())!
-    const raceInput = document.getElementById('commission-search-input') as HTMLInputElement
-    raceInput.value = 'Summer'
-    raceInput.dispatchEvent(new Event('input', { bubbles: true }))
+    const raceDom = mountControllerDom()
+    const raceCleanup = initSearchController(raceDom.root)!
+    raceDom.input.value = 'Summer'
+    raceDom.input.dispatchEvent(new Event('input', { bubbles: true }))
 
     raceCleanup()
     mountControllerDom()
     history.replaceState(null, '', '/')
 
-    resolvePendingIndex(fixtureExternalEntries)
+    resolvePendingIndex(makeEntriesResponse())
     await flushSearchFrames()
     expect(window.location.search).toBe('')
     expect(document.getElementById('c2')?.classList.contains('hidden')).toBe(false)
   })
 
   it('marks commissions container search-active while filtering and never calls scrollIntoView on suggestion updates', async () => {
-    const cleanup = initSearchController(mountControllerDom())!
-    const input = document.getElementById('commission-search-input') as HTMLInputElement
+    const { root, input } = mountControllerDom()
+    const cleanup = initSearchController(root)!
     const commissions = document.getElementById('--------Commissions--------')!
     const scrollIntoViewSpy = HTMLElement.prototype.scrollIntoView as ReturnType<typeof vi.fn>
 
@@ -449,9 +430,9 @@ describe('commissionSearchController', () => {
     cleanup()
   })
 
-  it('defers search updates during IME composition and searches once committed on compositionend', async () => {
-    const cleanup = initSearchController(mountControllerDom())!
-    const input = document.getElementById('commission-search-input') as HTMLInputElement
+  it('defers search updates during IME composition and ignores Safari post-compositionend Enter/Escape', async () => {
+    const { root, input } = mountControllerDom()
+    const cleanup = initSearchController(root)!
 
     input.focus()
     input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
@@ -459,12 +440,10 @@ describe('commissionSearchController', () => {
     input.dispatchEvent(new Event('input', { bubbles: true }))
     await flushSearchFrames()
 
-    // Composing text must not filter results, sync ?q=, or open suggestions
     expect(document.getElementById('c2')?.classList.contains('hidden')).toBe(false)
     expect(window.location.search).toBe('')
     expect(input.getAttribute('aria-expanded')).toBe('false')
 
-    // Confirming Enter while composing is passed through to the IME
     const composingEnter = new KeyboardEvent('keydown', {
       key: 'Enter',
       isComposing: true,
@@ -474,7 +453,7 @@ describe('commissionSearchController', () => {
     input.dispatchEvent(composingEnter)
     expect(composingEnter.defaultPrevented).toBe(false)
 
-    // IME commits the text on compositionend
+    // IME commits text on compositionend
     input.value = 'Sum'
     input.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: 'Sum' }))
     await flushSearchFrames()
@@ -482,40 +461,12 @@ describe('commissionSearchController', () => {
     expect(document.getElementById('c2')?.classList.contains('hidden')).toBe(true)
     expect(new URLSearchParams(window.location.search).get('q')).toBe('Sum')
     expect(input.getAttribute('aria-expanded')).toBe('true')
-
-    // A subsequent non-composing Enter selects the active suggestion cleanly
-    const selectEnter = new KeyboardEvent('keydown', {
-      key: 'Enter',
-      bubbles: true,
-      cancelable: true,
-    })
-    input.dispatchEvent(selectEnter)
-    await flushSearchFrames()
-
-    expect(selectEnter.defaultPrevented).toBe(true)
-    expect(input.value).toBe('Summer ')
-    cleanup()
-  })
-
-  it('ignores Safari post-compositionend Enter (keyCode 229 and same-turn keyCode 13) and composing Escape', async () => {
-    const cleanup = initSearchController(mountControllerDom())!
-    const input = document.getElementById('commission-search-input') as HTMLInputElement
-
-    // Open suggestion dropdown with an existing query so an active option is already highlighted
-    input.focus()
-    input.value = 'Sum'
-    input.dispatchEvent(new Event('input', { bubbles: true }))
-    await flushSearchFrames()
-    expect(input.getAttribute('aria-expanded')).toBe('true')
     expect(input.getAttribute('aria-activedescendant')).toBe('search-suggestion-0')
 
-    // Safari native IME: compositionend fires BEFORE keydown(Enter) with isComposing=false, keyCode=229
+    // Safari native IME: compositionend before keydown(Enter) with keyCode=229
     input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
-    input.value = 'Sum a\'l'
-    input.dispatchEvent(new Event('input', { bubbles: true }))
     input.value = 'Sum al'
     input.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: 'al' }))
-
     const safari229Enter = new KeyboardEvent('keydown', {
       key: 'Enter',
       keyCode: 229,
@@ -525,14 +476,10 @@ describe('commissionSearchController', () => {
     })
     input.dispatchEvent(safari229Enter)
     expect(safari229Enter.defaultPrevented).toBe(false)
-    expect(input.value).toBe('Sum al')
-    await flushSearchFrames()
 
-    // Third-party IME on Safari: compositionend followed synchronously by Enter with keyCode=13
+    // Third-party IME: same-turn keyCode=13 right after compositionend
     input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
-    input.value = 'Sum al'
     input.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: 'al' }))
-
     const sameTurnEnter = new KeyboardEvent('keydown', {
       key: 'Enter',
       keyCode: 13,
@@ -542,15 +489,12 @@ describe('commissionSearchController', () => {
     })
     input.dispatchEvent(sameTurnEnter)
     expect(sameTurnEnter.defaultPrevented).toBe(false)
-    expect(input.value).toBe('Sum al')
     await flushSearchFrames()
 
-    // Escape while composing cancels IME without dismissing the suggestion dropdown
+    // Composing Escape cancels IME without dismissing suggestions
     input.value = 'Sum'
     input.dispatchEvent(new Event('input', { bubbles: true }))
     await flushSearchFrames()
-    expect(input.getAttribute('aria-expanded')).toBe('true')
-
     input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
     const composingEscape = new KeyboardEvent('keydown', {
       key: 'Escape',
@@ -564,123 +508,53 @@ describe('commissionSearchController', () => {
     await flushSearchFrames()
     expect(input.getAttribute('aria-expanded')).toBe('true')
 
+    // Non-composing Enter selects the active suggestion cleanly
+    const selectEnter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+    input.dispatchEvent(selectEnter)
+    await flushSearchFrames()
+    expect(selectEnter.defaultPrevented).toBe(true)
+    expect(input.value).toBe('Summer ')
     cleanup()
   })
 
-  it('swaps idle discovery row with active filter bar and restores idle row on clear', async () => {
-    const cleanup = initSearchController(mountControllerDom())!
-    await flushSearchFrames()
-
-    const popularRow = document.getElementById('search-popular-keywords')!
-    const activeBar = document.getElementById('search-active-bar')!
-    const activeQueryText = document.getElementById('search-active-query-text')!
-    const activeCount = document.getElementById('search-active-count')!
-
-    expect(popularRow.classList.contains('hidden')).toBe(false)
-    expect(activeBar.classList.contains('hidden')).toBe(true)
-
-    document.querySelector<HTMLElement>('[data-keyword="Summer"]')!.click()
-    await flushSearchFrames()
-
-    expect(popularRow.classList.contains('hidden')).toBe(true)
-    expect(activeBar.classList.contains('hidden')).toBe(false)
-    expect(activeQueryText.textContent).toBe('Summer')
-    expect(activeCount.textContent).toBe('1 match')
-
-    document.getElementById('search-clear')!.click()
-    await flushSearchFrames()
-
-    expect(popularRow.classList.contains('hidden')).toBe(false)
-    expect(activeBar.classList.contains('hidden')).toBe(true)
-    expect(activeQueryText.textContent).toBe('')
-    cleanup()
-  })
-
-  it('keeps the browse chip wall visible when reopened with an active filter until the user types', async () => {
-    const root = mountControllerDom()
-    const popover = document.createElement('div')
-    popover.id = 'search-browse-popover'
-    popover.innerHTML = `
-      <div data-browse-sections="true">
-        <button type="button" data-browse-term="Rain">Rain</button>
-      </div>
-    `
-    const input = document.getElementById('commission-search-input') as HTMLInputElement
-    const list = document.getElementById('search-suggestion-list')!
-    popover.prepend(list)
-    popover.prepend(input)
-    root.appendChild(popover)
-
-    let popoverOpen = false
-    Object.assign(popover, {
-      showPopover: vi.fn(() => {
-        popoverOpen = true
-        popover.dispatchEvent(new Event('toggle'))
-      }),
-      hidePopover: vi.fn(() => {
-        popoverOpen = false
-        popover.dispatchEvent(new Event('toggle'))
-      }),
-      matches: vi.fn((selector: string) => selector === ':popover-open' && popoverOpen),
+  it('keeps the browse chip wall visible when reopened with an active filter until typing, and closes cleanly on custom Enter', async () => {
+    const { root, popover, input, list, sections, isPopoverOpen, setPopoverOpen } = mountControllerDom({
+      withPopoverApi: true,
+      dispatchToggle: true,
     })
 
     const cleanup = initSearchController(root)!
     await flushSearchFrames()
 
-    // Click a featured chip first so a query is active.
     document.querySelector<HTMLElement>('[data-keyword="Summer"]')!.click()
     await flushSearchFrames()
 
-    const sections = popover.querySelector<HTMLElement>('[data-browse-sections="true"]')!
-    // Opening the panel with an active query keeps the chip wall immediately clickable.
-    popoverOpen = true
+    setPopoverOpen(true)
     expect(sections.classList.contains('hidden')).toBe(false)
     expect(list.classList.contains('hidden')).toBe(true)
 
-    // Typing inside the panel switches from chip wall to live suggestions.
     input.value = 'Sum'
     input.dispatchEvent(new Event('input', { bubbles: true }))
     await flushSearchFrames()
-
     expect(sections.classList.contains('hidden')).toBe(true)
     expect(list.classList.contains('hidden')).toBe(false)
 
-    // Submitting a non-matching custom query with Enter closes the panel cleanly.
     input.value = 'nomatch'
     input.dispatchEvent(new Event('input', { bubbles: true }))
     await flushSearchFrames()
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
     expect(popover.hasAttribute('data-closing')).toBe(true)
     await vi.advanceTimersByTimeAsync(200)
-    expect(popoverOpen).toBe(false)
-
+    expect(isPopoverOpen()).toBe(false)
     cleanup()
   })
 
   it('freezes popover inner DOM while closing so the chip wall never flashes mid-fade', async () => {
-    const root = mountControllerDom()
-    const popover = document.createElement('div')
-    popover.id = 'search-browse-popover'
-    popover.innerHTML = `<div data-browse-sections="true"><button type="button" data-browse-term="Rain">Rain</button></div>`
-    const input = document.getElementById('commission-search-input') as HTMLInputElement
-    const list = document.getElementById('search-suggestion-list')!
-    popover.prepend(list)
-    popover.prepend(input)
-    root.appendChild(popover)
-
-    let popoverOpen = true
-    Object.assign(popover, {
-      showPopover: vi.fn(() => {
-        popoverOpen = true
-      }),
-      hidePopover: vi.fn(() => {
-        popoverOpen = false
-      }),
-      matches: vi.fn((selector: string) => selector === ':popover-open' && popoverOpen),
+    const { root, popover, input, list, sections, isPopoverOpen } = mountControllerDom({
+      withPopoverApi: true,
+      initialOpen: true,
     })
-
     const cleanup = initSearchController(root)!
-    const sections = popover.querySelector<HTMLElement>('[data-browse-sections="true"]')!
 
     input.focus()
     input.value = 'Sum'
@@ -689,38 +563,24 @@ describe('commissionSearchController', () => {
     expect(sections.classList.contains('hidden')).toBe(true)
     expect(list.classList.contains('hidden')).toBe(false)
 
-    // Clicking a suggestion starts data-closing and MUST keep sections hidden while fading out.
     list.querySelector<HTMLElement>('[role="option"]')!.click()
     await vi.advanceTimersByTimeAsync(50)
     expect(popover.hasAttribute('data-closing')).toBe(true)
     expect(sections.classList.contains('hidden')).toBe(true)
     expect(list.classList.contains('hidden')).toBe(false)
 
-    // After exit finishes, reopening via native beforetoggle restores the fresh chip wall before paint.
     await vi.advanceTimersByTimeAsync(200)
-    expect(popoverOpen).toBe(false)
+    expect(isPopoverOpen()).toBe(false)
     const beforeOpen = new Event('beforetoggle')
     Object.defineProperty(beforeOpen, 'newState', { value: 'open' })
     popover.dispatchEvent(beforeOpen)
     expect(sections.classList.contains('hidden')).toBe(false)
     expect(list.classList.contains('hidden')).toBe(true)
-
     cleanup()
   })
 
   it('scrolls [data-search-panel-body] to keep keyboard-selected suggestions visible and syncs aria-selected', async () => {
-    const root = mountControllerDom()
-    const popover = document.createElement('div')
-    popover.id = 'search-browse-popover'
-    const panelBody = document.createElement('div')
-    panelBody.dataset.searchPanelBody = 'true'
-    const input = document.getElementById('commission-search-input') as HTMLInputElement
-    const list = document.getElementById('search-suggestion-list')!
-    panelBody.appendChild(list)
-    popover.appendChild(input)
-    popover.appendChild(panelBody)
-    root.appendChild(popover)
-
+    const { root, input, list, panelBody } = mountControllerDom()
     Object.defineProperty(panelBody, 'scrollHeight', { configurable: true, value: 300 })
     Object.defineProperty(panelBody, 'clientHeight', { configurable: true, value: 100 })
     panelBody.scrollTop = 0
@@ -763,23 +623,11 @@ describe('commissionSearchController', () => {
     expect(options[0].getAttribute('aria-selected')).toBe('false')
     expect(options[1].getAttribute('aria-selected')).toBe('true')
     expect(panelBody.scrollTop).toBe(60)
-
     cleanup()
   })
 
   it('does not select-all already typed text during lazy-load pendingOpen handoff', async () => {
-    const root = mountControllerDom()
-    const popover = document.createElement('div')
-    popover.id = 'search-browse-popover'
-    const input = document.getElementById('commission-search-input') as HTMLInputElement
-    popover.appendChild(input)
-    root.appendChild(popover)
-
-    Object.assign(popover, {
-      showPopover: vi.fn(),
-      hidePopover: vi.fn(),
-      matches: vi.fn((selector: string) => selector === ':popover-open'),
-    })
+    const { root, popover, input } = mountControllerDom({ withPopoverApi: true, initialOpen: true })
     vi.stubGlobal('matchMedia', vi.fn((query: string) => ({ matches: query === '(min-width: 48rem)' })))
 
     input.value = 'Sum'
@@ -791,7 +639,6 @@ describe('commissionSearchController', () => {
     })!
     await flushSearchFrames()
 
-    // A delayed native `toggle` event arriving after controller handoff must also skip select-all.
     const delayedToggle = new Event('toggle')
     Object.defineProperty(delayedToggle, 'newState', { value: 'open' })
     popover.dispatchEvent(delayedToggle)

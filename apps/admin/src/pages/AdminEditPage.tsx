@@ -1,4 +1,9 @@
-import type { AdminBootstrapData } from '@commission-index/domain'
+import type {
+  AdminBootstrapData,
+  AdminCommissionSearchRow,
+  CharacterRow,
+  CreatorAliasRow,
+} from '@commission-index/domain'
 import type { DataUpdateScope } from '../lib/dataUpdateSignal'
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
 import { normalizeAdminPath } from '../app/sections'
@@ -15,6 +20,9 @@ const scrollStorageKey = 'admin-dashboard-scroll'
 const scrollExpiryMs = 10 * 60 * 1000
 const scrollPersistThrottleMs = 200
 const bootstrapCacheKey = '/api/admin/bootstrap'
+const emptyCharacters: CharacterRow[] = []
+const emptySearchRows: AdminCommissionSearchRow[] = []
+const emptyCreatorAliases: CreatorAliasRow[] = []
 
 interface EditState {
   errorMessage: string | null
@@ -383,11 +391,9 @@ export function AdminEditPage({ onReady }: { onReady?: () => void }) {
         bootstrapState={state.payload !== null
           ? 'ready'
           : state.isLoading ? 'loading' : 'unavailable'}
-        characters={state.payload?.characters ?? []}
-        commissionSearchRows={state.payload?.commissionSearchRows ?? []}
-        creatorAliases={state.payload?.creatorAliases ?? []}
-        isInitialLoading={!state.payload && state.isLoading}
-        isInitialError={!state.payload && Boolean(state.errorMessage)}
+        characters={state.payload?.characters ?? emptyCharacters}
+        commissionSearchRows={state.payload?.commissionSearchRows ?? emptySearchRows}
+        creatorAliases={state.payload?.creatorAliases ?? emptyCreatorAliases}
         onOpenGroupsLoaded={markOpenGroupsLoaded}
         onRefresh={refreshData}
         refreshScope={state.refreshScope}

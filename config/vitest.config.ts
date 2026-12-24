@@ -19,18 +19,42 @@ export default defineConfig({
   },
   test: {
     environment: 'node',
+    setupFiles: [
+      resolve(rootDir, 'config/vitest.setup.ts'),
+    ],
     restoreMocks: true,
     unstubGlobals: true,
     unstubEnvs: true,
-    include: [
-      'apps/*/{src,data,server,test}/**/*.test.{ts,tsx}',
-      'packages/*/{src,test}/**/*.test.{ts,tsx}',
-    ],
     exclude: [
       '**/node_modules/**',
       '**/dist/**',
       '**/.astro/**',
       'apps/*/test/visual/**',
+    ],
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: 'unit',
+          isolate: false,
+          include: [
+            'packages/*/{src,test}/**/*.test.{ts,tsx}',
+            'apps/admin-worker/{src,test}/**/*.test.ts',
+            'apps/web/{src,data,server,test}/**/*.test.{ts,tsx}',
+            'apps/admin/{src,test}/**/*.test.ts',
+          ],
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: 'admin-tsx',
+          isolate: true,
+          include: [
+            'apps/admin/{src,test}/**/*.test.tsx',
+          ],
+        },
+      },
     ],
     coverage: {
       reportsDirectory: './coverage/vitest',

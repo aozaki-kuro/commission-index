@@ -1,4 +1,4 @@
-export interface ListboxOptions {
+interface ListboxOptions {
   inputEl: HTMLInputElement
   listEl: HTMLElement
   scrollContainerEl?: HTMLElement | null
@@ -9,7 +9,7 @@ export interface ListboxOptions {
   onDismiss: () => void
 }
 
-export interface ListboxController {
+interface ListboxController {
   bind: () => void
   unbind: () => void
   setActiveIndex: (index: number) => void

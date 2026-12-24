@@ -1,19 +1,11 @@
 import { readCommissionViewMode } from '@features/home/commission/viewModeState'
 import { COMMISSION_VIEW_MODE_CHANGE_EVENT, COMMISSION_VIEW_PANEL_SHOWN_EVENT } from '@features/home/events'
+import { prefersReducedMotion } from '@lib/utils/prefersReducedMotion'
 
 const PANEL_SELECTOR = '[data-commission-view-panel]'
 const FADE_OUT_MS = 150
 const FADE_IN_MS = 200
 const EASE_OUT = 'cubic-bezier(0.22, 1, 0.36, 1)'
-
-function prefersReducedMotion(win: Window): boolean {
-  try {
-    return win.matchMedia('(prefers-reduced-motion: reduce)').matches
-  }
-  catch {
-    return false
-  }
-}
 
 interface MountCommissionViewModeDomSyncOptions {
   win?: Window

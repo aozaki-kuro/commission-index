@@ -184,7 +184,7 @@ function syncArchivedDividerVisibility({
   return { didLayoutChange, nextVisible: shouldShowDivider }
 }
 
-export interface DomSyncState {
+interface DomSyncState {
   disableDomFiltering: boolean
   hasQuery: boolean
   hiddenArchivedMatchedCount: number
@@ -195,7 +195,7 @@ export interface DomSyncState {
   visibleEntriesCount: number
 }
 
-export interface DomSyncRefs {
+interface DomSyncRefs {
   liveElement: HTMLElement | null
   commissionsContainer: HTMLElement | null
   previousMatchedIds: Set<number>

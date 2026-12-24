@@ -1,12 +1,12 @@
 ---
-import type { Commission } from '@data/types'
+import type { Commission } from '@commission-index/domain'
 import {
   COMMISSION_LINK_TEXT_CLASS,
   selectDisplayLinks,
 } from '@features/home/commission/linkDisplay'
 import { getUnpublishedInterestIconMarkup } from '@features/home/commission/unpublishedInterestIcon'
 import { getHomeLocaleMessages, normalizeHomeLocale } from '@features/home/i18n/homeLocale'
-import { parseAndFormatDate } from '@lib/date/format'
+import { formatCommissionDate } from '@lib/date/format'
 
 interface IllustratorInfoProps {
   locale?: string
@@ -19,10 +19,7 @@ const { locale, commission, entryHash, className = '' }
   = Astro.props as IllustratorInfoProps
 const messages = getHomeLocaleMessages(normalizeHomeLocale(locale))
 const { Description: description = '', Links: links, Design: designLink } = commission
-const compactDate = commission.commissionDate?.replaceAll('-', '') ?? ''
-const formattedDate = compactDate
-? parseAndFormatDate(compactDate, 'yyyy/MM/dd')
-: ''
+const formattedDate = formatCommissionDate(commission.commissionDate)
 // Derived from the validated display date, so an unparseable raw value never reaches `datetime`.
 const isoDate = formattedDate.replaceAll('/', '-')
 const quotedDescription = `"${description}"`

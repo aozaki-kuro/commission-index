@@ -1,7 +1,7 @@
 // One table per view-mode toggle group. The mount code and the pre-paint script in
 // server/StaticCommissionSections.astro (via define:vars) both read these, so `?view=timeline` paints the same
 // classes the mount code later toggles.
-export interface ViewModeToggleClassTable {
+interface ViewModeToggleClassTable {
   toggleSelector: string
   indicatorSelector: string
   activeTextClasses: readonly string[]

@@ -3,7 +3,7 @@ export interface CropPoint {
   y: number
 }
 
-export interface CropSize {
+interface CropSize {
   width: number
   height: number
 }
@@ -123,7 +123,7 @@ function getMatrixTransform({ baseCenter, matrix }: CropImageGeometry) {
   }
 }
 
-export type CropAxis = 'x' | 'y'
+type CropAxis = 'x' | 'y'
 
 export const DEFAULT_CROP_FILL_COLOR = '#ffffff'
 
@@ -694,7 +694,7 @@ export async function sampleOverflowFillColor(imageUrl: string, axis: CropAxis) 
   return getEdgeMedianColor(data, canvas.width, canvas.height, axis)
 }
 
-export interface RawSourceImageHeader {
+interface RawSourceImageHeader {
   format: 'jpeg' | 'png'
   hasNonDefaultOrientation: boolean
   height: number
@@ -759,60 +759,77 @@ function hasExifNonDefaultOrientation(segment: Uint8Array) {
   return false
 }
 
-export function readRawSourceImageHeader(bytes: Uint8Array): RawSourceImageHeader | null {
-  if (bytes.length >= 24 && PNG_SIGNATURE.every((byte, index) => bytes[index] === byte)) {
+function parseRawSourceImageHeader(bytes: Uint8Array): {
+  header: RawSourceImageHeader | null
+  truncated: boolean
+} {
+  if (bytes.length >= PNG_SIGNATURE.length && PNG_SIGNATURE.every((byte, index) => bytes[index] === byte)) {
+    if (bytes.length < 24) {
+      return { header: null, truncated: true }
+    }
     // IHDR must be the first chunk in a valid PNG (bytes 12..15).
     if (bytes[12] !== 0x49 || bytes[13] !== 0x48 || bytes[14] !== 0x44 || bytes[15] !== 0x52) {
-      return null
+      return { header: null, truncated: false }
     }
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
     const width = view.getUint32(16, false)
     const height = view.getUint32(20, false)
-    return width > 0 && height > 0
-      ? {
-          format: 'png',
-          hasNonDefaultOrientation: false,
-          height,
-          width,
-        }
-      : null
+    return {
+      header: width > 0 && height > 0
+        ? {
+            format: 'png',
+            hasNonDefaultOrientation: false,
+            height,
+            width,
+          }
+        : null,
+      truncated: false,
+    }
   }
 
   if (bytes.length < 4 || bytes[0] !== 0xFF || bytes[1] !== 0xD8 || bytes[2] !== 0xFF) {
-    return null
+    return { header: null, truncated: false }
   }
 
   let offset = 2
   let width = 0
   let height = 0
   let hasNonDefaultOrientation = false
+  let reachedSosOrEoi = false
 
   while (offset < bytes.length) {
     if (bytes[offset] !== 0xFF) {
-      return null
+      return { header: null, truncated: false }
     }
     while (offset < bytes.length && bytes[offset] === 0xFF) {
       offset += 1
     }
     if (offset >= bytes.length) {
-      return null
+      return { header: null, truncated: true }
     }
     const marker = bytes[offset]
     offset += 1
 
     if (marker === 0xD9 || marker === 0xDA) {
+      reachedSosOrEoi = true
       break
     }
     if (marker === 0x01 || (marker >= 0xD0 && marker <= 0xD8)) {
       continue
     }
-    if (marker === 0x00 || offset + 2 > bytes.length) {
-      return null
+    if (marker === 0x00) {
+      return { header: null, truncated: false }
+    }
+    if (offset + 2 > bytes.length) {
+      return { header: null, truncated: true }
     }
 
     const segmentLength = (bytes[offset] << 8) | bytes[offset + 1]
-    if (segmentLength < 2 || offset + segmentLength > bytes.length) {
-      return null
+    if (segmentLength < 2) {
+      return { header: null, truncated: false }
+    }
+    if (offset + segmentLength > bytes.length) {
+      return { header: null, truncated: true }
     }
 
     const payloadStart = offset + 2
@@ -827,14 +844,21 @@ export function readRawSourceImageHeader(bytes: Uint8Array): RawSourceImageHeade
     offset += segmentLength
   }
 
-  return width > 0 && height > 0
-    ? {
-        format: 'jpeg',
-        hasNonDefaultOrientation,
-        height,
-        width,
-      }
-    : null
+  return {
+    header: width > 0 && height > 0
+      ? {
+          format: 'jpeg',
+          hasNonDefaultOrientation,
+          height,
+          width,
+        }
+      : null,
+    truncated: !reachedSosOrEoi,
+  }
+}
+
+export function readRawSourceImageHeader(bytes: Uint8Array): RawSourceImageHeader | null {
+  return parseRawSourceImageHeader(bytes).header
 }
 
 function buildLanczos3Table(sourceLength: number, targetLength: number) {
@@ -1000,13 +1024,21 @@ function isImageFullyOpaque(image: HTMLImageElement, width: number, height: numb
   return true
 }
 
+const PASSTHROUGH_HEADER_SLICE_BYTES = 65_536
+
 async function inspectPassthroughHeader(sourceFile: File): Promise<RawSourceImageHeader | null> {
   if (sourceFile.size <= 0 || sourceFile.size > MAX_PASSTHROUGH_BYTES) {
     return null
   }
 
-  const bytes = new Uint8Array(await sourceFile.arrayBuffer())
-  const header = readRawSourceImageHeader(bytes)
+  const headBytes = new Uint8Array(await sourceFile.slice(0, PASSTHROUGH_HEADER_SLICE_BYTES).arrayBuffer())
+  let parsed = parseRawSourceImageHeader(headBytes)
+  // Fall back to the full file whenever a JPEG header slice ends before SOS/EOI (large APP segments
+  // crossing 64 KiB, SOF past 64 KiB, or an APP1 EXIF orientation segment after 64 KiB).
+  if (parsed.truncated && sourceFile.size > headBytes.byteLength) {
+    parsed = parseRawSourceImageHeader(new Uint8Array(await sourceFile.arrayBuffer()))
+  }
+  const { header } = parsed
   if (
     !header
     || header.hasNonDefaultOrientation

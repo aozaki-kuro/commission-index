@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import { act } from 'react'
-import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { FloatingNoticeProvider } from '../components/FloatingNotice'
 import { FloatingRebuildButton } from '../components/FloatingRebuildButton'
 import { AdminOverviewPage } from '../pages/AdminOverviewPage'
+import { createDomHarness } from '../test/domHarness'
 import { parseBuildInfo } from './liveBuildInfo'
 import { clearPendingRebuild, getPendingRebuildRevision, isPendingRebuild, markPendingRebuild } from './pendingRebuildSignal'
 import {
@@ -52,8 +52,7 @@ const confirmedBuild = { ...staleBuild, dataRevision: 'new', dataExportedAt: '20
 const secondPollMs = 5000
 
 describe('shared website rebuild lifecycle', () => {
-  let container: HTMLDivElement | undefined
-  let root: ReturnType<typeof createRoot> | undefined
+  const dom = createDomHarness()
 
   beforeEach(() => {
     vi.useFakeTimers()
@@ -65,10 +64,7 @@ describe('shared website rebuild lifecycle', () => {
   })
 
   afterEach(async () => {
-    await act(async () => root?.unmount())
-    container?.remove()
-    root = undefined
-    container = undefined
+    await dom.unmount()
     dismissWebsiteRebuildNotice()
     clearPendingRebuild()
     sessionStorage.clear()
@@ -126,44 +122,40 @@ describe('shared website rebuild lifecycle', () => {
   })
 
   it('keeps both route-specific buttons disabled through navigation and hides stale success on newer edits', async () => {
-    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
     let finish!: () => void
     api.trigger.mockImplementationOnce(() => new Promise((resolve) => {
       finish = () => resolve({ status: 'success', dispatchedAt })
     }))
     markPendingRebuild()
-    container = document.createElement('div')
-    document.body.append(container)
-    root = createRoot(container)
-    const render = (overview: boolean) => act(async () => root!.render(
+    const render = (overview: boolean) => dom.render(
       <FloatingNoticeProvider>
         {overview
           ? <AdminOverviewPage onNavigate={() => {}} />
           : <FloatingRebuildButton />}
       </FloatingNoticeProvider>,
-    ))
+    )
 
     await render(false)
-    await act(async () => container!.querySelector('button')!.click())
+    await act(async () => dom.container.querySelector('button')!.click())
     await render(true)
     const overviewBtn = [
-      ...container.querySelectorAll('button'),
+      ...dom.container.querySelectorAll('button'),
     ].find(b => b.textContent === 'Queueing…')!
     expect(overviewBtn.disabled).toBe(true)
     await render(false)
-    expect(container.querySelector<HTMLButtonElement>('button')!.disabled).toBe(true)
+    expect(dom.container.querySelector<HTMLButtonElement>('button')!.disabled).toBe(true)
     await act(async () => {
       finish()
-      await vi.waitFor(() => expect(container!.textContent).toContain('Website updated and confirmed live.'))
+      await vi.waitFor(() => expect(dom.container.textContent).toContain('Website updated and confirmed live.'))
     })
 
     // Newer edit drops stale live confirmation notice on both Overview and FloatingRebuildButton.
     await act(async () => markPendingRebuild())
     await render(true)
-    expect(container.textContent).toContain('Saved changes are waiting to be published.')
-    expect(container.textContent).not.toContain('Website updated and confirmed live.')
+    expect(dom.container.textContent).toContain('Saved changes are waiting to be published.')
+    expect(dom.container.textContent).not.toContain('Website updated and confirmed live.')
     await render(false)
-    expect(container.textContent).not.toContain('Website updated and confirmed live.')
+    expect(dom.container.textContent).not.toContain('Website updated and confirmed live.')
   })
 
   it('reaches unconfirmed on poll timeout or hung AbortSignal while preserving pending state', async () => {

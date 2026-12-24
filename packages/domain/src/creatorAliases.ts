@@ -1,5 +1,6 @@
+import { ALIAS_SPLIT_PATTERN, parseAliasesJsonWith } from './aliasCore'
+
 const PART_SUFFIX_PATTERN = /\s*\(part\s*\d+\)$/i
-const ALIAS_SPLIT_PATTERN = /[,\n，、;；]/
 const CJK_CHARACTER_PATTERN = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u
 
 export function normalizeCreatorName(value: string): string | null {
@@ -22,17 +23,33 @@ export function normalizeAliases(aliases: string[] | string): string[] {
 }
 
 export function parseAliasesJson(value: string): string[] {
-  try {
-    const parsed = JSON.parse(value) as unknown
-    if (Array.isArray(parsed)) {
-      return normalizeAliases(parsed.filter(alias => typeof alias === 'string') as string[])
-    }
-  }
-  catch {
-    // 回退到分隔符解析，兼容历史手填值。
+  return parseAliasesJsonWith(value, normalizeAliases)
+}
+
+export function mergeCreatorAliasRows(
+  rows: Iterable<{ creatorName: string, aliases: string[] | string }>,
+): Map<string, string[]> {
+  const aliasMap = new Map<string, string[]>()
+
+  for (const row of rows) {
+    const creatorName = normalizeCreatorName(row.creatorName)
+    if (!creatorName)
+      continue
+
+    const aliases = typeof row.aliases === 'string'
+      ? parseAliasesJson(row.aliases)
+      : normalizeAliases(row.aliases)
+
+    aliasMap.set(
+      creatorName,
+      normalizeAliases([
+        ...(aliasMap.get(creatorName) ?? []),
+        ...aliases,
+      ]),
+    )
   }
 
-  return normalizeAliases(value)
+  return aliasMap
 }
 
 export function hasCjkCharacter(value: string) {

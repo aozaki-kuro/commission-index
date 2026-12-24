@@ -29,7 +29,7 @@ export type AliasSuggestionKind = 'creator' | 'keyword'
 
 export type AliasSuggestionSource = 'link_handle' | 'kana' | 'web_search' | 'llm' | 'none'
 
-export type AliasSuggestionMode = 'llm_web_search' | 'llm' | 'deterministic_only'
+type AliasSuggestionMode = 'llm_web_search' | 'llm' | 'deterministic_only'
 
 export interface AliasSuggestionItem {
   term: string

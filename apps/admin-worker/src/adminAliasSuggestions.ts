@@ -17,16 +17,17 @@ import {
   parseCommissionLinksJson,
   parseKeywordAliasesJson,
 } from '../../../packages/domain/src/index'
-import { queryRows } from './adminPersistence'
+import { queryBatch } from './adminPersistence'
 
-export const DEFAULT_ALIAS_LLM_BASE_URL = 'https://api.moleapi.com/v1'
-export const DEFAULT_ALIAS_LLM_MODEL = 'gpt-6-luna'
-export const ALIAS_LLM_TIMEOUT_MS = 50_000
+const DEFAULT_ALIAS_LLM_BASE_URL = 'https://api.moleapi.com/v1'
+const DEFAULT_ALIAS_LLM_MODEL = 'gpt-6-luna'
+const ALIAS_LLM_TIMEOUT_MS = 50_000
 export const MAX_SUGGEST_ITEMS = 20
-export const MAX_SUGGESTED_ALIASES_PER_ITEM = 2
-export const MAX_REASON_LENGTH = 120
+const MAX_SUGGESTED_ALIASES_PER_ITEM = 2
+const MAX_REASON_LENGTH = 120
 
 const MAX_STYLE_EXAMPLES = 6
+const STYLE_EXAMPLE_QUERY_LIMIT = MAX_STYLE_EXAMPLES * 4
 const MAX_ALIAS_TERM_LENGTH = 200
 const TRUTHY_ENV_VALUES = new Set(['true', '1', 'yes', 'on'])
 const URL_SCHEME_PATTERN = /^https?:\/\//i
@@ -41,7 +42,7 @@ export interface AliasSuggestionEnv {
   ALIAS_LLM_WEB_SEARCH?: string
 }
 
-export type AliasSuggestionResult
+type AliasSuggestionResult
   = | { ok: true, data: AliasSuggestionResponse }
     | { ok: false, message: string }
 
@@ -63,7 +64,7 @@ interface SuggestionContext {
   examples: Array<{ term: string, aliases: string[] }>
 }
 
-export function parseBooleanEnv(value?: string): boolean {
+function parseBooleanEnv(value?: string): boolean {
   if (!value) {
     return false
   }
@@ -147,7 +148,12 @@ function sanitizeSuggestedAliases(
   return filtered
 }
 
-async function loadBlockedCollisionKeys(db: D1DatabaseLike, kind: AliasSuggestionKind): Promise<Set<string>> {
+function buildBlockedCollisionKeys(
+  characterRows: Array<{ name: string }>,
+  characterAliasRows: Array<{ characterName: string, aliasesJson: string }>,
+  creatorRows: Array<{ creatorName: string | null }>,
+  creatorAliasRows: Array<{ creatorName: string, aliasesJson: string }>,
+): Set<string> {
   const blocked = new Set<string>()
   const addKey = (raw: string | null | undefined) => {
     if (!raw) {
@@ -159,15 +165,10 @@ async function loadBlockedCollisionKeys(db: D1DatabaseLike, kind: AliasSuggestio
     }
   }
 
-  const characterRows = await queryRows<{ name: string }>(db, 'SELECT name FROM characters')
   for (const row of characterRows) {
     addKey(row.name)
   }
 
-  const characterAliasRows = await queryRows<{ characterName: string, aliasesJson: string }>(
-    db,
-    'SELECT character_name as characterName, aliases as aliasesJson FROM character_aliases',
-  )
   for (const row of characterAliasRows) {
     addKey(row.characterName)
     for (const alias of parseCharacterAliasesJson(row.aliasesJson)) {
@@ -175,63 +176,32 @@ async function loadBlockedCollisionKeys(db: D1DatabaseLike, kind: AliasSuggestio
     }
   }
 
-  if (kind === 'keyword') {
-    const creatorRows = await queryRows<{ creatorName: string | null }>(
-      db,
-      'SELECT DISTINCT creator_name as creatorName FROM commissions WHERE creator_name IS NOT NULL',
-    )
-    for (const row of creatorRows) {
-      const normalized = normalizeCreatorName(row.creatorName ?? '')
-      addKey(normalized)
-    }
+  for (const row of creatorRows) {
+    addKey(normalizeCreatorName(row.creatorName ?? ''))
+  }
 
-    const creatorAliasRows = await queryRows<{ creatorName: string, aliasesJson: string }>(
-      db,
-      'SELECT creator_name as creatorName, aliases as aliasesJson FROM creator_aliases',
-    )
-    for (const row of creatorAliasRows) {
-      const normalized = normalizeCreatorName(row.creatorName)
-      addKey(normalized)
-      for (const alias of parseAliasesJson(row.aliasesJson)) {
-        addKey(alias)
-      }
+  for (const row of creatorAliasRows) {
+    addKey(normalizeCreatorName(row.creatorName))
+    for (const alias of parseAliasesJson(row.aliasesJson)) {
+      addKey(alias)
     }
   }
 
   return blocked
 }
 
-async function loadStyleExamples(
-  db: D1DatabaseLike,
+function buildStyleExamples(
   kind: AliasSuggestionKind,
-): Promise<Array<{ term: string, aliases: string[] }>> {
+  rows: Array<{ term: string, aliasesJson: string }>,
+): Array<{ term: string, aliases: string[] }> {
   const examples: Array<{ term: string, aliases: string[] }> = []
-
-  if (kind === 'creator') {
-    const rows = await queryRows<{ term: string, aliasesJson: string }>(
-      db,
-      'SELECT creator_name as term, aliases as aliasesJson FROM creator_aliases ORDER BY creator_name ASC',
-    )
-    for (const row of rows) {
-      const term = normalizeCreatorName(row.term)
-      const aliases = parseAliasesJson(row.aliasesJson)
-      if (term && aliases.length > 0) {
-        examples.push({ term, aliases })
-        if (examples.length >= MAX_STYLE_EXAMPLES) {
-          break
-        }
-      }
-    }
-    return examples
-  }
-
-  const rows = await queryRows<{ term: string, aliasesJson: string }>(
-    db,
-    'SELECT base_keyword as term, aliases as aliasesJson FROM keyword_aliases ORDER BY base_keyword ASC',
-  )
   for (const row of rows) {
-    const term = normalizeKeywordBaseTerm(row.term)
-    const aliases = parseKeywordAliasesJson(row.aliasesJson)
+    const term = kind === 'creator'
+      ? normalizeCreatorName(row.term)
+      : normalizeKeywordBaseTerm(row.term)
+    const aliases = kind === 'creator'
+      ? parseAliasesJson(row.aliasesJson)
+      : parseKeywordAliasesJson(row.aliasesJson)
     if (term && aliases.length > 0) {
       examples.push({ term, aliases })
       if (examples.length >= MAX_STYLE_EXAMPLES) {
@@ -242,19 +212,9 @@ async function loadStyleExamples(
   return examples
 }
 
-async function loadCreatorLinksByName(db: D1DatabaseLike): Promise<Map<string, string[]>> {
-  const rows = await queryRows<{ creatorName: string | null, links: string | null }>(
-    db,
-    `
-      SELECT creator_name as creatorName, links
-      FROM commissions
-      WHERE creator_name IS NOT NULL
-        AND links IS NOT NULL
-        AND links != ''
-        AND links != '[]'
-    `,
-  )
-
+function buildCreatorLinksByName(
+  rows: Array<{ creatorName: string | null, links: string | null }>,
+): Map<string, string[]> {
   const linksByCreator = new Map<string, string[]>()
   for (const row of rows) {
     const creatorName = normalizeCreatorName(row.creatorName ?? '')
@@ -282,13 +242,60 @@ async function loadSuggestionContext(
   kind: AliasSuggestionKind,
   terms: string[],
 ): Promise<SuggestionContext> {
-  const [blockedKeys, examples, linksByCreator] = await Promise.all([
-    loadBlockedCollisionKeys(db, kind),
-    loadStyleExamples(db, kind),
-    kind === 'creator'
-      ? loadCreatorLinksByName(db)
-      : Promise.resolve(new Map<string, string[]>()),
-  ])
+  let blockedKeys: Set<string>
+  let examples: Array<{ term: string, aliases: string[] }>
+  let linksByCreator = new Map<string, string[]>()
+
+  if (kind === 'creator') {
+    const [characterRows, characterAliasRows, styleExampleRows, linkRows] = await queryBatch(db, [
+      { query: 'SELECT name FROM characters' },
+      { query: 'SELECT character_name as characterName, aliases as aliasesJson FROM character_aliases' },
+      {
+        query: 'SELECT creator_name as term, aliases as aliasesJson FROM creator_aliases WHERE aliases != \'[]\' ORDER BY creator_name ASC LIMIT ?',
+        values: [STYLE_EXAMPLE_QUERY_LIMIT],
+      },
+      {
+        query: `
+          SELECT creator_name as creatorName, links
+          FROM commissions
+          WHERE creator_name IS NOT NULL
+            AND links IS NOT NULL
+            AND links != ''
+            AND links != '[]'
+        `,
+      },
+    ]) as [
+      Array<{ name: string }>,
+      Array<{ characterName: string, aliasesJson: string }>,
+      Array<{ term: string, aliasesJson: string }>,
+      Array<{ creatorName: string | null, links: string | null }>,
+    ]
+
+    blockedKeys = buildBlockedCollisionKeys(characterRows, characterAliasRows, [], [])
+    examples = buildStyleExamples('creator', styleExampleRows)
+    linksByCreator = buildCreatorLinksByName(linkRows)
+  }
+  else {
+    const [characterRows, characterAliasRows, creatorRows, creatorAliasRows, styleExampleRows] = await queryBatch(db, [
+      { query: 'SELECT name FROM characters' },
+      { query: 'SELECT character_name as characterName, aliases as aliasesJson FROM character_aliases' },
+      { query: 'SELECT DISTINCT creator_name as creatorName FROM commissions WHERE creator_name IS NOT NULL' },
+      { query: 'SELECT creator_name as creatorName, aliases as aliasesJson FROM creator_aliases' },
+      {
+        query: 'SELECT base_keyword as term, aliases as aliasesJson FROM keyword_aliases WHERE aliases != \'[]\' ORDER BY base_keyword ASC LIMIT ?',
+        values: [STYLE_EXAMPLE_QUERY_LIMIT],
+      },
+    ]) as [
+      Array<{ name: string }>,
+      Array<{ characterName: string, aliasesJson: string }>,
+      Array<{ creatorName: string | null }>,
+      Array<{ creatorName: string, aliasesJson: string }>,
+      Array<{ term: string, aliasesJson: string }>,
+    ]
+
+    blockedKeys = buildBlockedCollisionKeys(characterRows, characterAliasRows, creatorRows, creatorAliasRows)
+    examples = buildStyleExamples('keyword', styleExampleRows)
+  }
 
   const items: PreparedSuggestionItem[] = terms.map((term) => {
     if (kind !== 'creator') {

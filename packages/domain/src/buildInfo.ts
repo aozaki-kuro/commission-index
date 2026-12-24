@@ -12,7 +12,7 @@ export interface BuildInfo {
   builtAt: string
 }
 
-export interface BuildMeta {
+interface BuildMeta {
   revision: string
   exportedAt: string
 }

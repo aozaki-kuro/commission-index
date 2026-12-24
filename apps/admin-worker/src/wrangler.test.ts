@@ -1,34 +1,15 @@
-import { spawn } from 'node:child_process'
-import { EventEmitter } from 'node:events'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { PassThrough } from 'node:stream'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { downloadR2Object } from '../scripts/lib/wrangler'
+import { createTempDir, mockWranglerSpawn, spyOnWranglerSpawn, stubNoRestR2Env } from '../test/scriptHelpers'
 
-vi.mock('node:child_process', () => ({
-  spawn: vi.fn(),
-  spawnSync: vi.fn(),
-}))
-
-const temporaryDirectories: string[] = []
 function createOutputPath(fileName = 'image.png') {
-  const directory = mkdtempSync(path.join(tmpdir(), 'wrangler-r2-test-'))
-  temporaryDirectories.push(directory)
-  return path.join(directory, fileName)
+  return path.join(createTempDir('wrangler-r2-test-'), fileName)
 }
 
 beforeEach(() => {
-  vi.clearAllMocks()
-  vi.stubEnv('CLOUDFLARE_API_TOKEN', '')
-  vi.stubEnv('CLOUDFLARE_ACCOUNT_ID', '')
-})
-
-afterEach(() => {
-  for (const directory of temporaryDirectories.splice(0)) {
-    rmSync(directory, { recursive: true, force: true })
-  }
+  stubNoRestR2Env()
 })
 
 describe('downloadR2Object', () => {
@@ -37,6 +18,7 @@ describe('downloadR2Object', () => {
     vi.stubEnv('CLOUDFLARE_ACCOUNT_ID', 'acct-123')
     const fetchMock = vi.fn().mockResolvedValue(new Response(new Uint8Array([1, 2, 3, 4]), { status: 200 }))
     vi.stubGlobal('fetch', fetchMock)
+    const spawnSpy = spyOnWranglerSpawn()
 
     const outputPath = createOutputPath()
     const result = await downloadR2Object({
@@ -47,7 +29,7 @@ describe('downloadR2Object', () => {
     })
 
     expect(result).toEqual({ message: '', missing: false, ok: true })
-    expect(spawn).not.toHaveBeenCalled()
+    expect(spawnSpy).not.toHaveBeenCalled()
     expect(fetchMock).toHaveBeenCalledTimes(1)
     expect(fetchMock).toHaveBeenCalledWith(
       'https://api.cloudflare.com/client/v4/accounts/acct-123/r2/buckets/my-bucket/objects/source-images/folder%20with%20spaces/file%231.png',
@@ -65,6 +47,7 @@ describe('downloadR2Object', () => {
     vi.stubEnv('CLOUDFLARE_ACCOUNT_ID', 'acct-123')
     const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 404 }))
     vi.stubGlobal('fetch', fetchMock)
+    const spawnSpy = spyOnWranglerSpawn()
 
     const outputPath = createOutputPath()
     writeFileSync(outputPath, 'stale')
@@ -82,7 +65,7 @@ describe('downloadR2Object', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1)
     expect(onFailedAttempt).not.toHaveBeenCalled()
     expect(existsSync(outputPath)).toBe(false)
-    expect(spawn).not.toHaveBeenCalled()
+    expect(spawnSpy).not.toHaveBeenCalled()
   })
 
   it('retries REST API failures up to 3 times on HTTP 500 or network error and cleans up outputPath', async () => {
@@ -93,6 +76,7 @@ describe('downloadR2Object', () => {
       .mockRejectedValueOnce(new Error('network timeout'))
       .mockResolvedValueOnce(new Response('bad gateway', { status: 502 }))
     vi.stubGlobal('fetch', fetchMock)
+    const spawnSpy = spyOnWranglerSpawn()
 
     const outputPath = createOutputPath()
     writeFileSync(outputPath, 'partial')
@@ -104,6 +88,7 @@ describe('downloadR2Object', () => {
       outputPath,
       wranglerConfigPath: '/tmp/wrangler.jsonc',
       onFailedAttempt,
+      retryDelayMs: 0,
     })
 
     expect(result).toEqual({
@@ -117,36 +102,54 @@ describe('downloadR2Object', () => {
     expect(onFailedAttempt).toHaveBeenNthCalledWith(2, 2, 3, 'network timeout')
     expect(onFailedAttempt).toHaveBeenNthCalledWith(3, 3, 3, 'R2 download failed with HTTP 502.')
     expect(existsSync(outputPath)).toBe(false)
-    expect(spawn).not.toHaveBeenCalled()
+    expect(spawnSpy).not.toHaveBeenCalled()
   })
 
-  it('falls back to Wrangler CLI when Cloudflare REST credentials are absent', async () => {
+  it('falls back to Wrangler CLI, retries transient 404-in-key errors 3x, and stops on not-found wording', async () => {
     const fetchMock = vi.fn()
     vi.stubGlobal('fetch', fetchMock)
     const outputPath = createOutputPath()
 
-    vi.mocked(spawn).mockImplementation(((_command: string, args: string[]) => {
-      const child = Object.assign(new EventEmitter(), {
-        stdout: new PassThrough(),
-        stderr: new PassThrough(),
-      })
-      queueMicrotask(() => {
-        writeFileSync(args[args.indexOf('--file') + 1]!, 'from-wrangler')
-        child.emit('close', 0)
-      })
-      return child
-    }) as unknown as typeof spawn)
-
-    const result = await downloadR2Object({
+    const okSpawn = mockWranglerSpawn((args, child) => {
+      writeFileSync(args[args.indexOf('--file') + 1]!, 'from-wrangler')
+      child.emit('close', 0)
+    })
+    expect(await downloadR2Object({
       bucketName: 'my-bucket',
       objectKey: 'source-images/fallback.png',
       outputPath,
       wranglerConfigPath: '/tmp/wrangler.jsonc',
-    })
-
-    expect(result).toEqual({ message: '', missing: false, ok: true })
+    })).toEqual({ message: '', missing: false, ok: true })
     expect(fetchMock).not.toHaveBeenCalled()
-    expect(spawn).toHaveBeenCalledTimes(1)
+    expect(okSpawn).toHaveBeenCalledTimes(1)
     expect(readFileSync(outputPath, 'utf8')).toBe('from-wrangler')
+
+    // Echoed key/path containing "404" must not trigger missing-object classification.
+    const transientSpawn = mockWranglerSpawn((args, child) => {
+      child.stderr.write(`Downloading "${args[3]}" to "${args[args.indexOf('--file') + 1]}"\n✘ [ERROR] fetch failed: ECONNRESET`)
+      child.emit('close', 1)
+    })
+    const transientResult = await downloadR2Object({
+      bucketName: 'my-bucket',
+      objectKey: 'source-images/20240421-404.jpg',
+      outputPath: createOutputPath('20240421-404.jpg'),
+      wranglerConfigPath: '/tmp/wrangler.jsonc',
+    })
+    expect(transientResult).toMatchObject({ ok: false, missing: false })
+    expect(transientSpawn).toHaveBeenCalledTimes(3)
+
+    // Wrangler missing-object wording stops immediately after 1 attempt.
+    const missingSpawn = mockWranglerSpawn((_args, child) => {
+      child.stderr.write('✘ [ERROR] The specified key does not exist.')
+      child.emit('close', 1)
+    })
+    const missingResult = await downloadR2Object({
+      bucketName: 'my-bucket',
+      objectKey: 'source-images/gone.jpg',
+      outputPath: createOutputPath('gone.jpg'),
+      wranglerConfigPath: '/tmp/wrangler.jsonc',
+    })
+    expect(missingResult).toMatchObject({ ok: false, missing: true })
+    expect(missingSpawn).toHaveBeenCalledTimes(1)
   })
 })

@@ -1,39 +1,22 @@
 import type { CommissionSearchEntrySource } from '@features/home/search/commissionSearchIndex'
 import {
+  buildPopularKeywordPoolFromSuggestTexts,
   CANONICAL_UUID_PATTERN,
-  collapseAliasKeywordVariants,
-  createSeededRandom,
-  dedupeKeywords,
-  getPopularKeywordBatch,
-  MAX_FEATURED_KEYWORDS,
-  MAX_VISIBLE_POPULAR_KEYWORDS,
-  shuffleKeywords,
 } from '@commission-index/domain'
-import { buildPopularKeywordPoolFromSuggestTexts } from '@lib/search/popularKeywords'
 
-export {
-  collapseAliasKeywordVariants,
-  createSeededRandom,
-  dedupeKeywords,
-  getPopularKeywordBatch,
-  MAX_FEATURED_KEYWORDS,
-  MAX_VISIBLE_POPULAR_KEYWORDS,
-  shuffleKeywords,
-}
-
-export const COMMISSION_ENTRY_SELECTOR = '[data-commission-entry="true"]'
-
+const COMMISSION_ENTRY_SELECTOR = '[data-commission-entry="true"]'
+const DEFAULT_MAX_POPULAR_KEYWORDS = 36
 const HOME_ROOT_ID = '--------Commissions--------'
 const HOME_SEARCH_VERSION_URL = '/search/home-search-version.json'
 
-export function readHomeSearchIndexVersion(doc?: Document): string | null {
+function readHomeSearchIndexVersion(doc?: Document): string | null {
   const resolvedDocument = doc ?? (typeof document !== 'undefined'
     ? document
     : null)
   return resolvedDocument?.getElementById(HOME_ROOT_ID)?.dataset.searchIndexVersion || null
 }
 
-export async function fetchFreshHomeSearchIndexVersion(): Promise<string | null> {
+async function fetchFreshHomeSearchIndexVersion(): Promise<string | null> {
   try {
     const response = await fetch(HOME_SEARCH_VERSION_URL, { cache: 'no-store' })
     if (!response.ok)
@@ -48,7 +31,7 @@ export async function fetchFreshHomeSearchIndexVersion(): Promise<string | null>
   }
 }
 
-export function buildHomeSearchIndexUrl(version: string | null = readHomeSearchIndexVersion()) {
+function buildHomeSearchIndexUrl(version: string | null = readHomeSearchIndexVersion()) {
   // No unversioned route exists, so a missing version must fail loudly rather than 404 later.
   if (!version)
     throw new Error('Search index version is unavailable.')
@@ -67,7 +50,7 @@ interface HomeSearchEntryPayload {
 
 const PUBLIC_ID_PATTERN = CANONICAL_UUID_PATTERN
 
-export function parseHomeSearchEntries(value: unknown): CommissionSearchEntrySource[] {
+function parseHomeSearchEntries(value: unknown): CommissionSearchEntrySource[] {
   if (!Array.isArray(value)) {
     throw new TypeError('Search index has an invalid entries list.')
   }
@@ -100,6 +83,12 @@ export function parseHomeSearchEntries(value: unknown): CommissionSearchEntrySou
 
 export function getCachedHomeSearchEntries() {
   return cachedHomeSearchEntries
+}
+
+/** Clear cached search entries and in-flight fetch promise (for tests). */
+export function resetHomeSearchEntriesCache() {
+  cachedHomeSearchEntries = null
+  homeSearchEntriesPromise = null
 }
 
 /**
@@ -176,5 +165,6 @@ export function buildPopularKeywordPoolFromEntries(entries: CommissionSearchEntr
     entries
       .map(entry => entry.searchSuggest ?? '')
       .filter((suggestText): suggestText is string => Boolean(suggestText)),
+    DEFAULT_MAX_POPULAR_KEYWORDS,
   )
 }

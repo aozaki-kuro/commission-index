@@ -1,14 +1,14 @@
-export interface CreatorLinkHandle {
+interface CreatorLinkHandle {
   platform: 'twitter' | 'skeb' | 'fanbox' | 'bluesky' | 'litlink'
   handle: string
 }
 
-export interface CreatorLinkHints {
+interface CreatorLinkHints {
   handles: CreatorLinkHandle[]
   platforms: string[]
 }
 
-export interface DeterministicCreatorSuggestion {
+interface DeterministicCreatorSuggestion {
   aliases: string[]
   source: 'link_handle' | 'kana'
   reason: string

@@ -20,7 +20,7 @@ import {
   DialogTitle,
 } from './ui/dialog'
 
-export interface AliasSuggestionBatchSession {
+interface AliasSuggestionBatchSession {
   id: number
   targets: string[]
   currentValues: Record<string, string>

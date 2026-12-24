@@ -54,6 +54,7 @@ interface HomeNavCharacterLinkClickOptions {
   }
   /** Runs after the revealed archived target has been scrolled to. */
   onArchivedVisible: () => void
+  signal?: AbortSignal
 }
 
 /**
@@ -70,6 +71,7 @@ export function handleHomeNavCharacterLinkClick({
   doc,
   deps,
   onArchivedVisible,
+  signal,
 }: HomeNavCharacterLinkClickOptions): 'revealed' | 'disabled' | 'navigated' {
   const href = link.getAttribute('href')
   const trackClick = () => {
@@ -85,6 +87,7 @@ export function handleHomeNavCharacterLinkClick({
       },
       requestArchivedVisibility: deps.requestArchivedVisibility,
       win,
+      signal,
     })
     trackClick()
     return 'revealed'

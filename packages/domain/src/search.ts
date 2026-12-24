@@ -334,24 +334,37 @@ function mergeOptionalIdSets(left: Set<number> | null, right: Set<number> | null
   return merged
 }
 
-// Optimal String Alignment (Damerau-Levenshtein) distance with early row-minimum abort.
-// Wildcard `*` in `candidate` matches any single query character at zero cost (e.g. `ak*shi`).
-function osaDistance(query: string, candidate: string, maxDist: number): number {
-  const m = query.length
-  const n = candidate.length
-  if (Math.abs(m - n) > maxDist)
-    return maxDist + 1
+// Reusable DP row scratch buffers (synchronous, non-reentrant) avoid inner-loop heap allocations.
+let osaBufA = new Int32Array(64)
+let osaBufB = new Int32Array(64)
+let osaBufC = new Int32Array(64)
 
-  let prevPrev = new Int32Array(n + 1)
-  let prev = new Int32Array(n + 1)
-  let curr = new Int32Array(n + 1)
-  for (let j = 0; j <= n; j += 1) prev[j] = j
+function ensureOsaBuffers(minSize: number) {
+  if (osaBufA.length < minSize) {
+    const nextSize = Math.max(minSize, osaBufA.length * 2)
+    osaBufA = new Int32Array(nextSize)
+    osaBufB = new Int32Array(nextSize)
+    osaBufC = new Int32Array(nextSize)
+  }
+}
+
+// Optimal String Alignment (Damerau-Levenshtein) DP over candidate[0..colCount-1] with early row-minimum abort.
+// Wildcard `*` in `candidate` matches any single query character at zero cost (e.g. `ak*shi`).
+// Returns the final DP row buffer on completion, or null if every cell in some row exceeded `maxDist`.
+function runOsaTable(query: string, candidate: string, colCount: number, maxDist: number): Int32Array | null {
+  const m = query.length
+  ensureOsaBuffers(colCount + 1)
+
+  let prevPrev = osaBufA
+  let prev = osaBufB
+  let curr = osaBufC
+  for (let j = 0; j <= colCount; j += 1) prev[j] = j
 
   for (let i = 1; i <= m; i += 1) {
     curr[0] = i
     let rowMin = i
     const qChar = query[i - 1]
-    for (let j = 1; j <= n; j += 1) {
+    for (let j = 1; j <= colCount; j += 1) {
       const cChar = candidate[j - 1]
       const cost = (cChar === '*' || qChar === cChar)
         ? 0
@@ -378,14 +391,25 @@ function osaDistance(query: string, candidate: string, maxDist: number): number 
         rowMin = val
     }
     if (rowMin > maxDist)
-      return maxDist + 1
+      return null
     const swap = prevPrev
     prevPrev = prev
     prev = curr
     curr = swap
   }
 
-  return prev[n]
+  return prev
+}
+
+function osaDistance(query: string, candidate: string, maxDist: number): number {
+  const n = candidate.length
+  if (Math.abs(query.length - n) > maxDist)
+    return maxDist + 1
+
+  const finalRow = runOsaTable(query, candidate, n, maxDist)
+  return finalRow
+    ? finalRow[n]
+    : maxDist + 1
 }
 
 function matchesCharAt(candidateChar: string, queryChar: string): boolean {
@@ -406,13 +430,18 @@ function sharesWordStartAnchor(query: string, candidate: string): boolean {
     && matchesCharAt(candidate[1], query[0])
 }
 
+// Single-pass prefix DP: column `j` in `finalRow` equals OSA(query, candidate[0..j-1]),
+// so checking finalRow[minPrefix..maxPrefix] tests every prefix length without slicing or repeating DP.
 function matchesFuzzyPrefix(query: string, candidate: string, maxDist: number): boolean {
   if (!sharesWordStartAnchor(query, candidate))
     return false
   const minPrefix = Math.max(1, query.length - maxDist)
   const maxPrefix = Math.min(candidate.length, query.length + maxDist)
+  const finalRow = runOsaTable(query, candidate, maxPrefix, maxDist)
+  if (!finalRow)
+    return false
   for (let prefixLen = minPrefix; prefixLen <= maxPrefix; prefixLen += 1) {
-    if (osaDistance(query, candidate.slice(0, prefixLen), maxDist) <= maxDist)
+    if (finalRow[prefixLen] <= maxDist)
       return true
   }
   return false
@@ -1745,17 +1774,10 @@ function addRelatedTerms(related: Map<string, Set<string>>, terms: string[]) {
   if (uniqueTerms.size < 2)
     return
 
-  const values = [
-    ...uniqueTerms.values(),
-  ]
-  for (const leftTerm of values) {
-    const leftKey = normalize(leftTerm)
-    if (!leftKey)
-      continue
+  for (const [leftKey] of uniqueTerms) {
     const bucket = related.get(leftKey) ?? new Set<string>()
-    for (const rightTerm of values) {
-      const rightKey = normalize(rightTerm)
-      if (!rightKey || rightKey === leftKey)
+    for (const [rightKey, rightTerm] of uniqueTerms) {
+      if (rightKey === leftKey)
         continue
       bucket.add(rightTerm)
     }

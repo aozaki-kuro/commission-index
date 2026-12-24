@@ -127,13 +127,16 @@ test('most wanted shows a calm not-connected state on 503 and never retries it',
   await page.goto('/')
   const section = await openList(page, 'Most wanted')
   await expect(section).toContainText('Visitor analytics is not connected.')
+  await expect(section).toHaveAttribute('aria-busy', 'false')
   await expect(section.getByRole('button')).toHaveCount(0)
   await expect(section.getByRole('alert')).toHaveCount(0)
   await expect((await openList(page, 'Latest')).getByRole('listitem')).toHaveCount(rows.length)
-  const settled = control.interestRequests
-  // Longer than the 250 ms retry backoff a 502 would get.
-  await page.waitForTimeout(600)
-  expect(control.interestRequests).toBe(settled)
+  // A 503 throws AdminAnalyticsNotConfiguredError immediately instead of scheduling the 250ms retry.
+  // Dev mode runs React.StrictMode (2 mount fetches: preload + remount); prod preview runs 1.
+  const isDevStrictMode = await page.evaluate(() => document.querySelector('script[src*="/@vite/client"]') !== null)
+  expect(control.interestRequests).toBe(isDevStrictMode
+    ? 2
+    : 1)
 })
 
 test('overview analytics isolate 502 failures and recover on retry', async ({ page }) => {
@@ -156,4 +159,25 @@ test('overview analytics isolate 502 failures and recover on retry', async ({ pa
   control.linkClicksMode = 'ok'
   await popular.getByRole('button', { name: 'Try again' }).click()
   await expect(popular.getByRole('listitem')).toHaveCount(4)
+})
+
+test('an overview card opens its commission in the edit drawer without a full reload', async ({ page }) => {
+  await mockAdminApi(page)
+  await page.goto('/')
+  await page.getByRole('heading', { level: 1, name: 'Admin Overview' }).waitFor()
+  const card = page.getByRole('tabpanel', { name: 'Latest' }).getByRole('button', { name: /^Edit 2026-08-15 · Nanashi/ })
+  await card.waitFor()
+
+  await page.evaluate(() => {
+    sessionStorage.removeItem('__admin-beforeunload')
+    window.addEventListener('beforeunload', () => {
+      sessionStorage.setItem('__admin-beforeunload', '1')
+    }, { once: true })
+  })
+
+  await card.click()
+  await page.getByRole('heading', { level: 1, name: 'Create & Edit' }).waitFor()
+  await expect(page).toHaveURL(/\/edit$/)
+  await expect(page.getByRole('dialog').getByLabel(/^Keywords/)).toHaveValue('Summer, Winter')
+  await expect.poll(async () => page.evaluate(() => sessionStorage.getItem('__admin-beforeunload'))).toBeNull()
 })

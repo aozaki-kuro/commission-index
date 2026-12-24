@@ -114,7 +114,9 @@ export function useCharacterCommissionGroups({
   }, [characters, loadCharacterCommissions])
 
   const refreshScopeRef = useRef(refreshScope)
-  refreshScopeRef.current = refreshScope
+  useEffect(() => {
+    refreshScopeRef.current = refreshScope
+  }, [refreshScope])
 
   useEffect(() => {
     if (previousSearchRowsRef.current !== commissionSearchRows) {

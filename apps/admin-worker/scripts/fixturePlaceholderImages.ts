@@ -28,7 +28,7 @@ function pngChunk(type: string, data: Buffer) {
 }
 
 /** Solid-colour 8-bit RGB PNG; the colour comes from the commission ID so each placeholder has distinct bytes. */
-export function encodePlaceholderPng(seed: number) {
+function encodePlaceholderPng(seed: number) {
   const rgb = [(seed * 67) % 256, (seed * 131) % 256, (seed * 197) % 256]
   const row = Buffer.alloc(1 + WIDTH * 3)
   for (let x = 0; x < WIDTH; x++) {

@@ -1,18 +1,10 @@
+import type { CharacterDisplay, CharacterStatusPayload } from '@lib/sitePayload'
 import type { CharacterRecord } from './commissionRecords'
 
-interface CharacterProps {
-  DisplayName: string
-}
-
-export interface CommissionStatus {
-  active: CharacterProps[]
-  archived: CharacterProps[]
-}
-
 // 将角色记录划分为 active/archived 状态供前端消费
-export function buildCharacterStatus(records: CharacterRecord[]): CommissionStatus {
-  const active: CharacterProps[] = []
-  const archived: CharacterProps[] = []
+export function buildCharacterStatus(records: CharacterRecord[]): CharacterStatusPayload {
+  const active: CharacterDisplay[] = []
+  const archived: CharacterDisplay[] = []
 
   records.forEach((record) => {
     const entry = { DisplayName: record.name }

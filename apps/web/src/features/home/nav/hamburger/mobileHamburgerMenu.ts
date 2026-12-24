@@ -13,11 +13,13 @@ import {
   HAMBURGER_MENU_MOUNTED_CHANGE_EVENT,
   HAMBURGER_MENU_OPEN_CHANGE_EVENT,
 } from '@features/home/events'
+import { AGE_GATE_STATE_EVENT, isAgeGateOpen } from '@features/home/warning/ageGate'
 import { trackRybbitEvent } from '@lib/analytics/track'
 import { getHashTarget, isUnmodifiedPrimaryClick, scrollToHashTargetFromHrefWithoutHash } from '@lib/navigation/hashAnchor'
 import { jumpToCommissionSearch } from '@lib/navigation/jumpToCommissionSearch'
 import { SIDEBAR_SEARCH_STATE_EVENT } from '@lib/navigation/sidebarSearchState'
 import { syncHiddenSectionLinkAvailability } from '@lib/navigation/syncHiddenSectionLinkAvailability'
+import { prefersReducedMotion } from '@lib/utils/prefersReducedMotion'
 import { handleHomeNavCharacterLinkClick, handleViewModeToggleClick, trackHomeNavUsed } from '../homeNavClick'
 import { applyViewModeToggleClasses, HAMBURGER_VIEW_MODE_TOGGLE_CLASSES } from '../viewModeToggleClasses'
 import { MENU_TRANSITION_MS } from './constants'
@@ -38,8 +40,6 @@ const NAV_ROOT_SELECTOR = '[data-mobile-nav-root="true"]'
 const NAV_LINK_SELECTOR = '[data-mobile-nav-link="true"]'
 const CHARACTER_SECTION_SELECTOR = '[data-mobile-character-section]'
 const CHARACTER_SECTION_TOGGLE_SELECTOR = '[data-mobile-character-section-toggle="true"]'
-const AGE_GATE_ROOT_SELECTOR = '[data-age-gate-root]'
-const AGE_GATE_STATE_EVENT = 'age-gate-state-change'
 const PANEL_FOCUSABLE_SELECTOR = 'a[href]:not([aria-disabled="true"]), button:not([disabled])'
 // apple.com's menu curve. Only transform/opacity animate: WebKit cannot hand a height or grid-row transition to Core
 // Animation, so on iPhone it laid out and repainted the full-screen panel on the main thread every frame.
@@ -82,12 +82,6 @@ function resolveCharacterSectionKey(value: string | null | undefined): Character
   if (value === 'active' || value === 'archived')
     return value
   return null
-}
-
-function readAgeGateOpen(doc: Document) {
-  if (doc.documentElement.dataset.ageGateOpen === 'true')
-    return true
-  return doc.querySelector<HTMLElement>(AGE_GATE_ROOT_SELECTOR)?.dataset.state === 'open'
 }
 
 function setHtmlScrollLocked(doc: Document, locked: boolean) {
@@ -159,12 +153,13 @@ export function mountMobileHamburgerMenu({
   let open = false
   let mounted = false
   let disposed = false
+  const abortController = new AbortController()
   let closeTimerId: number | null = null
   let openRafIds: number[] = []
   let hasTrackedSearchUsage = false
   let expandedCharacterSection: CharacterSectionKey | null = 'active'
   let settleCharacterSectionSlide: (() => void) | null = null
-  let ageGateOpen = readAgeGateOpen(doc)
+  let ageGateOpen = isAgeGateOpen(doc)
   let lastOpener: HTMLButtonElement = toggle
 
   const clearCloseTimer = () => {
@@ -349,7 +344,7 @@ export function mountMobileHamburgerMenu({
   // until its slide ends, so its data-collapsed lands at the end of the close.
   const slideCharacterSectionChange = (previous: CharacterSectionKey | null) => {
     settleCharacterSectionSlide?.()
-    if (typeof panel.animate !== 'function' || win.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    if (typeof panel.animate !== 'function' || prefersReducedMotion(win)) {
       syncCharacterSectionState()
       return
     }
@@ -555,6 +550,7 @@ export function mountMobileHamburgerMenu({
       doc,
       deps,
       onArchivedVisible: syncLinkAvailability,
+      signal: abortController.signal,
     })
     if (outcome !== 'disabled') {
       const targetHash = navLink.hash
@@ -571,29 +567,32 @@ export function mountMobileHamburgerMenu({
     closeMenu()
   }
 
+  const forceCloseImmediate = () => {
+    clearCloseTimer()
+    clearOpenRaf()
+    settleCharacterSectionSlide?.()
+    const wasOpen = open
+    open = false
+    setMounted(false)
+    setHtmlScrollLocked(doc, false)
+    syncOpenState()
+    if (wasOpen)
+      dispatchOpenChange(false)
+  }
+
   const onAgeGateStateChanged = (event: Event) => {
     const nextOpen
       = event instanceof CustomEvent && event.detail && typeof event.detail === 'object'
         ? Boolean((event.detail as { open?: unknown }).open)
-        : readAgeGateOpen(doc)
+        : isAgeGateOpen(doc)
     if (ageGateOpen === nextOpen)
       return
 
     ageGateOpen = nextOpen
-    if (ageGateOpen) {
-      clearCloseTimer()
-      clearOpenRaf()
-      const wasOpen = open
-      open = false
-      setMounted(false)
-      setHtmlScrollLocked(doc, false)
+    if (ageGateOpen)
+      forceCloseImmediate()
+    else
       syncOpenState()
-      if (wasOpen)
-        dispatchOpenChange(false)
-    }
-    else {
-      syncOpenState()
-    }
   }
 
   const onBackdropClick = () => {
@@ -607,16 +606,7 @@ export function mountMobileHamburgerMenu({
   const onDesktopMediaChange = (event: MediaQueryListEvent) => {
     if (!event.matches || (!open && !mounted))
       return
-    clearCloseTimer()
-    clearOpenRaf()
-    settleCharacterSectionSlide?.()
-    const wasOpen = open
-    open = false
-    setMounted(false)
-    setHtmlScrollLocked(doc, false)
-    syncOpenState()
-    if (wasOpen)
-      dispatchOpenChange(false)
+    forceCloseImmediate()
   }
 
   const onInlineToggleClick = () => {
@@ -652,6 +642,7 @@ export function mountMobileHamburgerMenu({
     if (disposed)
       return
     disposed = true
+    abortController.abort()
 
     clearCloseTimer()
     clearOpenRaf()

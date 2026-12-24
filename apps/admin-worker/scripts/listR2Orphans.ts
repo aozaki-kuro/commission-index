@@ -1,7 +1,15 @@
 import path from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
-import { runWranglerOrThrow } from './lib/wrangler'
+import {
+  adminWorkerRoot,
+  buildRemoteD1ExecuteArgs,
+  CLOUDFLARE_API_BASE,
+  encodeObjectKey,
+  resolveDefaultBucketName,
+  resolveDefaultDatabaseBinding,
+  runWranglerOrThrow,
+} from './lib/wrangler'
 
 // Offline inventory of R2 source-image objects that no D1 source_images row references.
 // Dry-run by default; deletion needs --delete, which only removes keys proven unreferenced and older than a day.
@@ -14,7 +22,7 @@ interface Options {
   usePreview: boolean
 }
 
-export interface R2ListItem {
+interface R2ListItem {
   key: string
   size: number
   // Upload time as reported by the REST listing; absent or unparseable means the object is never deleted.
@@ -30,11 +38,8 @@ interface R2ListResponse {
   success?: boolean
 }
 
-const scriptDir = path.dirname(fileURLToPath(import.meta.url))
-const adminWorkerRoot = path.resolve(scriptDir, '..')
 const wranglerConfigPath = path.resolve(adminWorkerRoot, './wrangler.jsonc')
 const sourceImagePrefix = 'source-images/'
-const cloudflareApiBase = 'https://api.cloudflare.com/client/v4'
 // Covers any create/replace still between its R2 put and D1 commit, plus clock skew between R2 and this machine.
 const minimumOrphanAgeMs = 24 * 60 * 60 * 1000
 
@@ -89,12 +94,8 @@ Options:
 
 function parseArgs(argv: string[]): Options {
   const options: Options = {
-    bucketName: process.env.FACT_SOURCE_IMAGES_BUCKET?.trim()
-      || process.env.ADMIN_WORKER_IMAGES_BUCKET?.trim()
-      || 'commission-index-images',
-    databaseBinding: process.env.FACT_SOURCE_DB_BINDING?.trim()
-      || process.env.ADMIN_WORKER_DB_BINDING?.trim()
-      || 'DB',
+    bucketName: resolveDefaultBucketName(),
+    databaseBinding: resolveDefaultDatabaseBinding(),
     deleteOrphans: false,
     usePreview: false,
   }
@@ -137,18 +138,13 @@ function requireEnv(name: string) {
   return value
 }
 
-function encodeObjectKey(key: string) {
-  // Keys keep their slashes as path separators; each segment is escaped on its own.
-  return key.split('/').map(segment => encodeURIComponent(segment)).join('/')
-}
-
 async function listR2Objects(bucketName: string, accountId: string, token: string) {
   const items: R2ListItem[] = []
   let cursor: string | null = null
   const seenCursors = new Set<string>()
 
   do {
-    const url = new URL(`${cloudflareApiBase}/accounts/${accountId}/r2/buckets/${bucketName}/objects`)
+    const url = new URL(`${CLOUDFLARE_API_BASE}/accounts/${accountId}/r2/buckets/${bucketName}/objects`)
     url.searchParams.set('prefix', sourceImagePrefix)
     url.searchParams.set('per_page', '1000')
     if (cursor) {
@@ -185,27 +181,19 @@ async function listR2Objects(bucketName: string, accountId: string, token: strin
 }
 
 function listReferencedObjectKeys(databaseBinding: string, usePreview: boolean) {
-  const args = [
-    'd1',
-    'execute',
+  const args = buildRemoteD1ExecuteArgs({
+    command: 'SELECT object_key AS objectKey FROM source_images',
     databaseBinding,
-    '--config',
+    usePreview,
     wranglerConfigPath,
-    '--json',
-    '--remote',
-    '--command',
-    'SELECT object_key AS objectKey FROM source_images',
-  ]
-  if (usePreview) {
-    args.splice(6, 0, '--preview')
-  }
+  })
 
   return parseReferencedObjectKeys(JSON.parse(runWranglerOrThrow(args, 'query D1 source_images')))
 }
 
 async function deleteR2Object(bucketName: string, key: string, accountId: string, token: string) {
   const response = await fetch(
-    `${cloudflareApiBase}/accounts/${accountId}/r2/buckets/${bucketName}/objects/${encodeObjectKey(key)}`,
+    `${CLOUDFLARE_API_BASE}/accounts/${accountId}/r2/buckets/${bucketName}/objects/${encodeObjectKey(key)}`,
     {
       method: 'DELETE',
       headers: { Authorization: `Bearer ${token}` },

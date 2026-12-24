@@ -77,7 +77,9 @@ export function AliasPanel({
   const [suggestError, setSuggestError] = useState<string | null>(null)
 
   const latestRowsRef = useRef(rows)
-  latestRowsRef.current = rows
+  useEffect(() => {
+    latestRowsRef.current = rows
+  }, [rows])
   const suggestMissingButtonRef = useRef<HTMLButtonElement | null>(null)
   const batchSessionIdRef = useRef(0)
   const activeControllersRef = useRef<Set<AbortController>>(new Set())

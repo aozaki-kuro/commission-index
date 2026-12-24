@@ -6,6 +6,14 @@ export const CONFIRMED_AGE_KEY = 'hasConfirmedAge'
 export const CONFIRMED_IN_MEMORY_FLAG = '__ageConfirmedInMemory'
 export const AGE_CONFIRM_DURATION = 30 * 24 * 60 * 60 * 1000
 export const LIGHTHOUSE_USER_AGENT_TOKEN = 'lighthouse'
+export const AGE_GATE_STATE_EVENT = 'age-gate-state-change'
+const AGE_GATE_ROOT_SELECTOR = '[data-age-gate-root]'
+
+export function isAgeGateOpen(doc: Document = document): boolean {
+  if (doc.documentElement.dataset.ageGateOpen === 'true')
+    return true
+  return doc.querySelector<HTMLElement>(AGE_GATE_ROOT_SELECTOR)?.dataset.state === 'open'
+}
 
 interface AgeGateDecisionInput {
   userAgent: string

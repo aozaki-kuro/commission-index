@@ -26,7 +26,7 @@ product context is `PRODUCT.md`.
 ## Home Page Architecture (Astro-first)
 
 Static markup is Astro templates. All client-side behavior uses Astro script components
-(`HomeClientScript.astro`, which also mounts the age gate) and vanilla TS modules.
+(`HomeClientScript.astro`, which also mounts the age gate and lazy image-notice trigger) and vanilla TS modules.
 `astro.config.ts` sets `build.inlineStylesheets: 'always'` to eliminate render-blocking CSS requests,
 `BaseLayout.astro` emits the LCP `<link rel="preload" as="image" ... fetchpriority="high">` immediately after
 `<meta name="viewport">` ahead of `<Font>` preloads, and `server/assetsPipelineAstro.ts` (`server/modulePreload.ts`)

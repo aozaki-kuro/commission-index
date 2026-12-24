@@ -6,7 +6,6 @@ import { cn } from '../../lib/cn'
 import { FloatingNoticeProvider } from '../FloatingNotice'
 
 const Dialog = DialogPrimitive.Root
-const DialogTrigger = DialogPrimitive.Trigger
 const DialogClose = DialogPrimitive.Close
 const DialogPortal = DialogPrimitive.Portal
 
@@ -211,7 +210,118 @@ function DialogCloseButton({ className, disabled }: { className?: string, disabl
   )
 }
 
+interface ConfirmAlertDialogProps {
+  cancelLabel?: string
+  confirmLabel: string
+  description: string
+  detail?: React.ReactNode
+  onCancel: () => void
+  onConfirm: () => void
+  open: boolean
+  pending?: boolean
+  returnFocusRef?: React.RefObject<HTMLElement | null>
+  title: string
+}
+
+function ConfirmAlertDialog({
+  cancelLabel = 'Cancel',
+  confirmLabel,
+  description,
+  detail,
+  onCancel,
+  onConfirm,
+  open,
+  pending = false,
+  returnFocusRef,
+  title,
+}: ConfirmAlertDialogProps) {
+  const cancelButtonRef = React.useRef<HTMLButtonElement | null>(null)
+
+  const handleClose = () => {
+    if (pending) {
+      return
+    }
+    onCancel()
+    if (returnFocusRef) {
+      window.setTimeout(() => returnFocusRef.current?.focus(), 0)
+    }
+  }
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(isOpen) => {
+        if (!isOpen && !pending) {
+          handleClose()
+        }
+      }}
+    >
+      <DialogContent
+        role="alertdialog"
+        aria-modal="true"
+        variant="alert"
+        onOpenAutoFocus={(event) => {
+          event.preventDefault()
+          cancelButtonRef.current?.focus()
+        }}
+        onCloseAutoFocus={returnFocusRef
+          ? (event) => {
+              event.preventDefault()
+              returnFocusRef.current?.focus()
+            }
+          : undefined}
+        onEscapeKeyDown={(event) => {
+          if (pending) {
+            event.preventDefault()
+          }
+        }}
+        onPointerDownOutside={(event) => {
+          if (pending) {
+            event.preventDefault()
+          }
+        }}
+      >
+        <DialogTitle className="text-base font-semibold text-gray-900 dark:text-gray-100">
+          {title}
+        </DialogTitle>
+        {detail
+          ? (
+              <div className="mt-2 space-y-2">
+                <DialogDescription>{description}</DialogDescription>
+                {detail}
+              </div>
+            )
+          : (
+              <DialogDescription className="mt-2">
+                {description}
+              </DialogDescription>
+            )}
+        <div className="mt-5 flex justify-end gap-3">
+          <button
+            ref={cancelButtonRef}
+            type="button"
+            onClick={handleClose}
+            disabled={pending}
+            className={buttonStyles.secondary}
+          >
+            {cancelLabel}
+          </button>
+          <button
+            type="button"
+            onClick={onConfirm}
+            disabled={pending}
+            className={buttonStyles.danger}
+          >
+            {confirmLabel}
+          </button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
 export {
+  ConfirmAlertDialog,
   Dialog,
   DialogClose,
   DialogCloseButton,
@@ -219,5 +329,4 @@ export {
   DialogDescription,
   DialogHeader,
   DialogTitle,
-  DialogTrigger,
 }

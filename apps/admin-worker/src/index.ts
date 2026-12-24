@@ -38,7 +38,7 @@ function isLocalHostname(value: string | null) {
     || hostname.endsWith('.localhost')
 }
 
-function getAllowedCorsOrigin(request: Request, env: Env) {
+function getAllowedCorsOrigin(request: Request, env: Env, requestUrl: URL) {
   const origin = request.headers.get('origin')
   if (!origin) {
     return null
@@ -46,7 +46,6 @@ function getAllowedCorsOrigin(request: Request, env: Env) {
 
   try {
     const originUrl = new URL(origin)
-    const requestUrl = new URL(request.url)
 
     if (originUrl.origin === requestUrl.origin) {
       return originUrl.origin
@@ -63,12 +62,11 @@ function getAllowedCorsOrigin(request: Request, env: Env) {
   return null
 }
 
-function withApiHeaders(request: Request, env: Env, response: Response) {
+function withApiHeaders(request: Request, allowedOrigin: string | null, response: Response) {
   const headers = new Headers(response.headers)
   // The API also streams stored image bytes; never let a browser sniff them (or an error body) into another type.
   headers.set('X-Content-Type-Options', 'nosniff')
 
-  const allowedOrigin = getAllowedCorsOrigin(request, env)
   if (!allowedOrigin) {
     return new Response(response.body, {
       status: response.status,
@@ -96,21 +94,10 @@ const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS'])
 // clients that send none (curl, service-token agents) carry no ambient cookie and are let through. The Vite dev
 // server is a different origin, and `wrangler dev` reports the route's host in request.url, so the local allowance
 // is an explicit dev-only flag rather than a guess from the request host.
-function isForgedWrite(request: Request, env: Env) {
-  const origin = request.headers.get('origin')
-  if (SAFE_METHODS.has(request.method) || origin === null) {
-    return false
-  }
-
-  try {
-    const originUrl = new URL(origin)
-    const requestUrl = new URL(request.url)
-    return originUrl.origin !== requestUrl.origin
-      && !(env.ALLOW_LOCAL_ORIGINS === '1' && isLocalHostname(originUrl.hostname))
-  }
-  catch {
-    return true
-  }
+function isForgedWrite(request: Request, allowedOrigin: string | null) {
+  return !SAFE_METHODS.has(request.method)
+    && request.headers.get('origin') !== null
+    && allowedOrigin === null
 }
 
 function jsonError(message: string, status: number) {
@@ -120,13 +107,13 @@ function jsonError(message: string, status: number) {
   })
 }
 
-async function handleApiRequest(request: Request, env: Env) {
-  if (isForgedWrite(request, env)) {
+async function handleApiRequest(request: Request, env: Env, requestUrl: URL, allowedOrigin: string | null) {
+  if (isForgedWrite(request, allowedOrigin)) {
     return jsonError('Cross-origin writes are not allowed.', 403)
   }
 
   try {
-    return await handleAdminApiRequest(request, env)
+    return await handleAdminApiRequest(request, env, requestUrl)
   }
   catch (error) {
     // request.json() on a malformed body; anything else is a worker fault. Either way the client gets the JSON
@@ -141,16 +128,19 @@ async function handleApiRequest(request: Request, env: Env) {
 
 export default {
   async fetch(request: Request, env: Env, _ctx: { waitUntil: (p: Promise<unknown>) => void }): Promise<Response> {
-    const { pathname } = new URL(request.url)
+    const requestUrl = new URL(request.url)
+    const { pathname } = requestUrl
 
-    if (request.method === 'OPTIONS' && pathname.startsWith('/api/admin/')) {
-      return withApiHeaders(request, env, noContent())
+    if (!pathname.startsWith('/api/admin/')) {
+      return env.ASSETS.fetch(request)
     }
 
-    if (pathname.startsWith('/api/admin/')) {
-      return withApiHeaders(request, env, await handleApiRequest(request, env))
+    const allowedOrigin = getAllowedCorsOrigin(request, env, requestUrl)
+
+    if (request.method === 'OPTIONS') {
+      return withApiHeaders(request, allowedOrigin, noContent())
     }
 
-    return env.ASSETS.fetch(request)
+    return withApiHeaders(request, allowedOrigin, await handleApiRequest(request, env, requestUrl, allowedOrigin))
   },
 }

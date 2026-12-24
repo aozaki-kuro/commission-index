@@ -88,7 +88,7 @@ export function persistArchivedCharactersVisibility(win: Window, visibility: Arc
   }
 }
 
-export function resolveReloadArchivedCharactersVisibility({
+function resolveReloadArchivedCharactersVisibility({
   doc,
   win,
 }: {

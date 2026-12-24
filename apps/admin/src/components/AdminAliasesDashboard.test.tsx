@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from 'react'
-import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createDomHarness, setInputValue } from '../test/domHarness'
 import { AdminAliasesDashboard } from './AdminAliasesDashboard'
 import { FloatingNoticeProvider } from './FloatingNotice'
 
@@ -53,14 +53,9 @@ function mockSuggest(kind: 'creator' | 'keyword', suggestions: Array<{ term: str
 }
 
 describe('alias draft and batch editing', () => {
-  let container: HTMLDivElement
-  let root: ReturnType<typeof createRoot>
+  const dom = createDomHarness()
 
   beforeEach(() => {
-    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
-    container = document.createElement('div')
-    document.body.append(container)
-    root = createRoot(container)
     vi.clearAllMocks()
     for (const action of [api.character, api.creator, api.keyword])
       action.mockReset().mockResolvedValue({ status: 'success', message: 'Saved' })
@@ -68,22 +63,17 @@ describe('alias draft and batch editing', () => {
   })
 
   afterEach(async () => {
-    await act(async () => root.unmount())
-    container.remove()
+    await dom.unmount()
   })
 
-  const render = (props: Partial<Parameters<typeof AdminAliasesDashboard>[0]> = {}) => act(async () => root.render(
+  const render = (props: Partial<Parameters<typeof AdminAliasesDashboard>[0]> = {}) => dom.render(
     <FloatingNoticeProvider>
       <AdminAliasesDashboard characters={characters} creators={creators} keywords={keywords} onSaved={api.saved} {...props} />
     </FloatingNoticeProvider>,
-  ))
-  const panel = (type: string) => container.querySelector<HTMLElement>(`#aliases-panel-${type}`)!
+  )
+  const panel = (type: string) => dom.container.querySelector<HTMLElement>(`#aliases-panel-${type}`)!
   const input = (type: string) => panel(type).querySelector<HTMLInputElement>('input[type="text"]')!
-  const edit = (element: HTMLInputElement, value: string) => act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(element, value)
-    element.dispatchEvent(new Event('input', { bubbles: true }))
-  })
-  const tab = (type: string) => act(async () => container.querySelector<HTMLButtonElement>(`#aliases-tab-${type}`)!.click())
+  const tab = (type: string) => act(async () => dom.container.querySelector<HTMLButtonElement>(`#aliases-tab-${type}`)!.click())
   const submit = (type: string) => act(async () => panel(type).querySelector('form')!.requestSubmit())
   const payload = (type: string) => JSON.parse(panel(type).querySelector<HTMLInputElement>('input[name="rowsJson"]')!.value)
 
@@ -95,14 +85,14 @@ describe('alias draft and batch editing', () => {
       isLoading: true,
     })
     const form = panel('keyword').querySelector('form')
-    expect(container.textContent).not.toContain('No characters available')
+    expect(dom.container.textContent).not.toContain('No characters available')
     await render()
     expect(panel('keyword').querySelector('form')).toBe(form)
 
-    await edit(input('character'), 'Lucy, Lu')
+    await setInputValue(input('character'), 'Lucy, Lu')
     await tab('keyword')
-    await edit(input('keyword'), 'Local draft')
-    await act(async () => container.querySelector('[role="tablist"]')!.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Home' })))
+    await setInputValue(input('keyword'), 'Local draft')
+    await act(async () => dom.container.querySelector('[role="tablist"]')!.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Home' })))
     expect(input('character').value).toBe('Lucy, Lu')
 
     await render({
@@ -125,7 +115,7 @@ describe('alias draft and batch editing', () => {
 
     await tab('creator')
     expect(input('creator').value).toBe('Nanashi, Nana')
-    await edit(input('creator'), 'Nanashi, Nana, Nanachi')
+    await setInputValue(input('creator'), 'Nanashi, Nana, Nanachi')
     await submit('creator')
     expect(JSON.parse(api.creator.mock.calls[0]![1].get('rowsJson'))).toEqual([
       { creatorName: '七市', aliases: 'Nanashi, Nana, Nanachi' },
@@ -135,22 +125,22 @@ describe('alias draft and batch editing', () => {
   it('preserves filter focus on explicit delete, keeps failed drafts, and retries cleanly', async () => {
     await render()
     await tab('keyword')
-    await edit(panel('keyword').querySelector<HTMLInputElement>('input[type="search"]')!, 'Standing')
+    await setInputValue(panel('keyword').querySelector<HTMLInputElement>('input[type="search"]')!, 'Standing')
     const field = input('keyword')
     field.focus()
-    await edit(field, '')
+    await setInputValue(field, '')
     expect(document.activeElement).toBe(field)
     expect(payload('keyword')).toEqual([
       { baseKeyword: 'Full body', aliases: '' },
     ])
     await submit('keyword')
 
-    await edit(panel('keyword').querySelector<HTMLInputElement>('input[type="search"]')!, '')
-    await edit(input('keyword'), 'Retained draft')
+    await setInputValue(panel('keyword').querySelector<HTMLInputElement>('input[type="search"]')!, '')
+    await setInputValue(input('keyword'), 'Retained draft')
     api.keyword.mockRejectedValueOnce(new Error('Offline'))
     await submit('keyword')
     expect(input('keyword').value).toBe('Retained draft')
-    expect(container.textContent).toContain('Offline')
+    expect(dom.container.textContent).toContain('Offline')
     expect(api.mark).toHaveBeenCalledTimes(1)
 
     await submit('keyword')
@@ -231,11 +221,11 @@ describe('alias draft and batch editing', () => {
       },
     ]))
     await act(async () => panel('keyword').querySelector<HTMLButtonElement>('button[aria-label="Suggest alias for Tokino Sora"]')!.click())
-    await vi.waitFor(() => expect(container.querySelector('[data-notice-viewport="toast"]')?.textContent).toContain('Tokino Sora already includes ときのそら.'))
+    await vi.waitFor(() => expect(dom.container.querySelector('[data-notice-viewport="toast"]')?.textContent).toContain('Tokino Sora already includes ときのそら.'))
 
     api.suggest.mockRejectedValueOnce(new Error('Rate limited'))
     await act(async () => panel('keyword').querySelector<HTMLButtonElement>('button[aria-label="Suggest alias for isj"]')!.click())
-    await vi.waitFor(() => expect(container.querySelector('[data-notice-viewport="page"]')?.textContent).toContain('Rate limited'))
+    await vi.waitFor(() => expect(dom.container.querySelector('[data-notice-viewport="page"]')?.textContent).toContain('Rate limited'))
   })
 
   it('chunks Suggest missing by 5 inside Dialog with partial retry and selective apply', async () => {
@@ -300,6 +290,6 @@ describe('alias draft and batch editing', () => {
       ...panel('creator').querySelectorAll<HTMLInputElement>('input[type="text"]'),
     ]
     expect([inputs[0]!.value, inputs[2]!.value, inputs[5]!.value]).toEqual(['Eshi1', '', 'Eshi6'])
-    expect(container.querySelector('[data-notice-viewport="toast"]')?.textContent).toContain('Applied 2 suggestions to drafts.')
+    expect(dom.container.querySelector('[data-notice-viewport="toast"]')?.textContent).toContain('Applied 2 suggestions to drafts.')
   })
 })

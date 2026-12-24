@@ -7,27 +7,21 @@ import type {
   GeneratedSourceImageManifest,
   GeneratedSourceImageManifestFile,
 } from '@commission-index/domain'
-import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 import { mapWithConcurrency, resolveDownloadConcurrency } from './lib/concurrency'
-import { downloadR2Object } from './lib/wrangler'
-
-const scriptDir = path.dirname(fileURLToPath(import.meta.url))
-const adminWorkerRoot = path.resolve(scriptDir, '..')
-const configuredWranglerConfigPath = process.env.FACT_SOURCE_WRANGLER_CONFIG?.trim()
-const wranglerConfigPath = path.resolve(
+import {
   adminWorkerRoot,
-  configuredWranglerConfigPath && configuredWranglerConfigPath.length > 0
-    ? configuredWranglerConfigPath
-    : './wrangler.jsonc',
-)
-const defaultBucketName
-  = process.env.FACT_SOURCE_IMAGES_BUCKET?.trim()
-    || process.env.ADMIN_WORKER_IMAGES_BUCKET?.trim()
-    || 'commission-index-images'
+  downloadR2Object,
+  hashFile,
+  resolveDefaultBucketName,
+  resolveWranglerConfigPath,
+} from './lib/wrangler'
+
+const wranglerConfigPath = resolveWranglerConfigPath()
+const defaultBucketName = resolveDefaultBucketName()
 const defaultGeneratedRoot = path.resolve(adminWorkerRoot, '../web/generated')
 
 async function downloadImage(bucketName: string, objectKey: string, outputPath: string) {
@@ -45,10 +39,6 @@ async function downloadImage(bucketName: string, objectKey: string, outputPath: 
       }
     },
   })
-}
-
-function hashFile(filePath: string) {
-  return createHash('sha256').update(readFileSync(filePath)).digest('hex')
 }
 
 // 本地落盘位置由 manifest 的 relativePath 决定，与导出器写入的路径一致；

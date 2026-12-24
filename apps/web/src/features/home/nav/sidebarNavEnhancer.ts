@@ -1,5 +1,5 @@
 import type { ArchivedCharactersState, ArchivedCharactersVisibility } from '@features/home/commission/archivedCharactersState'
-import type { CommissionViewMode } from '@features/home/commission/CommissionViewModeSearch'
+import type { CommissionViewMode } from '@features/home/commission/viewModeState'
 import {
   ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT,
   isArchivedCharactersVisible,
@@ -25,6 +25,7 @@ import {
 import { jumpToCommissionSearch } from '@lib/navigation/jumpToCommissionSearch'
 import { SIDEBAR_SEARCH_STATE_EVENT } from '@lib/navigation/sidebarSearchState'
 import { syncHiddenSectionLinkAvailability } from '@lib/navigation/syncHiddenSectionLinkAvailability'
+import { prefersReducedMotion } from '@lib/utils/prefersReducedMotion'
 import { handleHomeNavCharacterLinkClick, handleViewModeToggleClick, trackHomeNavUsed } from './homeNavClick'
 import { mountSidebarDisclosureSlide } from './sidebarDisclosureSlide'
 import { applyViewModeToggleClasses, SIDEBAR_VIEW_MODE_TOGGLE_CLASSES } from './viewModeToggleClasses'
@@ -37,8 +38,8 @@ const NAV_PANEL_SELECTOR = '[data-sidebar-nav-panel]'
 const VIEW_MODE_TOGGLE_SELECTOR = SIDEBAR_VIEW_MODE_TOGGLE_CLASSES.toggleSelector
 const ARCHIVED_DETAILS_SELECTOR = '[data-sidebar-archived-details="true"]'
 const LOCALE_MENU_SELECTOR = '[data-sidebar-locale-menu]'
-const ARCHIVED_LOAD_TRIGGER_SELECTOR = '[data-load-archived-characters="true"]'
 const BACK_TO_TOP_BUTTON_SELECTOR = '[data-sidebar-back-to-top-button="true"]'
+const DESKTOP_SIDEBAR_QUERY = '(min-width: 64rem)'
 
 const ACTIVE_DOT_CLASSES = ['scale-100', 'opacity-100'] as const
 const HIDDEN_DOT_CLASSES = ['scale-95', 'opacity-0'] as const
@@ -209,12 +210,20 @@ export function mountSidebarNavEnhancer({
     archivedDetails.dataset.sidebarSlideBound = 'true'
   }
 
+  const desktopMedia = typeof win.matchMedia === 'function'
+    ? win.matchMedia(DESKTOP_SIDEBAR_QUERY)
+    : null
+  const isDesktopVisible = () => desktopMedia
+    ? desktopMedia.matches
+    : true
+
   let activePanelSnapshot: SidebarActivePanelSnapshot | null = null
   let activeDots: HTMLElement[] = []
   const panelDotIndexCache = new WeakMap<HTMLElement, Map<string, HTMLElement[]>>()
   let hasTrackedSidebarSearchUsage = false
   let isBackToTopVisible = false
   let disposed = false
+  const abortController = new AbortController()
 
   const clearActivePanelSnapshot = () => {
     activePanelSnapshot = null
@@ -322,6 +331,8 @@ export function mountSidebarNavEnhancer({
   }
 
   const syncActiveDots = () => {
+    if (!isDesktopVisible())
+      return
     const activeSnapshot = getActivePanelSnapshot()
     const activeTitleId = resolveActiveTitleId(activeSnapshot.titleElements)
     syncActiveDotSet(
@@ -330,25 +341,6 @@ export function mountSidebarNavEnhancer({
         titleId: activeTitleId,
       }),
     )
-  }
-
-  const clearHashTask = frameTask(win, () => deps.clearHash())
-  const clearHashNowTask = frameTask(win, () => deps.clearHashNow())
-  const linksTask = frameTask(win, syncCharacterLinkAvailability)
-  const dotsTask = frameTask(win, syncActiveDots)
-  const scheduleClearHashIfTargetMissing = clearHashTask.schedule
-  const scheduleSyncActiveDots = dotsTask.schedule
-
-  const scheduleSyncCharacterLinkAvailability = ({
-    invalidateSnapshot = false,
-  }: {
-    invalidateSnapshot?: boolean
-  } = {}) => {
-    if (invalidateSnapshot) {
-      clearActivePanelSnapshot()
-    }
-
-    linksTask.schedule()
   }
 
   const setBackToTopButtonVisibility = (visible: boolean) => {
@@ -368,7 +360,7 @@ export function mountSidebarNavEnhancer({
   }
 
   const syncBackToTopVisibility = () => {
-    if (!backToTopButton)
+    if (!backToTopButton || !isDesktopVisible())
       return
 
     const nextVisible = win.scrollY > BACK_TO_TOP_VISIBILITY_SCROLL_THRESHOLD
@@ -379,15 +371,37 @@ export function mountSidebarNavEnhancer({
     setBackToTopButtonVisibility(nextVisible)
   }
 
-  const backToTopTask = frameTask(win, syncBackToTopVisibility)
-  const scheduleSyncBackToTopVisibility = backToTopTask.schedule
+  // Single scroll frame task coalesces hash cleanup (all viewports) + desktop-only scroll-spy & back-to-top.
+  const scrollTask = frameTask(win, () => {
+    deps.clearHash()
+    if (!isDesktopVisible())
+      return
+    syncActiveDots()
+    syncBackToTopVisibility()
+  })
+  const clearHashNowTask = frameTask(win, () => deps.clearHashNow())
+  const linksTask = frameTask(win, syncCharacterLinkAvailability)
+  const dotsTask = frameTask(win, syncActiveDots)
+  const scheduleScrollSync = scrollTask.schedule
+  const scheduleSyncActiveDots = dotsTask.schedule
+
+  const scheduleSyncCharacterLinkAvailability = ({
+    invalidateSnapshot = false,
+  }: {
+    invalidateSnapshot?: boolean
+  } = {}) => {
+    if (invalidateSnapshot) {
+      clearActivePanelSnapshot()
+    }
+
+    linksTask.schedule()
+  }
 
   const syncAll = () => {
     clearActivePanelSnapshot()
     syncViewModeControls()
     scheduleSyncCharacterLinkAvailability()
-    scheduleSyncActiveDots()
-    scheduleClearHashIfTargetMissing()
+    scheduleScrollSync()
   }
 
   const setArchivedDetailsOpen = (open: boolean) => {
@@ -445,18 +459,6 @@ export function mountSidebarNavEnhancer({
       return
     }
 
-    const archivedLoadTrigger = target.closest<HTMLElement>(ARCHIVED_LOAD_TRIGGER_SELECTOR)
-    if (
-      archivedLoadTrigger
-      && archivedLoadTrigger.closest(ARCHIVED_DETAILS_SELECTOR)
-      && !isArchivedCharactersVisible(doc)
-      && (!(archivedLoadTrigger instanceof HTMLAnchorElement) || isUnmodifiedPrimaryClick(event))
-    ) {
-      event.preventDefault()
-      setArchivedDetailsOpen(true)
-      return
-    }
-
     const characterLink = target.closest<HTMLAnchorElement>(CHARACTER_LINK_SELECTOR)
     if (!characterLink || !isUnmodifiedPrimaryClick(event))
       return
@@ -473,6 +475,7 @@ export function mountSidebarNavEnhancer({
         scheduleSyncCharacterLinkAvailability({ invalidateSnapshot: true })
         scheduleSyncActiveDots()
       },
+      signal: abortController.signal,
     })
     if (outcome === 'navigated') {
       // 浏览器默认行为会把 hash 写入地址栏，等原生滚动完成后清除
@@ -482,19 +485,23 @@ export function mountSidebarNavEnhancer({
 
   const onSidebarSearchState = () => {
     scheduleSyncCharacterLinkAvailability({ invalidateSnapshot: true })
-    scheduleSyncActiveDots()
-    scheduleClearHashIfTargetMissing()
+    scheduleScrollSync()
   }
 
   const onBackToTopClick = (event: MouseEvent) => {
     event.preventDefault()
-    const prefersReducedMotion = win.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
     win.scrollTo({
       top: 0,
-      behavior: prefersReducedMotion
+      behavior: prefersReducedMotion(win)
         ? 'auto'
         : 'smooth',
     })
+  }
+
+  const onDesktopMediaChange = (event: MediaQueryListEvent) => {
+    if (event.matches) {
+      scheduleScrollSync()
+    }
   }
 
   controlsRoot.addEventListener('click', onSidebarClick)
@@ -502,12 +509,11 @@ export function mountSidebarNavEnhancer({
     navRoot.addEventListener('click', onSidebarClick)
   }
   archivedDetails?.addEventListener('toggle', onArchivedDetailsToggle)
-  win.addEventListener('scroll', scheduleSyncActiveDots, { passive: true })
+  win.addEventListener('scroll', scheduleScrollSync, { passive: true })
   win.addEventListener('resize', scheduleSyncActiveDots)
-  win.addEventListener('scroll', scheduleClearHashIfTargetMissing, { passive: true })
+  desktopMedia?.addEventListener?.('change', onDesktopMediaChange)
   if (backToTopButton) {
     backToTopButton.addEventListener('click', onBackToTopClick)
-    win.addEventListener('scroll', scheduleSyncBackToTopVisibility, { passive: true })
     setBackToTopButtonVisibility(false)
     syncBackToTopVisibility()
   }
@@ -526,6 +532,7 @@ export function mountSidebarNavEnhancer({
     if (disposed)
       return
     disposed = true
+    abortController.abort()
 
     if (archivedDetails)
       delete archivedDetails.dataset.sidebarSlideBound
@@ -536,12 +543,11 @@ export function mountSidebarNavEnhancer({
     archivedDetails?.removeEventListener('toggle', onArchivedDetailsToggle)
     localeMenuSlide?.dispose()
     archivedSlide?.dispose()
-    win.removeEventListener('scroll', scheduleSyncActiveDots)
+    win.removeEventListener('scroll', scheduleScrollSync)
     win.removeEventListener('resize', scheduleSyncActiveDots)
-    win.removeEventListener('scroll', scheduleClearHashIfTargetMissing)
+    desktopMedia?.removeEventListener?.('change', onDesktopMediaChange)
     if (backToTopButton) {
       backToTopButton.removeEventListener('click', onBackToTopClick)
-      win.removeEventListener('scroll', scheduleSyncBackToTopVisibility)
     }
     win.removeEventListener(SIDEBAR_SEARCH_STATE_EVENT, onSidebarSearchState)
     win.removeEventListener(ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT, onArchivedStateChanged)
@@ -549,10 +555,9 @@ export function mountSidebarNavEnhancer({
     win.removeEventListener(COMMISSION_VIEW_PANEL_SHOWN_EVENT, syncAll)
     win.removeEventListener('popstate', syncAll)
 
-    clearHashTask.cancel()
+    scrollTask.cancel()
     clearHashNowTask.cancel()
     linksTask.cancel()
     dotsTask.cancel()
-    backToTopTask.cancel()
   }
 }

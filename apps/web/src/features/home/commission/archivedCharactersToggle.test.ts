@@ -41,9 +41,10 @@ describe('archivedCharactersToggle', () => {
   it('toggles visibility on load click and show/collapse events while syncing sidebar details', () => {
     mountFixture('hidden')
     const events: string[] = []
-    window.addEventListener(ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT, (e) => {
+    const onStateChange = (e: Event) => {
       events.push((e as CustomEvent<{ visibility: string }>).detail.visibility)
-    })
+    }
+    window.addEventListener(ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT, onStateChange)
 
     const cleanup = mountArchivedCharactersToggle()
     document.querySelector<HTMLButtonElement>('[data-load-archived-characters="true"]')!.click()
@@ -65,6 +66,7 @@ describe('archivedCharactersToggle', () => {
     expect(events).toEqual(['visible', 'hidden'])
 
     cleanup()
+    window.removeEventListener(ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT, onStateChange)
     window.dispatchEvent(new Event(ARCHIVED_CHARACTERS_SHOW_REQUEST_EVENT))
     expect(panel.dataset.archivedVisibility).toBe('hidden')
   })

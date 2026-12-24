@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import type { WorkGroupCandidate } from '../../lib/commissionWorkGroups'
+import { useMemo } from 'react'
 import { buildWorkGroupOptions } from '../../lib/commissionWorkGroups'
 import {
   CommissionCharacterField,
@@ -26,19 +27,19 @@ interface CommissionSharedFieldsProps {
   onWorkGroupIdChange: (value: string) => void
   partNumber: string
   onPartNumberChange: (value: string) => void
-  commissionDate?: string
-  onCommissionDateChange?: (value: string) => void
-  creatorName?: string
-  onCreatorNameChange?: (value: string) => void
-  linksValue?: string
-  onLinksChange?: (value: string) => void
-  designValue?: string
-  onDesignChange?: (value: string) => void
-  descriptionValue?: string
-  onDescriptionChange?: (value: string) => void
+  commissionDate: string
+  onCommissionDateChange: (value: string) => void
+  creatorName: string
+  onCreatorNameChange: (value: string) => void
+  linksValue: string
+  onLinksChange: (value: string) => void
+  designValue: string
+  onDesignChange: (value: string) => void
+  descriptionValue: string
+  onDescriptionChange: (value: string) => void
   descriptionPlaceholder?: string
-  keywordValue?: string
-  onKeywordChange?: (value: string) => void
+  keywordValue: string
+  onKeywordChange: (value: string) => void
   visibilityControl?: ReactNode
 }
 
@@ -67,6 +68,11 @@ export function CommissionSharedFields({
   onKeywordChange,
   visibilityControl,
 }: CommissionSharedFieldsProps) {
+  const workGroupOptions = useMemo(
+    () => buildWorkGroupOptions(commissionSearchRows),
+    [commissionSearchRows],
+  )
+
   return (
     <div className="@container/fields space-y-5">
       <div className="
@@ -92,7 +98,7 @@ export function CommissionSharedFields({
 
       <div>
         <CommissionWorkGroupField
-          options={buildWorkGroupOptions(commissionSearchRows)}
+          options={workGroupOptions}
           value={workGroupId}
           onChange={onWorkGroupIdChange}
           partNumber={partNumber}

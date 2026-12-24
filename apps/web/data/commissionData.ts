@@ -1,4 +1,4 @@
-import type { Props } from '@data/types'
+import type { Props } from '@commission-index/domain'
 import type { CharacterRecord } from './commissionRecords'
 import { filterHiddenCommissions, sortCommissionsByDate } from '@lib/commissions'
 import { buildCommissionDataMap } from '@lib/sitePayload'

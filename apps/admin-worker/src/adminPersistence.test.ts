@@ -7,6 +7,7 @@ import {
   createCharacter,
   createCommission,
   deleteCharacter,
+  getCommissionSourceImageTarget,
   saveCharacterAliasesBatch,
   saveCreatorAliasesBatch,
   saveHomeFeaturedSearchKeywords,
@@ -80,6 +81,34 @@ describe('admin persistence and D1 transactions', () => {
       { file_name: '20250301_existing' },
     ])
 
+    // 1b. Commission insert conflict on commission_file_name owned by another commission rolls back;
+    // unowned legacy rows (commission_id IS NULL) are still reclaimed cleanly.
+    const c1b = createSQLiteD1()
+    c1b.database.exec(`
+      INSERT INTO characters (id, name, status, sort_order) VALUES (1, 'Fixture', 'active', 1);
+      INSERT INTO commissions (id, character_id, file_name, links) VALUES (20, 1, 'owner-20', '[]');
+      INSERT INTO source_images (commission_file_name, commission_id, object_key, mime_type, byte_size, sha256) VALUES
+        ('owned-key', 20, 'source-images/owned-by-20.jpg', 'image/jpeg', 1, 'h1'),
+        ('legacy-unowned', NULL, 'source-images/legacy-old.jpg', 'image/jpeg', 1, 'h2');
+    `)
+    await expect(createCommission(c1b.db, commissionInput({ fileName: 'owned-key' }), imageMeta('owned-key', 'source-images/new-key.jpg')))
+      .rejects
+      .toThrow(/UNIQUE constraint failed/)
+    expect(c1b.database.prepare('SELECT id, file_name FROM commissions').all()).toEqual([
+      { id: 20, file_name: 'owner-20' },
+    ])
+    expect(c1b.database.prepare('SELECT commission_id, object_key FROM source_images WHERE commission_file_name = ?').get('owned-key')).toEqual({
+      commission_id: 20,
+      object_key: 'source-images/owned-by-20.jpg',
+    })
+
+    await createCommission(c1b.db, commissionInput({ fileName: 'legacy-unowned' }), imageMeta('legacy-unowned', 'source-images/claimed.jpg'))
+    const claimed = c1b.database.prepare('SELECT id FROM commissions WHERE file_name = ?').get('legacy-unowned') as { id: number }
+    expect(c1b.database.prepare('SELECT commission_id, object_key FROM source_images WHERE commission_file_name = ?').get('legacy-unowned')).toEqual({
+      commission_id: claimed.id,
+      object_key: 'source-images/claimed.jpg',
+    })
+
     // 2. Featured keywords batch failure
     const c2 = createSQLiteD1({ failAtBatchStatement: 2 })
     c2.database.exec('INSERT INTO home_featured_search_keywords (keyword, sort_order) VALUES (\'old-a\', 1), (\'old-b\', 2)')
@@ -106,23 +135,70 @@ describe('admin persistence and D1 transactions', () => {
     ])
   })
 
-  it('returns deleted ID-linked and legacy name-linked R2 object keys on character delete', async () => {
+  it('returns only actually deleted R2 keys on character delete even if a commission transfers concurrently', async () => {
     const { database, db } = createSQLiteD1()
     database.exec(`
-      INSERT INTO characters (id, name, status, sort_order) VALUES (1, 'Doomed', 'active', 1), (2, 'Kept', 'active', 2);
+      INSERT INTO characters (id, name, status, sort_order) VALUES (1, 'Doomed', 'active', 1), (2, 'Survivor', 'active', 2);
       INSERT INTO commissions (id, character_id, file_name, commission_date, creator_name, links) VALUES
-        (10, 1, 'linked-by-id', '2025-01-01', 'A', '[]'),
-        (11, 1, 'linked-by-name', '2025-01-02', 'B', '[]'),
-        (20, 2, 'kept', '2025-01-03', 'C', '[]');
+        (10, 1, 'deleted-piece', '2025-01-01', 'A', '[]'),
+        (11, 1, 'transferred-piece', '2025-01-02', 'B', '[]'),
+        (20, 2, 'kept-piece', '2025-01-03', 'C', '[]');
       INSERT INTO source_images (commission_file_name, commission_id, object_key, mime_type, byte_size, sha256) VALUES
-        ('renamed-away', 10, 'source-images/by-id.jpg', 'image/jpeg', 1, 'a'),
-        ('linked-by-name', NULL, 'source-images/by-name.jpg', 'image/jpeg', 1, 'b'),
-        ('kept', 20, 'source-images/kept.jpg', 'image/jpeg', 1, 'c');
+        ('deleted-piece', 10, 'source-images/deleted.jpg', 'image/jpeg', 1, 'a'),
+        ('transferred-piece', 11, 'source-images/transferred.jpg', 'image/jpeg', 1, 'b'),
+        ('kept-piece', 20, 'source-images/kept.jpg', 'image/jpeg', 1, 'c');
     `)
 
-    expect((await deleteCharacter(db, 1)).toSorted()).toEqual(['source-images/by-id.jpg', 'source-images/by-name.jpg'])
-    expect(database.prepare('SELECT object_key FROM source_images').all()).toEqual([
+    // Simulate a concurrent PATCH moving commission 11 to character 2 right before the delete batch commits.
+    let transferred = false
+    const racyDb = {
+      ...db,
+      async batch(statements: Parameters<NonNullable<typeof db.batch>>[0]) {
+        if (!transferred) {
+          transferred = true
+          database.prepare('UPDATE commissions SET character_id = 2 WHERE id = 11').run()
+        }
+        return db.batch!(statements)
+      },
+    }
+
+    expect(await deleteCharacter(racyDb, 1)).toEqual(['source-images/deleted.jpg'])
+    expect(database.prepare('SELECT id, character_id FROM commissions ORDER BY id').all()).toEqual([
+      { id: 11, character_id: 2 },
+      { id: 20, character_id: 2 },
+    ])
+    expect(database.prepare('SELECT object_key FROM source_images ORDER BY object_key').all()).toEqual([
       { object_key: 'source-images/kept.jpg' },
+      { object_key: 'source-images/transferred.jpg' },
+    ])
+    await expect(deleteCharacter(db, 999)).rejects.toThrow('Character not found.')
+
+    // A source_images row owned by another commission's commission_id must never be matched, overwritten, or
+    // deleted through a historical commission_file_name collision.
+    const conflict = createSQLiteD1()
+    conflict.database.exec(`
+      INSERT INTO characters (id, name, status, sort_order) VALUES (1, 'OwnerA', 'active', 1), (2, 'OwnerB', 'active', 2);
+      INSERT INTO commissions (id, character_id, file_name, commission_date, creator_name, links) VALUES
+        (10, 1, 'shared-key', '2025-01-01', 'A', '[]'),
+        (20, 2, 'other-key', '2025-01-02', 'B', '[]');
+      INSERT INTO source_images (commission_file_name, commission_id, object_key, mime_type, byte_size, sha256) VALUES
+        ('shared-key', 20, 'source-images/owned-by-20.jpg', 'image/jpeg', 1, 'b');
+    `)
+
+    expect(await getCommissionSourceImageTarget(conflict.db, 10)).toEqual({
+      fileName: 'shared-key',
+      previousObjectKey: null,
+    })
+    await expect(saveSourceImageMetadata(conflict.db, imageMeta('shared-key', 'source-images/hijack.jpg')))
+      .rejects
+      .toThrow('Source image metadata belongs to a different commission.')
+    expect(conflict.database.prepare('SELECT commission_id, object_key FROM source_images').all()).toEqual([
+      { commission_id: 20, object_key: 'source-images/owned-by-20.jpg' },
+    ])
+
+    expect(await deleteCharacter(conflict.db, 1)).toEqual([])
+    expect(conflict.database.prepare('SELECT commission_id, object_key FROM source_images').all()).toEqual([
+      { commission_id: 20, object_key: 'source-images/owned-by-20.jpg' },
     ])
   })
 
@@ -140,6 +216,13 @@ describe('admin persistence and D1 transactions', () => {
     expect(aliasRows(s1.database)).toHaveLength(1)
     expect(aliasRows(s1.database)[0]?.character_name).toBe('New Name')
     expect(JSON.parse(aliasRows(s1.database)[0]!.aliases)).toEqual(['beta', 'Gamma', 'Alpha'])
+
+    // Case-only rename (oldKey === newKey) re-homes cleanly without duplicating deletes or aliases
+    await updateCharacter(s1.db, { id: 1, name: 'new name', status: 'active' })
+    expect(aliasRows(s1.database)).toEqual([
+      { character_name: 'new name', aliases: '["beta","Gamma","Alpha"]' },
+    ])
+    await updateCharacter(s1.db, { id: 1, name: 'New Name', status: 'active' })
 
     // Rename without aliases
     await updateCharacter(s1.db, { id: 2, name: 'Other 2', status: 'archived' })
@@ -175,6 +258,15 @@ describe('admin persistence and D1 transactions', () => {
     await expect(saveSourceImageMetadata(db, imageMeta('gone', 'source-images/x.png'))).rejects.toThrow('Commission not found.')
     expect(database.prepare('SELECT object_key FROM source_images').all()).toEqual([
       { object_key: 'source-images/new.png' },
+    ])
+
+    // Self-heals when commissions exists but source_images has not been created yet.
+    database.exec('DROP TABLE source_images')
+    const target = await getCommissionSourceImageTarget(db, 7)
+    expect(target).toEqual({ fileName: 'kept', previousObjectKey: null })
+    await saveSourceImageMetadata(db, imageMeta(target.fileName, 'source-images/healed.png', { mimeType: 'image/png' }))
+    expect(database.prepare('SELECT commission_id, object_key FROM source_images').all()).toEqual([
+      { commission_id: 7, object_key: 'source-images/healed.png' },
     ])
   })
 
@@ -280,17 +372,13 @@ describe('admin persistence and D1 transactions', () => {
     ])
   })
 
-  it('rejects invalid dates, future dates, and broken work-group pairs in persistence without writing', async () => {
+  it('enforces commissionValidation rules on direct persistence calls without writing', async () => {
     const { database, db } = createSQLiteD1()
     database.exec('INSERT INTO characters (id, name, status, sort_order) VALUES (1, \'Fixture\', \'active\', 1)')
     const meta = imageMeta('invalid', 'source-images/invalid.jpg')
 
     await expect(createCommission(db, commissionInput({ commissionDate: '2025-3-2' }), meta)).rejects.toThrow('Commission date must use YYYY-MM-DD format.')
-    await expect(createCommission(db, commissionInput({ commissionDate: '2025-02-30' }), meta)).rejects.toThrow('Commission date must be a real calendar date.')
-    await expect(createCommission(db, commissionInput({ commissionDate: '2999-12-31' }), meta)).rejects.toThrow('Commission date cannot be in the future.')
     await expect(createCommission(db, commissionInput({ workGroupId: 'new' }), meta)).rejects.toThrow('Work group and part number must be set together.')
-    await expect(createCommission(db, commissionInput({ workGroupId: 'not-a-uuid', partNumber: 1 }), meta)).rejects.toThrow('Work group must be a lowercase UUID v4.')
-    await expect(createCommission(db, commissionInput({ workGroupId: 'new', partNumber: 0 }), meta)).rejects.toThrow('Part number must be a positive integer.')
     expect(database.prepare('SELECT COUNT(*) AS count FROM commissions').get()).toEqual({ count: 0 })
   })
 
@@ -309,6 +397,13 @@ describe('admin persistence and D1 transactions', () => {
       columns: migrated.database.prepare('PRAGMA table_info(source_images)').all(),
       foreignKeys: migrated.database.prepare('PRAGMA foreign_key_list(source_images)').all(),
     })
+
+    // Runtime DDL also creates migration 0004's partial unique index on non-null commission_id.
+    const runtimeCommissionId = (database.prepare('SELECT id FROM commissions WHERE file_name = ?').get('runtime-ddl') as { id: number }).id
+    expect(() => database.prepare(`
+      INSERT INTO source_images (commission_file_name, commission_id, object_key, mime_type, byte_size, sha256)
+      VALUES ('duplicate-owner', ?, 'source-images/dup.png', 'image/png', 10, 'dup-hash')
+    `).run(runtimeCommissionId)).toThrow(/UNIQUE constraint failed/)
 
     // 0005 triggers & ON DELETE RESTRICT
     const groupId = 'a1b2c3d4-e5f6-4789-a012-3456789abcde'

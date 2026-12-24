@@ -1,6 +1,7 @@
 import type { CharacterStatus } from '../../../packages/domain/src/index'
 import {
   dedupeKeywords,
+  MAX_FEATURED_KEYWORDS,
   normalizeAliases,
   normalizeCharacterAliases,
   normalizeCharacterAliasKey,
@@ -14,22 +15,19 @@ import {
 } from '../../../packages/domain/src/index'
 import { validateCommissionDate, validateCommissionWorkGroup } from './commissionValidation'
 
-// adminData imports dedupeKeywords from here.
-export { dedupeKeywords }
-
 interface D1ResultLike {
   success?: boolean
 }
 
-export interface D1BatchResultLike<TRow = Record<string, unknown>> extends D1ResultLike {
+interface D1BatchResultLike<TRow = Record<string, unknown>> extends D1ResultLike {
   results?: TRow[]
 }
 
-export interface D1ResultSetLike<TRow = Record<string, unknown>> {
+interface D1ResultSetLike<TRow = Record<string, unknown>> {
   results?: TRow[]
 }
 
-export interface D1BoundStatementLike {
+interface D1BoundStatementLike {
   all: <TRow = Record<string, unknown>>() => Promise<D1ResultSetLike<TRow>>
   run: () => Promise<D1ResultLike>
 }
@@ -44,15 +42,6 @@ export interface D1DatabaseLike {
 }
 
 interface CharacterIdRow {
-  id: number
-  name: string
-}
-
-interface CharacterNameRow {
-  name: string
-}
-
-interface CharacterRecordRow {
   id: number
   name: string
 }
@@ -92,8 +81,6 @@ interface SourceImageMetadataInput {
   sha256: string
 }
 
-export const MAX_FEATURED_SEARCH_KEYWORDS = 6
-
 const CREATE_CREATOR_ALIASES_TABLE_SQL = `
   CREATE TABLE IF NOT EXISTS creator_aliases (
     creator_name TEXT PRIMARY KEY,
@@ -122,8 +109,7 @@ const CREATE_HOME_FEATURED_SEARCH_KEYWORDS_TABLE_SQL = `
   )
 `
 
-// Must stay identical to the table that migrations 0002 + 0004 produce (column order included): writes bind
-// commission_id. The partial unique index from 0004 is not recreated here; D1 prepares one statement at a time.
+// Must stay identical to the table and partial unique index that migrations 0002 + 0004 produce (column order included).
 const CREATE_SOURCE_IMAGES_TABLE_SQL = `
   CREATE TABLE IF NOT EXISTS source_images (
     commission_file_name TEXT PRIMARY KEY,
@@ -134,6 +120,12 @@ const CREATE_SOURCE_IMAGES_TABLE_SQL = `
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     commission_id INTEGER REFERENCES commissions(id) ON DELETE CASCADE
   )
+`
+
+const CREATE_SOURCE_IMAGES_COMMISSION_ID_INDEX_SQL = `
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_source_images_commission_id
+    ON source_images(commission_id)
+    WHERE commission_id IS NOT NULL
 `
 
 function normalizeCommissionKeyword(value?: string | null) {
@@ -217,9 +209,9 @@ async function runStatement(db: D1DatabaseLike, query: string, values: unknown[]
 async function runStatementsAtomically(
   db: D1DatabaseLike,
   operations: Array<{ query: string, values?: unknown[] }>,
-) {
+): Promise<D1BatchResultLike[]> {
   if (operations.length === 0) {
-    return
+    return []
   }
   const statements = operations.map(({ query, values = [] }) => {
     const statement = db.prepare(query)
@@ -236,6 +228,7 @@ async function runStatementsAtomically(
   if (results.some(result => result.success === false)) {
     throw new Error('D1 write operation failed.')
   }
+  return results
 }
 
 export async function queryRows<TRow>(
@@ -252,7 +245,7 @@ export async function queryRows<TRow>(
     : []
 }
 
-export async function queryFirstRow<TRow>(
+async function queryFirstRow<TRow>(
   db: D1DatabaseLike,
   query: string,
   values: unknown[] = [],
@@ -312,6 +305,7 @@ async function ensureHomeFeaturedSearchKeywordsTable(db: D1DatabaseLike) {
 
 async function ensureSourceImagesTable(db: D1DatabaseLike) {
   await runStatement(db, CREATE_SOURCE_IMAGES_TABLE_SQL)
+  await runStatement(db, CREATE_SOURCE_IMAGES_COMMISSION_ID_INDEX_SQL)
 }
 
 export async function createCharacter(
@@ -369,19 +363,23 @@ export async function updateCharacter(
       db,
       'SELECT character_name, aliases FROM character_aliases',
     )
-    const oldRows = results.filter(row => normalizeCharacterAliasKey(row.character_name) === oldKey)
-    const targetRows = results.filter(row => normalizeCharacterAliasKey(row.character_name) === newKey)
+    const matchingRows = results.filter((row) => {
+      const rowKey = normalizeCharacterAliasKey(row.character_name)
+      return rowKey !== null && (rowKey === oldKey || rowKey === newKey)
+    })
 
-    if (oldRows.length > 0 || targetRows.length > 0) {
+    if (matchingRows.length > 0) {
       // Merge rather than replace so renaming back (A -> B -> A) recovers aliases left behind under the old name.
+      // Put target rows first so their spelling wins on dedupe, and avoid duplicating deletes on case-only renames.
+      const targetRows = matchingRows.filter(row => normalizeCharacterAliasKey(row.character_name) === newKey)
+      const oldOnlyRows = oldKey === newKey
+        ? []
+        : matchingRows.filter(row => normalizeCharacterAliasKey(row.character_name) === oldKey)
       const aliases = normalizeCharacterAliases([
         ...targetRows.flatMap(row => parseCharacterAliasesJson(row.aliases)),
-        ...oldRows.flatMap(row => parseCharacterAliasesJson(row.aliases)),
+        ...oldOnlyRows.flatMap(row => parseCharacterAliasesJson(row.aliases)),
       ])
-      for (const row of [
-        ...oldRows,
-        ...targetRows,
-      ]) {
+      for (const row of matchingRows) {
         operations.push({
           query: 'DELETE FROM character_aliases WHERE character_name = ?',
           values: [row.character_name],
@@ -447,35 +445,24 @@ export async function updateCharacterOrder(
   })))
 }
 
-// Rows link to a commission by commission_id (0004) or, legacy, by commission_file_name. The SELECT and
-// DELETE must share this predicate so the returned keys are exactly the rows the cascade removes.
+// Rows link to a commission by commission_id (0004) or, for unlinked legacy rows only (commission_id IS NULL),
+// by commission_file_name so a row owned by another commission can never be matched by a historical filename.
 const CHARACTER_SOURCE_IMAGE_PREDICATE = `(
   commission_id IN (SELECT id FROM commissions WHERE character_id = ?)
-  OR commission_file_name IN (SELECT file_name FROM commissions WHERE character_id = ?)
+  OR (
+    commission_id IS NULL
+    AND commission_file_name IN (SELECT file_name FROM commissions WHERE character_id = ?)
+  )
 )`
 
 export async function deleteCharacter(db: D1DatabaseLike, id: number) {
-  const existing = await queryFirstRow<CharacterNameRow>(
-    db,
-    'SELECT name FROM characters WHERE id = ? LIMIT 1',
-    [id],
-  )
-
-  if (!existing) {
-    throw new Error('Character not found.')
-  }
-
   await ensureSourceImagesTable(db)
-  // Read the object_key values before the delete: once the rows are gone they can no longer be located, so the orphans become untraceable.
-  const objectKeys = (await queryRows<SourceImageObjectKeyRow>(
-    db,
-    `SELECT object_key as objectKey FROM source_images WHERE ${CHARACTER_SOURCE_IMAGE_PREDICATE}`,
-    [id, id],
-  )).map(row => row.objectKey)
-
-  await runStatementsAtomically(db, [
+  // Delete source_images with RETURNING inside the same atomic D1 batch as the commission/character deletes:
+  // only object_keys actually removed by this transaction are returned for R2 cleanup, so a concurrent
+  // commission transfer to another character can never cause a surviving image to be deleted from R2.
+  const [deletedImagesResult, , deletedCharactersResult] = await runStatementsAtomically(db, [
     {
-      query: `DELETE FROM source_images WHERE ${CHARACTER_SOURCE_IMAGE_PREDICATE}`,
+      query: `DELETE FROM source_images WHERE ${CHARACTER_SOURCE_IMAGE_PREDICATE} RETURNING object_key AS objectKey`,
       values: [id, id],
     },
     {
@@ -483,20 +470,25 @@ export async function deleteCharacter(db: D1DatabaseLike, id: number) {
       values: [id],
     },
     {
-      query: 'DELETE FROM characters WHERE id = ?',
+      query: 'DELETE FROM characters WHERE id = ? RETURNING id',
       values: [id],
     },
   ])
 
-  // Check survivors only after the commit: a key is safe to remove once no committed row references it.
-  // New uploads get fresh UUID keys, so no concurrent insert can start referencing a candidate key here.
-  const survivingKeys = new Set((await queryRows<SourceImageObjectKeyRow>(
-    db,
-    'SELECT DISTINCT object_key as objectKey FROM source_images',
-  )).map(row => row.objectKey))
+  const deletedCharacters = Array.isArray(deletedCharactersResult?.results)
+    ? deletedCharactersResult.results
+    : []
+  if (deletedCharacters.length === 0) {
+    throw new Error('Character not found.')
+  }
+
+  const deletedImages = (Array.isArray(deletedImagesResult?.results)
+    ? deletedImagesResult.results
+    : []) as unknown as SourceImageObjectKeyRow[]
+
   return [
-    ...new Set(objectKeys),
-  ].filter(key => !survivingKeys.has(key))
+    ...new Set(deletedImages.map(row => row.objectKey)),
+  ]
 }
 
 export async function createCommission(
@@ -518,7 +510,7 @@ export async function createCommission(
 ) {
   const normalizedInput = normalizeCommissionMutation(input)
 
-  const characterRecord = await queryFirstRow<CharacterRecordRow>(
+  const characterRecord = await queryFirstRow<CharacterIdRow>(
     db,
     'SELECT id, name FROM characters WHERE id = ? LIMIT 1',
     [normalizedInput.characterId],
@@ -572,17 +564,16 @@ export async function createCommission(
       ],
     },
     {
+      // Reclaim an unowned legacy row if present, then insert unconditionally so a row owned by another
+      // commission trips the PRIMARY KEY constraint and rolls back the entire batch atomically.
+      query: 'DELETE FROM source_images WHERE commission_file_name = ? AND commission_id IS NULL',
+      values: [sourceImage.commissionFileName],
+    },
+    {
       query: `
         INSERT INTO source_images (
           commission_file_name, commission_id, object_key, mime_type, byte_size, sha256, updated_at
         ) VALUES (?, (SELECT id FROM commissions WHERE file_name = ?), ?, ?, ?, ?, CURRENT_TIMESTAMP)
-        ON CONFLICT(commission_file_name) DO UPDATE SET
-          commission_id = excluded.commission_id,
-          object_key = excluded.object_key,
-          mime_type = excluded.mime_type,
-          byte_size = excluded.byte_size,
-          sha256 = excluded.sha256,
-          updated_at = CURRENT_TIMESTAMP
       `,
       values: [
         sourceImage.commissionFileName,
@@ -617,37 +608,38 @@ export async function updateCommission(
   },
 ) {
   const normalizedInput = normalizeCommissionMutation(input)
-  const currentCommission = await queryFirstRow<NormalizedCommissionMutation>(
-    db,
-    `
-      SELECT
-        character_id as characterId,
-        commission_date as commissionDate,
-        creator_name as creatorName,
-        work_group_id as workGroupId,
-        part_number as partNumber,
-        links as links,
-        design as design,
-        description as description,
-        keyword as keyword,
-        hidden as hidden
-      FROM commissions
-      WHERE id = ?
-      LIMIT 1
-    `,
-    [input.id],
-  )
+  const [commissionRows, characterRows] = await queryBatch(db, [
+    {
+      query: `
+        SELECT
+          character_id as characterId,
+          commission_date as commissionDate,
+          creator_name as creatorName,
+          work_group_id as workGroupId,
+          part_number as partNumber,
+          links as links,
+          design as design,
+          description as description,
+          keyword as keyword,
+          hidden as hidden
+        FROM commissions
+        WHERE id = ?
+        LIMIT 1
+      `,
+      values: [input.id],
+    },
+    {
+      query: 'SELECT id FROM characters WHERE id = ? LIMIT 1',
+      values: [normalizedInput.characterId],
+    },
+  ]) as [NormalizedCommissionMutation[], Array<{ id: number }>]
 
+  const currentCommission = commissionRows[0] ?? null
   if (!currentCommission) {
     throw new Error('Commission not found.')
   }
 
-  const characterRecord = await queryFirstRow<CharacterIdRow>(
-    db,
-    'SELECT id FROM characters WHERE id = ? LIMIT 1',
-    [normalizedInput.characterId],
-  )
-
+  const characterRecord = characterRows[0] ?? null
   if (!characterRecord) {
     throw new Error('Selected character does not exist.')
   }
@@ -730,8 +722,8 @@ export async function deleteCommission(db: D1DatabaseLike, id: number) {
   await ensureSourceImagesTable(db)
   await runStatementsAtomically(db, [
     {
-      query: 'DELETE FROM source_images WHERE commission_file_name = ?',
-      values: [existing.fileName],
+      query: 'DELETE FROM source_images WHERE commission_id = ? OR (commission_id IS NULL AND commission_file_name = ?)',
+      values: [id, existing.fileName],
     },
     {
       query: 'DELETE FROM commissions WHERE id = ?',
@@ -740,10 +732,23 @@ export async function deleteCommission(db: D1DatabaseLike, id: number) {
   ])
 }
 
-export async function getCommissionFileName(db: D1DatabaseLike, id: number) {
-  const row = await queryFirstRow<CommissionFileNameRow>(
+export async function getCommissionSourceImageTarget(db: D1DatabaseLike, id: number) {
+  await ensureSourceImagesTable(db)
+  const row = await queryFirstRow<{
+    fileName: string
+    previousObjectKey: string | null
+  }>(
     db,
-    'SELECT file_name as fileName FROM commissions WHERE id = ? LIMIT 1',
+    `
+      SELECT
+        c.file_name AS fileName,
+        COALESCE(si_id.object_key, si_fn.object_key) AS previousObjectKey
+      FROM commissions c
+      LEFT JOIN source_images si_id ON si_id.commission_id = c.id
+      LEFT JOIN source_images si_fn ON si_id.commission_id IS NULL AND si_fn.commission_id IS NULL AND si_fn.commission_file_name = c.file_name
+      WHERE c.id = ?
+      LIMIT 1
+    `,
     [id],
   )
 
@@ -751,16 +756,15 @@ export async function getCommissionFileName(db: D1DatabaseLike, id: number) {
     throw new Error('Commission not found.')
   }
 
-  return row.fileName
+  return row
 }
 
 export async function saveSourceImageMetadata(
   db: D1DatabaseLike,
   input: SourceImageMetadataInput,
 ) {
-  await ensureSourceImagesTable(db)
   // INSERT ... SELECT writes nothing if the commission was deleted after the caller read its file name,
-  // so no orphan row with a NULL commission_id can appear. RETURNING detects that without `meta.changes`.
+  // and the conflict WHERE clause refuses to overwrite a row owned by a different non-null commission_id.
   const written = await queryRows<{ commissionFileName: string }>(
     db,
     `
@@ -781,6 +785,8 @@ export async function saveSourceImageMetadata(
         byte_size = excluded.byte_size,
         sha256 = excluded.sha256,
         updated_at = CURRENT_TIMESTAMP
+      WHERE source_images.commission_id IS NULL
+         OR source_images.commission_id = excluded.commission_id
       RETURNING commission_file_name AS commissionFileName
     `,
     [
@@ -793,22 +799,16 @@ export async function saveSourceImageMetadata(
   )
 
   if (written.length === 0) {
-    throw new Error('Commission not found.')
+    const commissionExists = await queryFirstRow<{ id: number }>(
+      db,
+      'SELECT id FROM commissions WHERE file_name = ? LIMIT 1',
+      [input.commissionFileName],
+    )
+    if (!commissionExists) {
+      throw new Error('Commission not found.')
+    }
+    throw new Error('Source image metadata belongs to a different commission.')
   }
-}
-
-export async function getSourceImageMetadata(db: D1DatabaseLike, commissionFileName: string) {
-  await ensureSourceImagesTable(db)
-  return queryFirstRow<{
-    objectKey: string
-    mimeType: string
-    byteSize: number
-    sha256: string
-  }>(
-    db,
-    'SELECT object_key as objectKey, mime_type as mimeType, byte_size as byteSize, sha256 FROM source_images WHERE commission_file_name = ? LIMIT 1',
-    [commissionFileName],
-  )
 }
 
 interface AliasTableConfig {
@@ -870,15 +870,28 @@ async function replaceAliasRowsAtomically(
     db,
     `SELECT ${table.keyColumn} AS name FROM ${table.name}`,
   )
+  const storedNamesByKey = new Map<string, string[]>()
+  for (const stored of storedNames) {
+    const normalizedKey = table.normalizeKey(stored.name)
+    if (!normalizedKey) {
+      continue
+    }
+    const existing = storedNamesByKey.get(normalizedKey)
+    if (existing) {
+      existing.push(stored.name)
+    }
+    else {
+      storedNamesByKey.set(normalizedKey, [stored.name])
+    }
+  }
+
   const operations: Array<{ query: string, values?: unknown[] }> = []
   for (const [key, row] of rows) {
-    for (const stored of storedNames) {
-      if (table.normalizeKey(stored.name) === key) {
-        operations.push({
-          query: `DELETE FROM ${table.name} WHERE ${table.keyColumn} = ?`,
-          values: [stored.name],
-        })
-      }
+    for (const storedName of storedNamesByKey.get(key) ?? []) {
+      operations.push({
+        query: `DELETE FROM ${table.name} WHERE ${table.keyColumn} = ?`,
+        values: [storedName],
+      })
     }
     if (row.aliases.length > 0) {
       operations.push({
@@ -949,7 +962,7 @@ export async function saveKeywordAliasesBatch(
 }
 
 export async function saveHomeFeaturedSearchKeywords(db: D1DatabaseLike, keywords: string[]) {
-  const normalizedKeywords = dedupeKeywords(keywords, MAX_FEATURED_SEARCH_KEYWORDS)
+  const normalizedKeywords = dedupeKeywords(keywords, MAX_FEATURED_KEYWORDS)
 
   await ensureHomeFeaturedSearchKeywordsTable(db)
   const operations: Array<{ query: string, values?: unknown[] }> = [

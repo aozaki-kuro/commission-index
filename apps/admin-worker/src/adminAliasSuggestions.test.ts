@@ -29,7 +29,7 @@ function responsesJson(payload: unknown, withWebSearchCall = false) {
 
 describe('admin alias suggestions engine', () => {
   it('runs deterministic_only without API key and enforces outbound privacy boundary', async () => {
-    const { database, db } = createSQLiteD1()
+    const { database, db, batchCallCount } = createSQLiteD1()
     database.exec(`
       INSERT INTO characters (id, name, status, sort_order) VALUES (1, 'H*nabasami Kyo', 'active', 1);
       INSERT INTO character_aliases VALUES ('H*nabasami Kyo', '["花鋏キ◯ウ"]');
@@ -75,6 +75,7 @@ describe('admin alias suggestions engine', () => {
       },
     })
     expect(noKeyFetch).not.toHaveBeenCalled()
+    expect(batchCallCount()).toBe(2)
 
     const llmFetch = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => responsesJson({
       suggestions: [

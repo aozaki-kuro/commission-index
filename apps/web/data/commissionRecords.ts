@@ -1,8 +1,6 @@
 import type { CharacterRecord } from '@commission-index/domain'
-import process from 'node:process'
+import { cachedOutsideDev } from './cachedOutsideDev'
 import { getGeneratedFactSourceContent } from './generatedFactSource'
-
-const isDevelopment = process.env.NODE_ENV === 'development'
 
 function cloneCharacterRecords(records: CharacterRecord[]): CharacterRecord[] {
   return records
@@ -16,16 +14,8 @@ function cloneCharacterRecords(records: CharacterRecord[]): CharacterRecord[] {
     .toSorted((a, b) => a.sortOrder - b.sortOrder)
 }
 
-function loadCharacterRecords(): CharacterRecord[] {
-  return cloneCharacterRecords(getGeneratedFactSourceContent().characters)
-}
-
-const staticCharacterRecords = loadCharacterRecords()
-
-export function getCharacterRecords(): CharacterRecord[] {
-  return isDevelopment
-    ? loadCharacterRecords()
-    : staticCharacterRecords
-}
+export const getCharacterRecords: () => CharacterRecord[] = cachedOutsideDev(() =>
+  cloneCharacterRecords(getGeneratedFactSourceContent().characters),
+)
 
 export type { CharacterRecord, CharacterStatus } from '@commission-index/domain'

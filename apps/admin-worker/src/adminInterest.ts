@@ -10,11 +10,11 @@ type RybbitRows
   = | { ok: true, rows: Array<Record<string, unknown> | null> }
     | { ok: false, message: string }
 
-export type InterestResult
+type InterestResult
   = | { ok: true, counts: Record<string, number> }
     | { ok: false, message: string }
 
-export type LinkClicksResult
+type LinkClicksResult
   = | { ok: true, since: string, until: string, clicks: Array<{ url: string, count: number }> }
     | { ok: false, message: string }
 

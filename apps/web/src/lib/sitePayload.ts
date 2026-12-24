@@ -1,9 +1,10 @@
-import type { TimelineYearGroup } from '@commission-index/domain'
-import type { Props } from '@data/types'
-import type { CharacterNavItem } from '@lib/characters/nav'
-import { buildCreatorAliasesMap } from '@commission-index/domain'
-
-export { buildCreatorAliasesMap }
+import type {
+  CharacterCommissions,
+  CharacterNavItem,
+  CreatorAliasEntry,
+  Props,
+  TimelineYearGroup,
+} from '@commission-index/domain'
 
 export interface CharacterDisplay {
   DisplayName: string
@@ -14,15 +15,11 @@ export interface CharacterStatusPayload {
   archived: CharacterDisplay[]
 }
 
-export interface CreatorAliasPayload {
-  creatorName: string
-  aliases: string[]
-}
-
 export interface SitePayload {
   commissionData: Props
+  commissionMap: Map<string, CharacterCommissions>
   characterStatus: CharacterStatusPayload
-  creatorAliases: CreatorAliasPayload[]
+  creatorAliases: CreatorAliasEntry[]
   timelineGroups: TimelineYearGroup[]
   monthNavItems: CharacterNavItem[]
   activeCharacterNames: string[]

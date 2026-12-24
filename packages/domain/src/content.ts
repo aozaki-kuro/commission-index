@@ -26,8 +26,7 @@ export interface CharacterCommissions {
   Commissions: Commission[]
 }
 
-export type CommissionCollection = CharacterCommissions[]
-export type Props = CommissionCollection
+export type Props = CharacterCommissions[]
 
 export type CharacterStatus = 'active' | 'archived'
 

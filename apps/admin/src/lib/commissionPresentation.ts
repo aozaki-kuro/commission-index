@@ -1,4 +1,4 @@
-export interface CommissionIdentity {
+interface CommissionIdentity {
   id: number
   publicId: string
   commissionDate: string | null

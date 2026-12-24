@@ -1,16 +1,9 @@
 ---
-import { buildCharacterAliasesMap, buildKeywordAliasesMap } from '@commission-index/domain'
-import { getCharacterAliases } from '@data/characterAliases'
-import { getHomeFeaturedSearchKeywords } from '@data/homeFeaturedSearchKeywords'
-import { getKeywordAliases } from '@data/keywordAliases'
+import { getCharacterAliasesMap } from '@data/characterAliases'
+import { getCreatorAliasesMap } from '@data/creatorAliases'
+import { getKeywordAliasesMap } from '@data/keywordAliases'
 import CommissionDescription from '@features/home/blocks/Description.astro'
 import Footer from '@features/home/blocks/Footer.astro'
-import {
-  COMMISSION_IMAGE_SIZES,
-  COMMISSION_IMAGE_WIDTH,
-  COMMISSION_INLINE_IMAGE_WIDTHS,
-} from '@features/home/commission/commissionImageConstants'
-import CommissionImageNoticeScript from '@features/home/commission/CommissionImageNoticeScript.astro'
 import MobileViewModeTabs from '@features/home/commission/MobileViewModeTabs.astro'
 import HomeClientScript from '@features/home/HomeClientScript.astro'
 import {
@@ -30,12 +23,8 @@ import {
 } from '@features/home/warning/ageGate'
 import AgeGateScript from '@features/home/warning/AgeGateScript.astro'
 import BaseLayout from '@layouts/BaseLayout.astro'
-import { buildSitePayload } from '@lib/home/buildSitePayload'
-import { buildCreatorBrowseTerms, buildKeywordBrowseGroups } from '@lib/home/keywordBrowseGroups'
-import { buildHomeUpdateSummary } from '@lib/home/updateSummary'
-import { listMissingSourceImages, resolveSourceImageByCommissionId } from '@lib/images/sourceImageRegistry'
-import { buildCommissionDataMap, buildCreatorAliasesMap } from '@lib/sitePayload'
-import { getImage } from 'astro:assets'
+import { getHomePageSharedData } from '@lib/home/buildSitePayload'
+import { getHomePriorityImage } from '@lib/home/homePriorityImage'
 import { getRelativeLocaleUrl } from 'astro:i18n'
 import { DEFAULT_WEB_LOCALE } from '../../../config/locales'
 
@@ -52,63 +41,34 @@ const localeOptions = HOME_LOCALE_SWITCH_ITEMS.map(item => ({
   href: getRelativeLocaleUrl(item.locale),
 }))
 
-const payload = buildSitePayload()
-const homeUpdateSummary = buildHomeUpdateSummary(payload.commissionData, payload.activeCharacterNames)
-const featuredSearchKeywords = getHomeFeaturedSearchKeywords()
-const characterAliases = getCharacterAliases()
-const keywordAliases = getKeywordAliases()
-const commissionMap = buildCommissionDataMap(payload.commissionData)
-const creatorAliasesMap = buildCreatorAliasesMap(payload.creatorAliases)
-const characterAliasesMap = buildCharacterAliasesMap(characterAliases)
-const keywordAliasesMap = buildKeywordAliasesMap(keywordAliases)
-const suggestionAliasGroups = [
-  ...characterAliases.map(row => ({
-    term: row.characterName,
-    aliases: row.aliases,
-  })),
-  ...payload.creatorAliases.map(row => ({
-    term: row.creatorName,
-    aliases: row.aliases,
-  })),
-  ...keywordAliases.map(row => ({
-    term: row.baseKeyword,
-    aliases: row.aliases,
-  })),
-]
+const {
+  payload,
+  activeCharacterNavItems,
+  archivedCharacterNavItems,
+  homeUpdateSummary,
+  featuredSearchKeywords,
+  suggestionAliasGroups,
+  keywordBrowseGroups,
+  activeCharacterNameSet,
+  keywordBrowseCreators,
+  missingSourceImages,
+  firstVisibleActiveIndex,
+} = getHomePageSharedData()
 
-// Sidebar order and sections: active characters first, then archived. Built in one pass so a co-appearance tag
-// can name a character from either section.
-const keywordBrowseGroups = buildKeywordBrowseGroups(
-  [
-...payload.characterStatus.active,
-...payload.characterStatus.archived,
-].flatMap((item) => {
-    const character = commissionMap.get(item.DisplayName)
-    return character
-? [character]
-: []
-  }),
-  keywordAliases,
-  characterAliases,
-)
-const activeCharacterNames = new Set(payload.characterStatus.active.map(item => item.DisplayName))
 const keywordBrowseSections = [
   {
     label: messages.controls.activeCharacters,
-    groups: keywordBrowseGroups.filter(group => activeCharacterNames.has(group.character)),
+    groups: keywordBrowseGroups.filter(group => activeCharacterNameSet.has(group.character)),
   },
   {
     label: messages.controls.archivedCharacters,
-    groups: keywordBrowseGroups.filter(group => !activeCharacterNames.has(group.character)),
+    groups: keywordBrowseGroups.filter(group => !activeCharacterNameSet.has(group.character)),
   },
 ].filter(section => section.groups.length > 0)
 const keywordBrowseArtists = {
   label: messages.controls.browseArtists,
-  creators: buildCreatorBrowseTerms(payload.commissionData),
+  creators: keywordBrowseCreators,
 }
-
-const commissions = payload.commissionData.flatMap(character => character.Commissions)
-const missingSourceImages = listMissingSourceImages(commissions)
 
 if (missingSourceImages.length > 0) {
   const message = `Missing source images for ${missingSourceImages.length} commissions: ${missingSourceImages.join(', ')}`
@@ -121,32 +81,20 @@ if (missingSourceImages.length > 0) {
   }
 }
 
-const firstVisibleActiveIndex = payload.characterStatus.active.findIndex(
-  item => (commissionMap.get(item.DisplayName)?.Commissions?.length ?? 0) > 0,
-)
-const firstCharacterName = firstVisibleActiveIndex >= 0
-  ? payload.characterStatus.active[firstVisibleActiveIndex]?.DisplayName
-  : undefined
-const firstCommission = firstCharacterName
-  ? commissionMap.get(firstCharacterName)?.Commissions?.[0]
-  : undefined
-const firstSourceImage = firstCommission
-  ? resolveSourceImageByCommissionId(firstCommission.id)
-  : null
+// Production builds search from `/search/home-search-entries.<v>.json`; only dev embeds DOM search attributes.
+const devAliases = import.meta.env.DEV
+  ? {
+      characterAliasesMap: getCharacterAliasesMap(),
+      creatorAliasesMap: getCreatorAliasesMap(),
+      keywordAliasesMap: getKeywordAliasesMap(),
+    }
+  : {
+      characterAliasesMap: null,
+      creatorAliasesMap: null,
+      keywordAliasesMap: null,
+    }
 
-const priorityImage = firstSourceImage
-  ? getImage({
-      src: firstSourceImage,
-      widths: COMMISSION_INLINE_IMAGE_WIDTHS,
-      width: COMMISSION_IMAGE_WIDTH,
-      format: 'webp',
-      sizes: COMMISSION_IMAGE_SIZES,
-    }).then(image => ({
-      src: image.src,
-      srcSet: image.srcSet.attribute,
-      sizes: COMMISSION_IMAGE_SIZES,
-    }))
-  : undefined
+const priorityImage = getHomePriorityImage()
 
 const resolvedCanonicalPath = resolvedLocale === DEFAULT_WEB_LOCALE
   ? '/'
@@ -260,8 +208,8 @@ catch {
         keywordBrowseArtists={keywordBrowseArtists}
       />
       <MobileHamburgerMenu
-        active={payload.characterStatus.active}
-        archived={payload.characterStatus.archived}
+        activeNavItems={activeCharacterNavItems}
+        archivedNavItems={archivedCharacterNavItems}
         monthNavItems={payload.monthNavItems}
         controls={messages.controls}
         locale={resolvedLocale}
@@ -277,23 +225,22 @@ catch {
         localeOptions={localeOptions}
         localeSwitcherLabel={messages.localeSwitcherLabel}
         controls={messages.controls}
-        active={payload.characterStatus.active}
-        archived={payload.characterStatus.archived}
+        activeNavItems={activeCharacterNavItems}
+        archivedNavItems={archivedCharacterNavItems}
         monthNavItems={payload.monthNavItems}
       />
       {/* Exclude both the listing and sibling Footer from scroll anchoring: disabling it only on the listing
           lets Chrome anchor to Footer when archived expands or search clears, jumping the viewport to the bottom. */}
       <div data-home-scroll-restore-shell="true" class="[overflow-anchor:none]">
-        <CommissionImageNoticeScript />
         <StaticCommissionSections
           locale={resolvedLocale}
           activeChars={payload.characterStatus.active}
           archivedChars={payload.characterStatus.archived}
           firstVisibleActiveIndex={firstVisibleActiveIndex}
-          commissionMap={commissionMap}
-          characterAliasesMap={characterAliasesMap}
-          creatorAliasesMap={creatorAliasesMap}
-          keywordAliasesMap={keywordAliasesMap}
+          commissionMap={payload.commissionMap}
+          characterAliasesMap={devAliases.characterAliasesMap}
+          creatorAliasesMap={devAliases.creatorAliasesMap}
+          keywordAliasesMap={devAliases.keywordAliasesMap}
           timelineGroups={payload.timelineGroups}
         />
         <HomeClientScript />

@@ -2,7 +2,7 @@ import type { AdminCommissionSearchRow } from '@commission-index/domain'
 import { compareCommissionsByDate } from './commissionPresentation'
 import { parseCommissionLinks } from './popularCommissions'
 
-export interface RankedInterestRow {
+interface RankedInterestRow {
   row: AdminCommissionSearchRow
   votes: number
 }

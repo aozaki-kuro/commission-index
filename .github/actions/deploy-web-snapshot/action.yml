@@ -62,7 +62,7 @@ runs:
       if: inputs.validate-code == 'true' && steps.candidate.outputs.current == 'true' && steps.upstream-validation.outputs.skip != 'true'
       shell: bash
       run: |
-        pnpm run lint
+        pnpm run lint:ci
         pnpm run typecheck
         pnpm run test
     - name: Compute Astro image pipeline hash
@@ -159,16 +159,26 @@ runs:
         steps.restore-images.outputs.cache-matched-key != format('web-source-images-v2-vis-{0}', env.WEB_VISIBLE_IMAGES_HASH)
       shell: bash
       run: |
-        snapshot=apps/web/generated/fact-source
-        images=apps/web/generated/source-images
-        allowlist="${RUNNER_TEMP}/source-image-cache-allowlist.txt"
-        jq -r --slurpfile content "${snapshot}/content.json" '
-          [$content[0].characters[].commissions[] | select(.Hidden == false) | .id] as $visible
-          | .files[] | select(.commissionId | IN($visible[])) | .relativePath
-        ' "${snapshot}/source-images-manifest.json" > "$allowlist"
-        find "$images" -mindepth 1 -maxdepth 1 -print0 | while IFS= read -r -d '' entry; do
-          grep -qxF "source-images/${entry##*/}" "$allowlist" || rm -r -- "$entry"
-        done
+        node -e '
+          const fs = require("node:fs");
+          const path = require("node:path");
+          const snapshot = "apps/web/generated/fact-source";
+          const images = "apps/web/generated/source-images";
+          if (!fs.existsSync(images)) process.exit(0);
+          const content = JSON.parse(fs.readFileSync(path.join(snapshot, "content.json"), "utf8"));
+          const manifest = JSON.parse(fs.readFileSync(path.join(snapshot, "source-images-manifest.json"), "utf8"));
+          const visible = new Set(
+            content.characters.flatMap((c) => c.commissions).filter((c) => c.Hidden === false).map((c) => c.id),
+          );
+          const allowed = new Set(
+            manifest.files.filter((f) => visible.has(f.commissionId)).map((f) => f.relativePath),
+          );
+          for (const entry of fs.readdirSync(images)) {
+            if (!allowed.has(`source-images/${entry}`)) {
+              fs.rmSync(path.join(images, entry), { recursive: true, force: true });
+            }
+          }
+        '
     # Keyed on the visible-images hash: metadata-only changes leave source images intact, so saving
     # skips when the restored visible image set already matches.
     - name: Save cached source images
@@ -184,15 +194,30 @@ runs:
       if: steps.deploy.outputs.deployed == 'true'
       shell: bash
       run: |
-        cache_dir=apps/web/.astro/assets
-        built_dir=apps/web/dist/_astro
-        mkdir -p "$cache_dir"
-        allowlist="${RUNNER_TEMP}/astro-assets-cache-allowlist.txt"
-        find "$built_dir" -mindepth 1 -maxdepth 1 -type f -printf '%f\n' | LC_ALL=C sort > "$allowlist"
-        find "$cache_dir" -mindepth 1 -maxdepth 1 -print0 | while IFS= read -r -d '' entry; do
-          grep -qxF "${entry##*/}" "$allowlist" || rm -rf -- "$entry"
-        done
-        assets_hash=$(find "$cache_dir" -mindepth 1 -maxdepth 1 -type f -printf '%f\n' | LC_ALL=C sort | sha256sum | awk '{print $1}')
+        assets_hash=$(node -e '
+          const crypto = require("node:crypto");
+          const fs = require("node:fs");
+          const path = require("node:path");
+          const cacheDir = "apps/web/.astro/assets";
+          const builtDir = "apps/web/dist/_astro";
+          fs.mkdirSync(cacheDir, { recursive: true });
+          const allowed = new Set(
+            fs.readdirSync(builtDir, { withFileTypes: true })
+              .filter((e) => e.isFile())
+              .map((e) => e.name),
+          );
+          const kept = [];
+          for (const entry of fs.readdirSync(cacheDir, { withFileTypes: true })) {
+            if (!allowed.has(entry.name)) {
+              fs.rmSync(path.join(cacheDir, entry.name), { recursive: true, force: true });
+            } else if (entry.isFile()) {
+              kept.push(entry.name);
+            }
+          }
+          kept.sort();
+          const payload = kept.length > 0 ? `${kept.join("\n")}\n` : "";
+          console.log(crypto.createHash("sha256").update(payload).digest("hex"));
+        ')
         echo "assets-hash=${assets_hash}" >> "$GITHUB_OUTPUT"
     - name: Save cached Astro optimized images
       if: >-

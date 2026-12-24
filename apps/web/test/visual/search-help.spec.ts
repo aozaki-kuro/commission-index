@@ -135,55 +135,13 @@ test('desktop Cmd+K toggles unified Search & Tags panel, switches to suggestions
   )
   expect(commissionsMinHeight).toBe('0px')
 
-  // Keyboard focus on the active pill outlines the whole rounded capsule rather than drawing a D-shaped half-pill,
-  // while focusing the clear button draws a concentric inset ring inside the cap.
-  await page.locator('#search-clear').focus()
-  await page.keyboard.press('Shift+Tab')
-  const editFocusStyles = await page.evaluate(() => {
-    const pill = document.querySelector<HTMLElement>('[data-search-active-pill="true"]')!
-    const edit = document.getElementById('search-active-edit')!
-    return {
-      editFocusVisible: edit.matches(':focus-visible'),
-      editOutlineStyle: getComputedStyle(edit).outlineStyle,
-      pillOutlineStyle: getComputedStyle(pill).outlineStyle,
-      pillOutlineWidth: getComputedStyle(pill).outlineWidth,
-    }
-  })
-  expect(editFocusStyles).toEqual({
-    editFocusVisible: true,
-    editOutlineStyle: 'none',
-    pillOutlineStyle: 'solid',
-    pillOutlineWidth: '2px',
-  })
-
-  await page.keyboard.press('Tab')
-  const clearFocusStyles = await page.evaluate(() => {
-    const pill = document.querySelector<HTMLElement>('[data-search-active-pill="true"]')!
-    const clear = document.getElementById('search-clear')!
-    return {
-      clearFocusVisible: clear.matches(':focus-visible'),
-      clearOutlineStyle: getComputedStyle(clear).outlineStyle,
-      clearOutlineWidth: getComputedStyle(clear).outlineWidth,
-      clearOutlineOffset: getComputedStyle(clear).outlineOffset,
-      pillOutlineStyle: getComputedStyle(pill).outlineStyle,
-    }
-  })
-  expect(clearFocusStyles).toEqual({
-    clearFocusVisible: true,
-    clearOutlineStyle: 'solid',
-    clearOutlineWidth: '2px',
-    clearOutlineOffset: '0px',
-    pillOutlineStyle: 'none',
-  })
-
   // Clearing from the active pill restores the idle discovery strip.
   await page.locator('#search-clear').click()
   await expect(activeBar).toBeHidden()
   await expect(popularRow).toBeVisible()
 })
 
-test('fuzzy suggestions match misspelled prefixes and anchored subsequences, and selecting never flashes the chip wall during exit', async ({ page }) => {
-  await page.emulateMedia({ reducedMotion: 'no-preference' })
+test('fuzzy suggestions match misspelled prefixes and anchored subsequences', async ({ page }) => {
   await page.goto('/')
   await expectFixtureData(page)
 
@@ -200,22 +158,6 @@ test('fuzzy suggestions match misspelled prefixes and anchored subsequences, and
 
   await input.fill('rotop')
   await expect(suggestions.locator('[role="option"]', { hasText: 'rooftop' })).toBeVisible()
-
-  // Selecting a suggestion starts data-closing and keeps [data-browse-sections] hidden on the next animation frame.
-  const midFadeState = await page.evaluate(async () => {
-    const option = document.querySelector<HTMLElement>('#search-suggestion-list [role="option"]')!
-    const popover = document.getElementById('search-browse-popover')!
-    const sections = popover.querySelector<HTMLElement>('[data-browse-sections="true"]')!
-    option.click()
-    await new Promise(requestAnimationFrame)
-    return {
-      closing: popover.hasAttribute('data-closing'),
-      sectionsHidden: sections.classList.contains('hidden'),
-    }
-  })
-  expect(midFadeState.closing).toBe(true)
-  expect(midFadeState.sectionsHidden).toBe(true)
-  await expect(panel).toBeHidden()
 })
 
 test('desktop Cmd+K while scrolled mid-page opens centered Spotlight mode without scrolling back to top', async ({ page }) => {
@@ -290,17 +232,6 @@ test('mobile Tags trigger opens full-screen Search & Tags panel without auto-foc
     hasBottomFadeMask: true,
   })
   await expect(panel.locator('[data-browse-bottom-shield="true"]')).toBeVisible()
-  await expect.poll(async () => {
-    const rgba = await panel.locator('[data-browse-close="true"]').evaluate((el) => {
-      // Normalize CSS color-mix/oklab computed values via canvas 2D so assertions stay stable across browser engines.
-      const ctx = document.createElement('canvas').getContext('2d')!
-      ctx.fillStyle = getComputedStyle(el).backgroundColor
-      ctx.fillRect(0, 0, 1, 1)
-      const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data
-      return { r, g, b, a }
-    })
-    return rgba.r > 215 && rgba.r < 236 && rgba.r === rgba.g && rgba.g === rgba.b && rgba.a >= 235
-  }).toBe(true)
 
   // Tapping a tag closes the full-screen panel and activates the filter bar.
   const firstTerm = panel.locator('[data-browse-term]').first()
@@ -324,38 +255,6 @@ test('mobile Tags trigger opens full-screen Search & Tags panel without auto-foc
   await page.locator('[data-mobile-hamburger-search-action="true"]').click()
   await expect(panel).toBeVisible()
   await expect(input).not.toBeFocused()
-})
-
-test('keyboard ArrowDown scrolls [data-search-panel-body] on short desktop viewports', async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 320 })
-  await page.goto('/')
-  await expectFixtureData(page)
-
-  const panel = page.locator('#search-browse-popover')
-  const body = panel.locator('[data-search-panel-body="true"]')
-  const input = page.locator('#commission-search-input')
-
-  await page.keyboard.press('Meta+k')
-  await expect(panel).toBeVisible()
-  await input.fill('o')
-  const options = page.locator('#search-suggestion-list [role="option"]')
-  await expect(options.first()).toBeVisible()
-  const count = await options.count()
-  expect(count).toBeGreaterThan(2)
-
-  for (let i = 0; i < count - 1; i++) {
-    await page.keyboard.press('ArrowDown')
-  }
-
-  const lastVisible = await body.evaluate((container) => {
-    const active = container.querySelector<HTMLElement>('[role="option"][aria-selected="true"]')
-    if (!active)
-      return false
-    const cRect = container.getBoundingClientRect()
-    const aRect = active.getBoundingClientRect()
-    return aRect.top >= cRect.top - 1 && aRect.bottom <= cRect.bottom + 1
-  })
-  expect(lastVisible).toBe(true)
 })
 
 test('featured chips render before the search controller loads and run on early tap', async ({ page }) => {

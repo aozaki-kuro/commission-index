@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test'
 import { Buffer } from 'node:buffer'
 import { expect, test } from '@playwright/test'
-import { createTestSourceImage, mockAdminApi } from './helpers'
+import { createTestSourceImage, mockAdminApi, rotateCropImage } from './helpers'
 
 async function dropFile(page: Page, file: { base64: string, name: string, type: string }) {
   const dataTransfer = await page.evaluateHandle(({ base64, name, type }) => {
@@ -344,4 +344,156 @@ test('exact 1280x525 uploads skip cropper in create and edit, transparent flatte
   await expect(cropDialog).toHaveCount(0)
   expect(capture.sourceImageBody?.toString('latin1')).toContain('filename="exact-replacement.png"')
   expect(capture.sourceImageBody?.toString('latin1')).toContain('Content-Type: image/png')
+})
+
+async function instrumentCropExitEvents(page: Page) {
+  await page.evaluate(() => {
+    const events: string[] = []
+    Object.assign(window, { cropExitEvents: events })
+    document.addEventListener('animationend', (event) => {
+      const target = event.target as HTMLElement
+      const isOverlay = target.getAttribute('data-dialog-overlay') === 'crop'
+      if (isOverlay && event.animationName === 'dialog-overlay-out') {
+        events.push('overlay')
+      }
+      else if (!isOverlay && event.animationName === 'dialog-crop-content-out') {
+        events.push('content')
+      }
+    })
+  })
+}
+
+test('source image cropper supports touch transform gestures', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await mockAdminApi(page)
+  await openCreateDrawer(page)
+  const sourceImage = page.getByRole('dialog', { name: 'New commission' }).getByLabel('Source image')
+  await sourceImage.setInputFiles({
+    buffer: await createTestSourceImage(page),
+    mimeType: 'image/png',
+    name: '20250302_Artist.png',
+  })
+  await page.getByRole('heading', { name: 'Crop source image' }).waitFor()
+  await expect(page.getByRole('button', { name: 'Use image' })).toBeEnabled()
+
+  const rotation = page.getByLabel('Image rotation')
+  await expect(rotation).toHaveText('0°')
+  await page.locator('cropper-canvas').evaluate(async (canvas) => {
+    const rect = canvas.getBoundingClientRect()
+    const target = canvas.querySelector(':scope > cropper-handle[action="move"]')
+    if (!target)
+      throw new Error('Missing image move surface')
+
+    const createPointer = (
+      type: string,
+      pointerId: number,
+      clientX: number,
+      clientY: number,
+    ) => new PointerEvent(type, {
+      bubbles: true,
+      buttons: type === 'pointerup'
+        ? 0
+        : 1,
+      cancelable: true,
+      clientX,
+      clientY,
+      isPrimary: pointerId === 1,
+      pressure: type === 'pointerup'
+        ? 0
+        : 0.5,
+      pointerId,
+      pointerType: 'touch',
+    })
+    const nextFrame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+
+    const centerX = rect.left + rect.width / 2
+    const centerY = rect.top + rect.height / 2
+    target.dispatchEvent(createPointer('pointerdown', 1, centerX - 55, centerY))
+    target.dispatchEvent(createPointer('pointerdown', 2, centerX + 55, centerY))
+    await nextFrame()
+    document.dispatchEvent(createPointer('pointermove', 1, centerX - 70, centerY - 35))
+    await nextFrame()
+    document.dispatchEvent(createPointer('pointermove', 2, centerX + 70, centerY + 35))
+    await nextFrame()
+    document.dispatchEvent(createPointer('pointerup', 1, centerX - 70, centerY - 35))
+    document.dispatchEvent(createPointer('pointerup', 2, centerX + 70, centerY + 35))
+  })
+
+  await expect.poll(async () => Number.parseInt(await rotation.textContent() ?? '0', 10)).not.toBe(0)
+  const rotationAfterGesture = await rotation.textContent()
+  await page.setViewportSize({ width: 390, height: 780 })
+  await expect(rotation).toHaveText(rotationAfterGesture ?? '')
+  await expect(page.getByRole('button', { name: 'Use image' })).toBeEnabled()
+})
+
+test('crop lifecycle create no-preference Use image', async ({ page }) => {
+  await mockAdminApi(page)
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await openCreateDrawer(page)
+
+  const input = page.getByRole('dialog').locator('input[type="file"]').first()
+  await input.waitFor({ state: 'attached' })
+  await input.setInputFiles({
+    buffer: await createTestSourceImage(page),
+    mimeType: 'image/png',
+    name: 'crop.png',
+  })
+
+  const crop = page.getByRole('dialog', { name: /Crop source image/ })
+  await expect(crop.getByRole('button', { name: 'Use image' })).toBeEnabled()
+  await page.mouse.click(5, 5)
+  await expect(crop).toHaveAttribute('data-state', 'open')
+  await crop.getByRole('button', { name: 'Rotate image left 90 degrees' }).click()
+  await expect(page.getByLabel('Image rotation')).toHaveText('-90°')
+
+  await instrumentCropExitEvents(page)
+  await crop.getByRole('button', { name: 'Use image', exact: true }).click()
+  await expect(crop).toHaveCount(0)
+  await expect(page.locator('[data-dialog-overlay="crop"]')).toHaveCount(0)
+  const events = await page.evaluate(() => (window as unknown as { cropExitEvents: string[] }).cropExitEvents)
+  expect(events.sort()).toEqual(['content', 'overlay'])
+  await expect(page.getByRole('dialog')).toHaveCount(1)
+  expect(await input.evaluate((element: HTMLInputElement) => element.files?.[0]?.type)).toBe('image/jpeg')
+})
+
+test('crop lifecycle edit reduce Escape and Use image', async ({ page }) => {
+  const upload = await mockAdminApi(page)
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.goto('/edit')
+
+  const character = page.locator('[data-character-section]').first()
+  await character.locator('button[aria-controls$="-panel"]').click()
+  await character.locator('button:has(img)').first().click()
+
+  const input = page.getByRole('dialog').locator('input[type="file"]').first()
+  await input.waitFor({ state: 'attached' })
+  await input.setInputFiles({
+    buffer: await createTestSourceImage(page),
+    mimeType: 'image/png',
+    name: 'replacement.png',
+  })
+
+  const crop = page.getByRole('dialog', { name: /Crop source image/ })
+  await expect(crop.getByRole('button', { name: 'Use image' })).toBeEnabled()
+  await expect(page.locator('[data-dialog-overlay="crop"]')).toHaveCSS('backdrop-filter', /blur\(20px\)/)
+  await instrumentCropExitEvents(page)
+  await page.keyboard.press('Escape')
+  await expect(crop).toHaveCount(0)
+  await expect(page.locator('[data-dialog-overlay="crop"]')).toHaveCount(0)
+  expect(await page.evaluate(() => (window as unknown as { cropExitEvents: string[] }).cropExitEvents)).toEqual([])
+  await expect(page.getByRole('dialog')).toHaveCount(1)
+
+  await input.setInputFiles({
+    buffer: await createTestSourceImage(page),
+    mimeType: 'image/png',
+    name: 'replacement.png',
+  })
+  await expect(crop.getByRole('button', { name: 'Use image' })).toBeEnabled()
+  await rotateCropImage(page, 37)
+  await expect(page.getByLabel('Image rotation')).toHaveText('37°')
+  await crop.getByRole('button', { name: 'Use image', exact: true }).click()
+  await expect(page.getByText('Test source image replaced.')).toBeVisible()
+  expect(upload.sourceImageContentType).toContain('multipart/form-data; boundary=')
+  expect(upload.sourceImageBody?.toString('latin1')).toContain('filename="replacement.jpg"')
+  expect(upload.sourceImageBody?.toString('latin1')).toContain('Content-Type: image/jpeg')
 })

@@ -1,7 +1,7 @@
 import type { CharacterCommissions, Commission } from './content'
 import type { CharacterNavItem } from './navigation'
 
-export interface TimelineCommissionEntry {
+interface TimelineCommissionEntry {
   character: string
   commission: Commission
 }
@@ -14,13 +14,13 @@ export interface TimelineYearGroup {
   entries: TimelineCommissionEntry[]
 }
 
-export const getTimelineYearSectionId = (yearKey: string) => `timeline-year-${yearKey}`
+const getTimelineYearSectionId = (yearKey: string) => `timeline-year-${yearKey}`
 
-export function getTimelineYearTitleId(yearKey: string) {
+function getTimelineYearTitleId(yearKey: string) {
   return `title-${getTimelineYearSectionId(yearKey)}`
 }
 
-export function buildTimelineYearNavItem(yearKey: string): CharacterNavItem {
+function buildTimelineYearNavItem(yearKey: string): CharacterNavItem {
   const sectionId = getTimelineYearSectionId(yearKey)
   const titleId = getTimelineYearTitleId(yearKey)
 

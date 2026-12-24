@@ -1,4 +1,4 @@
-export interface CommissionFileDetails {
+interface CommissionFileDetails {
   commissionDate: string
   creatorName: string
   partNumber: number | null
@@ -104,7 +104,7 @@ export function resolveCharacterToken<T extends { name: string }>(token: string,
     : null
 }
 
-export interface FileNameSegmentContext {
+interface FileNameSegmentContext {
   creators: ReadonlyArray<{ creatorName: string, aliases: readonly string[] }>
   keywords: readonly string[]
 }

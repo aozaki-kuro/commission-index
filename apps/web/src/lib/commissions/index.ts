@@ -1,4 +1,4 @@
-import type { CharacterCommissions, Commission, Props } from '@data/types'
+import type { CharacterCommissions, Commission, Props } from '@commission-index/domain'
 import { sortCommissionsByDate } from '@commission-index/domain'
 
 export { sortCommissionsByDate }
@@ -18,7 +18,7 @@ export function filterHiddenCommissions(data: Props): Props {
 /**
  * Merge legacy series while keeping independent works separate.
  */
-export function mergePartsAndPreviews<T extends Commission>(commissions: T[]): Map<string, T> {
+function mergePartsAndPreviews<T extends Commission>(commissions: T[]): Map<string, T> {
   const commissionMap = new Map<string, T>()
   const legacySeries = new Map<string, T[]>()
 

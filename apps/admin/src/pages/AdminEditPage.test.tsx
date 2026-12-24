@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { act, createElement } from 'react'
-import { createRoot } from 'react-dom/client'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { FloatingNoticeProvider } from '../components/FloatingNotice'
 import { resetReloadRestoreClaim } from '../lib/reloadRestoreClaim'
+import { createDomHarness } from '../test/domHarness'
 import { AdminEditPage } from './AdminEditPage'
 
 const api = vi.hoisted(() => ({
@@ -47,7 +47,7 @@ function setupReloadNavigation(entryUrl = window.location.href) {
     type = 'reload'
     name = entryUrl
   }
-  Object.assign(globalThis, { PerformanceNavigationTiming: ReloadNavigation })
+  vi.stubGlobal('PerformanceNavigationTiming', ReloadNavigation)
   vi.spyOn(performance, 'getEntriesByType').mockReturnValue([
     new ReloadNavigation() as unknown as PerformanceEntry,
   ])
@@ -58,44 +58,41 @@ function setupReloadNavigation(entryUrl = window.location.href) {
 }
 
 describe('admin edit page lifecycle and cross-tab signals', () => {
-  let container: HTMLDivElement
-  let root: ReturnType<typeof createRoot>
+  const dom = createDomHarness()
+
+  beforeEach(() => {
+    api.scopes.length = 0
+    api.readCachedAdminJson.mockReset().mockReturnValue(cachedPayload)
+    api.fetchAdminJsonWithRetry.mockReset().mockImplementation(async () => ({ ...cachedPayload }))
+  })
 
   afterEach(async () => {
-    await act(async () => root?.unmount())
-    container?.remove()
+    await dom.unmount()
     vi.clearAllMocks()
     window.sessionStorage.clear()
   })
 
   it('keeps cached content visible after refresh failure and retries successfully', async () => {
-    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true, PerformanceNavigationTiming: class PerformanceNavigationTiming {} })
-    container = document.createElement('div')
-    document.body.append(container)
-    root = createRoot(container)
+    vi.stubGlobal('PerformanceNavigationTiming', class PerformanceNavigationTiming {})
     api.readCachedAdminJson.mockReturnValue(cachedPayload)
     api.fetchAdminJsonWithRetry.mockRejectedValueOnce(new Error('Network unavailable')).mockResolvedValueOnce(cachedPayload)
 
-    await act(async () => root.render(<FloatingNoticeProvider><AdminEditPage /></FloatingNoticeProvider>))
-    await vi.waitFor(() => expect(container.textContent).toContain('Refresh failed'))
-    expect(container.textContent).toContain('Cached dashboard')
+    await dom.render(<FloatingNoticeProvider><AdminEditPage /></FloatingNoticeProvider>)
+    await vi.waitFor(() => expect(dom.container.textContent).toContain('Refresh failed'))
+    expect(dom.container.textContent).toContain('Cached dashboard')
 
     await act(async () => [
-      ...container.querySelectorAll('button'),
+      ...dom.container.querySelectorAll('button'),
     ].find(b => b.textContent === 'Try again')!.click())
-    await vi.waitFor(() => expect(container.textContent).not.toContain('Refresh failed'))
+    await vi.waitFor(() => expect(dom.container.textContent).not.toContain('Refresh failed'))
     expect(api.fetchAdminJsonWithRetry).toHaveBeenCalledTimes(2)
   })
 
   it('merges scoped data updates, widens on unscoped requests, and validates BroadcastChannel/storage scopes', async () => {
-    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
-    container = document.createElement('div')
-    document.body.append(container)
-    root = createRoot(container)
     api.scopes.length = 0
     api.readCachedAdminJson.mockReturnValue(cachedPayload)
     api.fetchAdminJsonWithRetry.mockImplementation(async () => ({ ...cachedPayload }))
-    await act(async () => root.render(<FloatingNoticeProvider><AdminEditPage /></FloatingNoticeProvider>))
+    await dom.render(<FloatingNoticeProvider><AdminEditPage /></FloatingNoticeProvider>)
     await vi.waitFor(() => expect(api.fetchAdminJsonWithRetry).toHaveBeenCalledTimes(1))
     expect(api.scopes.every(s => s === null)).toBe(true)
 
@@ -161,7 +158,6 @@ describe('admin edit page lifecycle and cross-tab signals', () => {
   })
 
   it.each([false, true])('waits for groups before restoring reload scroll once; cancelled=%s', async (cancel) => {
-    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
     setupReloadNavigation()
     const scroll = vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
     let frame: FrameRequestCallback | undefined
@@ -172,16 +168,13 @@ describe('admin edit page lifecycle and cross-tab signals', () => {
     vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {
       frame = undefined
     })
-    container = document.createElement('div')
-    document.body.append(container)
-    root = createRoot(container)
     api.readCachedAdminJson.mockReturnValue(null)
     let finish!: (value: typeof cachedPayload) => void
     api.fetchAdminJsonWithRetry.mockImplementationOnce(() => new Promise((resolve) => {
       finish = resolve
     }))
 
-    await act(async () => root.render(createElement(AdminEditPage)))
+    await dom.render(createElement(AdminEditPage))
     if (cancel)
       await act(async () => window.dispatchEvent(new Event('wheel')))
     await act(async () => finish(cachedPayload))
@@ -194,31 +187,25 @@ describe('admin edit page lifecycle and cross-tab signals', () => {
   })
 
   it('ignores reload scroll restore on subsequent SPA mounts or other routes', async () => {
-    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
     const scroll = vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
     vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
       cb(0)
       return 1
     })
     api.readCachedAdminJson.mockReturnValue(cachedPayload)
-    container = document.createElement('div')
-    document.body.append(container)
 
     setupReloadNavigation(window.location.href)
-    root = createRoot(container)
-    await act(async () => root.render(createElement(AdminEditPage)))
+    await dom.render(createElement(AdminEditPage))
     await act(async () => api.groupsLoaded!())
     scroll.mockClear()
-    await act(async () => root.unmount())
-    root = createRoot(container)
-    await act(async () => root.render(createElement(AdminEditPage)))
+    await dom.unmount()
+    await dom.render(createElement(AdminEditPage))
     await act(async () => api.groupsLoaded!())
     expect(scroll).not.toHaveBeenCalled()
 
-    await act(async () => root.unmount())
+    await dom.unmount()
     setupReloadNavigation(new URL('/aliases', window.location.href).href)
-    root = createRoot(container)
-    await act(async () => root.render(createElement(AdminEditPage)))
+    await dom.render(createElement(AdminEditPage))
     await act(async () => api.groupsLoaded!())
     expect(scroll).not.toHaveBeenCalled()
   })

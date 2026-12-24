@@ -13,6 +13,9 @@
 /test-results
 /.vitest/
 
+# lint
+.eslintcache
+
 # build artifacts
 .astro/
 .next/

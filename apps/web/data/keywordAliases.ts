@@ -3,7 +3,6 @@ import {
   buildKeywordAliasesMap,
   normalizeKeywordAliases,
   normalizeKeywordAliasKey,
-  parseKeywordAliasesJson,
 } from '@commission-index/domain'
 import { cachedOutsideDev } from './cachedOutsideDev'
 import { getGeneratedFactSourceContent } from './generatedFactSource'
@@ -19,7 +18,7 @@ function loadKeywordAliases(): KeywordAliasEntry[] {
     if (!key)
       return
 
-    const aliases = parseKeywordAliasesJson(JSON.stringify(row.aliases))
+    const aliases = normalizeKeywordAliases(row.aliases)
     const previous = aliasMap.get(key)
     aliasMap.set(key, {
       baseKeyword: previous?.baseKeyword ?? normalizedBaseKeyword,
@@ -38,6 +37,6 @@ function loadKeywordAliases(): KeywordAliasEntry[] {
 
 export const getKeywordAliases: () => KeywordAliasEntry[] = cachedOutsideDev(loadKeywordAliases)
 
-export function getKeywordAliasesMap() {
-  return buildKeywordAliasesMap(getKeywordAliases())
-}
+export const getKeywordAliasesMap: () => Map<string, string[]> = cachedOutsideDev(() =>
+  buildKeywordAliasesMap(getKeywordAliases()),
+)

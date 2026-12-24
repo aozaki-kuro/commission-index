@@ -1,19 +1,29 @@
 import type { SpawnSyncReturns } from 'node:child_process'
 import { Buffer } from 'node:buffer'
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, rmSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { existsSync, readFileSync, rmSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 
-export interface WranglerResult {
+interface WranglerResult {
   status: number | null
   stdout: string
   stderr: string
 }
 
-const adminWorkerRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
+export const adminWorkerRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
+export const CLOUDFLARE_API_BASE = 'https://api.cloudflare.com/client/v4'
+
+// Object indirection lets tests spy on spawn/spawnSync cleanly under Vitest `isolate: false`
+// without module-level `vi.mock('node:child_process')` collisions across script suites.
+export const childProcessRunner = {
+  spawn,
+  spawnSync,
+}
+
 const repoRoot = path.resolve(adminWorkerRoot, '../..')
 const localWranglerBinPath = path.resolve(repoRoot, 'node_modules/.bin/wrangler')
 const localWranglerCmdBinPath = path.resolve(repoRoot, 'node_modules/.bin/wrangler.cmd')
@@ -21,8 +31,66 @@ const missingObjectPattern = /NoSuchKey|The specified key does not exist|not fou
 const maxDownloadAttempts = 3
 const downloadFileWaitAttempts = 5
 const downloadFileWaitMilliseconds = 50
-const cloudflareApiBase = 'https://api.cloudflare.com/client/v4'
 const restDownloadTimeoutMs = 30_000
+const defaultRestRetryDelayMs = 200
+
+export function resolveWranglerConfigPath() {
+  const configured = process.env.FACT_SOURCE_WRANGLER_CONFIG?.trim()
+  return path.resolve(
+    adminWorkerRoot,
+    configured && configured.length > 0
+      ? configured
+      : './wrangler.jsonc',
+  )
+}
+
+export function resolveDefaultDatabaseBinding() {
+  return process.env.FACT_SOURCE_DB_BINDING?.trim()
+    || process.env.ADMIN_WORKER_DB_BINDING?.trim()
+    || 'DB'
+}
+
+export function resolveDefaultBucketName() {
+  return process.env.FACT_SOURCE_IMAGES_BUCKET?.trim()
+    || process.env.ADMIN_WORKER_IMAGES_BUCKET?.trim()
+    || 'commission-index-images'
+}
+
+export function buildRemoteD1ExecuteArgs({
+  command,
+  databaseBinding,
+  usePreview,
+  wranglerConfigPath,
+}: {
+  command: string
+  databaseBinding: string
+  usePreview: boolean
+  wranglerConfigPath: string
+}) {
+  return [
+    'd1',
+    'execute',
+    databaseBinding,
+    '--config',
+    wranglerConfigPath,
+    '--json',
+    ...(usePreview
+      ? ['--preview']
+      : []),
+    '--remote',
+    '--command',
+    command,
+  ]
+}
+
+export function encodeObjectKey(key: string) {
+  // Keys keep their slashes as path separators; each segment is escaped on its own.
+  return key.split('/').map(segment => encodeURIComponent(segment)).join('/')
+}
+
+export function hashFile(filePath: string) {
+  return createHash('sha256').update(readFileSync(filePath)).digest('hex')
+}
 
 // Call the repo-local binary: runner wrappers have broken `d1 execute --command` argument parsing before.
 function getWranglerCommand() {
@@ -33,8 +101,8 @@ function getWranglerCommand() {
         : 'wrangler')
 }
 
-export function runWrangler(args: string[]): SpawnSyncReturns<string> {
-  return spawnSync(getWranglerCommand(), args, {
+function runWrangler(args: string[]): SpawnSyncReturns<string> {
+  return childProcessRunner.spawnSync(getWranglerCommand(), args, {
     cwd: adminWorkerRoot,
     encoding: 'utf8',
     env: { ...process.env, CI: 'true' },
@@ -56,9 +124,9 @@ export function runWranglerOrThrow(args: string[], label: string): string {
   return result.stdout
 }
 
-export function runWranglerAsync(args: string[]) {
+function runWranglerAsync(args: string[]) {
   return new Promise<WranglerResult>((resolve, reject) => {
-    const child = spawn(getWranglerCommand(), args, {
+    const child = childProcessRunner.spawn(getWranglerCommand(), args, {
       cwd: adminWorkerRoot,
       stdio: ['ignore', 'pipe', 'pipe'],
       env: { ...process.env, CI: 'true' },
@@ -84,7 +152,7 @@ export function runWranglerAsync(args: string[]) {
 
 // Wrangler echoes the object key and output path, and real keys carry digits such as `20240421`; strip them so only
 // wrangler's own not-found wording can classify a failure as a missing object (a bare `404` is never matched).
-export function looksLikeMissingObject(message: string, echoedValues: string[] = []): boolean {
+function looksLikeMissingObject(message: string, echoedValues: string[] = []): boolean {
   const ownText = echoedValues.filter(Boolean).reduce((text, value) => text.replaceAll(value, ''), message)
   return missingObjectPattern.test(ownText)
 }
@@ -105,14 +173,10 @@ async function waitForFile(filePath: string) {
   return false
 }
 
-export interface R2DownloadResult {
+interface R2DownloadResult {
   message: string
   missing: boolean
   ok: boolean
-}
-
-function encodeObjectKey(key: string) {
-  return key.split('/').map(segment => encodeURIComponent(segment)).join('/')
 }
 
 async function downloadR2ObjectViaRestApi({
@@ -122,6 +186,7 @@ async function downloadR2ObjectViaRestApi({
   objectKey,
   outputPath,
   onFailedAttempt,
+  retryDelayMs = defaultRestRetryDelayMs,
 }: {
   accountId: string
   apiToken: string
@@ -129,8 +194,9 @@ async function downloadR2ObjectViaRestApi({
   objectKey: string
   outputPath: string
   onFailedAttempt?: (attempt: number, maxAttempts: number, message: string) => void
+  retryDelayMs?: number
 }): Promise<R2DownloadResult> {
-  const url = `${cloudflareApiBase}/accounts/${encodeURIComponent(accountId)}/r2/buckets/${encodeURIComponent(bucketName)}/objects/${encodeObjectKey(objectKey)}`
+  const url = `${CLOUDFLARE_API_BASE}/accounts/${encodeURIComponent(accountId)}/r2/buckets/${encodeURIComponent(bucketName)}/objects/${encodeObjectKey(objectKey)}`
   let message = ''
 
   for (let attempt = 1; attempt <= maxDownloadAttempts; attempt += 1) {
@@ -141,14 +207,19 @@ async function downloadR2ObjectViaRestApi({
       })
 
       if (response.status === 404) {
+        await response.body?.cancel()
         rmSync(outputPath, { force: true })
         return { message: 'R2 object not found (HTTP 404).', missing: true, ok: false }
       }
 
       if (!response.ok) {
+        await response.body?.cancel()
         rmSync(outputPath, { force: true })
         message = `R2 download failed with HTTP ${response.status}.`
         onFailedAttempt?.(attempt, maxDownloadAttempts, message)
+        if (attempt < maxDownloadAttempts && retryDelayMs > 0) {
+          await sleep(retryDelayMs * attempt)
+        }
         continue
       }
 
@@ -161,6 +232,9 @@ async function downloadR2ObjectViaRestApi({
         ? error.message
         : String(error)
       onFailedAttempt?.(attempt, maxDownloadAttempts, message)
+      if (attempt < maxDownloadAttempts && retryDelayMs > 0) {
+        await sleep(retryDelayMs * attempt)
+      }
     }
   }
 
@@ -174,12 +248,14 @@ export async function downloadR2Object({
   outputPath,
   wranglerConfigPath,
   onFailedAttempt,
+  retryDelayMs,
 }: {
   bucketName: string
   objectKey: string
   outputPath: string
   wranglerConfigPath: string
   onFailedAttempt?: (attempt: number, maxAttempts: number, message: string) => void
+  retryDelayMs?: number
 }): Promise<R2DownloadResult> {
   const apiToken = process.env.CLOUDFLARE_API_TOKEN?.trim()
   const accountId = process.env.CLOUDFLARE_ACCOUNT_ID?.trim()
@@ -191,6 +267,7 @@ export async function downloadR2Object({
       objectKey,
       outputPath,
       onFailedAttempt,
+      retryDelayMs,
     })
   }
 

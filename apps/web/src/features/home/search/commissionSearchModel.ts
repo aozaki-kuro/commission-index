@@ -1,11 +1,10 @@
+import type { CommissionViewMode } from '@features/home/commission/viewModeState'
 import type { SuggestionViewModel } from '@features/home/search/commissionSearchDropdownRenderer'
 import type {
   CommissionSearchEntrySource,
   SearchIndex,
   SearchSuggestionAliasGroup,
 } from '@features/home/search/commissionSearchIndex'
-import type { PanelLoadedState } from '@features/home/search/commissionSearchPanelState'
-import type { CommissionViewMode } from '@features/home/search/commissionViewMode'
 import type { SuggestionSource, SuggestionTokenOperator } from '@lib/search/index'
 import {
   buildSearchIndex,
@@ -27,40 +26,19 @@ import {
 
 // ==================== URL query snapshot ====================
 
-const SEARCH_QUERY_LOCATION_CHANGE_EVENT = 'home:search-query-location-change'
-
 export function getUrlQuerySnapshot() {
   if (typeof window === 'undefined')
     return ''
   return new URLSearchParams(window.location.search).get('q') ?? ''
 }
 
-export function dispatchSearchQueryLocationChange() {
-  if (typeof window === 'undefined')
-    return
-  window.dispatchEvent(new Event(SEARCH_QUERY_LOCATION_CHANGE_EVENT))
-}
-
-export function subscribeToUrlQuerySnapshot(onStoreChange: () => void) {
-  if (typeof window === 'undefined')
-    return () => {}
-
-  window.addEventListener('popstate', onStoreChange)
-  window.addEventListener(SEARCH_QUERY_LOCATION_CHANGE_EVENT, onStoreChange)
-
-  return () => {
-    window.removeEventListener('popstate', onStoreChange)
-    window.removeEventListener(SEARCH_QUERY_LOCATION_CHANGE_EVENT, onStoreChange)
-  }
-}
-
 // ==================== DOM snapshot key ====================
 
-export function getDomSnapshotKeyForMode({
+function getDomSnapshotKeyForMode({
   mode,
   archivedVisible,
 }: {
-  mode: 'character' | 'timeline'
+  mode: CommissionViewMode
   archivedVisible: boolean
 }) {
   return mode === 'character'
@@ -137,7 +115,11 @@ export function resetModelState() {
 
 // ==================== Input / Output types ====================
 
-export interface SearchControls {
+export interface PanelLoadedState {
+  archivedVisible: boolean
+}
+
+interface SearchControls {
   sourceCharacter: string
   sourceCreator: string
   sourceKeyword: string
@@ -148,7 +130,7 @@ export interface SearchControls {
   formatHiddenArchivedResultsNotice: (hiddenCount: number) => string
 }
 
-export interface SearchModelInput {
+interface SearchModelInput {
   query: string
   mode: CommissionViewMode
   panelState: PanelLoadedState
@@ -164,7 +146,7 @@ export interface SearchModelInput {
 
 export type SearchQuerySource = 'input' | 'keyword' | 'url_query'
 
-export interface SearchModelOutput {
+interface SearchModelOutput {
   resolvedIndex: SearchIndex
   matchedIds: Set<number>
   hasQuery: boolean

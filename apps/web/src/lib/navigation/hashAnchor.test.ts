@@ -10,7 +10,7 @@ describe('hashAnchor', () => {
   beforeEach(() => {
     document.body.innerHTML = ''
     history.replaceState(null, '', '/')
-    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 800 })
+    vi.stubGlobal('innerHeight', 800)
   })
 
   it('scrolls to the active view panel target when the same id appears in an inactive panel', () => {

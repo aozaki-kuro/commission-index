@@ -2,34 +2,33 @@ import {
   buildCommissionSearchDomKey,
   buildCommissionSearchMetadata,
 } from '@commission-index/domain'
-import { cachedOutsideDev } from '../../../data/cachedOutsideDev'
-import { getCharacterAliasesMap } from '../../../data/characterAliases'
-import { getCommissionDataMap } from '../../../data/commissionData'
-import { getCharacterRecords } from '../../../data/commissionRecords'
-import { getCreatorAliases } from '../../../data/creatorAliases'
-import { getKeywordAliasesMap } from '../../../data/keywordAliases'
-import { getCharacterSectionId } from '../characters/nav'
-import { buildCreatorAliasesMap } from '../sitePayload'
-import { contentHash } from '../utils/contentHash'
+import { cachedOutsideDev } from '@data/cachedOutsideDev'
+import { getCharacterAliasesMap } from '@data/characterAliases'
+import { getCommissionDataMap } from '@data/commissionData'
+import { getCharacterRecords } from '@data/commissionRecords'
+import { getCreatorAliasesMap } from '@data/creatorAliases'
+import { getKeywordAliasesMap } from '@data/keywordAliases'
+import { getCharacterSectionId } from '@lib/characters/nav'
+import { contentHash } from '@lib/utils/contentHash'
 
-export interface SearchEntry {
+interface SearchEntry {
   publicId: string
   domKey: string
   searchText: string
   searchSuggest: string
 }
 
-export interface HomeSearchEntriesArtifact {
+interface HomeSearchEntriesArtifact {
   entries: SearchEntry[]
   /** Truncated SHA-256 of the serialized entries — names `/search/home-search-entries.<v>.json`. */
   version: string
 }
 
-export function buildHomeSearchEntries(): SearchEntry[] {
+function buildHomeSearchEntries(): SearchEntry[] {
   const records = getCharacterRecords()
   const commissionMap = getCommissionDataMap()
   const characterAliasesMap = getCharacterAliasesMap()
-  const creatorAliasesMap = buildCreatorAliasesMap(getCreatorAliases())
+  const creatorAliasesMap = getCreatorAliasesMap()
   const keywordAliasesMap = getKeywordAliasesMap()
   const orderedCharacters = [
     ...records.filter(record => record.status === 'active').map(record => record.name),

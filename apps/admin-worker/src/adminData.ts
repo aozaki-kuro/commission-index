@@ -13,24 +13,22 @@ import type { D1DatabaseLike } from './adminPersistence'
 import {
   buildCommissionSearchMetadata,
   buildPopularKeywordPoolFromSuggestTexts,
-  normalizeAliases,
-  normalizeCharacterAliases,
+  dedupeKeywords,
+  MAX_FEATURED_KEYWORDS,
+  mergeCharacterAliasRows,
+  mergeCreatorAliasRows,
+  mergeKeywordAliasRows,
   normalizeCharacterAliasKey,
   normalizeCharacterAliasName,
   normalizeCreatorName,
-  normalizeKeywordAliases,
   normalizeKeywordAliasKey,
-  normalizeKeywordBaseTerm,
-  parseAliasesJson,
-  parseCharacterAliasesJson,
   parseCommissionLinksJson,
-  parseKeywordAliasesJson,
   splitKeywordTerms,
 } from '../../../packages/domain/src/index'
-import { dedupeKeywords, MAX_FEATURED_SEARCH_KEYWORDS, queryBatch, queryRows, resolveD1Database } from './adminPersistence'
+import { queryBatch, queryRows, resolveD1Database } from './adminPersistence'
 import { getSourceImageMimeType } from './adminSourceImages'
 
-export interface ApiState {
+interface ApiState {
   status: 'success' | 'error'
   message: string
 }
@@ -110,12 +108,12 @@ interface R2ObjectBodyLike {
   httpMetadata?: R2HttpMetadataLike
 }
 
-export interface R2BucketLike {
+interface R2BucketLike {
   get: (key: string, options?: { onlyIf?: Headers }) => Promise<R2ObjectBodyLike | null>
 }
 
-const CHARACTER_COMMISSIONS_PATH_PATTERN = /^\/api\/admin\/characters\/\d+\/commissions$/
 const CHARACTER_COMMISSIONS_ID_PATTERN = /^\/api\/admin\/characters\/(\d+)\/commissions$/
+const COMMISSION_SOURCE_IMAGE_ID_PATTERN = /^\/api\/admin\/commissions\/(\d+)\/source-image$/
 const MAX_POPULAR_KEYWORDS = 240
 
 export function json(payload: unknown, status = 200, cacheControl = 'no-store') {
@@ -145,7 +143,7 @@ export function success(message: string) {
   return json({ status: 'success', message } satisfies ApiState)
 }
 
-function missingDbBinding() {
+export function missingDbBinding() {
   return failure('Admin worker DB binding is required for this route.', 503)
 }
 
@@ -162,13 +160,8 @@ function notFound() {
   })
 }
 
-export function parseIdFromPath(pathname: string, pattern: RegExp) {
-  const match = pathname.match(pattern)
-  if (!match) {
-    return null
-  }
-
-  const id = Number(match[1])
+export function parsePositiveId(rawValue: string) {
+  const id = Number(rawValue)
   return Number.isSafeInteger(id) && id > 0
     ? id
     : null
@@ -187,31 +180,13 @@ function resolveImagesBucket(value: unknown): R2BucketLike | null {
   return value as R2BucketLike
 }
 
-function buildCreatorAliasesMapFromRows(aliasRows: CreatorAliasJsonRow[]) {
-  const aliasMap = new Map<string, string[]>()
-
-  aliasRows.forEach((row) => {
-    const creatorName = normalizeCreatorName(row.creatorName)
-    if (!creatorName) {
-      return
-    }
-
-    const mergedAliases = normalizeAliases([
-      ...(aliasMap.get(creatorName) ?? []),
-      ...parseAliasesJson(row.aliasesJson),
-    ])
-
-    aliasMap.set(creatorName, mergedAliases)
-  })
-
-  return aliasMap
-}
-
 function buildCreatorAliasesAdminDataFromCounts(
   creatorCounts: Map<string, number>,
   aliasRows: CreatorAliasJsonRow[],
 ): CreatorAliasRow[] {
-  const aliasMap = buildCreatorAliasesMapFromRows(aliasRows)
+  const aliasMap = mergeCreatorAliasRows(
+    aliasRows.map(row => ({ creatorName: row.creatorName, aliases: row.aliasesJson })),
+  )
   const allCreatorNames = new Set<string>([
     ...creatorCounts.keys(),
     ...aliasMap.keys(),
@@ -223,60 +198,6 @@ function buildCreatorAliasesAdminDataFromCounts(
     commissionCount: creatorCounts.get(creatorName) ?? 0,
   }))
     .sort((left, right) => left.creatorName.localeCompare(right.creatorName, 'ja'))
-}
-
-function buildCharacterAliasesMapFromRows(aliasRows: CharacterAliasJsonRow[]) {
-  const aliasesByCharacter = new Map<string, { characterName: string, aliases: string[] }>()
-
-  aliasRows.forEach((row) => {
-    const characterName = normalizeCharacterAliasName(row.characterName)
-    if (!characterName) {
-      return
-    }
-
-    const key = normalizeCharacterAliasKey(characterName)
-    if (!key) {
-      return
-    }
-
-    const previous = aliasesByCharacter.get(key)
-    aliasesByCharacter.set(key, {
-      characterName: previous?.characterName ?? characterName,
-      aliases: normalizeCharacterAliases([
-        ...(previous?.aliases ?? []),
-        ...parseCharacterAliasesJson(row.aliasesJson),
-      ]),
-    })
-  })
-
-  return aliasesByCharacter
-}
-
-function buildKeywordAliasesMapFromRows(aliasRows: KeywordAliasJsonRow[]) {
-  const aliasesByKeyword = new Map<string, { baseKeyword: string, aliases: string[] }>()
-
-  aliasRows.forEach((row) => {
-    const baseKeyword = normalizeKeywordBaseTerm(row.baseKeyword)
-    if (!baseKeyword) {
-      return
-    }
-
-    const key = normalizeKeywordAliasKey(baseKeyword)
-    if (!key) {
-      return
-    }
-
-    const previous = aliasesByKeyword.get(key)
-    aliasesByKeyword.set(key, {
-      baseKeyword: previous?.baseKeyword ?? baseKeyword,
-      aliases: normalizeKeywordAliases([
-        ...(previous?.aliases ?? []),
-        ...parseKeywordAliasesJson(row.aliasesJson),
-      ]),
-    })
-  })
-
-  return aliasesByKeyword
 }
 
 function normalizeAliasPriorityKey(value: string) {
@@ -339,7 +260,7 @@ async function loadAdminBootstrapData(db: D1DatabaseLike): Promise<AdminBootstra
         FROM commissions
         JOIN characters ON characters.id = commissions.character_id
         LEFT JOIN source_images si_id ON si_id.commission_id = commissions.id
-        LEFT JOIN source_images si_fn ON si_id.commission_id IS NULL AND si_fn.commission_file_name = commissions.file_name
+        LEFT JOIN source_images si_fn ON si_id.commission_id IS NULL AND si_fn.commission_id IS NULL AND si_fn.commission_file_name = commissions.file_name
         ORDER BY characters.sort_order ASC, characters.id ASC, commissions.commission_date DESC, commissions.id DESC
       `,
     },
@@ -495,7 +416,9 @@ async function loadAdminAliasesData(db: D1DatabaseLike): Promise<AdminAliasesDat
     })
   }
 
-  const characterAliasMap = buildCharacterAliasesMapFromRows(characterAliasRows)
+  const characterAliasMap = mergeCharacterAliasRows(
+    characterAliasRows.map(row => ({ characterName: row.characterName, aliases: row.aliasesJson })),
+  )
   const characterAliases: CharacterAliasRow[] = Array.from(
     new Set<string>([
       ...characterCounts.keys(),
@@ -512,7 +435,9 @@ async function loadAdminAliasesData(db: D1DatabaseLike): Promise<AdminAliasesDat
 
   const creatorAliases = buildCreatorAliasesAdminDataFromCounts(creatorCounts, creatorAliasRows)
 
-  const keywordAliasMap = buildKeywordAliasesMapFromRows(keywordAliasRows)
+  const keywordAliasMap = mergeKeywordAliasRows(
+    keywordAliasRows.map(row => ({ baseKeyword: row.baseKeyword, aliases: row.aliasesJson })),
+  )
   const keywordAliases: KeywordAliasRow[] = Array.from(
     new Set<string>([
       ...keywordCounts.keys(),
@@ -569,7 +494,7 @@ async function loadHomeSuggestionAdminData(db: D1DatabaseLike): Promise<HomeSugg
         ORDER BY sort_order ASC
         LIMIT ?
       `,
-      values: [MAX_FEATURED_SEARCH_KEYWORDS],
+      values: [MAX_FEATURED_KEYWORDS],
     },
     {
       query: `
@@ -622,15 +547,23 @@ async function loadHomeSuggestionAdminData(db: D1DatabaseLike): Promise<HomeSugg
 
   const featuredKeywords = dedupeKeywords(
     featuredRows.map(row => row.keyword),
-    MAX_FEATURED_SEARCH_KEYWORDS,
+    MAX_FEATURED_KEYWORDS,
   )
 
-  const creatorAliasesMap = buildCreatorAliasesMapFromRows(creatorAliasRows)
+  const creatorAliasesMap = mergeCreatorAliasRows(
+    creatorAliasRows.map(row => ({ creatorName: row.creatorName, aliases: row.aliasesJson })),
+  )
   const characterAliasesMap = new Map(
-    Array.from(buildCharacterAliasesMapFromRows(characterAliasRows).entries(), ([key, row]) => [key, row.aliases]),
+    Array.from(
+      mergeCharacterAliasRows(characterAliasRows.map(row => ({ characterName: row.characterName, aliases: row.aliasesJson }))).entries(),
+      ([key, row]) => [key, row.aliases],
+    ),
   )
   const keywordAliasesMap = new Map(
-    Array.from(buildKeywordAliasesMapFromRows(keywordAliasRows).entries(), ([key, row]) => [key, row.aliases]),
+    Array.from(
+      mergeKeywordAliasRows(keywordAliasRows.map(row => ({ baseKeyword: row.baseKeyword, aliases: row.aliasesJson }))).entries(),
+      ([key, row]) => [key, row.aliases],
+    ),
   )
 
   const suggestTexts = commissionRows.map(row => (
@@ -682,7 +615,7 @@ async function loadCharacterCommissions(
       FROM commissions
       JOIN characters ON characters.id = commissions.character_id
       LEFT JOIN source_images si_id ON si_id.commission_id = commissions.id
-      LEFT JOIN source_images si_fn ON si_id.commission_id IS NULL AND si_fn.commission_file_name = commissions.file_name
+      LEFT JOIN source_images si_fn ON si_id.commission_id IS NULL AND si_fn.commission_id IS NULL AND si_fn.commission_file_name = commissions.file_name
       WHERE commissions.character_id = ?
       ORDER BY commissions.commission_date DESC, commissions.id DESC
     `,
@@ -699,7 +632,7 @@ async function loadCommissionSourceImageResponse(
   bucket: R2BucketLike,
   db: D1DatabaseLike | null,
   commissionId: number,
-  requestUrl: string,
+  requestUrl: URL,
   requestHeaders: Headers,
 ) {
   if (!db) {
@@ -714,7 +647,7 @@ async function loadCommissionSourceImageResponse(
         COALESCE(si_id.sha256, si_fn.sha256) AS sha256
       FROM commissions c
       LEFT JOIN source_images si_id ON si_id.commission_id = c.id
-      LEFT JOIN source_images si_fn ON si_id.commission_id IS NULL AND si_fn.commission_file_name = c.file_name
+      LEFT JOIN source_images si_fn ON si_id.commission_id IS NULL AND si_fn.commission_id IS NULL AND si_fn.commission_file_name = c.file_name
       WHERE c.id = ?
       LIMIT 1
     `,
@@ -741,7 +674,7 @@ async function loadCommissionSourceImageResponse(
     return failure('Stored source image is not a JPEG or PNG.', 500)
   }
 
-  const requestedVersion = new URL(requestUrl).searchParams.get('v')?.trim() ?? ''
+  const requestedVersion = requestUrl.searchParams.get('v')?.trim() ?? ''
   const isImmutableVersion = Boolean(requestedVersion && sourceRow?.sha256 && requestedVersion === sourceRow.sha256)
   const headers = new Headers({
     'Content-Type': contentType,
@@ -792,31 +725,35 @@ function matchesIfNoneMatch(headerValue: string | null, etag: string) {
     })
 }
 
-export interface AdminReadEnv {
+interface AdminReadEnv {
   DB?: unknown
   IMAGES?: unknown
 }
 
-export async function handleAdminReadRequest(request: Request, env: AdminReadEnv) {
+export async function handleAdminReadRequest(
+  request: Request,
+  env: AdminReadEnv,
+  requestUrl = new URL(request.url),
+) {
   if (request.method !== 'GET') {
     return null
   }
 
-  const { pathname } = new URL(request.url)
+  const { pathname } = requestUrl
   const db = resolveD1Database(env.DB)
 
-  const commissionImageMatch = pathname.match(/^\/api\/admin\/commissions\/(\d+)\/source-image$/)
+  const commissionImageMatch = pathname.match(COMMISSION_SOURCE_IMAGE_ID_PATTERN)
   if (commissionImageMatch) {
     const bucket = resolveImagesBucket(env.IMAGES)
     if (!bucket) {
       return missingImagesBinding()
     }
-    const commissionId = Number(commissionImageMatch[1])
-    if (!Number.isSafeInteger(commissionId) || commissionId <= 0) {
+    const commissionId = parsePositiveId(commissionImageMatch[1]!)
+    if (!commissionId) {
       return failure('Invalid commission identifier.')
     }
     try {
-      return await loadCommissionSourceImageResponse(bucket, db, commissionId, request.url, request.headers)
+      return await loadCommissionSourceImageResponse(bucket, db, commissionId, requestUrl, request.headers)
     }
     catch (error) {
       return failureFrom(error, 'Failed to load source image.', 500)
@@ -862,12 +799,13 @@ export async function handleAdminReadRequest(request: Request, env: AdminReadEnv
     }
   }
 
-  if (CHARACTER_COMMISSIONS_PATH_PATTERN.test(pathname)) {
+  const characterCommissionsMatch = pathname.match(CHARACTER_COMMISSIONS_ID_PATTERN)
+  if (characterCommissionsMatch) {
     if (!db) {
       return missingDbBinding()
     }
 
-    const characterId = parseIdFromPath(pathname, CHARACTER_COMMISSIONS_ID_PATTERN)
+    const characterId = parsePositiveId(characterCommissionsMatch[1]!)
     if (!characterId) {
       return failure('Invalid character identifier.')
     }

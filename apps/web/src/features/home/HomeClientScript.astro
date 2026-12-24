@@ -1,17 +1,81 @@
 <script>
+  import { buildNoticeFromContextMenu } from '@features/home/commission/commissionImageNoticeShared'
   import { mountHomePageClient } from '@features/home/homePageClient'
   import { mountAgeGate } from '@features/home/warning/ageGateMount'
   import { bindSoftNavMount } from '@lib/astro/softNavMount'
 
-  // Keep AgeGate in the main home module bundle so the page doesn't pay for an extra script request.
+  type NoticeClientModule = typeof import('@features/home/commission/commissionImageNoticeClient')
+  let cachedNoticeClientModule: NoticeClientModule | null = null
+  let noticeClientPromise: Promise<NoticeClientModule> | null = null
+
+  async function loadNoticeClientModule(): Promise<NoticeClientModule> {
+    if (cachedNoticeClientModule)
+      return cachedNoticeClientModule
+    if (!noticeClientPromise) {
+      noticeClientPromise = import('@features/home/commission/commissionImageNoticeClient').then(
+        (module) => {
+          cachedNoticeClientModule = module
+          return module
+        },
+        (error: unknown) => {
+          noticeClientPromise = null
+          throw error
+        },
+      )
+    }
+    return noticeClientPromise
+  }
+
+  function mountCommissionImageNotice(): () => void {
+    let noticeCleanup: (() => void) | null = null
+    let disposed = false
+
+    function onFirstContextMenu(event: MouseEvent) {
+      if (noticeCleanup)
+        return
+
+      const initialNotice = buildNoticeFromContextMenu(event, window)
+      if (!initialNotice)
+        return
+
+      document.removeEventListener('contextmenu', onFirstContextMenu)
+      void loadNoticeClientModule()
+        .then((module) => {
+          if (disposed)
+            return
+          noticeCleanup = module.mountCommissionImageNoticeClient(initialNotice, window, document)
+        })
+        .catch(() => {
+          if (!disposed)
+            document.addEventListener('contextmenu', onFirstContextMenu)
+        })
+    }
+
+    document.addEventListener('contextmenu', onFirstContextMenu)
+    return () => {
+      disposed = true
+      document.removeEventListener('contextmenu', onFirstContextMenu)
+      noticeCleanup?.()
+      noticeCleanup = null
+    }
+  }
+
+  // Keep AgeGate and the image-notice contextmenu trigger in the main home module bundle so the page
+  // doesn't pay for extra script requests (the notice UI itself stays lazy-imported on first right-click).
   bindSoftNavMount(() =>
     document.querySelector('[data-age-gate-root]')
       ? mountAgeGate()
       : null)
 
   // Only mount on home pages — the shell element only exists there
-  bindSoftNavMount(() =>
-    document.querySelector('[data-home-scroll-restore-shell]')
-      ? mountHomePageClient()
-      : null)
+  bindSoftNavMount(() => {
+    if (!document.querySelector('[data-home-scroll-restore-shell]'))
+      return null
+    const cleanupHome = mountHomePageClient()
+    const cleanupNotice = mountCommissionImageNotice()
+    return () => {
+      cleanupNotice()
+      cleanupHome()
+    }
+  })
 </script>

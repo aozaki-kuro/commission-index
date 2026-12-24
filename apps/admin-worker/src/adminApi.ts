@@ -2,12 +2,13 @@ import type { AliasSuggestionKind, CharacterStatus } from '../../../packages/dom
 import type { AliasSuggestionEnv } from './adminAliasSuggestions'
 import type { D1DatabaseLike } from './adminPersistence'
 import {
+  ALIAS_SPLIT_PATTERN,
   normalizeCreatorName,
   normalizeKeywordAliasKey,
   normalizeKeywordBaseTerm,
 } from '../../../packages/domain/src/index'
 import { MAX_SUGGEST_ITEMS, suggestAliases } from './adminAliasSuggestions'
-import { failure, failureFrom, handleAdminReadRequest, json, parseIdFromPath, success } from './adminData'
+import { failure, failureFrom, handleAdminReadRequest, json, missingDbBinding, parsePositiveId, success } from './adminData'
 import { INTEREST_SINCE, loadInterestCounts, loadLinkClicks } from './adminInterest'
 import {
   createCharacter as persistCharacterCreate,
@@ -16,10 +17,9 @@ import {
   updateCharacter as persistCharacterUpdate,
   createCommission as persistCommissionCreate,
   deleteCommission as persistCommissionDelete,
-  getCommissionFileName as persistCommissionFileName,
+  getCommissionSourceImageTarget as persistCommissionSourceImageTarget,
   updateCommission as persistCommissionUpdate,
   saveSourceImageMetadata as persistSourceImageMetadata,
-  getSourceImageMetadata as persistSourceImageMetadataGet,
   resolveD1Database,
   saveCharacterAliasesBatch,
   saveCreatorAliasesBatch,
@@ -36,27 +36,16 @@ import { validateCommissionDate, validateCommissionWorkGroup } from './commissio
 
 // R2 bulk delete rejects calls with more than 1000 keys.
 const R2_DELETE_BATCH_LIMIT = 1000
-const CHARACTER_ITEM_PATH_PATTERN = /^\/api\/admin\/characters\/\d+$/
 const CHARACTER_ITEM_ID_PATTERN = /^\/api\/admin\/characters\/(\d+)$/
-const COMMISSION_ITEM_PATH_PATTERN = /^\/api\/admin\/commissions\/\d+$/
 const COMMISSION_ITEM_ID_PATTERN = /^\/api\/admin\/commissions\/(\d+)$/
-const COMMISSION_SOURCE_IMAGE_PATH_PATTERN = /^\/api\/admin\/commissions\/\d+\/source-image$/
 const COMMISSION_SOURCE_IMAGE_ID_PATTERN = /^\/api\/admin\/commissions\/(\d+)\/source-image$/
+const ANALYTICS_CACHE_CONTROL = 'private, max-age=60'
 
 export interface Env extends AliasSuggestionEnv {
   DB?: unknown
   IMAGES?: unknown
   GITHUB_DISPATCH_TOKEN?: string
   RYBBIT_API_KEY?: string
-}
-
-function buildRebuildDispatchBody(dispatchedAt: string) {
-  return {
-    event_type: 'admin-data-changed',
-    client_payload: {
-      fact_source_version: dispatchedAt,
-    },
-  }
 }
 
 interface CommissionFields {
@@ -72,44 +61,6 @@ interface CommissionFields {
   hidden: boolean
 }
 
-export interface CreateCharacterInput {
-  name: string
-  status: CharacterStatus
-}
-
-export interface UpdateCharacterInput extends CreateCharacterInput {
-  id: number
-}
-
-export interface CharacterOrderPayload {
-  active: number[]
-  archived: number[]
-}
-
-export interface CreateCommissionInput extends CommissionFields {
-  sourceImage: File
-}
-
-export interface UpdateCommissionInput extends CommissionFields {
-  id: number
-}
-
-export interface ReplaceCommissionSourceImageInput {
-  id: number
-  sourceImage: File
-}
-
-export interface AdminCrudBackend {
-  createCharacter: (input: CreateCharacterInput) => Promise<Response>
-  updateCharacter: (input: UpdateCharacterInput) => Promise<Response>
-  updateCharacterOrder: (payload: CharacterOrderPayload) => Promise<Response>
-  deleteCharacter: (id: number) => Promise<Response>
-  createCommission: (input: CreateCommissionInput) => Promise<Response>
-  updateCommission: (input: UpdateCommissionInput) => Promise<Response>
-  deleteCommission: (id: number) => Promise<Response>
-  replaceCommissionSourceImage: (input: ReplaceCommissionSourceImageInput) => Promise<Response>
-}
-
 function notFound() {
   return json({
     status: 'error',
@@ -117,21 +68,15 @@ function notFound() {
   }, 404)
 }
 
-function bindingFailure(message: string) {
-  return failure(message, 503)
-}
-
-function createMissingBindingResponses(hasDb: boolean, hasImages: boolean) {
-  return {
-    dbOnly: () => bindingFailure('Admin worker DB binding is required for this route.'),
-    dbAndImages: () => bindingFailure(
-      hasDb
-        ? 'Admin worker IMAGES binding is required for this route.'
-        : hasImages
-          ? 'Admin worker DB binding is required for this route.'
-          : 'Admin worker DB and IMAGES bindings are required for this route.',
-    ),
-  }
+function missingDbAndImages(hasDb: boolean, hasImages: boolean) {
+  return failure(
+    hasDb
+      ? 'Admin worker IMAGES binding is required for this route.'
+      : hasImages
+        ? 'Admin worker DB binding is required for this route.'
+        : 'Admin worker DB and IMAGES bindings are required for this route.',
+    503,
+  )
 }
 
 function parseLinks(rawValue: string) {
@@ -240,7 +185,6 @@ const MAX_ALIAS_TERM_LENGTH = 200
 const MAX_FEATURED_KEYWORD_INPUT_COUNT = 200
 const MAX_FEATURED_KEYWORD_LENGTH = 200
 const REBUILD_DISPATCH_TIMEOUT_MS = 10_000
-const ALIAS_SPLIT_PATTERN = /[,\n，、;；]/
 const utf8Encoder = new TextEncoder()
 
 function hasDisallowedUrlChar(value: string) {
@@ -373,6 +317,29 @@ async function readJsonBody(request: Request): Promise<JsonBodyReadResult> {
   }
 }
 
+function parseCharacterMutation(body: Record<string, unknown>):
+  | { ok: true, name: string, status: CharacterStatus }
+  | { ok: false, response: Response } {
+  const name = String(body.name ?? '').trim()
+  if (!name) {
+    return {
+      ok: false,
+      response: failure('Character name is required.'),
+    }
+  }
+  if (name.length > MAX_CHARACTER_NAME_LENGTH) {
+    return {
+      ok: false,
+      response: failure(`Character name must be ${MAX_CHARACTER_NAME_LENGTH} characters or fewer.`),
+    }
+  }
+  return {
+    ok: true,
+    name,
+    status: parseCharacterStatus(body.status),
+  }
+}
+
 function parseStructuredArray<T>(value: unknown, fallbackFieldValue?: unknown): T[] {
   if (Array.isArray(value)) {
     return value as T[]
@@ -440,240 +407,55 @@ function parseFeaturedKeywords(body: Record<string, unknown>) {
   return keywords
 }
 
-async function handleCrudBackendRequest(operation: () => Promise<Response>) {
-  try {
-    return await operation()
-  }
-  catch (error) {
-    return failureFrom(error, 'Admin worker request failed.', 500)
-  }
-}
-
-function createUnavailableCrudBackend(hasDb: boolean, hasImages: boolean): AdminCrudBackend {
-  const missing = createMissingBindingResponses(hasDb, hasImages)
-
-  return {
-    createCharacter: async () => missing.dbOnly(),
-    updateCharacter: async () => missing.dbOnly(),
-    updateCharacterOrder: async () => missing.dbOnly(),
-    // Cascade delete now also cleans R2 objects, so missing IMAGES cannot delete only D1 rows and leave unrecoverable orphans.
-    deleteCharacter: async () => missing.dbAndImages(),
-    createCommission: async () => missing.dbAndImages(),
-    updateCommission: async () => missing.dbOnly(),
-    deleteCommission: async () => missing.dbOnly(),
-    replaceCommissionSourceImage: async () => missing.dbAndImages(),
-  }
-}
-
-function createNativeCrudBackend(
-  db: D1DatabaseLike,
-  imagesBucket: ReturnType<typeof resolveImageWriteBucket>,
-  unavailableBackend: AdminCrudBackend,
-): AdminCrudBackend {
-  return {
-    ...unavailableBackend,
-    async createCharacter(input) {
-      try {
-        const name = await persistCharacterCreate(db, input)
-        return success(`Character "${name}" created.`)
-      }
-      catch (error) {
-        return failureFrom(error, 'Failed to create character.')
-      }
-    },
-    async updateCharacter(input) {
-      try {
-        const name = await persistCharacterUpdate(db, input)
-        return success(`Character "${name}" updated.`)
-      }
-      catch (error) {
-        return failureFrom(error, 'Failed to update character.')
-      }
-    },
-    async updateCharacterOrder(payload) {
-      try {
-        await persistCharacterOrderUpdate(db, payload)
-        return success('Character order updated.')
-      }
-      catch (error) {
-        return failureFrom(error, 'Failed to update character order.')
-      }
-    },
-    async deleteCharacter(id) {
-      if (!imagesBucket) {
-        return unavailableBackend.deleteCharacter(id)
-      }
-
-      let objectKeys: string[]
-      try {
-        // Commit D1 first: a failure keeps the old 400 semantics and no R2 object has been touched yet.
-        objectKeys = await persistCharacterDelete(db, id)
-      }
-      catch (error) {
-        return failureFrom(error, 'Failed to delete character.')
-      }
-
-      try {
-        // R2 bulk delete accepts at most 1000 keys per call.
-        for (let offset = 0; offset < objectKeys.length; offset += R2_DELETE_BATCH_LIMIT) {
-          await imagesBucket.delete(objectKeys.slice(offset, offset + R2_DELETE_BATCH_LIMIT))
-        }
-      }
-      catch (error) {
-        // D1 already committed, so the response must not roll back or 5xx; the surviving objects stay in R2 and the inventory script reclaims them by D1 diff.
-        console.warn(`Character ${id} deleted, but R2 cleanup for ${objectKeys.length} object(s) failed.`, error)
-      }
-
-      return success('Character deleted.')
-    },
-    async createCommission(input) {
-      if (!imagesBucket) {
-        return unavailableBackend.createCommission(input)
-      }
-
-      const assetKey = `commission-${crypto.randomUUID()}`
-      let uploadedSourceImage: Awaited<ReturnType<typeof saveSourceImageToBucket>> | null = null
-
-      try {
-        uploadedSourceImage = await saveSourceImageToBucket(imagesBucket, {
-          commissionFileName: assetKey,
-          file: input.sourceImage,
-        })
-      }
-      catch (error) {
-        return failureFrom(error, 'Failed to save source image.')
-      }
-
-      try {
-        const { characterName } = await persistCommissionCreate(db, {
-          ...input,
-          fileName: assetKey,
-        }, uploadedSourceImage)
-        return success(`Commission dated ${input.commissionDate} added to ${characterName}.`)
-      }
-      catch (error) {
-        // 保留新对象以覆盖“D1 已提交但响应丢失”的不确定窗口；孤儿对象可安全清理。
-        return failureFrom(error, 'Failed to add commission.')
-      }
-    },
-    async updateCommission(input) {
-      try {
-        await persistCommissionUpdate(db, input)
-
-        return success(`Commission dated ${input.commissionDate} updated.`)
-      }
-      catch (error) {
-        return failureFrom(error, 'Failed to update commission.')
-      }
-    },
-    async deleteCommission(id) {
-      try {
-        await persistCommissionDelete(db, id)
-        return success('Commission deleted.')
-      }
-      catch (error) {
-        return failureFrom(error, 'Failed to delete commission.')
-      }
-    },
-    async replaceCommissionSourceImage(input) {
-      if (!imagesBucket) {
-        return unavailableBackend.replaceCommissionSourceImage(input)
-      }
-
-      try {
-        const commissionFileName = await persistCommissionFileName(db, input.id)
-        const previousImage = await persistSourceImageMetadataGet(db, commissionFileName)
-        const savedSourceImage = await saveSourceImageToBucket(imagesBucket, {
-          commissionFileName,
-          file: input.sourceImage,
-        })
-        try {
-          await persistSourceImageMetadata(db, savedSourceImage)
-        }
-        catch (error) {
-          // Only deterministic pre-commit rejection ("Commission not found.") proves no D1 row references the
-          // uploaded object; ambiguous D1 failures retain the object to match createCommission's durability contract.
-          if (error instanceof Error && error.message === 'Commission not found.') {
-            await imagesBucket.delete(savedSourceImage.objectKey).catch((cleanupError) => {
-              console.warn('Source image metadata was not saved and the uploaded object could not be removed.', cleanupError)
-            })
-          }
-          return failureFrom(error, 'Failed to update source image metadata.')
-        }
-
-        if (previousImage && previousImage.objectKey !== savedSourceImage.objectKey) {
-          await imagesBucket.delete(previousImage.objectKey).catch((error) => {
-            console.warn('已完成图片替换，但旧图片清理失败。', error)
-          })
-        }
-        return success(`Source image for commission ${input.id} replaced.`)
-      }
-      catch (error) {
-        return failureFrom(error, 'Failed to replace source image.')
-      }
-    },
-  }
-}
-
-function createDefaultCrudBackend(env: Env): AdminCrudBackend {
+async function handleCrudRequest(request: Request, env: Env, pathname: string) {
   const db = resolveD1Database(env.DB)
   const imagesBucket = resolveImageWriteBucket(env.IMAGES)
-  const unavailableBackend = createUnavailableCrudBackend(Boolean(db), Boolean(imagesBucket))
-
-  if (!db) {
-    return unavailableBackend
-  }
-
-  return createNativeCrudBackend(db, imagesBucket, unavailableBackend)
-}
-
-async function handleCrudRequest(request: Request, backend: AdminCrudBackend) {
-  const { pathname } = new URL(request.url)
 
   if (request.method === 'POST' && pathname === '/api/admin/characters') {
     const jsonResult = await readJsonBody(request)
     if (!jsonResult.ok) {
       return jsonResult.response
     }
-    const body = jsonResult.body
-    const name = String(body.name ?? '').trim()
-    if (!name) {
-      return failure('Character name is required.')
+    const parsed = parseCharacterMutation(jsonResult.body)
+    if (!parsed.ok) {
+      return parsed.response
     }
-    if (name.length > MAX_CHARACTER_NAME_LENGTH) {
-      return failure(`Character name must be ${MAX_CHARACTER_NAME_LENGTH} characters or fewer.`)
+    if (!db) {
+      return missingDbBinding()
     }
-
-    return handleCrudBackendRequest(() => backend.createCharacter({
-      name,
-      status: parseCharacterStatus(body.status),
-    }))
+    try {
+      const name = await persistCharacterCreate(db, parsed)
+      return success(`Character "${name}" created.`)
+    }
+    catch (error) {
+      return failureFrom(error, 'Failed to create character.')
+    }
   }
 
-  if (request.method === 'PATCH' && CHARACTER_ITEM_PATH_PATTERN.test(pathname)) {
-    const id = parseIdFromPath(pathname, CHARACTER_ITEM_ID_PATTERN)
+  const characterMatch = pathname.match(CHARACTER_ITEM_ID_PATTERN)
+  if (characterMatch && request.method === 'PATCH') {
+    const id = parsePositiveId(characterMatch[1]!)
     if (!id) {
       return failure('Invalid character identifier.')
     }
-
     const jsonResult = await readJsonBody(request)
     if (!jsonResult.ok) {
       return jsonResult.response
     }
-    const body = jsonResult.body
-    const name = String(body.name ?? '').trim()
-    if (!name) {
-      return failure('Character name is required.')
+    const parsed = parseCharacterMutation(jsonResult.body)
+    if (!parsed.ok) {
+      return parsed.response
     }
-    if (name.length > MAX_CHARACTER_NAME_LENGTH) {
-      return failure(`Character name must be ${MAX_CHARACTER_NAME_LENGTH} characters or fewer.`)
+    if (!db) {
+      return missingDbBinding()
     }
-
-    return handleCrudBackendRequest(() => backend.updateCharacter({
-      id,
-      name,
-      status: parseCharacterStatus(body.status),
-    }))
+    try {
+      const name = await persistCharacterUpdate(db, { id, name: parsed.name, status: parsed.status })
+      return success(`Character "${name}" updated.`)
+    }
+    catch (error) {
+      return failureFrom(error, 'Failed to update character.')
+    }
   }
 
   if (request.method === 'PUT' && pathname === '/api/admin/characters/order') {
@@ -681,24 +463,56 @@ async function handleCrudRequest(request: Request, backend: AdminCrudBackend) {
     if (!jsonResult.ok) {
       return jsonResult.response
     }
+    if (!db) {
+      return missingDbBinding()
+    }
     const body = jsonResult.body
-    return handleCrudBackendRequest(() => backend.updateCharacterOrder({
-      active: Array.isArray(body.active)
-        ? body.active.map(Number)
-        : [],
-      archived: Array.isArray(body.archived)
-        ? body.archived.map(Number)
-        : [],
-    }))
+    try {
+      await persistCharacterOrderUpdate(db, {
+        active: Array.isArray(body.active)
+          ? body.active.map(Number)
+          : [],
+        archived: Array.isArray(body.archived)
+          ? body.archived.map(Number)
+          : [],
+      })
+      return success('Character order updated.')
+    }
+    catch (error) {
+      return failureFrom(error, 'Failed to update character order.')
+    }
   }
 
-  if (request.method === 'DELETE' && CHARACTER_ITEM_PATH_PATTERN.test(pathname)) {
-    const id = parseIdFromPath(pathname, CHARACTER_ITEM_ID_PATTERN)
+  if (characterMatch && request.method === 'DELETE') {
+    const id = parsePositiveId(characterMatch[1]!)
     if (!id) {
       return failure('Invalid character identifier.')
     }
+    // Cascade delete also cleans R2 objects, so missing IMAGES cannot delete only D1 rows and leave orphans.
+    if (!db || !imagesBucket) {
+      return missingDbAndImages(Boolean(db), Boolean(imagesBucket))
+    }
 
-    return handleCrudBackendRequest(() => backend.deleteCharacter(id))
+    let objectKeys: string[]
+    try {
+      // Commit D1 first: a failure keeps the old 400 semantics and no R2 object has been touched yet.
+      objectKeys = await persistCharacterDelete(db, id)
+    }
+    catch (error) {
+      return failureFrom(error, 'Failed to delete character.')
+    }
+
+    try {
+      for (let offset = 0; offset < objectKeys.length; offset += R2_DELETE_BATCH_LIMIT) {
+        await imagesBucket.delete(objectKeys.slice(offset, offset + R2_DELETE_BATCH_LIMIT))
+      }
+    }
+    catch (error) {
+      // D1 already committed, so the response must not roll back or 5xx; surviving objects are reclaimed by D1 diff.
+      console.warn(`Character ${id} deleted, but R2 cleanup for ${objectKeys.length} object(s) failed.`, error)
+    }
+
+    return success('Character deleted.')
   }
 
   if (request.method === 'POST' && pathname === '/api/admin/commissions') {
@@ -716,15 +530,38 @@ async function handleCrudRequest(request: Request, backend: AdminCrudBackend) {
     if (!sourceImage) {
       return failure('Source image is required for new commission entries.')
     }
+    if (!db || !imagesBucket) {
+      return missingDbAndImages(Boolean(db), Boolean(imagesBucket))
+    }
 
-    return handleCrudBackendRequest(() => backend.createCommission({
-      ...fields,
-      sourceImage,
-    }))
+    const assetKey = `commission-${crypto.randomUUID()}`
+    let uploadedSourceImage: Awaited<ReturnType<typeof saveSourceImageToBucket>>
+    try {
+      uploadedSourceImage = await saveSourceImageToBucket(imagesBucket, {
+        commissionFileName: assetKey,
+        file: sourceImage,
+      })
+    }
+    catch (error) {
+      return failureFrom(error, 'Failed to save source image.')
+    }
+
+    try {
+      const { characterName } = await persistCommissionCreate(db, {
+        ...fields,
+        fileName: assetKey,
+      }, uploadedSourceImage)
+      return success(`Commission dated ${fields.commissionDate} added to ${characterName}.`)
+    }
+    catch (error) {
+      // 保留新对象以覆盖“D1 已提交但响应丢失”的不确定窗口；孤儿对象可安全清理。
+      return failureFrom(error, 'Failed to add commission.')
+    }
   }
 
-  if (request.method === 'PATCH' && COMMISSION_ITEM_PATH_PATTERN.test(pathname)) {
-    const id = parseIdFromPath(pathname, COMMISSION_ITEM_ID_PATTERN)
+  const commissionMatch = pathname.match(COMMISSION_ITEM_ID_PATTERN)
+  if (commissionMatch && request.method === 'PATCH') {
+    const id = parsePositiveId(commissionMatch[1]!)
     if (!id) {
       return failure('Invalid commission identifier.')
     }
@@ -742,24 +579,40 @@ async function handleCrudRequest(request: Request, backend: AdminCrudBackend) {
     if (validation) {
       return failure(validation)
     }
+    if (!db) {
+      return missingDbBinding()
+    }
 
-    return handleCrudBackendRequest(() => backend.updateCommission({
-      id,
-      ...fields,
-    }))
+    try {
+      await persistCommissionUpdate(db, { id, ...fields })
+      return success(`Commission dated ${fields.commissionDate} updated.`)
+    }
+    catch (error) {
+      return failureFrom(error, 'Failed to update commission.')
+    }
   }
 
-  if (request.method === 'DELETE' && COMMISSION_ITEM_PATH_PATTERN.test(pathname)) {
-    const id = parseIdFromPath(pathname, COMMISSION_ITEM_ID_PATTERN)
+  if (commissionMatch && request.method === 'DELETE') {
+    const id = parsePositiveId(commissionMatch[1]!)
     if (!id) {
       return failure('Invalid commission identifier.')
     }
+    if (!db) {
+      return missingDbBinding()
+    }
 
-    return handleCrudBackendRequest(() => backend.deleteCommission(id))
+    try {
+      await persistCommissionDelete(db, id)
+      return success('Commission deleted.')
+    }
+    catch (error) {
+      return failureFrom(error, 'Failed to delete commission.')
+    }
   }
 
-  if (request.method === 'POST' && COMMISSION_SOURCE_IMAGE_PATH_PATTERN.test(pathname)) {
-    const id = parseIdFromPath(pathname, COMMISSION_SOURCE_IMAGE_ID_PATTERN)
+  const sourceImageMatch = pathname.match(COMMISSION_SOURCE_IMAGE_ID_PATTERN)
+  if (sourceImageMatch && request.method === 'POST') {
+    const id = parsePositiveId(sourceImageMatch[1]!)
     if (!id) {
       return failure('Invalid commission identifier.')
     }
@@ -772,14 +625,69 @@ async function handleCrudRequest(request: Request, backend: AdminCrudBackend) {
     if (!sourceImage) {
       return failure('Source image is required.')
     }
+    if (!db || !imagesBucket) {
+      return missingDbAndImages(Boolean(db), Boolean(imagesBucket))
+    }
 
-    return handleCrudBackendRequest(() => backend.replaceCommissionSourceImage({
-      id,
-      sourceImage,
-    }))
+    try {
+      const { fileName: commissionFileName, previousObjectKey } = await persistCommissionSourceImageTarget(db, id)
+      const savedSourceImage = await saveSourceImageToBucket(imagesBucket, {
+        commissionFileName,
+        file: sourceImage,
+      })
+      try {
+        await persistSourceImageMetadata(db, savedSourceImage)
+      }
+      catch (error) {
+        // Only deterministic pre-commit rejection ("Commission not found.") proves no D1 row references the
+        // uploaded object; ambiguous D1 failures retain the object to match createCommission's durability contract.
+        if (error instanceof Error && error.message === 'Commission not found.') {
+          await imagesBucket.delete(savedSourceImage.objectKey).catch((cleanupError) => {
+            console.warn('Source image metadata was not saved and the uploaded object could not be removed.', cleanupError)
+          })
+        }
+        return failureFrom(error, 'Failed to update source image metadata.')
+      }
+
+      if (previousObjectKey && previousObjectKey !== savedSourceImage.objectKey) {
+        await imagesBucket.delete(previousObjectKey).catch((error) => {
+          console.warn('已完成图片替换，但旧图片清理失败。', error)
+        })
+      }
+      return success(`Source image for commission ${id} replaced.`)
+    }
+    catch (error) {
+      return failureFrom(error, 'Failed to replace source image.')
+    }
   }
 
   return null
+}
+
+function createAliasBatchRoute<TField extends string>(
+  field: TField,
+  saveRows: (db: D1DatabaseLike, rows: Array<Record<TField, string> & { aliases: string[] | string }>) => Promise<void>,
+  label: string,
+) {
+  return {
+    save: async (db: D1DatabaseLike, body: Record<string, unknown>) => {
+      const parsed = parseStructuredArray<Partial<Record<TField, string>> & {
+        alias?: string
+        aliases?: string[] | string
+      }>(body.rows, body.rowsJson)
+      const rows = parsed.map(row => ({
+        name: row[field] ?? '',
+        aliases: row.aliases ?? row.alias ?? '',
+      }))
+      validateAliasBatchRows(rows)
+      await saveRows(
+        db,
+        rows.map(row => ({ [field]: row.name, aliases: row.aliases }) as Record<TField, string> & { aliases: string[] | string }),
+      )
+    },
+    ok: `${label} saved.`,
+    fail: `Failed to save ${label.toLowerCase()}.`,
+  }
 }
 
 const BATCH_WRITE_ROUTES: Record<string, {
@@ -787,57 +695,9 @@ const BATCH_WRITE_ROUTES: Record<string, {
   ok: string
   fail: string
 }> = {
-  '/api/admin/aliases/batch': {
-    save: async (db, body) => {
-      const rows = parseStructuredArray<{
-        creatorName?: string
-        alias?: string
-        aliases?: string[] | string
-      }>(body.rows, body.rowsJson).map(row => ({
-        creatorName: row.creatorName ?? '',
-        aliases: row.aliases ?? row.alias ?? '',
-      }))
-      validateAliasBatchRows(rows.map(row => ({ name: row.creatorName, aliases: row.aliases })))
-
-      await saveCreatorAliasesBatch(db, rows)
-    },
-    ok: 'Creator aliases saved.',
-    fail: 'Failed to save creator aliases.',
-  },
-  '/api/admin/character-aliases/batch': {
-    save: async (db, body) => {
-      const rows = parseStructuredArray<{
-        characterName?: string
-        alias?: string
-        aliases?: string[] | string
-      }>(body.rows, body.rowsJson).map(row => ({
-        characterName: row.characterName ?? '',
-        aliases: row.aliases ?? row.alias ?? '',
-      }))
-      validateAliasBatchRows(rows.map(row => ({ name: row.characterName, aliases: row.aliases })))
-
-      await saveCharacterAliasesBatch(db, rows)
-    },
-    ok: 'Character aliases saved.',
-    fail: 'Failed to save character aliases.',
-  },
-  '/api/admin/keyword-aliases/batch': {
-    save: async (db, body) => {
-      const rows = parseStructuredArray<{
-        baseKeyword?: string
-        alias?: string
-        aliases?: string[] | string
-      }>(body.rows, body.rowsJson).map(row => ({
-        baseKeyword: row.baseKeyword ?? '',
-        aliases: row.aliases ?? row.alias ?? '',
-      }))
-      validateAliasBatchRows(rows.map(row => ({ name: row.baseKeyword, aliases: row.aliases })))
-
-      await saveKeywordAliasesBatch(db, rows)
-    },
-    ok: 'Keyword aliases saved.',
-    fail: 'Failed to save keyword aliases.',
-  },
+  '/api/admin/aliases/batch': createAliasBatchRoute('creatorName', saveCreatorAliasesBatch, 'Creator aliases'),
+  '/api/admin/character-aliases/batch': createAliasBatchRoute('characterName', saveCharacterAliasesBatch, 'Character aliases'),
+  '/api/admin/keyword-aliases/batch': createAliasBatchRoute('baseKeyword', saveKeywordAliasesBatch, 'Keyword aliases'),
   '/api/admin/suggestion': {
     save: async (db, body) => {
       const keywords = parseFeaturedKeywords(body)
@@ -904,12 +764,11 @@ function parseAliasSuggestionRequest(body: Record<string, unknown>):
   }
 }
 
-async function handleBatchWriteRequest(request: Request, env: Env) {
+async function handleBatchWriteRequest(request: Request, env: Env, pathname: string) {
   if (request.method !== 'POST') {
     return null
   }
 
-  const { pathname } = new URL(request.url)
   const route = Object.hasOwn(BATCH_WRITE_ROUTES, pathname)
     ? BATCH_WRITE_ROUTES[pathname]
     : undefined
@@ -919,7 +778,7 @@ async function handleBatchWriteRequest(request: Request, env: Env) {
 
   const db = resolveD1Database(env.DB)
   if (!db) {
-    return bindingFailure('Admin worker DB binding is required for this route.')
+    return missingDbBinding()
   }
 
   const jsonResult = await readJsonBody(request)
@@ -936,15 +795,26 @@ async function handleBatchWriteRequest(request: Request, env: Env) {
   }
 }
 
-const ANALYTICS_CACHE_CONTROL = 'private, max-age=60'
+async function handleRybbitProxy<TOk extends { ok: true }>(
+  apiKey: string | undefined,
+  load: (key: string) => Promise<TOk | { ok: false, message: string }>,
+  format: (result: TOk) => unknown,
+) {
+  if (!apiKey) {
+    return failure('RYBBIT_API_KEY is not configured on the worker.', 503)
+  }
+  const result = await load(apiKey)
+  return result.ok
+    ? json(format(result), 200, ANALYTICS_CACHE_CONTROL)
+    : failure(result.message, 502)
+}
 
 export async function handleAdminApiRequest(
   request: Request,
   env: Env,
-  backend: AdminCrudBackend | undefined = undefined,
+  requestUrl = new URL(request.url),
 ) {
-  const { pathname } = new URL(request.url)
-  const resolvedBackend = backend ?? createDefaultCrudBackend(env)
+  const { pathname } = requestUrl
 
   if (request.method === 'GET' && pathname === '/api/admin/health') {
     return json({
@@ -954,23 +824,18 @@ export async function handleAdminApiRequest(
   }
 
   if (request.method === 'GET' && pathname === '/api/admin/interest') {
-    if (!env.RYBBIT_API_KEY) {
-      return failure('RYBBIT_API_KEY is not configured on the worker.', 503)
-    }
-    const result = await loadInterestCounts(env.RYBBIT_API_KEY)
-    return result.ok
-      ? json({ since: INTEREST_SINCE, counts: result.counts }, 200, ANALYTICS_CACHE_CONTROL)
-      : failure(result.message, 502)
+    return handleRybbitProxy(env.RYBBIT_API_KEY, loadInterestCounts, result => ({
+      since: INTEREST_SINCE,
+      counts: result.counts,
+    }))
   }
 
   if (request.method === 'GET' && pathname === '/api/admin/link-clicks') {
-    if (!env.RYBBIT_API_KEY) {
-      return failure('RYBBIT_API_KEY is not configured on the worker.', 503)
-    }
-    const result = await loadLinkClicks(env.RYBBIT_API_KEY)
-    return result.ok
-      ? json({ since: result.since, until: result.until, clicks: result.clicks }, 200, ANALYTICS_CACHE_CONTROL)
-      : failure(result.message, 502)
+    return handleRybbitProxy(env.RYBBIT_API_KEY, loadLinkClicks, result => ({
+      since: result.since,
+      until: result.until,
+      clicks: result.clicks,
+    }))
   }
 
   if (request.method === 'POST' && pathname === '/api/admin/rebuild') {
@@ -990,7 +855,12 @@ export async function handleAdminApiRequest(
             'Content-Type': 'application/json',
             'User-Agent': 'commission-index-admin-worker',
           },
-          body: JSON.stringify(buildRebuildDispatchBody(dispatchedAt)),
+          body: JSON.stringify({
+            event_type: 'admin-data-changed',
+            client_payload: {
+              fact_source_version: dispatchedAt,
+            },
+          }),
           signal: AbortSignal.timeout(REBUILD_DISPATCH_TIMEOUT_MS),
         },
       )
@@ -1022,7 +892,7 @@ export async function handleAdminApiRequest(
 
     const db = resolveD1Database(env.DB)
     if (!db) {
-      return bindingFailure('Admin worker DB binding is required for this route.')
+      return missingDbBinding()
     }
 
     try {
@@ -1039,17 +909,17 @@ export async function handleAdminApiRequest(
     }
   }
 
-  const nativeReadResponse = await handleAdminReadRequest(request, env)
+  const nativeReadResponse = await handleAdminReadRequest(request, env, requestUrl)
   if (nativeReadResponse) {
     return nativeReadResponse
   }
 
-  const nativeCrudResponse = await handleCrudRequest(request, resolvedBackend)
+  const nativeCrudResponse = await handleCrudRequest(request, env, pathname)
   if (nativeCrudResponse) {
     return nativeCrudResponse
   }
 
-  const batchWriteResponse = await handleBatchWriteRequest(request, env)
+  const batchWriteResponse = await handleBatchWriteRequest(request, env, pathname)
   if (batchWriteResponse) {
     return batchWriteResponse
   }

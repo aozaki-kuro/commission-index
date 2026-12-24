@@ -1,7 +1,6 @@
 import type { CommissionWithCharacter } from '@lib/commissions/index'
 import { describe, expect, it } from 'vitest'
-import { renderRssFeed } from './rssFeed'
-import { buildRssItem } from './rssItem'
+import { buildRssItem, renderRssFeed } from './rss'
 
 function makeCommission(overrides: Partial<CommissionWithCharacter> = {}): CommissionWithCharacter {
   return {

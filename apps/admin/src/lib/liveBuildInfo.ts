@@ -50,7 +50,7 @@ export function parseBuildInfo(value: unknown): BuildInfo {
 // never confirm a snapshot it exported after the dispatch. A 30 s tolerance absorbs that skew;
 // it only admits snapshots exported within 30 s before the dispatch (by then near-current), while
 // a genuinely stale snapshot is minutes behind and still fails the check.
-export const rebuildClockSkewToleranceMs = 30000
+const rebuildClockSkewToleranceMs = 30000
 
 // A rebuild has picked up the saves made before its dispatch when the snapshot it
 // exported was read at or after that dispatch. builtAt is not used: a build that

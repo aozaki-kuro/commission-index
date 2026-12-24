@@ -14,8 +14,6 @@ import {
 import { CommissionEditForm } from './CommissionEditForm'
 import { CommissionSheetDrawer } from './CommissionSheetDrawer'
 
-export type { DiscardGuard } from './CommissionSheetDrawer'
-
 interface CommissionEditDrawerProps {
   characters: CharacterRow[]
   commission: CommissionRow | null
@@ -85,6 +83,7 @@ export function CommissionEditDrawer({
           characters={characters}
           commission={displayCommission}
           commissionSearchRows={commissionSearchRows}
+          isActive={open}
           onCancel={onRequestClose}
           onDelete={onDelete}
           onDirtyChange={onDirtyChange}

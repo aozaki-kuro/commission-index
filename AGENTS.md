@@ -10,7 +10,7 @@ Guidance for coding agents working in Commission Index (pnpm monorepo: Astro 7 p
 pnpm run dev                         # web Astro dev (:4321); offline: pnpm -C apps/web run dev:offline
 pnpm run dev:admin                   # worker (:8787, remote D1/R2) + admin Vite (:4174)
 pnpm run build / build:all           # build web / build web + admin
-pnpm run lint                        # ESLint (incl. Markdown), --max-warnings=0
+pnpm run lint                        # ESLint (incl. Markdown), --max-warnings=0 --cache (uncached CI: pnpm run lint:ci)
 pnpm run check                       # Astro check (exports fact-source); offline: pnpm -C apps/web exec astro check .
 pnpm run typecheck                   # pnpm -r typecheck + tools tsconfig
 pnpm run test                        # Vitest unit tests (all workspaces)
@@ -39,7 +39,7 @@ Read the relevant owner file **before** editing that area (do not guess from mem
 - **Admin UI, visual specs, design tokens:** `apps/admin/AGENTS.md`, `apps/admin/.impeccable.md`
 - **`/api/admin/*` endpoints, D1/R2 worker, export scripts:** `apps/admin-worker/AGENTS.md`, `docs/api-reference.md`, `docs/ai-agent-guide.md`
 - **GitHub Actions CI, `protect-master`, deploy composite:** `.github/AGENTS.md`
-- **Vitest/jsdom/Playwright rules, config layout, pnpm/TS6/Vite8/build scripts, Cloudflare deploy, R2 image pipeline, D1 migrations, historical audits:** `docs/agent-reference.md`
+- **Vitest/jsdom/Playwright rules, config layout, pnpm/TS6/Vite8/build scripts, Cloudflare deploy, R2 image pipeline, D1 migrations:** `docs/agent-reference.md`
 - **Verified open backlog:** `docs/open-issues.md`
 
 ## Always-On Guardrails

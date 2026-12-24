@@ -1,4 +1,4 @@
-export interface DateSearchParts {
+interface DateSearchParts {
   year: string
   month?: string
 }
@@ -71,14 +71,14 @@ export function parseDateSearchInput(rawInput: string): DateSearchParts | null {
   return null
 }
 
-export function toDateSearchTokens(parts: DateSearchParts): string[] {
+function toDateSearchTokens(parts: DateSearchParts): string[] {
   const tokens = [`date_y_${parts.year}`]
   if (parts.month)
     tokens.push(`date_ym_${parts.year}_${parts.month}`)
   return tokens
 }
 
-export function toPrimaryDateSearchToken(parts: DateSearchParts) {
+function toPrimaryDateSearchToken(parts: DateSearchParts) {
   return parts.month
     ? `date_ym_${parts.year}_${parts.month}`
     : `date_y_${parts.year}`

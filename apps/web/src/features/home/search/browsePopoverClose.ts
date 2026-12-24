@@ -1,6 +1,7 @@
+import { prefersReducedMotion } from '@lib/utils/prefersReducedMotion'
+
 // Below this width the browse popover is the full-screen panel (scoped CSS in CommissionSearchIsland.astro).
 const FULL_SCREEN_QUERY = '(width < 48rem)'
-const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)'
 // Crisp macOS Spotlight pure-GPU curves (transform + opacity only — never layout width/height).
 const SPOTLIGHT_OPEN_EASE = 'cubic-bezier(0.22, 1, 0.36, 1)'
 const SPOTLIGHT_CLOSE_EASE = 'cubic-bezier(0.32, 0.72, 0, 1)'
@@ -18,14 +19,14 @@ function isOpen(popover: HTMLElement) {
   return popover.matches(':popover-open')
 }
 
-export interface MountBrowsePopoverCloseOptions {
+interface MountBrowsePopoverCloseOptions {
   win?: Window
   doc?: Document
   /** Called once the popover has finished closing when focus should return to the opener or fallback trigger. */
   onRestoreFocus?: (opener: HTMLElement | null) => void
 }
 
-export interface BrowsePopoverCloseOptions {
+interface BrowsePopoverCloseOptions {
   /** Restore focus to the opener (or fallback trigger) once closed. Set false on outside pointer clicks. */
   restoreFocus?: boolean
 }
@@ -52,12 +53,12 @@ export function mountBrowsePopoverClose(
   let pendingRestoreFocus = false
 
   const isMobileSheet = () => win.matchMedia?.(FULL_SCREEN_QUERY).matches ?? false
-  const prefersReducedMotion = () => win.matchMedia?.(REDUCED_MOTION_QUERY).matches ?? false
+  const isReducedMotion = () => prefersReducedMotion(win)
   const canRunDesktopGpuAnim = () =>
     typeof popover.animate === 'function'
     && typeof popover.showPopover === 'function'
     && !isMobileSheet()
-    && !prefersReducedMotion()
+    && !isReducedMotion()
 
   const enableManualPopoverMode = () => {
     if (
@@ -195,7 +196,7 @@ export function mountBrowsePopoverClose(
     blurActiveInside()
 
     // Environments without real Popover API (jsdom) or reduced-motion close immediately with no timer delay.
-    if (typeof popover.showPopover !== 'function' || prefersReducedMotion()) {
+    if (typeof popover.showPopover !== 'function' || isReducedMotion()) {
       finish()
       return
     }

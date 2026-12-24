@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useReducer, useState } from 'react'
 import { fetchAdminJsonWithRetry, readCachedAdminJson } from '../lib/adminApi'
 
-export interface AdminResourceState<T> {
+interface AdminResourceState<T> {
   errorMessage: string | null
   isLoading: boolean
   payload: T | null

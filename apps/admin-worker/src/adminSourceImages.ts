@@ -2,12 +2,12 @@ interface R2HttpMetadataLike {
   contentType?: string | null
 }
 
-export interface R2ObjectBodyLike {
+interface R2ObjectBodyLike {
   arrayBuffer: () => Promise<ArrayBuffer>
   httpMetadata?: R2HttpMetadataLike
 }
 
-export interface R2WriteBucketLike {
+interface R2WriteBucketLike {
   // Single-key delete for replacing an object; the array form clears every source image of one character during cascade delete.
   delete: (keys: string | string[]) => Promise<unknown>
   get: (key: string) => Promise<R2ObjectBodyLike | null>
@@ -18,7 +18,7 @@ export interface R2WriteBucketLike {
   ) => Promise<unknown>
 }
 
-export interface SavedSourceImage {
+interface SavedSourceImage {
   byteSize: number
   commissionFileName: string
   mimeType: string
@@ -74,7 +74,7 @@ function sniffImageExtension(bytes: Uint8Array): '.jpg' | '.png' | null {
   return null
 }
 
-export function getSourceImageFileNameValidationError(rawValue: string) {
+function getSourceImageFileNameValidationError(rawValue: string) {
   const key = rawValue.trim()
   if (!key || key.length > 180) {
     return 'Image asset key is required and must be 180 characters or fewer.'
@@ -85,7 +85,7 @@ export function getSourceImageFileNameValidationError(rawValue: string) {
   return null
 }
 
-export function buildVersionedSourceImageKey(
+function buildVersionedSourceImageKey(
   sha256: string,
   extension: '.jpg' | '.png',
 ) {

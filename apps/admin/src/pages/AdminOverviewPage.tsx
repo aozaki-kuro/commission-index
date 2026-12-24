@@ -2,18 +2,19 @@ import type { AdminCommissionSearchRow } from '@commission-index/domain'
 import type { KeyboardEvent, ReactNode } from 'react'
 import type { AdminOverviewPayload } from '../lib/adminApi'
 import { IconPencil } from '@tabler/icons-react'
-import { useCallback, useEffect, useReducer, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { buttonStyles } from '../app/ui'
 import { AdminBootstrapStatus } from '../components/AdminBootstrapStatus'
 import { FloatingNotice } from '../components/FloatingNotice'
+import { useWebsiteRebuildStatus } from '../hooks/useWebsiteRebuildStatus'
 import { AdminAnalyticsNotConfiguredError, fetchAdminInterest, fetchAdminLinkClicks, fetchAdminOverviewPayload, getAdminApiBaseUrl, readCachedAdminJson } from '../lib/adminApi'
 import { compareCommissionsByDate, formatCommissionPublicId, getCommissionAccessibleLabel, getCommissionTitle } from '../lib/commissionPresentation'
 import { requestCommissionEdit } from '../lib/editIntent'
-import { isPendingRebuild, subscribeToPendingRebuild } from '../lib/pendingRebuildSignal'
 import { rankPopularCommissions } from '../lib/popularCommissions'
 import { getCommissionSourceImageUrl, readPreviewImageVersion, subscribePreviewImageVersion } from '../lib/sourceImagePreview'
+import { handleTabListKeyDown } from '../lib/tablistKeyboard'
 import { rankUnpublishedInterest } from '../lib/unpublishedInterest'
-import { dismissWebsiteRebuildNotice, getServerWebsiteRebuildState, getWebsiteRebuildState, queueWebsiteRebuild, subscribeToWebsiteRebuild } from '../lib/websiteRebuild'
+import { dismissWebsiteRebuildNotice, queueWebsiteRebuild } from '../lib/websiteRebuild'
 
 interface OverviewState {
   errorMessage: string | null
@@ -138,17 +139,17 @@ const rankingTabs: Array<{ key: RankingKey, label: string }> = [
   { key: 'wanted', label: 'Most wanted' },
   { key: 'popular', label: 'Popular' },
 ]
+const rankingTabKeys: readonly RankingKey[] = rankingTabs.map(tab => tab.key)
 
 export function AdminOverviewPage({ onNavigate }: { onNavigate: (path: string) => void }) {
   const [state, dispatch] = useReducer(overviewReducer, undefined, createInitialOverviewState)
   const [reloadToken, setReloadToken] = useState(0)
-  const rebuild = useSyncExternalStore(subscribeToWebsiteRebuild, getWebsiteRebuildState, getServerWebsiteRebuildState)
-  const isDispatching = rebuild.status === 'pending'
-  const hasPending = useSyncExternalStore(subscribeToPendingRebuild, isPendingRebuild, () => false)
-  // Saved edits after an earlier confirmed rebuild take precedence over displaying the stale success notice.
-  const visibleRebuildStatus = rebuild.status === 'success' && hasPending
-    ? null
-    : rebuild.status
+  const {
+    hasPending,
+    isDispatching,
+    message: rebuildMessage,
+    status: visibleRebuildStatus,
+  } = useWebsiteRebuildStatus()
   const reload = useCallback(() => setReloadToken(value => value + 1), [])
   const [activeRanking, setActiveRanking] = useState<RankingKey>('latest')
   const tablistRef = useRef<HTMLDivElement>(null)
@@ -189,41 +190,53 @@ export function AdminOverviewPage({ onNavigate }: { onNavigate: (path: string) =
   const resolvedSuggestion = payload?.suggestion ?? partialPayload.suggestion ?? null
   const resolvedHealth = payload?.health ?? partialPayload.health ?? null
   const characters = resolvedBootstrap?.characters
-  const count = (value: number | undefined) => value === undefined
-    ? '—'
-    : String(value)
-  const metrics = [
-    {
-      label: 'Commissions',
-      value: count(characters?.reduce((total, row) => total + row.commissionCount, 0)),
-      detail: 'Indexed works',
-    },
-    {
-      label: 'Characters',
-      value: count(characters?.length),
-      detail: `${count(characters?.filter(row => row.status === 'active').length)} active · ${count(characters?.filter(row => row.status !== 'active').length)} archived`,
-    },
-    {
-      label: 'Aliases',
-      value: resolvedAliases
-        ? String(resolvedAliases.characterAliases.length + resolvedAliases.creatorAliases.length + resolvedAliases.keywordAliases.length)
-        : '—',
-      // A fixed caption: one that changed length when data arrived would move the Publish card below it.
-      detail: 'Character, creator & keyword',
-    },
-    {
-      label: 'Featured keywords',
-      value: count(resolvedSuggestion?.featuredKeywords.length),
-      detail: 'Shown as search suggestions',
-    },
-  ]
-  const latest = resolvedBootstrap?.commissionSearchRows.toSorted(compareCommissionsByDate).slice(0, rankingLimit) ?? []
-  const mostWanted = resolvedBootstrap && interest.payload
-    ? rankUnpublishedInterest(resolvedBootstrap.commissionSearchRows, interest.payload.counts, rankingLimit)
-    : []
-  const popular = resolvedBootstrap && linkClicks.payload
-    ? rankPopularCommissions(resolvedBootstrap.commissionSearchRows, linkClicks.payload.clicks, interest.payload?.counts ?? {}, rankingLimit)
-    : []
+  const metrics = useMemo(() => {
+    const count = (value: number | undefined) => value === undefined
+      ? '—'
+      : String(value)
+    return [
+      {
+        label: 'Commissions',
+        value: count(characters?.reduce((total, row) => total + row.commissionCount, 0)),
+        detail: 'Indexed works',
+      },
+      {
+        label: 'Characters',
+        value: count(characters?.length),
+        detail: `${count(characters?.filter(row => row.status === 'active').length)} active · ${count(characters?.filter(row => row.status !== 'active').length)} archived`,
+      },
+      {
+        label: 'Aliases',
+        value: resolvedAliases
+          ? String(resolvedAliases.characterAliases.length + resolvedAliases.creatorAliases.length + resolvedAliases.keywordAliases.length)
+          : '—',
+        // A fixed caption: one that changed length when data arrived would move the Publish card below it.
+        detail: 'Character, creator & keyword',
+      },
+      {
+        label: 'Featured keywords',
+        value: count(resolvedSuggestion?.featuredKeywords.length),
+        detail: 'Shown as search suggestions',
+      },
+    ]
+  }, [characters, resolvedAliases, resolvedSuggestion])
+  const searchRows = resolvedBootstrap?.commissionSearchRows ?? null
+  const latest = useMemo(
+    () => searchRows?.toSorted(compareCommissionsByDate).slice(0, rankingLimit) ?? [],
+    [searchRows],
+  )
+  const mostWanted = useMemo(
+    () => searchRows && interest.payload
+      ? rankUnpublishedInterest(searchRows, interest.payload.counts, rankingLimit)
+      : [],
+    [interest.payload, searchRows],
+  )
+  const popular = useMemo(
+    () => searchRows && linkClicks.payload
+      ? rankPopularCommissions(searchRows, linkClicks.payload.clicks, interest.payload?.counts ?? {}, rankingLimit)
+      : [],
+    [interest.payload, linkClicks.payload, searchRows],
+  )
   const overviewLoading = !payload && state.isLoading
   const openInEdit = (item: AdminCommissionSearchRow) => {
     requestCommissionEdit({ commissionId: item.id, characterId: item.characterId })
@@ -245,22 +258,14 @@ export function AdminOverviewPage({ onNavigate }: { onNavigate: (path: string) =
   )
 
   const handleTabKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const index = rankingTabs.findIndex(tab => tab.key === activeRanking)
-    const nextIndex = event.key === 'ArrowRight'
-      ? (index + 1) % rankingTabs.length
-      : event.key === 'ArrowLeft'
-        ? (index + rankingTabs.length - 1) % rankingTabs.length
-        : event.key === 'Home'
-          ? 0
-          : event.key === 'End'
-            ? rankingTabs.length - 1
-            : null
-    if (nextIndex === null)
-      return
-    event.preventDefault()
-    const next = rankingTabs[nextIndex].key
-    setActiveRanking(next)
-    tablistRef.current?.querySelector<HTMLButtonElement>(`#overview-tab-${next}`)?.focus()
+    handleTabListKeyDown({
+      activeTab: activeRanking,
+      event,
+      getTabId: key => `overview-tab-${key}`,
+      onSelect: setActiveRanking,
+      tablistRef,
+      tabs: rankingTabKeys,
+    })
   }
 
   const panels: Record<RankingKey, { busy: boolean, caption: string | null, content: ReactNode }> = {
@@ -325,7 +330,7 @@ export function AdminOverviewPage({ onNavigate }: { onNavigate: (path: string) =
             : visibleRebuildStatus}
           onDismiss={dismissWebsiteRebuildNotice}
         >
-          {rebuild.message}
+          {rebuildMessage}
         </FloatingNotice>
       )}
 
@@ -353,7 +358,7 @@ export function AdminOverviewPage({ onNavigate }: { onNavigate: (path: string) =
                   : 'status'}
                 className="text-caption text-gray-600 dark:text-gray-400"
               >
-                {rebuild.message ?? (visibleRebuildStatus === 'pending'
+                {rebuildMessage ?? (visibleRebuildStatus === 'pending'
                   ? 'Waiting for the public site to confirm the update.'
                   : null)}
               </p>

@@ -1,9 +1,6 @@
-import { DEFAULT_WEB_LOCALE, normalizeWebLocale, WEB_LOCALES } from '../../../config/locales'
+import { normalizeWebLocale, WEB_LOCALES } from '../../../config/locales'
 
-export const HOME_LOCALES = WEB_LOCALES
-export type HomeLocale = (typeof HOME_LOCALES)[number]
-
-export const DEFAULT_HOME_LOCALE: HomeLocale = DEFAULT_WEB_LOCALE
+type HomeLocale = (typeof WEB_LOCALES)[number]
 
 export interface HomeLocaleOption {
   locale: HomeLocale
@@ -327,7 +324,7 @@ export function getHomeLocaleMessages(locale?: string | null) {
   return HOME_LOCALE_MESSAGES[normalizeHomeLocale(locale)]
 }
 
-export const HOME_LOCALE_SWITCH_ITEMS = HOME_LOCALES.map(locale => ({
+export const HOME_LOCALE_SWITCH_ITEMS = WEB_LOCALES.map(locale => ({
   locale,
   label: HOME_LOCALE_MESSAGES[locale].localeLabel,
 }))

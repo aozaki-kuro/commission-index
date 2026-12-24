@@ -47,19 +47,16 @@ describe('mountCommissionSearchIsland', () => {
     const cleanup = mountCommissionSearchIsland({ importController })
     expect(importController).not.toHaveBeenCalled()
 
-    vi.advanceTimersByTime(SEARCH_ISLAND_IDLE_FALLBACK_DELAY_MS)
-    await vi.waitFor(() => {
-      expect(initSearchController).toHaveBeenCalledTimes(1)
-    })
+    await vi.advanceTimersByTimeAsync(SEARCH_ISLAND_IDLE_FALLBACK_DELAY_MS)
+    expect(initSearchController).toHaveBeenCalledTimes(1)
     cleanup()
 
     const initEarly = vi.fn(() => vi.fn())
     const importEarly = vi.fn(async () => ({ initSearchController: initEarly }))
     const cleanupEarly = mountCommissionSearchIsland({ importController: importEarly })
     document.getElementById('commission-search-input')!.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
-    await vi.waitFor(() => {
-      expect(initEarly).toHaveBeenCalledTimes(1)
-    })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(initEarly).toHaveBeenCalledTimes(1)
     cleanupEarly()
   })
 
@@ -70,12 +67,11 @@ describe('mountCommissionSearchIsland', () => {
     })
 
     document.querySelector<HTMLElement>('[data-keyword="Summer"]')!.click()
-    await vi.waitFor(() => {
-      expect(initSearchController).toHaveBeenCalledWith(
-        document.getElementById('commission-search'),
-        { pendingKeyword: 'Summer' },
-      )
-    })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(initSearchController).toHaveBeenCalledWith(
+      document.getElementById('commission-search'),
+      { pendingKeyword: 'Summer' },
+    )
     cleanup()
 
     mountSearchDom()
@@ -84,12 +80,11 @@ describe('mountCommissionSearchIsland', () => {
       importController: async () => ({ initSearchController: initBrowse }),
     })
     document.querySelector<HTMLElement>('[data-browse-term="Rain"]')!.click()
-    await vi.waitFor(() => {
-      expect(initBrowse).toHaveBeenCalledWith(
-        document.getElementById('commission-search'),
-        { pendingKeyword: 'Rain', pendingScope: 'Aster' },
-      )
-    })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(initBrowse).toHaveBeenCalledWith(
+      document.getElementById('commission-search'),
+      { pendingKeyword: 'Rain', pendingScope: 'Aster' },
+    )
     cleanupBrowse()
   })
 
@@ -120,14 +115,13 @@ describe('mountCommissionSearchIsland', () => {
       bubbles: true,
       cancelable: true,
     }))
-    await vi.waitFor(() => {
-      expect(initModK).toHaveBeenCalledWith(
-        document.getElementById('commission-search'),
-        {
-          pendingOpen: { toggle: false },
-        },
-      )
-    })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(initModK).toHaveBeenCalledWith(
+      document.getElementById('commission-search'),
+      {
+        pendingOpen: { toggle: false },
+      },
+    )
     cleanupModK()
 
     mountSearchDom()
@@ -152,14 +146,13 @@ describe('mountCommissionSearchIsland', () => {
     delete document.documentElement.dataset.ageGateOpen
 
     document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true }))
-    await vi.waitFor(() => {
-      expect(initSlash).toHaveBeenCalledWith(
-        document.getElementById('commission-search'),
-        {
-          pendingOpen: { toggle: false },
-        },
-      )
-    })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(initSlash).toHaveBeenCalledWith(
+      document.getElementById('commission-search'),
+      {
+        pendingOpen: { toggle: false },
+      },
+    )
     cleanupSlash()
   })
 
@@ -175,14 +168,13 @@ describe('mountCommissionSearchIsland', () => {
     popover.dispatchEvent(new Event('beforetoggle'))
     popover.dispatchEvent(toggleEvent)
 
-    await vi.waitFor(() => {
-      expect(initNative).toHaveBeenCalledWith(
-        document.getElementById('commission-search'),
-        {
-          pendingOpen: {},
-        },
-      )
-    })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(initNative).toHaveBeenCalledWith(
+      document.getElementById('commission-search'),
+      {
+        pendingOpen: {},
+      },
+    )
     cleanup()
   })
 })

@@ -64,9 +64,10 @@ describe('ageGate decision and mount', () => {
 
   it('opens the gate when unconfirmed, marks ancestors siblings inert, and unlocks on confirm', () => {
     const events: boolean[] = []
-    window.addEventListener(AGE_GATE_STATE_EVENT, (e) => {
+    const onGateState = (e: Event) => {
       events.push((e as CustomEvent<{ open: boolean }>).detail.open)
-    })
+    }
+    window.addEventListener(AGE_GATE_STATE_EVENT, onGateState)
 
     const cleanup = mountAgeGate()!
     const root = document.querySelector<HTMLElement>('[data-age-gate-root]')!
@@ -87,6 +88,7 @@ describe('ageGate decision and mount', () => {
     expect(alreadyInert.hasAttribute('inert')).toBe(true)
     expect(Number(localStorage.getItem(CONFIRMED_AGE_KEY))).toBeGreaterThan(0)
     expect(events).toEqual([true, false])
+    window.removeEventListener(AGE_GATE_STATE_EVENT, onGateState)
     cleanup()
   })
 
