@@ -11,7 +11,7 @@ import {
   subscribePreviewImageVersion,
 } from '../../lib/sourceImagePreview'
 
-const gridStyles = 'grid grid-cols-2 gap-3 @min-[40rem]/thumbnails:grid-cols-3 @min-[62rem]/thumbnails:grid-cols-4 @min-[78rem]/thumbnails:grid-cols-5'
+const gridStyles = 'grid grid-cols-1 gap-3 @min-[16rem]/thumbnails:grid-cols-2 @min-[40rem]/thumbnails:grid-cols-3 @min-[62rem]/thumbnails:grid-cols-4 @min-[78rem]/thumbnails:grid-cols-5'
 
 /** Source images are 1280×525; reserve the same box before/after load for stable lazy layout. */
 const thumbnailImageWidth = 1280

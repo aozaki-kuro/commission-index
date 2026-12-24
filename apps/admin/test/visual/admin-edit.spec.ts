@@ -12,8 +12,11 @@ test('edit page stays visually stable', async ({ page }, testInfo) => {
   await mockAdminApi(page)
   await page.goto('/edit')
   await page.getByRole('heading', { level: 1, name: 'Create & Edit' }).waitFor()
-  // Fixture data renders after the heading; capture only once a character row is present.
+  // Fixture data renders expanded character sections and thumbnails immediately; wait until images finish loading.
   await expect(page.locator('[data-character-section]').filter({ hasText: 'Aster' })).toBeVisible()
+  await expect(page.getByRole('combobox', { name: 'Filter by character', exact: true })).toHaveText('All characters (3)')
+  await expect(page.locator('[data-commission-id] img')).toHaveCount(3)
+  await expect.poll(() => page.locator('[data-commission-id] img').evaluateAll(images => images.every(image => image instanceof HTMLImageElement && image.complete && image.naturalWidth > 0))).toBe(true)
   await prepareStablePage(page)
 
   await expect(getAdminPageContainer(page)).toHaveScreenshot('admin-edit-page.png', {

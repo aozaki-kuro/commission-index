@@ -215,6 +215,7 @@ interface ConfirmAlertDialogProps {
   confirmLabel: string
   description: string
   detail?: React.ReactNode
+  fallbackReturnFocusRef?: React.RefObject<HTMLElement | null>
   onCancel: () => void
   onConfirm: () => void
   open: boolean
@@ -228,6 +229,7 @@ function ConfirmAlertDialog({
   confirmLabel,
   description,
   detail,
+  fallbackReturnFocusRef,
   onCancel,
   onConfirm,
   open,
@@ -236,15 +238,23 @@ function ConfirmAlertDialog({
   title,
 }: ConfirmAlertDialogProps) {
   const cancelButtonRef = React.useRef<HTMLButtonElement | null>(null)
+  const hasReturnFocusTarget = Boolean(returnFocusRef || fallbackReturnFocusRef)
+
+  const resolveReturnFocusTarget = () => {
+    if (returnFocusRef?.current?.isConnected) {
+      return returnFocusRef.current
+    }
+    if (fallbackReturnFocusRef?.current?.isConnected) {
+      return fallbackReturnFocusRef.current
+    }
+    return null
+  }
 
   const handleClose = () => {
     if (pending) {
       return
     }
     onCancel()
-    if (returnFocusRef) {
-      window.setTimeout(() => returnFocusRef.current?.focus(), 0)
-    }
   }
 
   return (
@@ -264,10 +274,13 @@ function ConfirmAlertDialog({
           event.preventDefault()
           cancelButtonRef.current?.focus()
         }}
-        onCloseAutoFocus={returnFocusRef
+        onCloseAutoFocus={hasReturnFocusTarget
           ? (event) => {
-              event.preventDefault()
-              returnFocusRef.current?.focus()
+              const target = resolveReturnFocusTarget()
+              if (target) {
+                event.preventDefault()
+                target.focus()
+              }
             }
           : undefined}
         onEscapeKeyDown={(event) => {

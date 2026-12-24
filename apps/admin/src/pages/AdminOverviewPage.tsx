@@ -181,6 +181,7 @@ export function AdminOverviewPage() {
   const drawerDiscardGuardRef = useRef<DiscardGuard | null>(null)
   const activeRankingRef = useRef<RankingKey>(activeRanking)
   const loadingCommissionIdRef = useRef<number | null>(null)
+  const pendingEditItemRef = useRef<AdminCommissionSearchRow | null>(null)
   const isOverviewLoadingRef = useRef(state.isLoading)
   const lastOpenedRef = useRef<{ commissionId: number, tab: RankingKey } | null>(null)
   const pendingFocusRestoreRef = useRef<{ commissionId: number, tab: RankingKey } | null>(null)
@@ -204,6 +205,7 @@ export function AdminOverviewPage() {
       mountedRef.current = false
       openRequestSeqRef.current += 1
       activeEditSessionSeqRef.current = null
+      pendingEditItemRef.current = null
     }
   }, [])
 
@@ -214,8 +216,6 @@ export function AdminOverviewPage() {
   useEffect(() => {
     isOverviewLoadingRef.current = state.isLoading
   }, [state.isLoading])
-
-  useEffect(() => subscribeToDataUpdates(reloadOverview), [reloadOverview])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -317,6 +317,7 @@ export function AdminOverviewPage() {
   const cancelPendingOpen = useCallback(() => {
     openRequestSeqRef.current += 1
     loadingCommissionIdRef.current = null
+    pendingEditItemRef.current = null
     setLoadingCommissionId(null)
     setLoadError(null)
   }, [])
@@ -340,6 +341,7 @@ export function AdminOverviewPage() {
     openRequestSeqRef.current = seq
     pendingFocusRestoreRef.current = null
     loadingCommissionIdRef.current = item.id
+    pendingEditItemRef.current = item
     setLoadingCommissionId(item.id)
     setLoadError(null)
 
@@ -353,6 +355,7 @@ export function AdminOverviewPage() {
         }
         const found = commissions.find(commission => commission.id === item.id)
         loadingCommissionIdRef.current = null
+        pendingEditItemRef.current = null
         setLoadingCommissionId(null)
         if (found) {
           lastOpenedRef.current = { commissionId: item.id, tab: activeRankingRef.current }
@@ -374,6 +377,7 @@ export function AdminOverviewPage() {
           return
         }
         loadingCommissionIdRef.current = null
+        pendingEditItemRef.current = null
         setLoadingCommissionId(null)
         setLoadError({
           item,
@@ -384,6 +388,16 @@ export function AdminOverviewPage() {
         })
       })
   }, [reloadOverview])
+
+  const handleExternalDataUpdate = useCallback(() => {
+    reloadOverview()
+    const pendingItem = pendingEditItemRef.current
+    if (pendingItem) {
+      fetchAndOpenCommission(pendingItem)
+    }
+  }, [fetchAndOpenCommission, reloadOverview])
+
+  useEffect(() => subscribeToDataUpdates(handleExternalDataUpdate), [handleExternalDataUpdate])
 
   const handleOpenCommission = useCallback((item: AdminCommissionSearchRow) => {
     if (editingCommission?.id === item.id || loadingCommissionIdRef.current === item.id) {
@@ -585,7 +599,7 @@ export function AdminOverviewPage() {
             <button
               type="button"
               onClick={() => handleOpenCommission(loadError.item)}
-              className="mt-2 rounded-sm font-medium underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2"
+              className="mt-2 inline-flex items-center rounded-sm font-medium underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2 pointer-coarse:min-h-11"
             >
               Try again
             </button>
@@ -801,7 +815,7 @@ function CommissionCard({
         className={cn(
           'group admin-surface flex h-full w-full min-w-0 flex-col overflow-hidden rounded-xl border text-left transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2',
           isSelected
-            ? 'border-blue-500 ring-2 ring-blue-500 dark:border-blue-400 dark:ring-blue-400'
+            ? 'border-blue-500 dark:border-blue-400'
             : isLoading
               ? 'cursor-progress border-gray-400 dark:border-gray-600'
               : 'border-gray-200 hover:border-gray-400 dark:border-gray-800 dark:hover:border-gray-600',

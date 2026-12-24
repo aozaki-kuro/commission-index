@@ -45,22 +45,23 @@ test('create drawer stays visually stable', async ({ page }, testInfo) => {
   })
 })
 
-test('new character dialog stays visually stable', async ({ page }, testInfo) => {
+test('character manager dialog stays visually stable', async ({ page }, testInfo) => {
   skipUnlessProject(testInfo, ADMIN_PROJECT_NAME)
   await mockAdminApi(page)
   await page.goto('/edit')
   await page.getByRole('heading', { level: 1, name: 'Create & Edit' }).waitFor()
   await page.getByRole('button', { name: 'More actions', exact: true }).click()
-  await page.getByRole('menuitem', { name: 'New character', exact: true }).click()
-  const dialog = page.getByRole('dialog', { name: 'New character' })
+  await page.getByRole('menuitem', { name: 'Characters', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Manage characters' })
   await expect(dialog).toBeVisible()
+  await dialog.evaluate(element => Promise.all(element.getAnimations().map(animation => animation.finished)))
   await prepareStablePage(page)
 
-  await expect(dialog).toHaveScreenshot('admin-create-character-dialog.png', {
+  await expect(dialog).toHaveScreenshot('admin-character-manager-dialog.png', {
     animations: 'disabled',
     caret: 'hide',
   })
-  await expect(dialog.getByRole('textbox', { name: 'Name', exact: true })).toBeVisible()
+  await expect(dialog.getByRole('textbox', { name: 'New character name', exact: true })).toBeVisible()
   await expect.poll(() => dialog.evaluate(element => element.contains(document.activeElement))).toBe(true)
   await dialog.getByRole('button', { name: 'Close', exact: true }).click()
   await expect(dialog).toBeHidden()

@@ -5,7 +5,7 @@ import type {
 } from '@commission-index/domain'
 import type { RefObject } from 'react'
 import type { DiscardGuard } from './CommissionSheetDrawer'
-import { useRef } from 'react'
+import { useRef, useState } from 'react'
 import {
   formatCommissionPublicId,
   getCommissionAccessibleLabel,
@@ -38,7 +38,15 @@ export function CommissionEditDrawer({
   onSaveSuccess,
   open,
 }: CommissionEditDrawerProps) {
-  // 关闭动画期间保留上一次的 commission 数据，防止内容塌缩
+  // 关闭动画期间保留上一次的 commission 数据，防止内容塌缩；每次重新打开递增 openSession 避免 150ms 内重开复用已丢弃草稿
+  const [openSession, setOpenSession] = useState(() => (open ? 1 : 0))
+  const [previousOpen, setPreviousOpen] = useState(open)
+  if (open !== previousOpen) {
+    setPreviousOpen(open)
+    if (open) {
+      setOpenSession(openSession + 1)
+    }
+  }
   const lastCommissionRef = useRef<CommissionRow | null>(null)
   if (commission) {
     lastCommissionRef.current = commission
@@ -82,7 +90,7 @@ export function CommissionEditDrawer({
     >
       {({ onDirtyChange, onRequestClose }) => displayCommission && (
         <CommissionEditForm
-          key={displayCommission.id}
+          key={`${displayCommission.id}:${openSession}`}
           characters={characters}
           commission={displayCommission}
           commissionSearchRows={commissionSearchRows}

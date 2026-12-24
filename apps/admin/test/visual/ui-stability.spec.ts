@@ -220,8 +220,8 @@ test.describe('HiDPI 2560x1440 DPR2 light', () => {
       }
       await waitForMaintenanceReady(page, route.path)
       if (route.path === '/edit') {
-        await page.locator('[data-character-section]').first().locator('button[aria-controls$="-panel"]').click()
-        await expect(page.locator('[data-commission-id]')).toHaveCount(18)
+        await expect(page.locator('[data-character-id="1"] [data-commission-id]')).toHaveCount(18)
+        await expect(page.locator('[data-commission-id]')).toHaveCount(19)
       }
       const boundaries = await collectWorkspaceBoundaries(page)
       measurements.push({ path: route.path, boundaries })
@@ -239,7 +239,7 @@ test.describe('HiDPI 2560x1440 DPR2 light', () => {
         expect(Math.abs(boundaries[name].right - boundaries.header.right)).toBeLessThanOrEqual(1)
       }
       if (route.path === '/edit') {
-        const cards = await page.locator('[data-commission-id]').evaluateAll(elements => elements.map(element => element.getBoundingClientRect().top))
+        const cards = await page.locator('[data-character-id="1"] [data-commission-id]').evaluateAll(elements => elements.map(element => element.getBoundingClientRect().top))
         expect(cards.filter(top => Math.abs(top - cards[0]) < 1)).toHaveLength(5)
       }
     }
@@ -253,9 +253,8 @@ test('legacy /create redirect and create/edit drawers align fields, float notice
   await page.goto('/create')
   await expect(page).toHaveURL(/\/edit$/)
 
-  // Open Edit drawer: verify short ID placement, alignment, part toggle, floating error, and backdrop discard with menu open.
+  // Open Edit drawer directly from the expanded gallery: verify short ID placement, alignment, part toggle, floating error, and backdrop discard with menu open.
   const firstSection = page.locator('[data-character-section]').first()
-  await firstSection.locator('button[aria-controls$="-panel"]').click()
   await firstSection.locator('[data-commission-id]').click()
   const editDialog = page.getByRole('dialog')
   await page.evaluate(() => document.fonts.ready)
@@ -320,8 +319,8 @@ test('legacy /create redirect and create/edit drawers align fields, float notice
   await page.getByRole('alertdialog', { name: 'Discard unsaved changes?' }).getByRole('button', { name: 'Discard', exact: true }).click()
 })
 
-test('cold character headers, expanded grid, and lazy search preserve geometry', async ({ page }) => {
-  const control = await mockApi(page, 7)
+test('cold character sections, character filter, and orthogonal search preserve geometry without secondary fetches', async ({ page }) => {
+  const control = await mockApi(page, 5)
   const gate = deferred()
   control.bootstrapGate = gate.promise
   await page.setViewportSize({ width: 320, height: 1000 })
@@ -334,37 +333,49 @@ test('cold character headers, expanded grid, and lazy search preserve geometry',
     await Promise.all(document.getAnimations().filter(animation => animation.playState === 'running' && animation.effect?.getTiming().iterations !== Infinity).map(animation => animation.finished.catch(() => {})))
   })
   const skeletonBox = await skeleton.boundingBox()
+  const skeletonHeaderBox = await skeleton.locator(':scope > div').first().boundingBox()
   gate.resolve()
   await waitForMaintenanceReady(page, '/edit')
   const first = page.locator('[data-character-id="1"]')
-  const headerBox = await first.boundingBox()
-  expect(Math.abs(headerBox!.height - skeletonBox!.height)).toBeLessThanOrEqual(1)
-  expect(Math.abs(headerBox!.width - skeletonBox!.width)).toBeLessThanOrEqual(1)
+  const sectionBox = await first.boundingBox()
+  const headerBox = await first.locator('header').boundingBox()
+  expect(Math.abs(headerBox!.height - skeletonHeaderBox!.height)).toBeLessThanOrEqual(1)
+  expect(Math.abs(headerBox!.width - skeletonHeaderBox!.width)).toBeLessThanOrEqual(1)
+  expect(Math.abs(sectionBox!.height - skeletonBox!.height)).toBeLessThanOrEqual(1)
+  expect(Math.abs(sectionBox!.width - skeletonBox!.width)).toBeLessThanOrEqual(1)
+  expect(control.characterRequests).toBe(0)
 
-  // Expanded character grid keeps the following section y stable; search stays lazy until clicking a result.
+  // Character filter Select and search compose orthogonally with zero secondary character-commission requests.
   await page.setViewportSize({ width: 768, height: 1000 })
   await page.addStyleTag({ content: 'html { font-size: 100%; }' })
-  const charGate = deferred()
-  control.characterGate = charGate.promise
-  const following = page.locator('[data-character-section]').nth(1)
-  await first.locator('button[aria-controls$="-panel"]').click()
-  await expect.poll(() => control.characterRequests).toBe(1)
-  const yBefore = await following.evaluate(element => element.getBoundingClientRect().y + window.scrollY)
-  charGate.resolve()
-  await expect(first.locator('[data-commission-id]')).toHaveCount(7)
-  expect(await following.evaluate(element => element.getBoundingClientRect().y + window.scrollY)).toBeCloseTo(yBefore, 1)
+  await expect(first.locator('[data-commission-id]')).toHaveCount(5)
+  await expect(page.locator('[data-character-id="2"] [data-commission-id]')).toHaveCount(1)
 
-  const requests = control.characterRequests
-  await page.getByRole('searchbox', { name: 'Search commissions' }).fill('Character 2')
-  const matchButton = page.getByRole('button').filter({ hasText: 'Character 2 ·' })
-  await expect(matchButton).toBeVisible()
-  expect(control.characterRequests).toBe(requests)
-  await matchButton.click()
+  const characterFilter = page.getByRole('combobox', { name: 'Filter by character', exact: true })
+  await expect(characterFilter).toHaveText('All characters (6)')
+  await characterFilter.click()
+  await page.getByRole('option', { name: 'Character 2 (1)', exact: true }).click()
+  await expect(page.locator('[data-character-id="1"]')).toHaveCount(0)
+  await expect(page.locator('[data-character-id="2"]')).toBeVisible()
+
+  const search = page.getByRole('searchbox', { name: 'Search commissions' })
+  await search.fill('Character 1')
+  await expect(page.getByText('No commissions match the current query.')).toBeVisible()
+  await page.getByRole('button', { name: 'Show all characters', exact: true }).click()
+  await expect(characterFilter).toHaveText('All characters (6)')
+  await expect(first.locator('[data-commission-id]')).toHaveCount(5)
+  await expect(page.locator('[data-character-id="2"]')).toHaveCount(0)
+
+  await search.fill('Character 2')
+  const matchCard = page.locator('[data-character-id="2"] [data-commission-id]')
+  await expect(matchCard).toHaveCount(1)
+  expect(control.characterRequests).toBe(0)
+  await matchCard.click()
   await expect(page.getByRole('dialog')).toBeVisible()
-  expect(control.characterRequests).toBe(requests + 1)
+  expect(control.characterRequests).toBe(0)
 })
 
-test('normal motion retains page, disclosure and dialog animations', async ({ page }) => {
+test('normal motion retains page and dialog animations', async ({ page }) => {
   await mockApi(page)
   await page.emulateMedia({ reducedMotion: 'no-preference' })
   await page.goto('/')
@@ -372,8 +383,6 @@ test('normal motion retains page, disclosure and dialog animations', async ({ pa
   await page.getByRole('link', { name: 'Create & Edit', exact: true }).click()
   await expect(page.locator('#admin-content > div')).toHaveCSS('animation-name', 'tabFade')
   const first = page.locator('[data-character-section]').first()
-  await first.locator('button[aria-controls$="-panel"]').click()
-  await expect(first.locator('[id$="-panel"]')).toHaveCSS('transition-duration', '0.2s')
   await first.locator('[data-commission-id]').click()
   await expect(page.getByRole('dialog')).toHaveCSS('animation-name', 'dialog-content-in')
   await page.emulateMedia({ reducedMotion: 'reduce' })
@@ -385,25 +394,27 @@ test('reload restores a long-list anchor after delayed data without another scro
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/edit')
   const first = page.locator('[data-character-section]').first()
-  await first.locator('button[aria-controls$="-panel"]').click()
   await expect(first.locator('[data-commission-id]')).toHaveCount(30)
+  expect(control.characterRequests).toBe(0)
   await page.evaluate(() => document.fonts.ready)
   await page.evaluate(() => window.scrollTo(0, 1200))
   await expect.poll(() => page.evaluate(() => JSON.parse(sessionStorage.getItem('admin-dashboard-scroll') ?? '{}').top)).toBe(1200)
   const anchor = await page.evaluate(() => JSON.parse(sessionStorage.getItem('admin-dashboard-scroll')!).anchor as { id: number, offset: number })
+  const bootstrapBeforeReload = control.bootstrapRequests
   const gate = deferred()
-  control.characterGate = gate.promise
+  control.bootstrapGate = gate.promise
   await page.reload()
-  await expect.poll(() => control.characterRequests).toBe(2)
+  await expect.poll(() => control.bootstrapRequests).toBeGreaterThan(bootstrapBeforeReload)
   gate.resolve()
   await expect(first.locator('[data-commission-id]')).toHaveCount(30)
   await expect.poll(() => page.locator(`[data-commission-id="${anchor.id}"]`).evaluate(element => element.getBoundingClientRect().top)).toBeCloseTo(anchor.offset, 0)
+  expect(control.characterRequests).toBe(0)
   const restoredTop = await page.evaluate(() => window.scrollY)
   await page.mouse.wheel(0, 100)
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(restoredTop)
 })
 
-test('character rename cancel, archive reorder roundtrip, and doubled mobile text keep archived status icon visible', async ({ page }) => {
+test('character manager rename cancel, archive reorder roundtrip, menu stacking, and doubled mobile text stay usable', async ({ page }) => {
   const width = 320
   const control = await mockApi(page)
   await page.route('**/api/admin/characters/order', async (route) => {
@@ -418,41 +429,60 @@ test('character rename cancel, archive reorder roundtrip, and doubled mobile tex
   await page.emulateMedia({ colorScheme: 'dark' })
   await page.goto('/edit')
 
-  // Rename cancel leaves mutations untouched.
-  await page.getByRole('button', { name: 'More actions for Character 1', exact: true }).click()
-  await page.getByRole('menuitem', { name: 'Rename', exact: true }).click()
-  const input = page.getByRole('textbox', { name: 'Name for Character 1', exact: true })
+  // Open CharacterManagerDialog, verify row menu renders visibly above the sheet dialog, and verify rename cancel leaves mutations untouched.
+  await page.getByRole('button', { name: 'More actions', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Characters', exact: true }).click()
+  const managerDialog = page.getByRole('dialog', { name: 'Manage characters' })
+  await expect(managerDialog).toBeVisible()
+
+  await managerDialog.getByRole('button', { name: 'More actions for Character 1', exact: true }).click()
+  const renameMenuItem = page.getByRole('menuitem', { name: 'Rename', exact: true })
+  await expect(renameMenuItem).toBeVisible()
+  const menuHitOnTop = await renameMenuItem.evaluate((element) => {
+    const box = element.getBoundingClientRect()
+    const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)
+    return Boolean(hit && (hit === element || element.contains(hit)))
+  })
+  expect(menuHitOnTop).toBe(true)
+
+  await renameMenuItem.click()
+  const input = managerDialog.getByRole('textbox', { name: 'Name for Character 1', exact: true })
   await input.fill('Cancelled name')
-  await page.getByRole('button', { name: 'Cancel renaming Character 1', exact: true }).click()
+  await managerDialog.getByRole('button', { name: 'Cancel renaming Character 1', exact: true }).click()
   await expect(input).toHaveCount(0)
   expect(control.mutations).toHaveLength(0)
 
-  // Archive Character 2 and verify long archived name with 200% text has no clipping/overflow.
-  await page.getByRole('button', { name: 'More actions', exact: true }).click()
-  await page.getByRole('menuitem', { name: 'Reorder characters', exact: true }).click()
-  await page.getByRole('button', { name: 'Move Character 2 down', exact: true }).focus()
+  // Archive Character 2 using permanent reorder buttons and keyboard Enter, then restore it.
+  const bootstrapBeforeArchive = control.bootstrapRequests
+  await managerDialog.getByRole('button', { name: 'Move Character 2 down', exact: true }).focus()
   await page.keyboard.press('Enter')
-  await expect.poll(() => control.bootstrapRequests).toBe(2)
+  await expect.poll(() => control.bootstrapRequests).toBe(bootstrapBeforeArchive + 1)
 
-  const secondCharacter = page.locator('[data-character-id="2"]')
-  await expect(secondCharacter).toHaveAttribute('data-character-status', 'archived')
-  await expect(secondCharacter.locator('[data-character-status-icon]')).toBeVisible()
-  await expect(page.locator('[data-stale-divider]')).toHaveText('Archived (1)')
+  const secondRow = managerDialog.locator('[data-character-manage-id="2"]')
+  await expect(secondRow).toHaveAttribute('data-character-status', 'archived')
+  await expect(secondRow.locator('[data-character-status-icon]')).toBeVisible()
+  await expect(managerDialog.locator('[data-stale-divider]')).toHaveText('Archived (1)')
 
-  // Restore Character 2, then verify doubled-text long archived layout independently.
-  await page.getByRole('button', { name: 'Move Character 2 up', exact: true }).focus()
+  const bootstrapBeforeRestore = control.bootstrapRequests
+  await managerDialog.getByRole('button', { name: 'Move Character 2 up', exact: true }).focus()
   await page.keyboard.press('Enter')
-  await expect.poll(() => control.bootstrapRequests).toBe(3)
-  await expect(secondCharacter).toHaveAttribute('data-character-status', 'active')
+  await expect.poll(() => control.bootstrapRequests).toBe(bootstrapBeforeRestore + 1)
+  await expect(secondRow).toHaveAttribute('data-character-status', 'active')
 
+  await managerDialog.getByRole('button', { name: 'Done', exact: true }).click()
+  await expect(managerDialog).toBeHidden()
+
+  // Verify doubled-text long archived character layout on both the main /edit page (with filter Select) and inside CharacterManagerDialog.
   control.archivedCharacter = true
   control.secondCharacterName = 'A very long archived character name '.repeat(5)
   await page.reload()
   await waitForMaintenanceReady(page, '/edit')
   await page.addStyleTag({ content: 'html { font-size: 200%; }' })
   await page.evaluate(() => document.fonts.ready)
+
+  const secondCharacter = page.locator('[data-character-id="2"]')
   await secondCharacter.locator('[data-character-status-icon]').scrollIntoViewIfNeeded()
-  const layout = await secondCharacter.evaluate((element) => {
+  const mainLayout = await secondCharacter.evaluate((element) => {
     const bounds = element.getBoundingClientRect()
     const icon = element.querySelector<SVGSVGElement>('[data-character-status-icon]')!.getBoundingClientRect()
     return {
@@ -460,8 +490,59 @@ test('character rename cancel, archive reorder roundtrip, and doubled mobile tex
       iconInside: icon.left >= bounds.left && icon.right <= bounds.right,
     }
   })
-  expect(layout.documentWidth).toBe(width)
-  expect(layout.iconInside).toBe(true)
+  expect(mainLayout.documentWidth).toBeLessThanOrEqual(width)
+  expect(mainLayout.iconInside).toBe(true)
+
+  const filterSelect = page.getByRole('combobox', { name: 'Filter by character', exact: true })
+  await filterSelect.scrollIntoViewIfNeeded()
+  await filterSelect.click()
+  await page.getByRole('option', {
+    name: new RegExp(`^${control.secondCharacterName.trim()}`),
+  }).click()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+  const mainClipped = await page.locator('main button, main a').evaluateAll(elements => elements.filter(element => element instanceof HTMLElement && element.offsetWidth > 0 && element.scrollWidth > element.clientWidth + 1).map(element => element.textContent?.trim()))
+  expect(mainClipped).toEqual([])
+
+  await page.getByRole('button', { name: 'More actions', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Characters', exact: true }).click()
+  await expect(managerDialog).toBeVisible()
+  await secondRow.locator('[data-character-status-icon]').scrollIntoViewIfNeeded()
+  const dialogLayout = await secondRow.evaluate((element) => {
+    const bounds = element.getBoundingClientRect()
+    const icon = element.querySelector<SVGSVGElement>('[data-character-status-icon]')!.getBoundingClientRect()
+    const dialog = element.closest('[role="dialog"]')!
+    const clipped = [
+      ...dialog.querySelectorAll('button'),
+    ].filter(button => button.offsetWidth > 0 && button.scrollWidth > button.clientWidth + 1).map(button => button.textContent?.trim())
+    return {
+      clipped,
+      dialogWidth: dialog.scrollWidth,
+      documentWidth: document.documentElement.scrollWidth,
+      iconInside: icon.left >= bounds.left && icon.right <= bounds.right,
+    }
+  })
+  expect(dialogLayout.documentWidth).toBeLessThanOrEqual(width)
+  expect(dialogLayout.dialogWidth).toBeLessThanOrEqual(width)
+  expect(dialogLayout.iconInside).toBe(true)
+  expect(dialogLayout.clipped).toEqual([])
+
+  // Short mobile viewport (320×568) at 200% text zoom keeps the scrollable body usable, last row actions reachable, and Done clickable.
+  await page.setViewportSize({ width, height: 568 })
+  const scrollBodyHeight = await managerDialog.locator('.overflow-y-auto').evaluate(element => element.clientHeight)
+  expect(scrollBodyHeight).toBeGreaterThanOrEqual(100)
+  const lastRowActions = secondRow.getByRole('button', { name: /^More actions for / })
+  await lastRowActions.scrollIntoViewIfNeeded()
+  await expect(lastRowActions).toBeInViewport()
+  await lastRowActions.click()
+  await expect(page.getByRole('menuitem', { name: 'Rename', exact: true })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(managerDialog).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+
+  const doneButton = managerDialog.getByRole('button', { name: 'Done', exact: true })
+  await expect(doneButton).toBeInViewport()
+  await doneButton.click()
+  await expect(managerDialog).toBeHidden()
 })
 
 test('overview keeps publish card stable at 390px and 320px and queues publishing once', async ({ page }) => {

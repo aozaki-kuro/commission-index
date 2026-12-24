@@ -289,7 +289,8 @@ describe('admin overview inline editing lifecycle', () => {
     })
     expect(card1.getAttribute('aria-busy')).toBeNull()
     expect(card1.className).toContain('border-blue-500')
-    expect(card1.className).toContain('ring-blue-500')
+    expect(card1.className).toContain('dark:border-blue-400')
+    expect(card1.className).not.toContain('ring-')
     expect(card1.className).not.toContain('hover:border-gray-400')
 
     // Clicking the already-open card is a no-op.
@@ -629,6 +630,67 @@ describe('admin overview inline editing lifecycle', () => {
     expect(api.fetchLinkClicks).toHaveBeenCalledTimes(1)
     expect(dom.container.querySelector('[role="dialog"]')?.getAttribute('data-editing-id')).toBe('1')
     expect(dom.container.querySelector('[role="dialog"]')?.getAttribute('data-creator')).toBe('Artist One')
+  })
+
+  it('invalidates and re-fetches an in-flight card open when a cross-tab update arrives, without touching already-open drawers', async () => {
+    await renderPage()
+
+    let resolveStale!: (rows: CommissionRow[]) => void
+    let resolveFresh!: (rows: CommissionRow[]) => void
+    api.fetchCharacterCommissions
+      .mockImplementationOnce(() => new Promise<CommissionRow[]>((resolve) => {
+        resolveStale = resolve
+      }))
+      .mockImplementationOnce(() => new Promise<CommissionRow[]>((resolve) => {
+        resolveFresh = resolve
+      }))
+
+    await act(async () => getCard('latest', 1)!.click())
+    expect(api.fetchCharacterCommissions).toHaveBeenCalledTimes(1)
+    expect(dom.container.querySelector('[role="dialog"]')).toBeNull()
+
+    // Cross-tab update invalidates the in-flight detail request and starts a fresh fetch.
+    await act(async () => {
+      for (const listener of api.dataUpdateListeners) {
+        listener()
+      }
+    })
+    expect(api.fetchCharacterCommissions).toHaveBeenCalledTimes(2)
+
+    // Pre-update response must be ignored.
+    await act(async () => {
+      resolveStale([
+        {
+          ...baseCommissions[0]!,
+          creatorName: 'Stale Cross-Tab Artist',
+        },
+      ])
+      await Promise.resolve()
+    })
+    expect(dom.container.querySelector('[role="dialog"]')).toBeNull()
+
+    // Post-update response opens the drawer with fresh data.
+    await act(async () => {
+      resolveFresh([
+        {
+          ...baseCommissions[0]!,
+          creatorName: 'Fresh Cross-Tab Artist',
+        },
+      ])
+    })
+    await vi.waitFor(() => {
+      expect(dom.container.querySelector('[role="dialog"]')?.getAttribute('data-editing-id')).toBe('1')
+    })
+    expect(dom.container.querySelector('[role="dialog"]')?.getAttribute('data-creator')).toBe('Fresh Cross-Tab Artist')
+
+    // Another cross-tab update while the drawer is already open does not re-fetch or clobber it.
+    await act(async () => {
+      for (const listener of api.dataUpdateListeners) {
+        listener()
+      }
+    })
+    expect(api.fetchCharacterCommissions).toHaveBeenCalledTimes(2)
+    expect(dom.container.querySelector('[role="dialog"]')?.getAttribute('data-creator')).toBe('Fresh Cross-Tab Artist')
   })
 
   it('restores focus to the active ranking tab when a saved or deleted card disappears from the panel', async () => {
