@@ -11,7 +11,7 @@ export const SUGGESTION_SOURCE_LABELS: Record<AliasSuggestionSource, string> = {
   none: 'No alias suggested',
 }
 
-export function normalizeAliasDraft(value: string, kind: AliasSuggestionKind): string {
+function normalizeAliasDraft(value: string, kind: AliasSuggestionKind): string {
   const normalized = kind === 'creator'
     ? normalizeAliases(value)
     : normalizeKeywordAliases(value)

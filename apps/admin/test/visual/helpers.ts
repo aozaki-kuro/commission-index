@@ -1,5 +1,5 @@
 import type { AdminAliasesData, AdminBootstrapData, AdminCommissionSearchRow, CommissionRow, HomeSuggestionAdminData } from '@commission-index/domain'
-import type { Locator, Page, TestInfo } from '@playwright/test'
+import type { Locator, Page, Route, TestInfo } from '@playwright/test'
 import { Buffer } from 'node:buffer'
 import { expect, test } from '@playwright/test'
 
@@ -286,27 +286,67 @@ const fixtureLinkClicks = {
 const fixtureImageSvg = '<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="525"><rect width="1280" height="525" fill="#d7dce0"/><circle cx="640" cy="262" r="150" fill="#a7b5ba"/></svg>'
 
 export interface MockAdminApiCapture {
+  bootstrapRequests: number
+  characterRequests: number
+  mutations: Array<{ path: string, body: unknown }>
+  rebuildRequests: number
   /** Last POST to commissions/:id/source-image. */
   sourceImageBody: Buffer | null
   sourceImageContentType: string
 }
 
+export interface MockAdminApiOptions {
+  aliases?: AdminAliasesData | (() => AdminAliasesData)
+  aliasesGate?: () => Promise<void>
+  bootstrap?: AdminBootstrapData | (() => AdminBootstrapData)
+  bootstrapGate?: () => Promise<void>
+  buildInfoNow?: boolean
+  characterGate?: () => Promise<void>
+  commissions?: CommissionRow[] | (() => CommissionRow[])
+  onRoute?: (route: Route, pathname: string, method: string) => Promise<boolean>
+  rebuildGate?: () => Promise<void>
+  suggestion?: HomeSuggestionAdminData | (() => HomeSuggestionAdminData)
+  suggestionGate?: () => Promise<void>
+  unexpectedMutationMessage?: string
+}
+
+function resolveOption<T>(value: T | (() => T) | undefined, fallback: T): T {
+  if (value === undefined)
+    return fallback
+  return typeof value === 'function'
+    ? (value as () => T)()
+    : value
+}
+
 /**
  * Answers every `/api/admin/**` request (plus the public site's build-info.json) from fixtures so admin
- * screenshot specs never reach a worker. Unknown non-GET -> 400, unknown GET -> 404.
+ * specs never reach a worker. Unknown non-GET -> 400, unknown GET -> 404.
  */
-export async function mockAdminApi(page: Page): Promise<MockAdminApiCapture> {
-  const capture: MockAdminApiCapture = { sourceImageBody: null, sourceImageContentType: '' }
+export async function mockAdminApi(
+  page: Page,
+  options: MockAdminApiOptions = {},
+): Promise<MockAdminApiCapture> {
+  const capture: MockAdminApiCapture = {
+    bootstrapRequests: 0,
+    characterRequests: 0,
+    mutations: [],
+    rebuildRequests: 0,
+    sourceImageBody: null,
+    sourceImageContentType: '',
+  }
 
   await page.route('**/build-info.json', async (route) => {
+    const timestamp = options.buildInfoNow
+      ? new Date().toISOString()
+      : '2026-09-29T00:00:00.000Z'
     // Fixed timestamps keep the sidebar build-version UI stable in screenshots.
     await route.fulfill({
       headers: { 'Access-Control-Allow-Origin': '*' },
       json: {
         dataRevision: 'fixture',
-        dataExportedAt: '2026-09-29T00:00:00.000Z',
+        dataExportedAt: timestamp,
         codeSha: null,
-        builtAt: '2026-09-29T00:00:00.000Z',
+        builtAt: timestamp,
       },
     })
   })
@@ -315,6 +355,10 @@ export async function mockAdminApi(page: Page): Promise<MockAdminApiCapture> {
     const request = route.request()
     const method = request.method()
     const pathname = new URL(request.url()).pathname
+
+    if (options.onRoute && await options.onRoute(route, pathname, method)) {
+      return
+    }
 
     if (/\/commissions\/[^/]+\/source-image(?:\/.*)?$/.test(pathname)) {
       if (method === 'GET') {
@@ -330,6 +374,29 @@ export async function mockAdminApi(page: Page): Promise<MockAdminApiCapture> {
         return
       }
     }
+    if (pathname.endsWith('/rebuild') && method === 'POST' && options.rebuildGate) {
+      capture.rebuildRequests += 1
+      await options.rebuildGate()
+      await route.fulfill({
+        json: {
+          status: 'success',
+          message: 'Queued.',
+          dispatchedAt: new Date().toISOString(),
+        },
+      })
+      return
+    }
+    if (pathname.endsWith('/suggestion') && method === 'POST' && options.suggestionGate) {
+      await options.suggestionGate()
+      capture.mutations.push({
+        path: pathname,
+        body: request.postDataJSON(),
+      })
+      await route.fulfill({
+        json: { status: 'success', message: 'Suggestions saved.' },
+      })
+      return
+    }
     if (method === 'GET') {
       const characterCommissions = /\/characters\/(\d+)\/commissions$/.exec(pathname)
       if (pathname.endsWith('/health')) {
@@ -339,15 +406,25 @@ export async function mockAdminApi(page: Page): Promise<MockAdminApiCapture> {
         return
       }
       if (pathname.endsWith('/aliases/bootstrap')) {
-        await route.fulfill({ json: fixtureAliases })
+        await options.aliasesGate?.()
+        await route.fulfill({
+          json: resolveOption(options.aliases, fixtureAliases),
+        })
         return
       }
       if (pathname.endsWith('/bootstrap')) {
-        await route.fulfill({ json: fixtureBootstrap })
+        capture.bootstrapRequests += 1
+        await options.bootstrapGate?.()
+        await route.fulfill({
+          json: resolveOption(options.bootstrap, fixtureBootstrap),
+        })
         return
       }
       if (pathname.endsWith('/suggestion')) {
-        await route.fulfill({ json: fixtureSuggestion })
+        await options.suggestionGate?.()
+        await route.fulfill({
+          json: resolveOption(options.suggestion, fixtureSuggestion),
+        })
         return
       }
       if (pathname.endsWith('/interest')) {
@@ -359,10 +436,13 @@ export async function mockAdminApi(page: Page): Promise<MockAdminApiCapture> {
         return
       }
       if (characterCommissions) {
+        capture.characterRequests += 1
+        await options.characterGate?.()
         const characterId = Number(characterCommissions[1])
+        const rows = resolveOption(options.commissions, fixtureCommissions)
         await route.fulfill({
           json: {
-            commissions: fixtureCommissions.filter(row => row.characterId === characterId),
+            commissions: rows.filter(row => row.characterId === characterId),
           },
         })
         return
@@ -375,7 +455,10 @@ export async function mockAdminApi(page: Page): Promise<MockAdminApiCapture> {
     }
     await route.fulfill({
       status: 400,
-      json: { status: 'error', message: 'Unexpected fixture API mutation' },
+      json: {
+        status: 'error',
+        message: options.unexpectedMutationMessage ?? 'Unexpected fixture API mutation',
+      },
     })
   })
 

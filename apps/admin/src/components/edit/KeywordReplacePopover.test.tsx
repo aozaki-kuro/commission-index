@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import type { AdminCommissionSearchRow } from '@commission-index/domain'
 import { act, useRef, useState } from 'react'
-import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createDomHarness, setInputValue } from '../../test/domHarness'
 import { KeywordReplacePopover } from './KeywordReplacePopover'
 
 const rows: AdminCommissionSearchRow[] = [1, 2].map(id => ({
@@ -38,37 +38,27 @@ function KeywordReplaceHarness({ commissionSearchRows, onComplete }: { commissio
 }
 
 describe('keyword replacement metadata contract', () => {
-  let container: HTMLDivElement
-  let root: ReturnType<typeof createRoot>
+  const dom = createDomHarness()
   const fetchMock = vi.fn()
   const onComplete = vi.fn()
   const buttons = () => [
     ...document.querySelectorAll<HTMLButtonElement>('button'),
   ]
-  const setField = (id: string, value: string) => act(async () => {
-    const input = document.getElementById(id)!
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
-    input.dispatchEvent(new Event('input', { bubbles: true }))
-  })
+  const setField = (id: string, value: string) => setInputValue(document.getElementById(id) as HTMLInputElement, value)
   const replace = () => act(async () => buttons().find(b => b.textContent?.trim() === 'Replace all')!.click())
 
   beforeEach(async () => {
-    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
     vi.stubGlobal('fetch', fetchMock)
     fetchMock.mockReset().mockImplementation(async () => new Response(JSON.stringify({ status: 'success' })))
     onComplete.mockReset()
-    container = document.createElement('div')
-    document.body.append(container)
-    root = createRoot(container)
-    await act(async () => root.render(<KeywordReplaceHarness commissionSearchRows={rows} onComplete={onComplete} />))
+    await dom.render(<KeywordReplaceHarness commissionSearchRows={rows} onComplete={onComplete} />)
     await act(async () => buttons().find(b => b.getAttribute('aria-label') === 'Replace keywords')!.click())
     await setField('keyword-replace-find', 'old')
     await setField('keyword-replace-with', '$&x$$tag')
   })
 
   afterEach(async () => {
-    await act(async () => root.unmount())
-    container.remove()
+    await dom.unmount()
   })
 
   it('preserves full metadata PATCH fields including workGroupId/partNumber and writes literal $ text', async () => {
@@ -101,7 +91,7 @@ describe('keyword replacement metadata contract', () => {
     const refreshed = rows.map(r => (r.id === 1
       ? { ...r, keyword: '$&x$$tag' }
       : r))
-    await act(async () => root.render(<KeywordReplaceHarness commissionSearchRows={refreshed} onComplete={onComplete} />))
+    await dom.render(<KeywordReplaceHarness commissionSearchRows={refreshed} onComplete={onComplete} />)
     await replace()
     expect(fetchMock).toHaveBeenCalledTimes(3)
     expect(fetchMock.mock.calls[2]![0]).toContain('/commissions/2')

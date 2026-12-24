@@ -1,6 +1,6 @@
 export type AdminSectionKey = 'overview' | 'edit' | 'aliases' | 'suggestion'
 
-export interface AdminSectionDefinition {
+interface AdminSectionDefinition {
   key: AdminSectionKey
   label: string
   path: string

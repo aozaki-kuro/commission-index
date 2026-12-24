@@ -5,7 +5,7 @@ import { useRef, useState } from 'react'
 import { buttonStyles } from '../../app/ui'
 import { cn } from '../../lib/cn'
 
-export interface ActionMenuItem {
+interface ActionMenuItem {
   disabled?: boolean
   icon: ReactNode
   label: string

@@ -1,20 +1,10 @@
 import { IconCheck } from '@tabler/icons-react'
-import { useSyncExternalStore } from 'react'
-import { isPendingRebuild, subscribeToPendingRebuild } from '../lib/pendingRebuildSignal'
-import { getServerWebsiteRebuildState, getWebsiteRebuildState, queueWebsiteRebuild, subscribeToWebsiteRebuild } from '../lib/websiteRebuild'
+import { useWebsiteRebuildStatus } from '../hooks/useWebsiteRebuildStatus'
+import { queueWebsiteRebuild } from '../lib/websiteRebuild'
 import { FloatingNotice } from './FloatingNotice'
 
 export function FloatingRebuildButton() {
-  const hasPending = useSyncExternalStore(subscribeToPendingRebuild, isPendingRebuild, () => false)
-  const rebuild = useSyncExternalStore(subscribeToWebsiteRebuild, getWebsiteRebuildState, getServerWebsiteRebuildState)
-  // A save during confirmation leaves newer changes unpublished; the older success (and its message) no longer applies.
-  const isSupersededSuccess = rebuild.status === 'success' && hasPending
-  const status = isSupersededSuccess
-    ? 'idle'
-    : rebuild.status
-  const message = isSupersededSuccess
-    ? null
-    : rebuild.message
+  const { hasPending, message, status } = useWebsiteRebuildStatus()
   if (!hasPending && status === 'idle')
     return null
 

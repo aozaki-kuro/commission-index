@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import type { CharacterRow } from '@commission-index/domain'
 import { act, createElement, StrictMode } from 'react'
-import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createDomHarness } from '../test/domHarness'
 import { useCommissionManager } from './useCommissionManager'
 
 const actions = vi.hoisted(() => ({
@@ -42,8 +42,7 @@ const characters: CharacterRow[] = [
 const commissions: [] = []
 
 describe('useCommissionManager request lifecycle', () => {
-  let container: HTMLDivElement
-  let root: ReturnType<typeof createRoot>
+  const dom = createDomHarness()
   let manager: ReturnType<typeof useCommissionManager>
 
   function RenameHarness({ rows = characters, onDataChanged }: { rows?: CharacterRow[], onDataChanged?: () => void }) {
@@ -57,10 +56,6 @@ describe('useCommissionManager request lifecycle', () => {
   }
 
   beforeEach(() => {
-    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
-    container = document.createElement('div')
-    document.body.append(container)
-    root = createRoot(container)
     actions.saveCharacterOrder.mockReset().mockResolvedValue({ status: 'success' })
     actions.deleteCharacterAction.mockReset()
     actions.renameCharacter.mockReset()
@@ -71,8 +66,7 @@ describe('useCommissionManager request lifecycle', () => {
   })
 
   afterEach(async () => {
-    await act(async () => root.unmount())
-    container.remove()
+    await dom.unmount()
   })
 
   it('preserves stored disclosures until bootstrap data is ready', async () => {
@@ -90,11 +84,11 @@ describe('useCommissionManager request lifecycle', () => {
       })
       return createElement('output', null, [...m.openIds].join(','))
     }
-    await act(async () => root.render(createElement(BootstrapHarness, { ready: false })))
-    expect(container.textContent).toBe('1')
+    await dom.render(createElement(BootstrapHarness, { ready: false }))
+    expect(dom.container.textContent).toBe('1')
     expect(JSON.parse(window.localStorage.getItem('admin-existing-open')!).ids).toEqual([1])
-    await act(async () => root.render(createElement(BootstrapHarness, { ready: true })))
-    expect(container.textContent).toBe('1')
+    await dom.render(createElement(BootstrapHarness, { ready: true }))
+    expect(dom.container.textContent).toBe('1')
   })
 
   it('isolates rename edit sessions, deduplicates pending Enter+blur submits, and retains failed drafts for retry', async () => {
@@ -102,7 +96,7 @@ describe('useCommissionManager request lifecycle', () => {
     actions.renameCharacter.mockImplementationOnce(() => new Promise((resolve) => {
       finish = resolve
     }))
-    await act(async () => root.render(createElement(RenameHarness)))
+    await dom.render(createElement(RenameHarness))
 
     await editName(characters[0]!, 'First renamed')
     await act(async () => manager.submitRename())
@@ -137,7 +131,7 @@ describe('useCommissionManager request lifecycle', () => {
     actions.saveCharacterOrder.mockImplementationOnce(() => new Promise((resolve) => {
       finishOrder = resolve
     }))
-    await act(async () => root.render(createElement(RenameHarness, { onDataChanged: oldRefresh })))
+    await dom.render(createElement(RenameHarness, { onDataChanged: oldRefresh }))
 
     await editName(characters[0]!, 'Renamed')
     await act(async () => manager.submitRename())
@@ -153,7 +147,7 @@ describe('useCommissionManager request lifecycle', () => {
     const staleRows = renamedActive.map(c => (c.id === 2
       ? { ...c, name: 'Second refreshed', commissionCount: 3 }
       : c))
-    await act(async () => root.render(createElement(RenameHarness, { rows: staleRows, onDataChanged: latestRefresh })))
+    await dom.render(createElement(RenameHarness, { rows: staleRows, onDataChanged: latestRefresh }))
     expect(manager.activeCount).toBe(1)
     expect(manager.orderedCharacters[0]).toMatchObject({ id: 2, name: 'Second refreshed', commissionCount: 3 })
 
@@ -169,7 +163,7 @@ describe('useCommissionManager request lifecycle', () => {
     actions.renameCharacter.mockImplementationOnce(() => new Promise((resolve) => {
       finishRename = resolve
     }))
-    await act(async () => root.render(createElement(RenameHarness)))
+    await dom.render(createElement(RenameHarness))
     await act(async () => manager.handleReorder(0, 2))
     await editName(characters[0]!, 'Renamed after archive')
     await act(async () => manager.submitRename())
@@ -188,10 +182,10 @@ describe('useCommissionManager request lifecycle', () => {
       .mockImplementationOnce(() => new Promise((resolve) => { finishFirst = resolve }))
       .mockImplementationOnce(() => new Promise((resolve) => { finishSecond = resolve }))
 
-    await act(async () => root.render(createElement(RenameHarness, { onDataChanged: oldRefresh })))
+    await dom.render(createElement(RenameHarness, { onDataChanged: oldRefresh }))
     await act(async () => manager.handleReorder(0, 1))
     await act(async () => manager.handleReorder(0, 2))
-    await act(async () => root.render(createElement(RenameHarness, { onDataChanged: latestRefresh })))
+    await dom.render(createElement(RenameHarness, { onDataChanged: latestRefresh }))
 
     await act(async () => finishFirst({ status: 'success' }))
     expect(signals.markPendingRebuild).toHaveBeenCalledTimes(1)
@@ -219,15 +213,15 @@ describe('useCommissionManager request lifecycle', () => {
       }, m.isDeletePending ? 'Deleting' : 'Delete twice'))
     }
 
-    await act(async () => root.render(createElement(StrictMode, null, createElement(Harness))))
+    await dom.render(createElement(StrictMode, null, createElement(Harness)))
     let finishOrder!: (result: { status: 'success' }) => void
     actions.saveCharacterOrder.mockImplementationOnce(() => new Promise((resolve) => {
       finishOrder = resolve
     }))
     actions.deleteCharacterAction.mockResolvedValueOnce({ status: 'success', message: 'Deleted.' })
 
-    await act(async () => container.querySelectorAll('button')[0]!.click())
-    await act(async () => container.querySelectorAll('button')[1]!.click())
+    await act(async () => dom.container.querySelectorAll('button')[0]!.click())
+    await act(async () => dom.container.querySelectorAll('button')[1]!.click())
     expect(actions.deleteCharacterAction).not.toHaveBeenCalled()
 
     await act(async () => finishOrder({ status: 'success' }))

@@ -1,11 +1,10 @@
 import type { ReactNode, RefObject } from 'react'
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
-import { buttonStyles } from '../../app/ui'
 import {
+  ConfirmAlertDialog,
   Dialog,
   DialogCloseButton,
   DialogContent,
-  DialogDescription,
   DialogHeader,
   DialogTitle,
 } from '../ui/dialog'
@@ -38,13 +37,14 @@ export function CommissionSheetDrawer({
   titleAttr,
 }: CommissionSheetDrawerProps) {
   const isDirtyRef = useRef(false)
-  const keepEditingButtonRef = useRef<HTMLButtonElement | null>(null)
   const [pendingDiscard, setPendingDiscard] = useState<(() => void) | null>(null)
   const handleDirtyChange = useCallback((isDirty: boolean) => {
     isDirtyRef.current = isDirty
   }, [])
   const openRef = useRef(open)
-  openRef.current = open
+  useLayoutEffect(() => {
+    openRef.current = open
+  }, [open])
   const guardDiscard = useCallback<DiscardGuard>((action) => {
     if (openRef.current && isDirtyRef.current) {
       setPendingDiscard(() => action)
@@ -91,52 +91,19 @@ export function CommissionSheetDrawer({
           })}
         </DialogContent>
       </Dialog>
-      <Dialog
+      <ConfirmAlertDialog
         open={pendingDiscard !== null}
-        onOpenChange={(isOpen) => {
-          if (!isOpen)
-            setPendingDiscard(null)
+        title="Discard unsaved changes?"
+        description={discardDescription}
+        cancelLabel="Keep editing"
+        confirmLabel="Discard"
+        onCancel={() => setPendingDiscard(null)}
+        onConfirm={() => {
+          const action = pendingDiscard
+          setPendingDiscard(null)
+          action?.()
         }}
-      >
-        <DialogContent
-          role="alertdialog"
-          aria-modal="true"
-          variant="alert"
-          className="max-w-md p-6"
-          onOpenAutoFocus={(event) => {
-            event.preventDefault()
-            keepEditingButtonRef.current?.focus()
-          }}
-        >
-          <DialogTitle className="text-base font-semibold text-gray-900 dark:text-gray-100">
-            Discard unsaved changes?
-          </DialogTitle>
-          <DialogDescription className="mt-2">
-            {discardDescription}
-          </DialogDescription>
-          <div className="mt-5 flex justify-end gap-3">
-            <button
-              ref={keepEditingButtonRef}
-              type="button"
-              onClick={() => setPendingDiscard(null)}
-              className={buttonStyles.secondary}
-            >
-              Keep editing
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                const action = pendingDiscard
-                setPendingDiscard(null)
-                action?.()
-              }}
-              className={buttonStyles.danger}
-            >
-              Discard
-            </button>
-          </div>
-        </DialogContent>
-      </Dialog>
+      />
     </>
   )
 }

@@ -8,6 +8,7 @@ import {
   saveCreatorAliasesBatchAction,
   saveKeywordAliasesBatchAction,
 } from '../lib/adminActions'
+import { handleTabListKeyDown } from '../lib/tablistKeyboard'
 import { AliasPanel } from './AliasPanel'
 
 interface AdminAliasesDashboardProps {
@@ -198,34 +199,15 @@ export function AdminAliasesDashboard({
   const activeDescription = tabs.find(item => item.tab === activeTab)?.description ?? ''
 
   const handleTabKeyDown = useCallback((event: KeyboardEvent<HTMLDivElement>) => {
-    const currentIndex = aliasTabs.indexOf(activeTab)
-    let nextIndex: number | null = null
-
-    if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
-      event.preventDefault()
-      nextIndex = (currentIndex + 1) % aliasTabs.length
-    }
-    else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
-      event.preventDefault()
-      nextIndex = (currentIndex - 1 + aliasTabs.length) % aliasTabs.length
-    }
-    else if (event.key === 'Home') {
-      event.preventDefault()
-      nextIndex = 0
-    }
-    else if (event.key === 'End') {
-      event.preventDefault()
-      nextIndex = aliasTabs.length - 1
-    }
-
-    if (nextIndex !== null) {
-      const nextTab = aliasTabs[nextIndex]
-      setActiveTab(nextTab)
-      const nextButton = tablistRef.current?.querySelector<HTMLButtonElement>(
-        `#aliases-tab-${nextTab}`,
-      )
-      nextButton?.focus()
-    }
+    handleTabListKeyDown({
+      activeTab,
+      event,
+      getTabId: tab => `aliases-tab-${tab}`,
+      includeVertical: true,
+      onSelect: setActiveTab,
+      tablistRef,
+      tabs: aliasTabs,
+    })
   }, [activeTab])
 
   return (

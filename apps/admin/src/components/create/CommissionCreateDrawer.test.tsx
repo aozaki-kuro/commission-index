@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 import type { CharacterRow } from '@commission-index/domain'
 import { act } from 'react'
-import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { notifyDataUpdate } from '../../lib/dataUpdateSignal'
 import { tryDirectPassthroughSourceImage } from '../../lib/imageCrop'
 import { markPendingRebuild } from '../../lib/pendingRebuildSignal'
+import { createDomHarness } from '../../test/domHarness'
 import { FloatingNoticeProvider } from '../FloatingNotice'
 import { CommissionCreateDrawer } from './CommissionCreateDrawer'
 
@@ -55,11 +55,9 @@ const characters: CharacterRow[] = [
 ]
 
 describe('commission create drawer and form lifecycle', () => {
-  let container: HTMLDivElement
-  let root: ReturnType<typeof createRoot>
+  const dom = createDomHarness()
 
   beforeEach(() => {
-    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
     vi.clearAllMocks()
     vi.stubGlobal('DataTransfer', class {
       private list: File[] = []
@@ -74,17 +72,13 @@ describe('commission create drawer and form lifecycle', () => {
       createObjectURL: vi.fn(() => 'blob:preview'),
       revokeObjectURL: vi.fn(),
     })
-    container = document.createElement('div')
-    document.body.append(container)
-    root = createRoot(container)
   })
 
   afterEach(async () => {
-    await act(async () => root.unmount())
-    container.remove()
+    await dom.unmount()
   })
 
-  const renderDrawer = (initialCharacterId: number | null = 1, sessionId = 1) => act(async () => root.render(
+  const renderDrawer = (initialCharacterId: number | null = 1, sessionId = 1) => dom.render(
     <FloatingNoticeProvider>
       <CommissionCreateDrawer
         open
@@ -98,7 +92,7 @@ describe('commission create drawer and form lifecycle', () => {
         onCreated={api.onCreated}
       />
     </FloatingNoticeProvider>,
-  ))
+  )
 
   const pickImage = (file: File) => {
     const input = document.querySelector<HTMLInputElement>('input[name="sourceImage"]')!
@@ -157,6 +151,6 @@ describe('commission create drawer and form lifecycle', () => {
       characterIds: [2],
     })
     expect(markPendingRebuild).toHaveBeenCalledOnce()
-    expect(container.querySelector('[data-notice-viewport="toast"]')?.textContent).toContain('Commission saved.')
+    expect(dom.container.querySelector('[data-notice-viewport="toast"]')?.textContent).toContain('Commission saved.')
   })
 })

@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import type { AdminCommissionSearchRow, CharacterRow, CommissionRow } from '@commission-index/domain'
 import { act, createElement } from 'react'
-import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createDomHarness } from '../test/domHarness'
 import { useCharacterCommissionGroups } from './useCharacterCommissionGroups'
 
 const actions = vi.hoisted(() => ({
@@ -61,8 +61,7 @@ function deferred<T>() {
 }
 
 describe('useCharacterCommissionGroups', () => {
-  let container: HTMLDivElement
-  let root: ReturnType<typeof createRoot>
+  const dom = createDomHarness()
   let groups: ReturnType<typeof useCharacterCommissionGroups>
 
   function Harness() {
@@ -71,17 +70,12 @@ describe('useCharacterCommissionGroups', () => {
   }
 
   beforeEach(async () => {
-    ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
     actions.fetchCharacterCommissionsAction.mockReset()
-    container = document.createElement('div')
-    document.body.append(container)
-    root = createRoot(container)
-    await act(async () => root.render(createElement(Harness)))
+    await dom.render(createElement(Harness))
   })
 
   afterEach(async () => {
-    await act(async () => root.unmount())
-    container.remove()
+    await dom.unmount()
   })
 
   it('lets a forced refresh supersede an in-flight load, and the older caller receives the newer rows', async () => {

@@ -1,6 +1,8 @@
 import type { AdminBootstrapData, AdminCommissionSearchRow, CharacterRow, CommissionRow } from '@commission-index/domain'
 import type { Locator, Page } from '@playwright/test'
+import type { MockAdminApiCapture } from './helpers'
 import { expect, test } from '@playwright/test'
+import { mockAdminApi } from './helpers'
 
 const commissions: CommissionRow[] = [1, 2].map(id => ({
   id,
@@ -44,114 +46,47 @@ async function mockApi(page: Page, firstCharacterCount = 1) {
   ]
   if (rows[0]?.id === 1)
     rows[0].publicId = commissions[0].publicId
+  let capture!: MockAdminApiCapture
   const control = {
     bootstrapGate: Promise.resolve(),
     characterGate: Promise.resolve(),
     suggestionGate: Promise.resolve(),
     aliasesGate: Promise.resolve(),
     rebuildGate: Promise.resolve(),
-    rebuildRequests: 0,
-    mutations: [] as Array<{ path: string, body: unknown }>,
-    bootstrapRequests: 0,
-    characterRequests: 0,
     archivedCharacter: false,
     secondCharacterName: 'Character 2',
+    get bootstrapRequests() { return capture.bootstrapRequests },
+    get characterRequests() { return capture.characterRequests },
+    get mutations() { return capture.mutations },
+    get rebuildRequests() { return capture.rebuildRequests },
   }
 
-  await page.route('**/build-info.json', async (route) => {
-    const now = new Date().toISOString()
-    await route.fulfill({
-      headers: { 'Access-Control-Allow-Origin': '*' },
-      json: {
-        dataRevision: 'fixture',
-        dataExportedAt: now,
-        codeSha: null,
-        builtAt: now,
-      },
-    })
-  })
-
-  await page.route('**/api/admin/**', async (route) => {
-    const request = route.request()
-    const pathname = new URL(request.url()).pathname
-    if (pathname.endsWith('/health')) {
-      await route.fulfill({
-        json: { status: 'ok', message: 'Fixture connection ready.' },
-      })
-      return
-    }
-    if (pathname.endsWith('/aliases/bootstrap')) {
-      await control.aliasesGate
-      await route.fulfill({
-        json: {
-          characterAliases: [
-            {
-              characterName: 'Character 1',
-              commissionCount: 1,
-              aliases: ['First'],
-            },
-          ],
-          creatorAliases: [
-            {
-              creatorName: '七市',
-              commissionCount: 2,
-              aliases: ['Nanashi', 'Nana'],
-            },
-          ],
-          keywordAliases: [
-            {
-              baseKeyword: 'studio',
-              commissionCount: 2,
-              aliases: ['workshop'],
-            },
-          ],
+  capture = await mockAdminApi(page, {
+    aliases: {
+      characterAliases: [
+        {
+          characterName: 'Character 1',
+          commissionCount: 1,
+          aliases: ['First'],
         },
-      })
-      return
-    }
-    if (pathname.endsWith('/suggestion')) {
-      await control.suggestionGate
-      if (request.method() === 'GET') {
-        await route.fulfill({
-          json: {
-            featuredKeywords: ['Summer', 'Winter'],
-            keywordOptions: [
-              'Summer',
-              'Winter',
-              'Spring',
-              'Autumn',
-              'Rain',
-              'Snow',
-            ],
-          },
-        })
-      }
-      else {
-        control.mutations.push({
-          path: pathname,
-          body: request.postDataJSON(),
-        })
-        await route.fulfill({
-          json: { status: 'success', message: 'Suggestions saved.' },
-        })
-      }
-      return
-    }
-    if (pathname.endsWith('/rebuild')) {
-      control.rebuildRequests++
-      await control.rebuildGate
-      await route.fulfill({
-        json: {
-          status: 'success',
-          message: 'Queued.',
-          dispatchedAt: new Date().toISOString(),
+      ],
+      creatorAliases: [
+        {
+          creatorName: '七市',
+          commissionCount: 2,
+          aliases: ['Nanashi', 'Nana'],
         },
-      })
-      return
-    }
-    if (pathname.endsWith('/bootstrap')) {
-      control.bootstrapRequests++
-      await control.bootstrapGate
+      ],
+      keywordAliases: [
+        {
+          baseKeyword: 'studio',
+          commissionCount: 2,
+          aliases: ['workshop'],
+        },
+      ],
+    },
+    aliasesGate: () => control.aliasesGate,
+    bootstrap: (): AdminBootstrapData => {
       const characters: CharacterRow[] = commissions.map(row => ({
         id: row.characterId,
         name: row.id === 2
@@ -169,46 +104,32 @@ async function mockApi(page: Page, firstCharacterCount = 1) {
         ...row,
         links: JSON.stringify(row.links),
       }))
-      const bootstrap: AdminBootstrapData = {
+      return {
         characters,
         commissionSearchRows,
         creatorAliases: [],
       }
-      await route.fulfill({ json: bootstrap })
-      return
-    }
-    if (/characters\/\d+\/commissions$/.test(pathname)) {
-      control.characterRequests++
-      await control.characterGate
-      await route.fulfill({
-        json: {
-          commissions: rows.filter(row => pathname.includes(`/characters/${row.characterId}/`)),
-        },
-      })
-      return
-    }
-    if (pathname.endsWith('/source-image')) {
-      await route.fulfill({
-        contentType: 'image/svg+xml',
-        body: '<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="525"><rect width="1280" height="525" fill="#d7dce0"/></svg>',
-      })
-      return
-    }
-    if (request.method() !== 'GET') {
-      await route.fulfill({
-        status: 400,
-        json: {
-          status: 'error',
-          message: 'Fixture save rejected. '.repeat(12),
-        },
-      })
-      return
-    }
-    await route.fulfill({
-      status: 404,
-      json: { message: 'Unexpected fixture API' },
-    })
+    },
+    bootstrapGate: () => control.bootstrapGate,
+    buildInfoNow: true,
+    characterGate: () => control.characterGate,
+    commissions: rows,
+    rebuildGate: () => control.rebuildGate,
+    suggestion: {
+      featuredKeywords: ['Summer', 'Winter'],
+      keywordOptions: [
+        'Summer',
+        'Winter',
+        'Spring',
+        'Autumn',
+        'Rain',
+        'Snow',
+      ],
+    },
+    suggestionGate: () => control.suggestionGate,
+    unexpectedMutationMessage: 'Fixture save rejected. '.repeat(12),
   })
+
   return control
 }
 
@@ -573,13 +494,8 @@ test('overview keeps publish card stable at 390px and 320px and queues publishin
   await expect(page.getByRole('region', { name: 'Publish website' }).getByRole('status')).toHaveText('Website updated and confirmed live.')
 })
 
-test('suggestion preserves editor geometry, reorder, drag, and manual additions', async ({ page }) => {
+test('suggestion preserves editor geometry, reorder, and manual additions', async ({ page }) => {
   const control = await mockApi(page)
-  await page.goto('/suggestion')
-  const list = page.getByRole('list', { name: 'Featured keyword order' })
-  await page.getByRole('button', { name: 'Drag Winter', exact: true }).dragTo(page.getByRole('button', { name: 'Drag Summer', exact: true }))
-  await expect(list.getByRole('listitem').first()).toContainText('Winter')
-
   const gate = deferred()
   control.suggestionGate = gate.promise
   await page.setViewportSize({ width: 320, height: 844 })

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   addCharacterAction,
   addCommissionAction,
@@ -26,6 +26,10 @@ function successResponse() {
 }
 
 describe('commission admin actions and API boundary', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
   it('posts date and creator metadata without fileName', async () => {
     const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => successResponse())
     vi.stubGlobal('fetch', fetchMock)
@@ -106,6 +110,7 @@ describe('commission admin actions and API boundary', () => {
   })
 
   it('consumes preloaded admin JSON once, lets explicit reloads bypass, and caches analytics unless retrying', async () => {
+    vi.useFakeTimers()
     clearAdminPreloadsForTest()
     const fetchMock = vi.fn<typeof fetch>(async (input) => {
       const url = String(input)
@@ -140,7 +145,9 @@ describe('commission admin actions and API boundary', () => {
         since: '2026-10-31',
         counts: { a: 2 },
       }), { status: 200 }))
-    await expect(fetchAdminInterest({ bypassCache: true })).resolves.toEqual({
+    const retryRequest = fetchAdminInterest({ bypassCache: true })
+    await vi.advanceTimersByTimeAsync(250)
+    await expect(retryRequest).resolves.toEqual({
       since: '2026-10-31',
       counts: { a: 2 },
     })

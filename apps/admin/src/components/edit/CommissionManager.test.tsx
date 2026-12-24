@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import type { AdminCommissionSearchRow, CharacterRow, CommissionRow } from '@commission-index/domain'
 import { act, createElement } from 'react'
-import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { consumeCommissionEditRequest, requestCommissionEdit } from '../../lib/editIntent'
+import { createDomHarness, setInputValue } from '../../test/domHarness'
 import { FloatingNoticeProvider } from '../FloatingNotice'
 import { CommissionManager } from './CommissionManager'
 
@@ -104,14 +104,9 @@ const rows: AdminCommissionSearchRow[] = characters.map(c => ({
 const commissions = rows.map(r => ({ ...r, links: [] }))
 
 describe('commission manager search and disclosure lifecycle', () => {
-  let container: HTMLDivElement
-  let root: ReturnType<typeof createRoot>
+  const dom = createDomHarness()
 
   beforeEach(() => {
-    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
-    container = document.createElement('div')
-    document.body.append(container)
-    root = createRoot(container)
     window.localStorage.clear()
     api.load.mockReset().mockImplementation(async (id: number) => commissions.filter(r => r.characterId === id))
     api.refresh.mockReset()
@@ -123,22 +118,18 @@ describe('commission manager search and disclosure lifecycle', () => {
   })
 
   afterEach(async () => {
-    await act(async () => root.unmount())
-    container.remove()
+    await dom.unmount()
   })
 
-  const render = (searchRows = rows, refreshScope?: ReadonlySet<number> | null) => act(async () => root.render(
+  const render = (searchRows = rows, refreshScope?: ReadonlySet<number> | null) => dom.render(
     <FloatingNoticeProvider>
       <CommissionManager characters={characters} commissionSearchRows={searchRows} creatorAliases={[]} onRefresh={api.refresh} refreshScope={refreshScope} />
     </FloatingNoticeProvider>,
-  ))
-  const search = (value: string) => act(async () => {
-    const input = container.querySelector('input[aria-label="Search commissions"]')!
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
-    input.dispatchEvent(new Event('input', { bubbles: true }))
-  })
+  )
+  const search = (value: string) =>
+    setInputValue(dom.container.querySelector<HTMLInputElement>('input[aria-label="Search commissions"]')!, value)
   const clickMenuItem = async (triggerSelector: string, itemLabel: string) => {
-    await act(async () => container.querySelector<HTMLButtonElement>(triggerSelector)!.click())
+    await act(async () => dom.container.querySelector<HTMLButtonElement>(triggerSelector)!.click())
     await act(async () => [
       ...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
     ].find(b => b.textContent?.trim() === itemLabel)!.click())
@@ -153,8 +144,8 @@ describe('commission manager search and disclosure lifecycle', () => {
   it('reorders across empty archived divider with focus retention and polite status announcements', async () => {
     await render()
     await clickMenuItem('[aria-label="More actions"]', 'Reorder characters')
-    const control = (label: string) => container.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!
-    const announcement = () => container.querySelector('[role="status"]')?.textContent
+    const control = (label: string) => dom.container.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!
+    const announcement = () => dom.container.querySelector('[role="status"]')?.textContent
     const press = async (label: string) => {
       control(label).focus()
       await act(async () => control(label).click())
@@ -165,7 +156,7 @@ describe('commission manager search and disclosure lifecycle', () => {
     expect(announcement()).toBe('First moved to position 2 of 2')
 
     await press('Move First down')
-    expect(container.querySelector('#admin-character-1')?.getAttribute('data-character-status')).toBe('archived')
+    expect(dom.container.querySelector('#admin-character-1')?.getAttribute('data-character-status')).toBe('archived')
     expect(control('Move First down').disabled).toBe(true)
     expect(document.activeElement).toBe(control('Move First up'))
     expect(announcement()).toBe('First moved to position 2 of 2, archived')
@@ -175,22 +166,19 @@ describe('commission manager search and disclosure lifecycle', () => {
     })
 
     await press('Move First up')
-    expect(container.querySelector('#admin-character-1')?.getAttribute('data-character-status')).toBe('active')
+    expect(dom.container.querySelector('#admin-character-1')?.getAttribute('data-character-status')).toBe('active')
     expect(announcement()).toBe('First moved to position 2 of 2, active')
   })
 
   it('keeps inline rename outside buttons, saves on external blur, and cancels pointerdown without blur-commit', async () => {
     await render()
     await clickMenuItem('[aria-label="More actions for First"]', 'Rename')
-    const input = container.querySelector<HTMLInputElement>('[aria-label="Name for First"]')!
+    const input = dom.container.querySelector<HTMLInputElement>('[aria-label="Name for First"]')!
     expect(document.activeElement).toBe(input)
     expect(input.closest('button')).toBeNull()
 
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Draft')
-      input.dispatchEvent(new Event('input', { bubbles: true }))
-    })
-    const cancel = container.querySelector<HTMLButtonElement>('[aria-label="Cancel renaming First"]')!
+    await setInputValue(input, 'Draft')
+    const cancel = dom.container.querySelector<HTMLButtonElement>('[aria-label="Cancel renaming First"]')!
     const pointerDown = new MouseEvent('pointerdown', { bubbles: true, cancelable: true, button: 0 })
     await act(async () => {
       cancel.dispatchEvent(pointerDown)
@@ -200,18 +188,15 @@ describe('commission manager search and disclosure lifecycle', () => {
     expect(api.rename).not.toHaveBeenCalled()
 
     await clickMenuItem('[aria-label="More actions for First"]', 'Rename')
-    const input2 = container.querySelector<HTMLInputElement>('[aria-label="Name for First"]')!
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input2, 'Changed name')
-      input2.dispatchEvent(new Event('input', { bubbles: true }))
-    })
-    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="More actions for Second"]')!.focus())
+    const input2 = dom.container.querySelector<HTMLInputElement>('[aria-label="Name for First"]')!
+    await setInputValue(input2, 'Changed name')
+    await act(async () => dom.container.querySelector<HTMLButtonElement>('[aria-label="More actions for Second"]')!.focus())
     expect(api.rename).toHaveBeenCalledExactlyOnceWith({ id: 1, name: 'Changed name', status: 'active' })
   })
 
   it('opens create drawer pre-selected from + vs unselected from New entry and refreshes scoped on save', async () => {
     await render()
-    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Add entry for Second"]')!.click())
+    await act(async () => dom.container.querySelector<HTMLButtonElement>('[aria-label="Add entry for Second"]')!.click())
     const drawer = document.querySelector('[role="dialog"][aria-label="New commission"]')!
     expect(drawer.getAttribute('data-initial-character-id')).toBe('2')
     await act(async () => [
@@ -223,7 +208,7 @@ describe('commission manager search and disclosure lifecycle', () => {
 
     api.refresh.mockClear()
     await act(async () => [
-      ...container.querySelectorAll('button'),
+      ...dom.container.querySelectorAll('button'),
     ].find(b => b.textContent?.includes('New entry'))!.click())
     const globalDrawer = document.querySelector('[role="dialog"][aria-label="New commission"]')!
     expect(globalDrawer.getAttribute('data-initial-character-id')).toBe('')
@@ -236,34 +221,34 @@ describe('commission manager search and disclosure lifecycle', () => {
   it('searches bootstrap rows without fetching, updates local save/delete overlay even across refresh, and handles editIntent', async () => {
     requestCommissionEdit({ commissionId: 2, characterId: 2 })
     await render()
-    await vi.waitFor(() => expect(container.querySelector('[role="dialog"]')?.textContent).toContain('Editing 2'))
+    await vi.waitFor(() => expect(dom.container.querySelector('[role="dialog"]')?.textContent).toContain('Editing 2'))
     expect(consumeCommissionEditRequest()).toBeNull()
     await act(async () => [
-      ...container.querySelectorAll('button'),
+      ...dom.container.querySelectorAll('button'),
     ].find(b => b.textContent === 'Close editor')!.click())
     api.load.mockClear()
 
     expect(api.load).not.toHaveBeenCalled()
     await search('Second')
-    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Search results"] button')!.click())
+    await act(async () => dom.container.querySelector<HTMLButtonElement>('[aria-label="Search results"] button')!.click())
     await act(async () => [
-      ...container.querySelectorAll('button'),
+      ...dom.container.querySelectorAll('button'),
     ].find(b => b.textContent === 'Start delayed save')!.click())
     await render([...rows])
     await act(async () => api.pendingSave?.())
     await search('Late edit')
-    expect(container.querySelector('[aria-label="Search results"]')?.textContent).toContain('Second')
+    expect(dom.container.querySelector('[aria-label="Search results"]')?.textContent).toContain('Second')
 
-    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Search results"] button')!.click())
+    await act(async () => dom.container.querySelector<HTMLButtonElement>('[aria-label="Search results"] button')!.click())
     await act(async () => [
-      ...container.querySelectorAll('button'),
+      ...dom.container.querySelectorAll('button'),
     ].find(b => b.textContent === 'Save edit')!.click())
     await search('Fresh keyword')
-    expect(container.querySelector('[aria-label="Search results"]')?.textContent).toContain('Changed creator')
+    expect(dom.container.querySelector('[aria-label="Search results"]')?.textContent).toContain('Changed creator')
     await act(async () => [
-      ...container.querySelectorAll('button'),
+      ...dom.container.querySelectorAll('button'),
     ].find(b => b.textContent === 'Delete entry')!.click())
-    expect(container.querySelector('[aria-label="Search results"]')?.textContent).toContain('No commissions match')
+    expect(dom.container.querySelector('[aria-label="Search results"]')?.textContent).toContain('No commissions match')
   })
 
   it('guards query-change load races, dirty result switches, and closed-editor late saves', async () => {
@@ -273,30 +258,30 @@ describe('commission manager search and disclosure lifecycle', () => {
     }))
     await render()
     await search('Second')
-    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Search results"] button')!.click())
+    await act(async () => dom.container.querySelector<HTMLButtonElement>('[aria-label="Search results"] button')!.click())
     await search('First')
     await act(async () => finish([commissions[1]!]))
-    expect(container.querySelector('[role="dialog"]')).toBeNull()
+    expect(dom.container.querySelector('[role="dialog"]')).toBeNull()
 
     await search('Creator')
-    const results = () => container.querySelectorAll<HTMLButtonElement>('[aria-label="Search results"] button')
+    const results = () => dom.container.querySelectorAll<HTMLButtonElement>('[aria-label="Search results"] button')
     await act(async () => results()[0]!.click())
     await act(async () => [
-      ...container.querySelectorAll('button'),
+      ...dom.container.querySelectorAll('button'),
     ].find(b => b.textContent === 'Make dirty')!.click())
     await act(async () => results()[1]!.click())
-    expect(container.querySelector('[role="dialog"]')?.textContent).toContain('Editing 1')
+    expect(dom.container.querySelector('[role="dialog"]')?.textContent).toContain('Editing 1')
     await act(async () => api.deferredDiscard?.())
-    await vi.waitFor(() => expect(container.querySelector('[role="dialog"]')?.textContent).toContain('Editing 2'))
+    await vi.waitFor(() => expect(dom.container.querySelector('[role="dialog"]')?.textContent).toContain('Editing 2'))
 
     await act(async () => [
-      ...container.querySelectorAll('button'),
+      ...dom.container.querySelectorAll('button'),
     ].find(b => b.textContent === 'Start delayed save')!.click())
     await act(async () => [
-      ...container.querySelectorAll('button'),
+      ...dom.container.querySelectorAll('button'),
     ].find(b => b.textContent === 'Close editor')!.click())
     await act(async () => api.pendingSave?.())
-    expect(container.querySelector('[role="dialog"]')).toBeNull()
+    expect(dom.container.querySelector('[role="dialog"]')).toBeNull()
   })
 
   it('preserves old grid/focus on scoped refresh failure and scopes reloads by characterIds', async () => {
@@ -311,23 +296,23 @@ describe('commission manager search and disclosure lifecycle', () => {
     await render([...rows], new Set([2]))
     await vi.waitFor(() => expect(api.load).toHaveBeenCalledExactlyOnceWith(2))
 
-    const thumb = container.querySelector('[data-commission-id="1"]')
-    const input = container.querySelector('input[aria-label="Search commissions"]') as HTMLInputElement
+    const thumb = dom.container.querySelector('[data-commission-id="1"]')
+    const input = dom.container.querySelector('input[aria-label="Search commissions"]') as HTMLInputElement
     input.focus()
     let reject!: (error: Error) => void
     api.load.mockImplementationOnce(() => new Promise((_, fail) => {
       reject = fail
     }))
     await render([...rows], new Set([1]))
-    expect(container.querySelector('[data-commission-id="1"]')).toBe(thumb)
+    expect(dom.container.querySelector('[data-commission-id="1"]')).toBe(thumb)
     expect(document.activeElement).toBe(input)
-    expect(container.querySelector('#admin-character-1-panel')?.getAttribute('aria-busy')).toBe('true')
+    expect(dom.container.querySelector('#admin-character-1-panel')?.getAttribute('aria-busy')).toBe('true')
     await act(async () => reject(new Error('Refresh offline')))
-    expect(container.textContent).toContain('Refresh offline')
+    expect(dom.container.textContent).toContain('Refresh offline')
     await act(async () => [
-      ...container.querySelectorAll('button'),
+      ...dom.container.querySelectorAll('button'),
     ].find(b => b.textContent === 'Try again')!.click())
-    expect(container.textContent).not.toContain('Refresh offline')
+    expect(dom.container.textContent).not.toContain('Refresh offline')
   })
 
   it('waits for fresh details after keyword replacement, retains query, and rejects pre-replacement detail response', async () => {
@@ -344,30 +329,30 @@ describe('commission manager search and disclosure lifecycle', () => {
     await search('First')
     await triggerKeywordReplace()
     expect(api.refresh).toHaveBeenCalledOnce()
-    expect((container.querySelector('input[aria-label="Search commissions"]') as HTMLInputElement).value).toBe('First')
+    expect((dom.container.querySelector('input[aria-label="Search commissions"]') as HTMLInputElement).value).toBe('First')
     await search('')
 
-    await act(async () => container.querySelector<HTMLButtonElement>('[data-commission-id="1"]')!.click())
+    await act(async () => dom.container.querySelector<HTMLButtonElement>('[data-commission-id="1"]')!.click())
     await act(async () => finishOld([
       { ...commissions[0]!, keyword: 'Before replacement' },
     ]))
-    expect(container.querySelector('[role="dialog"]')).toBeNull()
-    expect(container.textContent).toContain('Retry opening commission')
+    expect(dom.container.querySelector('[role="dialog"]')).toBeNull()
+    expect(dom.container.textContent).toContain('Retry opening commission')
 
     api.load.mockResolvedValueOnce([
       { ...commissions[0]!, keyword: 'After replacement' },
     ])
     await act(async () => [
-      ...container.querySelectorAll('button'),
+      ...dom.container.querySelectorAll('button'),
     ].find(b => b.textContent === 'Retry opening commission')!.click())
-    expect(container.querySelector('[role="dialog"]')?.getAttribute('data-keyword')).toBe('After replacement')
+    expect(dom.container.querySelector('[role="dialog"]')?.getAttribute('data-keyword')).toBe('After replacement')
   })
 
   it('defers search indexing and fuse.js hydration until search is focused or receives a query', async () => {
     await render()
     expect(api.hydrateSearch).not.toHaveBeenCalled()
 
-    const input = container.querySelector<HTMLInputElement>('input[aria-label="Search commissions"]')!
+    const input = dom.container.querySelector<HTMLInputElement>('input[aria-label="Search commissions"]')!
     await act(async () => {
       input.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
       input.dispatchEvent(new Event('focus'))
@@ -375,6 +360,6 @@ describe('commission manager search and disclosure lifecycle', () => {
     await vi.waitFor(() => expect(api.hydrateSearch).toHaveBeenCalledOnce())
 
     await search('Second')
-    expect(container.querySelector('[aria-label="Search results"]')?.textContent).toContain('Second')
+    expect(dom.container.querySelector('[aria-label="Search results"]')?.textContent).toContain('Second')
   })
 })

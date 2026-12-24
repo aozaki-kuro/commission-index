@@ -1,11 +1,10 @@
 // @vitest-environment jsdom
 import type { CharacterRow, CommissionRow } from '@commission-index/domain'
-import type { ReactNode } from 'react'
-import type { DiscardGuard } from './CommissionEditDrawer'
+import type { DiscardGuard } from './CommissionSheetDrawer'
 import { act, useRef } from 'react'
-import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { tryDirectPassthroughSourceImage } from '../../lib/imageCrop'
+import { createDomHarness, setInputValue } from '../../test/domHarness'
 import { FloatingNoticeProvider } from '../FloatingNotice'
 import { CommissionEditDrawer } from './CommissionEditDrawer'
 import { CommissionEditForm } from './CommissionEditForm'
@@ -29,47 +28,6 @@ vi.mock('../../lib/dataUpdateSignal', () => ({
 }))
 vi.mock('../../lib/pendingRebuildSignal', () => ({
   markPendingRebuild: vi.fn(),
-}))
-vi.mock('../create/DuplicateCommissionNotice', () => ({
-  DuplicateCommissionNotice: () => null,
-}))
-vi.mock('../create/CommissionSharedFields', () => ({
-  CommissionSharedFields: (props: {
-    selectedCharacterId: number | null
-    creatorName: string
-    onCreatorNameChange: (value: string) => void
-    commissionDate: string
-    workGroupId: string
-    onWorkGroupIdChange: (value: string) => void
-    partNumber: string
-    onPartNumberChange: (value: string) => void
-    visibilityControl: ReactNode
-  }) => (
-    <div>
-      {props.visibilityControl}
-      <input
-        type="hidden"
-        name="characterId"
-        value={props.selectedCharacterId === null
-          ? ''
-          : String(props.selectedCharacterId)}
-      />
-      <input name="creatorName" value={props.creatorName} onChange={e => props.onCreatorNameChange(e.target.value)} />
-      <input name="commissionDate" value={props.commissionDate} readOnly />
-      <input name="workGroupId" value={props.workGroupId} readOnly />
-      <input name="partNumber" value={props.partNumber} readOnly />
-      <button
-        type="button"
-        onClick={() => {
-          props.onWorkGroupIdChange('new')
-          props.onPartNumberChange('1')
-        }}
-      >
-        New part group
-      </button>
-      <button type="button" onClick={() => props.onPartNumberChange('01')}>Set padded part</button>
-    </div>
-  ),
 }))
 vi.mock('../image/ImageCropDialog', () => ({
   ImageCropDialog: ({ file, onConfirm }: { file: File, onConfirm: (file: File) => void }) => (
@@ -108,26 +66,20 @@ const commission: CommissionRow = {
 }
 
 describe('commission edit form and drawer lifecycle', () => {
-  let container: HTMLDivElement
-  let root: ReturnType<typeof createRoot>
+  const dom = createDomHarness()
 
   beforeEach(async () => {
-    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
     vi.clearAllMocks()
     api.save.mockResolvedValue({ status: 'success', message: 'Saved.' })
-    container = document.createElement('div')
-    document.body.append(container)
-    root = createRoot(container)
-    await act(async () => root.render(
+    await dom.render(
       <FloatingNoticeProvider>
         <CommissionEditForm characters={characters} commission={commission} commissionSearchRows={[]} onSaveSuccess={api.saved} onDelete={api.deleted} onDirtyChange={api.dirty} />
       </FloatingNoticeProvider>,
-    ))
+    )
   })
 
   afterEach(async () => {
-    await act(async () => root.unmount())
-    container.remove()
+    await dom.unmount()
     vi.useRealTimers()
   })
 
@@ -135,11 +87,10 @@ describe('commission edit form and drawer lifecycle', () => {
     ...document.querySelectorAll('button'),
   ].find(el => el.textContent === label || el.getAttribute('aria-label') === label)!
   const submit = () => act(async () => document.querySelector('form')!.requestSubmit())
-  const typeCreator = (value: string) => act(async () => {
-    const input = document.querySelector<HTMLInputElement>('input[name="creatorName"]')!
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
-    input.dispatchEvent(new Event('input', { bubbles: true }))
-  })
+  const typeCreator = (value: string) =>
+    setInputValue(document.querySelector<HTMLInputElement>('input[name="creatorName"]')!, value)
+  const toggleMultiPart = () =>
+    act(async () => document.querySelector<HTMLInputElement>('input[type="checkbox"][aria-controls="commission-parting-fields"]')!.click())
   const unloadPrevented = () => {
     const event = new Event('beforeunload', { cancelable: true })
     window.dispatchEvent(event)
@@ -159,7 +110,7 @@ describe('commission edit form and drawer lifecycle', () => {
     await act(async () => finish({ status: 'success', message: 'Saved.' }))
     expect(api.saved).toHaveBeenLastCalledWith(expect.objectContaining({ creatorName: 'Submitted' }))
 
-    await act(async () => btn('New part group').click())
+    await toggleMultiPart()
     await submit()
     const firstGroupId = api.save.mock.calls[1]![1].get('workGroupId') as string
     expect(firstGroupId).toMatch(/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/)
@@ -178,7 +129,8 @@ describe('commission edit form and drawer lifecycle', () => {
     await typeCreator('Original')
     expect(unloadPrevented()).toBe(false)
 
-    await act(async () => btn('Set padded part').click())
+    await toggleMultiPart()
+    await setInputValue(document.querySelector<HTMLInputElement>('input[name="partNumber"]')!, '01')
     expect(unloadPrevented()).toBe(true)
     await submit()
     expect(api.saved).toHaveBeenLastCalledWith(expect.objectContaining({ partNumber: 1 }))
@@ -190,7 +142,7 @@ describe('commission edit form and drawer lifecycle', () => {
     await submit()
     expect(api.dirty).toHaveBeenLastCalledWith(true)
 
-    const input = container.querySelector('input[type="file"]')!
+    const input = dom.container.querySelector('input[type="file"]')!
     Object.defineProperty(input, 'files', {
       configurable: true,
       value: [
@@ -217,7 +169,7 @@ describe('commission edit form and drawer lifecycle', () => {
     vi.useFakeTimers()
     await act(async () => finish({ status: 'error', message: 'Offline' }))
     await act(async () => vi.advanceTimersByTime(5000))
-    expect(container.textContent).toContain('Offline')
+    expect(dom.container.textContent).toContain('Offline')
     expect(api.deleted).not.toHaveBeenCalled()
     vi.useRealTimers()
 
@@ -227,7 +179,7 @@ describe('commission edit form and drawer lifecycle', () => {
       ...document.querySelector('[role="alertdialog"]')!.querySelectorAll('button'),
     ].find(el => el.textContent === 'Delete')!.click())
     expect(api.deleted).toHaveBeenCalledOnce()
-    expect(container.querySelector('[data-notice-viewport="toast"]')?.textContent).toContain('Entry deleted.')
+    expect(dom.container.querySelector('[data-notice-viewport="toast"]')?.textContent).toContain('Entry deleted.')
   })
 
   it('locks replacement upload while pending and skips cropper for compliant 1280×525 uploads', async () => {
@@ -235,7 +187,7 @@ describe('commission edit form and drawer lifecycle', () => {
     api.upload.mockImplementationOnce(() => new Promise((resolve) => {
       finish = resolve
     }))
-    const input = container.querySelector('input[type="file"]')!
+    const input = dom.container.querySelector('input[type="file"]')!
     let files = [
       new File(['image'], 'art.png', { type: 'image/png' }),
     ]
@@ -249,9 +201,9 @@ describe('commission edit form and drawer lifecycle', () => {
     await act(async () => btn('Confirm crop').click())
     expect(btn('Save changes').disabled).toBe(true)
     expect(btn('Delete').disabled).toBe(true)
-    expect(container.querySelector<HTMLButtonElement>('[aria-label^="Reupload"]')!.disabled).toBe(true)
+    expect(dom.container.querySelector<HTMLButtonElement>('[aria-label^="Reupload"]')!.disabled).toBe(true)
     await act(async () => finish({ status: 'success', message: 'Saved.' }))
-    expect(container.querySelector('img')!.src).toContain('?v=')
+    expect(dom.container.querySelector('img')!.src).toContain('?v=')
 
     const exact = new File(['exact-1280x525'], 'exact.jpg', { type: 'image/jpeg' })
     files = [exact]
@@ -260,7 +212,7 @@ describe('commission edit form and drawer lifecycle', () => {
     await act(async () => input.dispatchEvent(new Event('change', { bubbles: true })))
     await vi.waitFor(() => expect(api.upload).toHaveBeenCalledTimes(2))
     expect(document.body.textContent).not.toContain('Confirm crop')
-    expect(container.querySelector('[data-notice-viewport="toast"]')?.textContent).toContain('Replaced.')
+    expect(dom.container.querySelector('[data-notice-viewport="toast"]')?.textContent).toContain('Replaced.')
   })
 
   it('guards Esc/Cancel/switch-record discard on CommissionEditDrawer with Keep editing default and closes clean immediately', async () => {
@@ -273,7 +225,7 @@ describe('commission edit form and drawer lifecycle', () => {
         </FloatingNoticeProvider>
       )
     }
-    await act(async () => root.render(<DrawerHarness />))
+    await dom.render(<DrawerHarness />)
 
     // Clean Esc closes immediately.
     await act(async () => (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
@@ -300,5 +252,77 @@ describe('commission edit form and drawer lifecycle', () => {
     await act(async () => btn('Close').click())
     expect(document.querySelector('[role="alertdialog"]')).toBeNull()
     expect(api.closed).toHaveBeenCalledTimes(2)
+  })
+
+  it('recovers from unreadable image rejection, ignores stale rejections, and drops passthrough after isActive=false', async () => {
+    const input = dom.container.querySelector<HTMLInputElement>('input[type="file"]')!
+    let files = [
+      new File(['bad'], 'broken.jpg', { type: 'image/jpeg' }),
+    ]
+    Object.defineProperty(input, 'files', {
+      configurable: true,
+      get: () => files,
+    })
+
+    // 1. Read rejection unlocks the form and reports a clear error.
+    vi.mocked(tryDirectPassthroughSourceImage).mockRejectedValueOnce(new Error('File unreadable'))
+    await act(async () => input.dispatchEvent(new Event('change', { bubbles: true })))
+    await vi.waitFor(() => expect(dom.container.textContent).toContain('Could not read the selected image.'))
+    expect(btn('Save changes').disabled).toBe(false)
+    expect(unloadPrevented()).toBe(false)
+
+    // 2. Stale-sequence rejection does not clobber a newer pick.
+    let rejectStale!: (reason: Error) => void
+    vi.mocked(tryDirectPassthroughSourceImage).mockImplementationOnce(() => new Promise((_, reject) => {
+      rejectStale = reject
+    }))
+    files = [
+      new File(['stale'], 'stale.jpg', { type: 'image/jpeg' }),
+    ]
+    await act(async () => input.dispatchEvent(new Event('change', { bubbles: true })))
+    expect(btn('Save changes').disabled).toBe(true)
+
+    const fresh = new File(['fresh'], 'fresh.jpg', { type: 'image/jpeg' })
+    files = [fresh]
+    vi.mocked(tryDirectPassthroughSourceImage).mockResolvedValueOnce(fresh)
+    api.upload.mockResolvedValueOnce({ status: 'success', message: 'Fresh uploaded.' })
+    await act(async () => input.dispatchEvent(new Event('change', { bubbles: true })))
+    await vi.waitFor(() => expect(api.upload).toHaveBeenCalledTimes(1))
+
+    await act(async () => {
+      rejectStale(new Error('Stale failure'))
+      await Promise.resolve()
+    })
+    expect(dom.container.textContent).not.toContain('Could not read the selected image.')
+
+    // 3. Delayed passthrough resolving after isActive becomes false (drawer exit) must not trigger upload.
+    let resolveLate!: (file: File | null) => void
+    vi.mocked(tryDirectPassthroughSourceImage).mockImplementationOnce(() => new Promise((resolve) => {
+      resolveLate = resolve
+    }))
+    const lateFile = new File(['late'], 'late.jpg', { type: 'image/jpeg' })
+    files = [lateFile]
+    await act(async () => input.dispatchEvent(new Event('change', { bubbles: true })))
+    expect(btn('Save changes').disabled).toBe(true)
+
+    await dom.render(
+      <FloatingNoticeProvider>
+        <CommissionEditForm
+          characters={characters}
+          commission={commission}
+          commissionSearchRows={[]}
+          isActive={false}
+          onSaveSuccess={api.saved}
+          onDelete={api.deleted}
+          onDirtyChange={api.dirty}
+        />
+      </FloatingNoticeProvider>,
+    )
+    await act(async () => {
+      resolveLate(lateFile)
+      await Promise.resolve()
+    })
+    expect(api.upload).toHaveBeenCalledTimes(1)
+    expect(document.body.textContent).not.toContain('Confirm crop')
   })
 })

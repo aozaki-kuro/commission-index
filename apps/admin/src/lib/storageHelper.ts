@@ -33,7 +33,3 @@ export function safeStorageSet(
     return false
   }
 }
-
-export function resetQuotaNoticeForTests() {
-  hasShownQuotaNotice = false
-}

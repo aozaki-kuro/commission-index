@@ -9,9 +9,15 @@ import type { CropEditorState } from '../../lib/imageCrop'
 import { IconCrop, IconPhotoUp } from '@tabler/icons-react'
 import { useActionState, useEffect, useMemo, useRef, useState } from 'react'
 import { buttonStyles } from '../../app/ui'
+import { useSourceImagePicker } from '../../hooks/useSourceImagePicker'
 import { useToast } from '../../hooks/useToast'
 import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard'
 import { addCommissionAction } from '../../lib/adminActions'
+import {
+  buildCommissionDraftSnapshot,
+  preventNativeFormReset,
+  previewActionButtonStyles,
+} from '../../lib/commissionDraft'
 import {
   buildFileNameSegmentContext,
   classifyFileNameSegments,
@@ -21,11 +27,7 @@ import {
 import { notifyDataUpdate } from '../../lib/dataUpdateSignal'
 import { findDuplicateCommissionHints } from '../../lib/duplicateCommissionHints'
 import { INITIAL_FORM_STATE } from '../../lib/formState'
-import {
-  isSupportedSourceImage,
-  setFileInputValue,
-  tryDirectPassthroughSourceImage,
-} from '../../lib/imageCrop'
+import { setFileInputValue } from '../../lib/imageCrop'
 import { markPendingRebuild } from '../../lib/pendingRebuildSignal'
 import { DialogNoticeSlot, FloatingNotice } from '../FloatingNotice'
 import { FormStatusIndicator } from '../FormStatusIndicator'
@@ -54,45 +56,9 @@ interface AddCommissionFormProps {
   onCreated?: (characterId: number) => void
 }
 
-function buildCreateDraftSnapshot(draft: {
-  characterId: number | null
-  hidden: boolean
-  commissionDate: string
-  creatorName: string
-  workGroupId: string
-  partNumber: string
-  links: string
-  design: string
-  description: string
-  keyword: string
-}) {
-  const trim = (value: string) => value.trim()
-  return JSON.stringify([
-    draft.characterId,
-    draft.hidden,
-    trim(draft.commissionDate),
-    trim(draft.creatorName),
-    trim(draft.workGroupId),
-    trim(draft.partNumber) === ''
-      ? ''
-      : String(Number(draft.partNumber)),
-    draft.links.split('\n').map(trim).filter(Boolean),
-    trim(draft.design),
-    trim(draft.description),
-    trim(draft.keyword),
-  ])
-}
-
 function hasDraggedFiles(event: DragEvent) {
   return event.dataTransfer.types.includes('Files')
 }
-
-const previewActionButtonStyles = `
-  inline-flex size-11 items-center justify-center rounded-full border
-  border-white/20 bg-black/55 text-white transition hover:bg-black/70
-  focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white
-  disabled:cursor-not-allowed disabled:opacity-50
-`
 
 function SourceImagePreview({
   file,
@@ -153,8 +119,14 @@ export function AddCommissionForm({
   const [characterMismatchNotice, setCharacterMismatchNotice] = useState<string | null>(null)
   const toast = useToast()
   const [croppedImage, setCroppedImage] = useState<File | null>(null)
-  const [pendingCropFile, setPendingCropFile] = useState<File | null>(null)
-  const [isInspectingImage, setIsInspectingImage] = useState(false)
+  const {
+    inspectPickedFile,
+    isInspectingImage,
+    openFilePicker,
+    pendingCropFile,
+    setPendingCropFile,
+    sourceImageInputRef,
+  } = useSourceImagePicker({ isActive })
   // The original pick, kept so the crop can be redone without re-cropping the lossy 1280×525 output.
   const [sourceFile, setSourceFile] = useState<File | null>(null)
   // The frame confirmed for sourceFile, so "Edit image" reopens where the last crop left off.
@@ -162,21 +134,14 @@ export function AddCommissionForm({
   const [isDropTarget, setIsDropTarget] = useState(false)
   // dragenter/dragleave fire for every child element; only the outermost pair toggles the highlight.
   const dragDepthRef = useRef(0)
-  const sourceImageInputRef = useRef<HTMLInputElement | null>(null)
   const uploadButtonRef = useRef<HTMLButtonElement | null>(null)
-  const pickSequenceRef = useRef(0)
-  const isMountedRef = useRef(true)
   const characterIdRef = useRef(characterId)
-  characterIdRef.current = characterId
 
   useEffect(() => {
-    isMountedRef.current = true
-    return () => {
-      isMountedRef.current = false
-    }
-  }, [])
+    characterIdRef.current = characterId
+  }, [characterId])
 
-  const draftSnapshot = buildCreateDraftSnapshot({
+  const draftSnapshot = buildCommissionDraftSnapshot({
     characterId,
     hidden: isHidden,
     commissionDate,
@@ -188,7 +153,7 @@ export function AddCommissionForm({
     description: descriptionValue,
     keyword: keywordValue,
   })
-  const [savedSnapshot, setSavedSnapshot] = useState(() => buildCreateDraftSnapshot({
+  const [savedSnapshot, setSavedSnapshot] = useState(() => buildCommissionDraftSnapshot({
     characterId: initialCharacterId,
     hidden: false,
     commissionDate: '',
@@ -280,7 +245,7 @@ export function AddCommissionForm({
     setDesignValue('')
     setDescriptionValue('')
     setKeywordValue('')
-    setSavedSnapshot(buildCreateDraftSnapshot({
+    setSavedSnapshot(buildCommissionDraftSnapshot({
       characterId: initialCharacterId,
       hidden: false,
       commissionDate: '',
@@ -301,10 +266,6 @@ export function AddCommissionForm({
   }
 
   const [state, formAction, isSaving] = useActionState(saveCommission, INITIAL_FORM_STATE)
-
-  const rejectUnsupportedSourceImage = () => {
-    setSourceImageError('Choose a valid JPG or PNG image.')
-  }
 
   // The file input only ever holds the confirmed crop/passthrough output; anything else picked is put back.
   const restoreFileInput = (input: HTMLInputElement) => {
@@ -396,26 +357,16 @@ export function AddCommissionForm({
     })
   }
 
-  const handleSelectSourceImage = () => {
-    sourceImageInputRef.current?.click()
-  }
-
-  const processPickedSourceImage = async (file: File) => {
-    setSourceImageError(null)
-    const sequence = ++pickSequenceRef.current
-    setIsInspectingImage(true)
-    const passthrough = await tryDirectPassthroughSourceImage(file)
-    if (!isMountedRef.current || sequence !== pickSequenceRef.current) {
-      return
-    }
-    setIsInspectingImage(false)
-
-    if (passthrough) {
-      applyConfirmedImage(passthrough, file, null)
-      return
-    }
-
-    setPendingCropFile(file)
+  const processPickedSourceImage = (file: File) => {
+    inspectPickedFile(file, {
+      onError: setSourceImageError,
+      onPassthrough: (passthrough, source) => applyConfirmedImage(passthrough, source, null),
+      onReadError: () => {
+        if (sourceImageInputRef.current) {
+          restoreFileInput(sourceImageInputRef.current)
+        }
+      },
+    })
   }
 
   const handleSourceImageChange = (event: ChangeEvent<HTMLInputElement>) => {
@@ -425,14 +376,7 @@ export function AddCommissionForm({
     }
 
     restoreFileInput(event.currentTarget)
-    if (!isSupportedSourceImage(file)) {
-      pickSequenceRef.current += 1
-      setIsInspectingImage(false)
-      rejectUnsupportedSourceImage()
-      return
-    }
-
-    void processPickedSourceImage(file)
+    processPickedSourceImage(file)
   }
 
   const handleArtworkDragEnter = (event: DragEvent<HTMLElement>) => {
@@ -469,13 +413,7 @@ export function AddCommissionForm({
     const file = event.dataTransfer.files[0]
     if (!file || pendingCropFile)
       return
-    if (!isSupportedSourceImage(file)) {
-      pickSequenceRef.current += 1
-      setIsInspectingImage(false)
-      rejectUnsupportedSourceImage()
-      return
-    }
-    void processPickedSourceImage(file)
+    processPickedSourceImage(file)
   }
 
   const restoreCroppedImageSelection = () => {
@@ -496,11 +434,11 @@ export function AddCommissionForm({
 
   return (
     <form
+      ref={preventNativeFormReset}
       action={formAction}
-      onReset={event => event.preventDefault()}
       className="flex min-h-0 flex-1 flex-col"
     >
-      <div className="@container/fields min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain px-5 py-5">
+      <div className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain px-5 py-5">
         <section
           aria-label="Artwork"
           onDragEnter={handleArtworkDragEnter}
@@ -547,7 +485,7 @@ export function AddCommissionForm({
                       : null}
                     <button
                       type="button"
-                      onClick={handleSelectSourceImage}
+                      onClick={openFilePicker}
                       disabled={pendingCropFile !== null || isInspectingImage || isSaving}
                       aria-label="Replace image"
                       title="Replace image"
@@ -562,7 +500,7 @@ export function AddCommissionForm({
                 <button
                   ref={uploadButtonRef}
                   type="button"
-                  onClick={handleSelectSourceImage}
+                  onClick={openFilePicker}
                   disabled={pendingCropFile !== null || isInspectingImage || isSaving}
                   className={`
                     flex aspect-1280/525 w-full cursor-pointer flex-col items-center

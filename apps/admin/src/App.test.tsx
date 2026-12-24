@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { act, createElement } from 'react'
-import { createRoot } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { App, RouteLoadBoundary } from './App'
+import { createDomHarness } from './test/domHarness'
 
 const lazyAliases = vi.hoisted(() => {
   let resolve!: () => void
@@ -35,86 +35,74 @@ function FailedRoute(): never {
 }
 
 describe('route load boundary', () => {
-  let container: HTMLDivElement
-  let root: ReturnType<typeof createRoot>
+  const dom = createDomHarness()
 
   afterEach(async () => {
-    await act(async () => root?.unmount())
-    container?.remove()
+    await dom.unmount()
+    vi.useRealTimers()
   })
 
   it('keeps an in-app recovery action when a route module fails', async () => {
-    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
     vi.spyOn(console, 'error').mockImplementation(() => {})
-    container = document.createElement('div')
-    document.body.append(container)
-    root = createRoot(container)
 
-    await act(async () => {
-      root.render(createElement(RouteLoadBoundary, null, createElement(FailedRoute)))
-    })
+    await dom.render(createElement(RouteLoadBoundary, null, createElement(FailedRoute)))
 
-    expect(container.querySelector('[role="alert"]')?.textContent)
+    expect(dom.container.querySelector('[role="alert"]')?.textContent)
       .toContain('This page could not be loaded.')
-    expect(container.querySelector('button')?.textContent).toBe('Reload admin')
+    expect(dom.container.querySelector('button')?.textContent).toBe('Reload admin')
   })
 
   it('silently redirects legacy /create route to /edit', async () => {
-    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+    vi.useFakeTimers()
     window.history.replaceState(null, '', '/create')
-    container = document.createElement('div')
-    document.body.append(container)
-    root = createRoot(container)
 
-    await act(async () => root.render(<App />))
+    await dom.render(<App />)
     await act(async () => {
-      await new Promise(resolve => setTimeout(resolve, 0))
+      await vi.advanceTimersByTimeAsync(0)
     })
 
     expect(window.location.pathname).toBe('/edit')
-    expect(container.querySelector('h1')?.textContent).toBe('Create & Edit')
-    expect(container.textContent).toContain('Finish loading edit groups')
+    expect(dom.container.querySelector('h1')?.textContent).toBe('Create & Edit')
+    expect(dom.container.textContent).toContain('Finish loading edit groups')
   })
 
   it('慢路由只显示浮动提示，等页面提交或Edit数据就绪后恢复滚动', async () => {
-    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+    vi.useFakeTimers()
     window.history.replaceState(null, '', '/')
     const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
     vi.spyOn(window, 'scrollY', 'get').mockReturnValue(300)
-    container = document.createElement('div')
-    document.body.append(container)
-    root = createRoot(container)
-    await act(async () => root.render(<App />))
+
+    await dom.render(<App />)
     await act(async () => {
-      await new Promise(resolve => setTimeout(resolve, 0))
+      await vi.advanceTimersByTimeAsync(0)
     })
-    expect(container.textContent).toContain('Overview ready')
+    expect(dom.container.textContent).toContain('Overview ready')
     expect(window.history.scrollRestoration).toBe('auto')
 
-    await act(async () => container.querySelector<HTMLAnchorElement>('a[href="/aliases"]')!.click())
+    await act(async () => dom.container.querySelector<HTMLAnchorElement>('a[href="/aliases"]')!.click())
     expect(scrollTo).not.toHaveBeenCalled()
-    expect(container.textContent).not.toContain('Loading page…')
+    expect(dom.container.textContent).not.toContain('Loading page…')
     await act(async () => {
-      await new Promise(resolve => setTimeout(resolve, 240))
+      await vi.advanceTimersByTimeAsync(240)
     })
-    const loading = container.querySelector('[data-notice-viewport="page"] [role="status"]')!
+    const loading = dom.container.querySelector('[data-notice-viewport="page"] [role="status"]')!
     expect(loading.textContent).toBe('Loading page…')
-    expect(container.querySelector('section[aria-busy]')).toBeNull()
+    expect(dom.container.querySelector('section[aria-busy]')).toBeNull()
 
     await act(async () => lazyAliases.resolve())
-    expect(container.textContent).toContain('Aliases ready')
+    expect(dom.container.textContent).toContain('Aliases ready')
     expect(window.history.scrollRestoration).toBe('auto')
     expect(scrollTo).toHaveBeenLastCalledWith({ behavior: 'auto', top: 0 })
-    expect(container.textContent).not.toContain('Loading page…')
+    expect(dom.container.textContent).not.toContain('Loading page…')
     scrollTo.mockClear()
 
-    await act(async () => container.querySelector<HTMLAnchorElement>('a[href="/edit"]')!.click())
+    await act(async () => dom.container.querySelector<HTMLAnchorElement>('a[href="/edit"]')!.click())
     await act(async () => {
-      await new Promise(resolve => setTimeout(resolve, 0))
+      await vi.advanceTimersByTimeAsync(0)
     })
     expect(scrollTo).not.toHaveBeenCalled()
     const ready = [
-      ...container.querySelectorAll('button'),
+      ...dom.container.querySelectorAll('button'),
     ].find(button => button.textContent === 'Finish loading edit groups')!
     expect(window.history.scrollRestoration).toBe('manual')
     await act(async () => ready.click())
@@ -124,14 +112,14 @@ describe('route load boundary', () => {
 
     window.history.replaceState(null, '', '/')
     await act(async () => window.dispatchEvent(new PopStateEvent('popstate')))
-    expect(container.textContent).toContain('Overview ready')
+    expect(dom.container.textContent).toContain('Overview ready')
     expect(window.history.scrollRestoration).toBe('auto')
     expect(scrollTo).toHaveBeenLastCalledWith({ behavior: 'auto', top: 300 })
     scrollTo.mockClear()
-    await act(async () => container.querySelector<HTMLAnchorElement>('a[href="/edit"]')!.click())
+    await act(async () => dom.container.querySelector<HTMLAnchorElement>('a[href="/edit"]')!.click())
     await act(async () => window.dispatchEvent(new WheelEvent('wheel')))
     const cancelledReady = [
-      ...container.querySelectorAll('button'),
+      ...dom.container.querySelectorAll('button'),
     ].find(button => button.textContent === 'Finish loading edit groups')!
     await act(async () => cancelledReady.click())
     expect(scrollTo).not.toHaveBeenCalled()

@@ -32,14 +32,14 @@ const useSafeLayoutEffect = typeof window === 'undefined'
   ? useEffect
   : useLayoutEffect
 
-export const DIVIDER_ID = 'divider'
+const DIVIDER_ID = 'divider'
 
-export type ListItem
+type ListItem
   = | { data: CharacterRow, type: 'character' }
     | { id: typeof DIVIDER_ID, type: 'divider' }
 
-export type CharacterItem = Extract<ListItem, { type: 'character' }>
-export type FormFeedback = StatusMessage | null
+type CharacterItem = Extract<ListItem, { type: 'character' }>
+type FormFeedback = StatusMessage | null
 
 type EditingState = { id: number, value: string } | null
 
@@ -75,7 +75,7 @@ type ListAction
     | { type: 'replace', value: ListItem[], preserveOrder?: boolean }
     | { type: 'set', value: ListItem[] }
 
-export function createLatestCharacterOrderSaveQueue({
+function createLatestCharacterOrderSaveQueue({
   onError,
   onSaved,
   saveOrder,

@@ -718,5 +718,63 @@ describe('image crop geometry and export', () => {
       expect(await tryDirectPassthroughSourceImage(nonCompliant)).toBeNull()
     }
     expect(createObjectURL).not.toHaveBeenCalled()
+
+    // 64 KiB header slice fallback edge cases (APP crossing 64 KiB, APP ending cleanly at 65,536
+    // before APP1 Orientation 3, and SOF located past 64 KiB).
+    const buildApp2Segment = (totalBytes: number) => {
+      const length = totalBytes - 2
+      const segment = new Uint8Array(totalBytes)
+      segment[0] = 0xFF
+      segment[1] = 0xE2
+      segment[2] = (length >> 8) & 0xFF
+      segment[3] = length & 0xFF
+      return segment
+    }
+    const concatBytes = (...parts: Uint8Array[]) => {
+      const total = parts.reduce((sum, part) => sum + part.length, 0)
+      const joined = new Uint8Array(total)
+      let offset = 0
+      for (const part of parts) {
+        joined.set(part, offset)
+        offset += part.length
+      }
+      return joined
+    }
+    const sofAndEoi = buildMinimalJpegHeaderBytes(SOURCE_IMAGE_WIDTH, SOURCE_IMAGE_HEIGHT).subarray(2)
+    const sofOnly = sofAndEoi.subarray(0, sofAndEoi.length - 2)
+    const exifOrientation3 = buildMinimalJpegHeaderBytes(SOURCE_IMAGE_WIDTH, SOURCE_IMAGE_HEIGHT, { exifOrientation: 3 })
+      .subarray(2, 2 + 4 + 6 + 26)
+    const soi = new Uint8Array([0xFF, 0xD8])
+    const eoi = new Uint8Array([0xFF, 0xD9])
+
+    imgState = { width: SOURCE_IMAGE_WIDTH, height: SOURCE_IMAGE_HEIGHT, alpha: 255 }
+
+    // (a) APP2 segment crossing the 64 KiB boundary (ends at byte 65,542), followed by SOF.
+    const appCrossing = new File([
+      concatBytes(soi, buildApp2Segment(32_768), buildApp2Segment(32_772), sofAndEoi),
+    ], 'app-crossing.jpg', { type: 'image/jpeg' })
+    expect(await tryDirectPassthroughSourceImage(appCrossing)).toBe(appCrossing)
+
+    // (b) SOF parsed before 64 KiB + APP2 ending cleanly at byte 65,536 + APP1 Orientation 3 past 64 KiB.
+    const padBeforeExif = 65_536 - (soi.length + sofOnly.length)
+    const exifAfterBoundary = new File([
+      concatBytes(
+        soi,
+        sofOnly,
+        buildApp2Segment(Math.floor(padBeforeExif / 2)),
+        buildApp2Segment(padBeforeExif - Math.floor(padBeforeExif / 2)),
+        exifOrientation3,
+        eoi,
+      ),
+    ], 'exif-after-64k.jpg', { type: 'image/jpeg' })
+    createObjectURL.mockClear()
+    expect(await tryDirectPassthroughSourceImage(exifAfterBoundary)).toBeNull()
+    expect(createObjectURL).not.toHaveBeenCalled()
+
+    // (c) Two APP2 segments pushing SOF cleanly past 64 KiB (starts at byte 65,538).
+    const sofPast64k = new File([
+      concatBytes(soi, buildApp2Segment(32_768), buildApp2Segment(32_768), sofAndEoi),
+    ], 'sof-past-64k.jpg', { type: 'image/jpeg' })
+    expect(await tryDirectPassthroughSourceImage(sofPast64k)).toBe(sofPast64k)
   })
 })

@@ -1,5 +1,6 @@
 import type { AdminAliasesData } from '@commission-index/domain'
 import { expect, test } from '@playwright/test'
+import { mockAdminApi } from './helpers'
 
 async function measureDocumentBox(locator: ReturnType<import('@playwright/test').Page['locator']>) {
   return locator.evaluate((element) => {
@@ -47,34 +48,29 @@ test('alias sections preserve drafts, float errors without shifting controls, an
     ],
   }
 
-  await page.route('**/api/admin/**', async (route) => {
-    const request = route.request()
-    if (new URL(request.url()).pathname.endsWith('/aliases/bootstrap')) {
-      await route.fulfill({ json: payload })
-      return
-    }
-    if (request.method() === 'POST' && request.url().endsWith('/keyword-aliases/batch')) {
-      savedRows = request.postDataJSON().rows
-      if (failSave) {
+  await mockAdminApi(page, {
+    aliases: () => payload,
+    onRoute: async (route, pathname, method) => {
+      if (method === 'POST' && pathname.endsWith('/keyword-aliases/batch')) {
+        savedRows = route.request().postDataJSON().rows
+        if (failSave) {
+          await route.fulfill({
+            status: 400,
+            json: {
+              status: 'error',
+              message: 'Fixture alias save rejected. '.repeat(25),
+            },
+          })
+          return true
+        }
+        payload.keywordAliases[0].aliases = ['Changed alias']
         await route.fulfill({
-          status: 400,
-          json: {
-            status: 'error',
-            message: 'Fixture alias save rejected. '.repeat(25),
-          },
+          json: { status: 'success', message: 'Saved.' },
         })
-        return
+        return true
       }
-      payload.keywordAliases[0].aliases = ['Changed alias']
-      await route.fulfill({
-        json: { status: 'success', message: 'Saved.' },
-      })
-      return
-    }
-    await route.fulfill({
-      status: 404,
-      json: { message: 'Unexpected fixture request' },
-    })
+      return false
+    },
   })
 
   await page.goto('/aliases')
@@ -151,75 +147,69 @@ test('alias suggestions, Missing filter, and multi-column layout fit cleanly at 
     ],
   }
 
-  await page.route('**/api/admin/**', async (route) => {
-    const request = route.request()
-    const pathname = new URL(request.url()).pathname
-    if (pathname.endsWith('/aliases/bootstrap')) {
-      await route.fulfill({ json: payload })
-      return
-    }
-    if (pathname.endsWith('/aliases/suggest') && request.method() === 'POST') {
-      const body = request.postDataJSON() as { kind: 'creator' | 'keyword', items: string[] }
-      if (body.kind === 'creator') {
+  await mockAdminApi(page, {
+    aliases: () => payload,
+    onRoute: async (route, pathname, method) => {
+      if (pathname.endsWith('/aliases/suggest') && method === 'POST') {
+        const body = route.request().postDataJSON() as { kind: 'creator' | 'keyword', items: string[] }
+        if (body.kind === 'creator') {
+          await route.fulfill({
+            json: {
+              kind: 'creator',
+              mode: 'llm_web_search',
+              webSearchFallback: false,
+              notice: null,
+              suggestions: body.items.map(term => ({
+                term,
+                aliases: term === '温野りょく'
+                  ? ['UnoRyoku']
+                  : ['Tsuki'],
+                source: 'web_search',
+                reason: 'Official Pixiv romanization',
+              })),
+            },
+          })
+          return true
+        }
         await route.fulfill({
           json: {
-            kind: 'creator',
-            mode: 'llm_web_search',
+            kind: 'keyword',
+            mode: 'llm',
             webSearchFallback: false,
             notice: null,
-            suggestions: body.items.map(term => ({
-              term,
-              aliases: term === '温野りょく'
-                ? ['UnoRyoku']
-                : ['Tsuki'],
-              source: 'web_search',
-              reason: 'Official Pixiv romanization',
-            })),
-          },
-        })
-        return
-      }
-      await route.fulfill({
-        json: {
-          kind: 'keyword',
-          mode: 'llm',
-          webSearchFallback: false,
-          notice: null,
-          suggestions: body.items.map(term => term === 'isj'
-            ? {
-                term,
-                aliases: [],
-                source: 'none',
-                reason: 'Personal abbreviation',
-              }
-            : term === 'Tokino Sora'
+            suggestions: body.items.map(term => term === 'isj'
               ? {
                   term,
-                  aliases: ['ときのそら'],
-                  source: 'llm',
-                  reason: 'Japanese name',
+                  aliases: [],
+                  source: 'none',
+                  reason: 'Personal abbreviation',
                 }
-              : {
-                  term,
-                  aliases: ['星街すいせい'],
-                  source: 'llm',
-                  reason: 'Japanese name',
-                }),
-        },
-      })
-      return
-    }
-    if (pathname.endsWith('/aliases/batch') && request.method() === 'POST') {
-      payload.creatorAliases[1]!.aliases = ['UnoRyoku']
-      await route.fulfill({
-        json: { status: 'success', message: 'Creator aliases saved.' },
-      })
-      return
-    }
-    await route.fulfill({
-      status: 404,
-      json: { message: 'Unexpected fixture request' },
-    })
+              : term === 'Tokino Sora'
+                ? {
+                    term,
+                    aliases: ['ときのそら'],
+                    source: 'llm',
+                    reason: 'Japanese name',
+                  }
+                : {
+                    term,
+                    aliases: ['星街すいせい'],
+                    source: 'llm',
+                    reason: 'Japanese name',
+                  }),
+          },
+        })
+        return true
+      }
+      if (pathname.endsWith('/aliases/batch') && method === 'POST') {
+        payload.creatorAliases[1]!.aliases = ['UnoRyoku']
+        await route.fulfill({
+          json: { status: 'success', message: 'Creator aliases saved.' },
+        })
+        return true
+      }
+      return false
+    },
   })
 
   await page.goto('/aliases')

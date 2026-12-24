@@ -1,5 +1,6 @@
 import type { HomeSuggestionAdminData } from '@commission-index/domain'
 import { expect, test } from '@playwright/test'
+import { mockAdminApi } from './helpers'
 
 const suggestionPayload: HomeSuggestionAdminData = {
   featuredKeywords: [
@@ -22,17 +23,7 @@ const suggestionPayload: HomeSuggestionAdminData = {
 }
 
 test('suggestion drag handles reorder to the top and bottom with unclipped drop indicators', async ({ page }) => {
-  await page.route('**/api/admin/**', async (route) => {
-    const pathname = new URL(route.request().url()).pathname
-    if (pathname.endsWith('/suggestion')) {
-      await route.fulfill({ json: suggestionPayload })
-      return
-    }
-    await route.fulfill({
-      status: 404,
-      json: { message: 'Unexpected fixture request' },
-    })
-  })
+  await mockAdminApi(page, { suggestion: suggestionPayload })
 
   await page.goto('/suggestion')
 

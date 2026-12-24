@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { act, createElement, useState } from 'react'
-import { createRoot } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { buildWorkGroupOptions, getDefaultPartNumber } from '../../lib/commissionWorkGroups'
+import { createDomHarness, setInputValue } from '../../test/domHarness'
 import { CommissionCharacterField, CommissionDateField, CommissionWorkGroupField } from './CommissionFormFields'
 
 function PartingHarness({ initialGroup = '', initialPart = '' }: { initialGroup?: string, initialPart?: string }) {
@@ -29,33 +29,22 @@ function DateFieldHarness({ initialValue = '2026-04-01' }: { initialValue?: stri
 }
 
 describe('commission form fields', () => {
-  let container: HTMLDivElement
-  let root: ReturnType<typeof createRoot>
+  const dom = createDomHarness()
 
   afterEach(async () => {
-    await act(async () => root?.unmount())
-    container?.remove()
+    await dom.unmount()
     vi.useRealTimers()
   })
-
-  async function render(node: React.ReactNode) {
-    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
-    container?.remove()
-    container = document.createElement('div')
-    document.body.append(container)
-    root = createRoot(container)
-    await act(async () => root.render(node))
-  }
 
   it('drives accessible month calendar, roving tabindex, date picking, and future-date custom validity', async () => {
     vi.useFakeTimers({
       toFake: ['Date'],
     })
     vi.setSystemTime(new Date('2026-04-15T12:00:00Z'))
-    await render(createElement(DateFieldHarness, { initialValue: '2026-04-01' }))
+    await dom.render(createElement(DateFieldHarness, { initialValue: '2026-04-01' }))
 
     const openCalendar = async () => {
-      await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Choose delivery date"]')?.click())
+      await act(async () => dom.container.querySelector<HTMLButtonElement>('button[aria-label="Choose delivery date"]')?.click())
       return document.querySelector<HTMLElement>('[role="dialog"][aria-label="Choose delivery date"]')!
     }
     const tabbableDays = (cal: HTMLElement) =>
@@ -73,20 +62,16 @@ describe('commission form fields', () => {
     await act(async () => calendar.querySelector<HTMLButtonElement>('button[aria-label="Previous month"]')?.click())
     await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="April 27, 2026"]')?.click())
 
-    const input = container.querySelector<HTMLInputElement>('input[name="commissionDate"]')!
+    const input = dom.container.querySelector<HTMLInputElement>('input[name="commissionDate"]')!
     expect(input.value).toBe('2026-04-27')
     expect(document.querySelector('[role="dialog"][aria-label="Choose delivery date"]')).toBeNull()
 
     // Future date custom validity check (UTC+14)
     vi.setSystemTime(new Date('2026-10-09T12:00:00Z'))
-    const setTypedValue = (val: string) => act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, val)
-      input.dispatchEvent(new Event('input', { bubbles: true }))
-    })
-    await setTypedValue('2999-12-31')
+    await setInputValue(input, '2999-12-31')
     expect(input.validity.customError).toBe(true)
     expect(input.validationMessage).toBe('Commission date cannot be in the future.')
-    await setTypedValue('2026-10-10')
+    await setInputValue(input, '2026-10-10')
     expect(input.validity.customError).toBe(false)
   })
 
@@ -130,30 +115,30 @@ describe('commission form fields', () => {
     ])).toBe('3')
     expect(getDefaultPartNumber('', [])).toBe('')
 
-    await render(<PartingHarness />)
-    const checkbox = () => container.querySelector<HTMLInputElement>('input[type="checkbox"]')!
-    expect(new FormData(container.querySelector('form')!).get('workGroupId')).toBe('')
+    await dom.render(<PartingHarness />)
+    const checkbox = () => dom.container.querySelector<HTMLInputElement>('input[type="checkbox"]')!
+    expect(new FormData(dom.container.querySelector('form')!).get('workGroupId')).toBe('')
     await act(async () => checkbox().click())
-    expect(new FormData(container.querySelector('form')!).get('workGroupId')).toBe('new')
-    expect(new FormData(container.querySelector('form')!).get('partNumber')).toBe('1')
+    expect(new FormData(dom.container.querySelector('form')!).get('workGroupId')).toBe('new')
+    expect(new FormData(dom.container.querySelector('form')!).get('partNumber')).toBe('1')
 
-    await act(async () => root.render(<PartingHarness key="existing" initialGroup="existing-group" initialPart="2" />))
+    await dom.render(<PartingHarness key="existing" initialGroup="existing-group" initialPart="2" />)
     await act(async () => checkbox().click())
-    expect(new FormData(container.querySelector('form')!).get('partNumber')).toBeNull()
+    expect(new FormData(dom.container.querySelector('form')!).get('partNumber')).toBeNull()
     await act(async () => checkbox().click())
-    expect(new FormData(container.querySelector('form')!).get('workGroupId')).toBe('existing-group')
-    expect(new FormData(container.querySelector('form')!).get('partNumber')).toBe('2')
+    expect(new FormData(dom.container.querySelector('form')!).get('workGroupId')).toBe('existing-group')
+    expect(new FormData(dom.container.querySelector('form')!).get('partNumber')).toBe('2')
   })
 
   it('keeps the character select placeholder stable while loading without showing empty copy', async () => {
     const onChange = () => {}
-    await render(<CommissionCharacterField options={[]} selectedCharacterId={null} onChange={onChange} dataState="loading" />)
-    const trigger = container.querySelector<HTMLButtonElement>('[role="combobox"]')!
+    await dom.render(<CommissionCharacterField options={[]} selectedCharacterId={null} onChange={onChange} dataState="loading" />)
+    const trigger = dom.container.querySelector<HTMLButtonElement>('[role="combobox"]')!
     expect(trigger.textContent).toContain('Select character')
     expect(trigger.disabled).toBe(true)
-    expect(container.textContent).not.toContain('No characters')
+    expect(dom.container.textContent).not.toContain('No characters')
 
-    await act(async () => root.render(
+    await dom.render(
       <CommissionCharacterField
         options={[
           { id: 1, name: 'Character 1' },
@@ -161,8 +146,8 @@ describe('commission form fields', () => {
         selectedCharacterId={null}
         onChange={onChange}
       />,
-    ))
-    expect(container.querySelector('[role="combobox"]')?.textContent).toBe(trigger.textContent)
-    expect(container.querySelector<HTMLButtonElement>('[role="combobox"]')?.disabled).toBe(false)
+    )
+    expect(dom.container.querySelector('[role="combobox"]')?.textContent).toBe(trigger.textContent)
+    expect(dom.container.querySelector<HTMLButtonElement>('[role="combobox"]')?.disabled).toBe(false)
   })
 })

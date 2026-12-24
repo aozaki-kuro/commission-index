@@ -2,12 +2,12 @@ import type { AdminCommissionSearchRow } from '@commission-index/domain'
 import { parseCommissionLinksJson } from '@commission-index/domain'
 import { compareCommissionsByDate } from './commissionPresentation'
 
-export interface LinkClickCount {
+interface LinkClickCount {
   url: string
   count: number
 }
 
-export interface PopularCommissionRow {
+interface PopularCommissionRow {
   row: AdminCommissionSearchRow
   clicks: number
   votes: number
