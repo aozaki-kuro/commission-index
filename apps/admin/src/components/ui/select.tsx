@@ -4,21 +4,168 @@ import * as React from 'react'
 import { formControlStyles } from '../../app/ui'
 import { cn } from '../../lib/cn'
 
-const Select = SelectPrimitive.Root
 const SelectGroup = SelectPrimitive.Group
 const SelectValue = SelectPrimitive.Value
+
+interface SelectBehaviorContextValue {
+  armReopenSuppression: (ownerDocument: Document) => void
+  clearReopenSuppression: () => void
+  isOpenRef: React.RefObject<boolean>
+  suppressReopenRef: React.RefObject<boolean>
+  triggerRef: React.RefObject<HTMLButtonElement | null>
+}
+
+const SelectBehaviorContext = React.createContext<SelectBehaviorContextValue | null>(null)
+
+function isPointInsideElement(event: PointerEvent, element: HTMLElement | null) {
+  if (!element) {
+    return false
+  }
+  if (event.target instanceof Node && element.contains(event.target)) {
+    return true
+  }
+  const rect = element.getBoundingClientRect()
+  return (
+    rect.width > 0
+    && rect.height > 0
+    && event.clientX >= rect.left
+    && event.clientX <= rect.right
+    && event.clientY >= rect.top
+    && event.clientY <= rect.bottom
+  )
+}
+
+function Select({
+  defaultOpen,
+  onOpenChange,
+  open,
+  ...props
+}: React.ComponentPropsWithoutRef<typeof SelectPrimitive.Root>) {
+  const [uncontrolledOpen, setUncontrolledOpen] = React.useState(defaultOpen ?? false)
+  const isControlled = open !== undefined
+  const resolvedOpen = isControlled
+    ? open
+    : uncontrolledOpen
+  const isOpenRef = React.useRef(resolvedOpen)
+  const suppressReopenRef = React.useRef(false)
+  const triggerRef = React.useRef<HTMLButtonElement | null>(null)
+  const cleanupSuppressionListenersRef = React.useRef<(() => void) | null>(null)
+
+  const clearReopenSuppression = React.useCallback(() => {
+    suppressReopenRef.current = false
+    cleanupSuppressionListenersRef.current?.()
+    cleanupSuppressionListenersRef.current = null
+  }, [])
+
+  const armReopenSuppression = React.useCallback((ownerDocument: Document) => {
+    cleanupSuppressionListenersRef.current?.()
+    suppressReopenRef.current = true
+    const cleanup = () => {
+      ownerDocument.removeEventListener('click', onGestureClick, false)
+      ownerDocument.removeEventListener('pointercancel', onGestureCancel, true)
+      if (cleanupSuppressionListenersRef.current === cleanup) {
+        cleanupSuppressionListenersRef.current = null
+      }
+    }
+    function onGestureClick() {
+      // Runs in document bubble phase, strictly after React's #root click handler on SelectTrigger.
+      clearReopenSuppression()
+    }
+    function onGestureCancel() {
+      clearReopenSuppression()
+    }
+    ownerDocument.addEventListener('click', onGestureClick, false)
+    ownerDocument.addEventListener('pointercancel', onGestureCancel, true)
+    cleanupSuppressionListenersRef.current = cleanup
+  }, [clearReopenSuppression])
+
+  React.useLayoutEffect(() => {
+    isOpenRef.current = resolvedOpen
+  }, [resolvedOpen])
+
+  React.useEffect(() => clearReopenSuppression, [clearReopenSuppression])
+
+  const handleOpenChange = React.useCallback((nextOpen: boolean) => {
+    if (nextOpen && suppressReopenRef.current) {
+      clearReopenSuppression()
+      return
+    }
+    isOpenRef.current = nextOpen
+    if (!isControlled) {
+      setUncontrolledOpen(nextOpen)
+    }
+    onOpenChange?.(nextOpen)
+  }, [clearReopenSuppression, isControlled, onOpenChange])
+
+  const contextValue = React.useMemo<SelectBehaviorContextValue>(() => ({
+    armReopenSuppression,
+    clearReopenSuppression,
+    isOpenRef,
+    suppressReopenRef,
+    triggerRef,
+  }), [armReopenSuppression, clearReopenSuppression])
+
+  return (
+    <SelectBehaviorContext value={contextValue}>
+      <SelectPrimitive.Root
+        {...props}
+        open={resolvedOpen}
+        onOpenChange={handleOpenChange}
+      />
+    </SelectBehaviorContext>
+  )
+}
 
 function SelectTrigger({
   ref,
   className,
   children,
+  onClick,
+  onKeyDown,
+  onPointerDown,
   ...props
 }: React.ComponentPropsWithoutRef<typeof SelectPrimitive.Trigger> & {
-  ref?: React.RefObject<React.ComponentRef<typeof SelectPrimitive.Trigger> | null>
+  ref?: React.Ref<React.ComponentRef<typeof SelectPrimitive.Trigger>>
 }) {
+  const selectContext = React.use(SelectBehaviorContext)
+
+  const setTriggerNode = React.useCallback((node: HTMLButtonElement | null) => {
+    if (selectContext) {
+      selectContext.triggerRef.current = node
+    }
+    if (typeof ref === 'function') {
+      ref(node)
+    }
+    else if (ref) {
+      ref.current = node
+    }
+  }, [ref, selectContext])
+
   return (
     <SelectPrimitive.Trigger
-      ref={ref}
+      ref={setTriggerNode}
+      onPointerDown={(event) => {
+        if (selectContext && !selectContext.isOpenRef.current) {
+          selectContext.clearReopenSuppression()
+        }
+        onPointerDown?.(event)
+      }}
+      onKeyDown={(event) => {
+        if (selectContext && !selectContext.isOpenRef.current) {
+          selectContext.clearReopenSuppression()
+        }
+        onKeyDown?.(event)
+      }}
+      onClick={(event) => {
+        // Radix Select (position="popper") dismisses on pointerdown and restores body pointer-events
+        // before the same tap's synthesized click hits the trigger; suppress that reopen once.
+        if (selectContext?.suppressReopenRef.current) {
+          selectContext.clearReopenSuppression()
+          event.preventDefault()
+          return
+        }
+        onClick?.(event)
+      }}
       className={cn(
         formControlStyles,
         `
@@ -46,15 +193,30 @@ function SelectContent({
   ref,
   className,
   children,
+  onPointerDownOutside,
   position = 'popper',
   ...props
 }: React.ComponentPropsWithoutRef<typeof SelectPrimitive.Content> & {
   ref?: React.RefObject<React.ComponentRef<typeof SelectPrimitive.Content> | null>
 }) {
+  const selectContext = React.use(SelectBehaviorContext)
+
   return (
     <SelectPrimitive.Portal>
       <SelectPrimitive.Content
         ref={ref}
+        onPointerDownOutside={(event) => {
+          onPointerDownOutside?.(event)
+          const trigger = selectContext?.triggerRef.current ?? null
+          if (
+            !event.defaultPrevented
+            && selectContext
+            && trigger
+            && isPointInsideElement(event.detail.originalEvent, trigger)
+          ) {
+            selectContext.armReopenSuppression(trigger.ownerDocument)
+          }
+        }}
         className={cn(
           `
             admin-surface relative z-80 min-w-32 overflow-hidden rounded-xl border

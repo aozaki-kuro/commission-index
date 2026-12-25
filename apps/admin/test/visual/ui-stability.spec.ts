@@ -637,3 +637,45 @@ test('mobile workspace, doubled desktop text, and short viewport skip link stay 
   await publicLink.focus()
   await expect(publicLink).toBeInViewport()
 })
+
+test.describe('touch Select trigger toggle close', () => {
+  test.use({
+    hasTouch: true,
+    viewport: { width: 390, height: 844 },
+  })
+
+  test('tapping an open Select trigger a second time closes it instead of reopening', async ({ page }) => {
+    await mockApi(page)
+    await page.goto('/edit')
+    await waitForMaintenanceReady(page, '/edit')
+
+    const filterTrigger = page.getByRole('combobox', { name: 'Filter by character', exact: true })
+    const filterBox = (await filterTrigger.boundingBox())!
+    const tapTrigger = async (box: { x: number, y: number, width: number, height: number }) => {
+      await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2)
+    }
+
+    // Open -> close -> reopen -> close on the toolbar character filter Select.
+    await tapTrigger(filterBox)
+    await expect(page.getByRole('listbox')).toBeVisible()
+    await tapTrigger(filterBox)
+    await expect(page.getByRole('listbox')).toHaveCount(0)
+    await tapTrigger(filterBox)
+    await expect(page.getByRole('listbox')).toBeVisible()
+    await tapTrigger(filterBox)
+    await expect(page.getByRole('listbox')).toHaveCount(0)
+
+    // Same toggle-close contract for Select inside CharacterManagerDialog.
+    await page.getByRole('button', { name: 'More actions', exact: true }).tap()
+    await page.getByRole('menuitem', { name: 'Characters', exact: true }).tap()
+    const statusTrigger = page.getByRole('combobox', { name: 'New character status', exact: true })
+    await expect(statusTrigger).toBeVisible()
+    const statusBox = (await statusTrigger.boundingBox())!
+    await tapTrigger(statusBox)
+    await expect(page.getByRole('listbox')).toBeVisible()
+    await tapTrigger(statusBox)
+    await expect(page.getByRole('listbox')).toHaveCount(0)
+    await tapTrigger(statusBox)
+    await expect(page.getByRole('listbox')).toBeVisible()
+  })
+})
