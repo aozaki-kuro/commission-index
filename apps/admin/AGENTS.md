@@ -24,6 +24,7 @@ Standalone admin frontend: React 19 + Vite 8 SPA served from `admin.crystallize.
 - `src/components/image/ImageCropDialog.tsx`, `ImageCropWorkspace.tsx` (Cropper.js bridge), `src/lib/imageCrop.ts` (geometry authority)
 - `src/components/image/LazyImageCropDialog.tsx` — the only entry point forms may use for the crop dialog (loads the cropper chunk on first pick)
 - `src/components/ui/dialog.tsx` — shared Radix dialog (`alert` / `crop` / `default` / `sheet` variants) and `ConfirmAlertDialog`
+- `src/components/ui/select.tsx` — shared Radix Select (`position="popper"`): arms one-gesture reopen suppression when `onPointerDownOutside` lands inside the trigger rect so tapping/clicking an open trigger a second time closes cleanly instead of reopening on the same gesture's synthesized `click`
 - `KeywordReplacePopover.tsx` keeps its filename but is a controlled Dialog opened from the Create & Edit toolbar menu
 
 ## Source Image Editing
