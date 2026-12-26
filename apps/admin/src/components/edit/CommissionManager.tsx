@@ -7,7 +7,25 @@ import type {
 } from '@commission-index/domain'
 import type { DiscardGuard } from './CommissionSheetDrawer'
 import { parseCommissionLinksJson } from '@commission-index/domain'
-import { IconArchiveFilled, IconPlus, IconReplace, IconUserPlus, IconUsers } from '@tabler/icons-react'
+import { Button } from '@commission-index/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@commission-index/ui/dropdown-menu'
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectLabel,
+  SelectSeparator,
+  SelectTrigger,
+  SelectValue,
+} from '@commission-index/ui/select'
+import { Skeleton } from '@commission-index/ui/skeleton'
+import { IconArchiveFilled, IconDots, IconPlus, IconReplace, IconUserPlus, IconUsers } from '@tabler/icons-react'
 import {
   lazy,
   Suspense,
@@ -18,7 +36,6 @@ import {
   useRef,
   useState,
 } from 'react'
-import { buttonStyles } from '../../app/ui'
 import { useAdminCommissionSearch } from '../../hooks/useAdminCommissionSearch'
 import { useHasOpened } from '../../hooks/useHasOpened'
 import { compareCommissionsByDate } from '../../lib/commissionPresentation'
@@ -26,17 +43,6 @@ import { notifyDataUpdate } from '../../lib/dataUpdateSignal'
 import { markPendingRebuild } from '../../lib/pendingRebuildSignal'
 import { FloatingNotice } from '../FloatingNotice'
 import { SearchInput } from '../SearchInput'
-import { ActionMenuPopover } from '../ui/action-menu'
-import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectLabel,
-  SelectSeparator,
-  SelectTrigger,
-  SelectValue,
-} from '../ui/select'
 import { CommissionThumbnailGrid, CommissionThumbnailGridSkeleton } from './CommissionThumbnailGrid'
 import { SortableDivider } from './SortableDivider'
 
@@ -83,10 +89,10 @@ function CharacterSectionSkeleton({ thumbnailCount }: { thumbnailCount: number }
     <div data-character-skeleton="true" className="space-y-3">
       <div className="flex items-center justify-between gap-3 border-b border-gray-200 pb-2 dark:border-gray-800">
         <div className="flex min-w-0 items-center gap-2">
-          <span className="h-6 w-32 motion-safe:animate-pulse rounded bg-gray-200/80 dark:bg-gray-800" />
-          <span className="h-4 w-16 motion-safe:animate-pulse rounded bg-gray-200/80 dark:bg-gray-800" />
+          <Skeleton animated className="h-6 w-32 rounded" />
+          <Skeleton animated className="h-4 w-16 rounded" />
         </div>
-        <span className="size-11 shrink-0" />
+        <span className="size-9 shrink-0 pointer-coarse:size-11" />
       </div>
       <CommissionThumbnailGridSkeleton count={thumbnailCount} />
     </div>
@@ -124,6 +130,7 @@ export function CommissionManager({
   const hasOpenedCreateDrawer = useHasOpened(drawer.mode === 'create')
   const hasOpenedEditDrawer = useHasOpened(drawer.mode === 'edit')
   const toolbarMoreButtonRef = useRef<HTMLButtonElement | null>(null)
+  const skipToolbarMenuFocusRef = useRef(false)
   const emptyCreateCharacterButtonRef = useRef<HTMLButtonElement | null>(null)
   const deferredSearchQuery = useDeferredValue(searchQuery)
   const drawerDiscardGuardRef = useRef<DiscardGuard | null>(null)
@@ -475,6 +482,26 @@ export function CommissionManager({
 
   const isToolbarBusy = isInitialLoading || isInitialError
   const isFilterDisabled = isToolbarBusy || orderedCharacters.length === 0
+  const characterFilterItems = useMemo(() => {
+    const items: Record<string, string> = {
+      all: isFilterDisabled
+        ? 'All characters'
+        : `All characters (${totalCommissionCount})`,
+      active: `Active only (${activeCommissionCount})`,
+      archived: `Archived only (${archivedCommissionCount})`,
+    }
+    for (const character of orderedCharacters) {
+      items[`character:${character.id}`] = `${character.name} (${getCharacterCommissionCount(character.id)})`
+    }
+    return items
+  }, [
+    activeCommissionCount,
+    archivedCommissionCount,
+    getCharacterCommissionCount,
+    isFilterDisabled,
+    orderedCharacters,
+    totalCommissionCount,
+  ])
   const selectedEditCommission = drawer.mode === 'edit'
     ? drawer.commission
     : null
@@ -542,17 +569,18 @@ export function CommissionManager({
             </span>
           </div>
 
-          <button
+          <Button
             type="button"
+            variant="ghost"
+            size="icon"
             onMouseEnter={() => void loadCommissionCreateDrawer()}
             onFocus={() => void loadCommissionCreateDrawer()}
             onClick={() => requestOpenCreateDrawer(character.id)}
             aria-label={`Add entry for ${character.name}`}
             title="Add entry"
-            className={`${buttonStyles.icon} size-11`}
           >
             <IconPlus className="size-4" stroke={1.8} aria-hidden="true" />
-          </button>
+          </Button>
         </header>
 
         <div onPointerEnter={prefetchEditDrawer} onFocus={prefetchEditDrawer}>
@@ -579,13 +607,14 @@ export function CommissionManager({
             : (
                 <>
                   <p className="text-inherit">Could not load the latest commission. Try again before editing.</p>
-                  <button
+                  <Button
                     type="button"
+                    variant="link"
                     onClick={() => requestSelectCommission(selectionError.commission, true)}
-                    className="mt-2 inline-flex items-center rounded-sm font-medium underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2 pointer-coarse:min-h-11"
+                    className="mt-2 text-current pointer-coarse:min-h-11"
                   >
                     Retry opening commission
-                  </button>
+                  </Button>
                 </>
               )}
         </FloatingNotice>
@@ -610,8 +639,13 @@ export function CommissionManager({
           />
 
           <Select
+            items={characterFilterItems}
             value={isFilterDisabled ? 'all' : effectiveCharacterFilter}
-            onValueChange={handleCharacterFilterChange}
+            onValueChange={(value) => {
+              if (value) {
+                handleCharacterFilterChange(value)
+              }
+            }}
             disabled={isFilterDisabled}
           >
             <SelectTrigger
@@ -619,9 +653,7 @@ export function CommissionManager({
               aria-busy={isInitialLoading}
               className="basis-full @min-[30rem]/workspace:flex-1 @min-[48rem]/workspace:w-56 @min-[48rem]/workspace:flex-none"
             >
-              <span className="min-w-0 flex-1 truncate">
-                <SelectValue placeholder="All characters" />
-              </span>
+              <SelectValue placeholder="All characters" />
             </SelectTrigger>
             <SelectContent>
               <SelectGroup>
@@ -670,45 +702,71 @@ export function CommissionManager({
             </SelectContent>
           </Select>
 
-          <button
+          <Button
             type="button"
             onMouseEnter={() => void loadCommissionCreateDrawer()}
             onFocus={() => void loadCommissionCreateDrawer()}
             onClick={() => requestOpenCreateDrawer(selectedFilterCharacterId)}
             disabled={isToolbarBusy || orderedCharacters.length === 0}
-            className={`${buttonStyles.primary} shrink-0`}
+            className="shrink-0"
           >
             <IconPlus className="size-4" stroke={1.8} aria-hidden="true" />
             <span>New entry</span>
-          </button>
+          </Button>
 
           <div
             className="shrink-0"
             onMouseEnter={prefetchToolbarDialogs}
             onFocus={prefetchToolbarDialogs}
           >
-            <ActionMenuPopover
-              triggerRef={toolbarMoreButtonRef}
-              triggerAriaLabel="More actions"
-              triggerDisabled={isToolbarBusy}
-              triggerClassName="border border-gray-300 dark:border-gray-700"
-              menuLabel="Collection actions"
-              menuMinWidthClass="min-w-48"
-              items={[
-                {
-                  label: 'Characters',
-                  icon: <IconUsers className="size-4 shrink-0" stroke={1.8} aria-hidden="true" />,
-                  transfersFocus: true,
-                  onSelect: () => openCharacterManager(false, 'toolbar'),
-                },
-                {
-                  label: 'Replace keywords',
-                  icon: <IconReplace className="size-4 shrink-0" stroke={1.8} aria-hidden="true" />,
-                  transfersFocus: true,
-                  onSelect: openKeywordReplace,
-                },
-              ]}
-            />
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={(
+                  <Button
+                    ref={toolbarMoreButtonRef}
+                    type="button"
+                    variant="outline"
+                    size="icon"
+                    disabled={isToolbarBusy}
+                    aria-label="More actions"
+                  />
+                )}
+              >
+                <IconDots className="size-4" stroke={1.8} aria-hidden="true" />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent
+                align="end"
+                sideOffset={6}
+                className="min-w-48"
+                aria-label="Collection actions"
+                finalFocus={() => {
+                  if (skipToolbarMenuFocusRef.current) {
+                    skipToolbarMenuFocusRef.current = false
+                    return false
+                  }
+                  return true
+                }}
+              >
+                <DropdownMenuItem
+                  onClick={() => {
+                    skipToolbarMenuFocusRef.current = true
+                    openCharacterManager(false, 'toolbar')
+                  }}
+                >
+                  <IconUsers className="size-4 shrink-0" stroke={1.8} aria-hidden="true" />
+                  <span>Characters</span>
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onClick={() => {
+                    skipToolbarMenuFocusRef.current = true
+                    openKeywordReplace()
+                  }}
+                >
+                  <IconReplace className="size-4 shrink-0" stroke={1.8} aria-hidden="true" />
+                  <span>Replace keywords</span>
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
         </div>
 
@@ -732,7 +790,7 @@ export function CommissionManager({
             )
           : orderedCharacters.length === 0
             ? (
-                <div className="admin-surface flex flex-col items-start gap-4 rounded-xl border border-gray-200 p-6 dark:border-gray-800">
+                <div className="flex flex-col items-start gap-4 rounded-xl border border-gray-200 bg-white p-6 dark:border-gray-800 dark:bg-gray-900">
                   <div className="space-y-1">
                     <p className="text-sm font-medium text-gray-900 dark:text-gray-100">
                       No characters yet.
@@ -741,17 +799,16 @@ export function CommissionManager({
                       Add a character first to organize and upload commissions.
                     </p>
                   </div>
-                  <button
+                  <Button
                     ref={emptyCreateCharacterButtonRef}
                     type="button"
                     onMouseEnter={() => void loadCharacterManagerDialog()}
                     onFocus={() => void loadCharacterManagerDialog()}
                     onClick={() => openCharacterManager(true, 'empty')}
-                    className={buttonStyles.primary}
                   >
                     <IconUserPlus className="size-4" stroke={1.8} aria-hidden="true" />
                     <span>New character</span>
-                  </button>
+                  </Button>
                 </div>
               )
             : hasAppliedSearchQuery && visibleSections.length === 0
@@ -759,13 +816,13 @@ export function CommissionManager({
                   <div className="flex flex-wrap items-center gap-3 py-4 text-sm text-gray-500 dark:text-gray-400">
                     <p>No commissions match the current query.</p>
                     {effectiveCharacterFilter !== 'all' && (
-                      <button
+                      <Button
                         type="button"
+                        variant="secondary"
                         onClick={() => handleCharacterFilterChange('all')}
-                        className={buttonStyles.secondary}
                       >
                         Show all characters
-                      </button>
+                      </Button>
                     )}
                   </div>
                 )

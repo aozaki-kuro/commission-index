@@ -51,7 +51,7 @@ function FormNotice({
       onDismiss={() => setDismissed(true)}
     >
       <details>
-        <summary className="cursor-pointer font-medium focus-visible:outline-2 focus-visible:outline-offset-2">
+        <summary className="cursor-pointer rounded-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gray-500 dark:focus-visible:outline-gray-400">
           {errorFallback}
           <span className="ml-1 text-xs underline underline-offset-2">Details</span>
         </summary>

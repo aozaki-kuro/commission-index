@@ -1,97 +1,28 @@
 import type { ChangeEvent, ReactNode } from 'react'
 import type { CommissionWorkGroupOption } from '../../lib/commissionWorkGroups'
 import { isFutureCommissionDate } from '@commission-index/domain'
-import * as Popover from '@radix-ui/react-popover'
-import { IconCalendar, IconChevronLeft, IconChevronRight } from '@tabler/icons-react'
-import { useMemo, useRef, useState } from 'react'
-import { buttonStyles, fieldLabelStyles, formControlStyles } from '../../app/ui'
-import { getDefaultPartNumber } from '../../lib/commissionWorkGroups'
+import { Button } from '@commission-index/ui/button'
+import {
+  Calendar,
+  formatIsoDate,
+  getLocalIsoDate,
+  parseIsoDate,
+} from '@commission-index/ui/calendar'
+import { Checkbox } from '@commission-index/ui/checkbox'
+import { Field, FieldDescription, FieldLabel } from '@commission-index/ui/field'
+import { Input } from '@commission-index/ui/input'
+import { Popover, PopoverContent, PopoverTrigger } from '@commission-index/ui/popover'
 import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from '../ui/select'
-
-const fieldDescriptionStyles = 'text-xs leading-4 text-gray-500 dark:text-gray-400'
-const alignedFieldStyles = 'min-w-0 space-y-2'
-
-const weekdayLabels = [
-  'Mon',
-  'Tue',
-  'Wed',
-  'Thu',
-  'Fri',
-  'Sat',
-  'Sun',
-]
-const monthFormatter = new Intl.DateTimeFormat('en', {
-  month: 'long',
-  timeZone: 'UTC',
-  year: 'numeric',
-})
-const dateFormatter = new Intl.DateTimeFormat('en', {
-  day: 'numeric',
-  month: 'long',
-  year: 'numeric',
-  timeZone: 'UTC',
-})
-
-function parseIsoDate(value?: string) {
-  if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
-    return null
-  }
-
-  const [year, month, day] = value.split('-').map(Number)
-  const date = new Date(Date.UTC(year, month - 1, day))
-  if (
-    date.getUTCFullYear() !== year
-    || date.getUTCMonth() !== month - 1
-    || date.getUTCDate() !== day
-  ) {
-    return null
-  }
-
-  return date
-}
-
-function formatIsoDate(date: Date) {
-  return [
-    String(date.getUTCFullYear()).padStart(4, '0'),
-    String(date.getUTCMonth() + 1).padStart(2, '0'),
-    String(date.getUTCDate()).padStart(2, '0'),
-  ].join('-')
-}
-
-function getLocalIsoDate() {
-  const now = new Date()
-  return [
-    String(now.getFullYear()).padStart(4, '0'),
-    String(now.getMonth() + 1).padStart(2, '0'),
-    String(now.getDate()).padStart(2, '0'),
-  ].join('-')
-}
-
-function addMonths(date: Date, amount: number) {
-  return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + amount, 1))
-}
-
-function buildCalendarDates(month: Date) {
-  const firstDay = new Date(Date.UTC(month.getUTCFullYear(), month.getUTCMonth(), 1))
-  const mondayOffset = (firstDay.getUTCDay() + 6) % 7
-  const gridStart = new Date(Date.UTC(
-    month.getUTCFullYear(),
-    month.getUTCMonth(),
-    1 - mondayOffset,
-  ))
-
-  return Array.from({ length: 42 }, (_, index) => new Date(Date.UTC(
-    gridStart.getUTCFullYear(),
-    gridStart.getUTCMonth(),
-    gridStart.getUTCDate() + index,
-  )))
-}
+} from '@commission-index/ui/select'
+import { Textarea } from '@commission-index/ui/textarea'
+import { IconCalendar } from '@tabler/icons-react'
+import { useMemo, useRef, useState } from 'react'
+import { getDefaultPartNumber } from '../../lib/commissionWorkGroups'
 
 // Mirrors the worker rule so the error shows before submit; the worker stays authoritative.
 function getCommissionDateValidityMessage(value: string) {
@@ -133,9 +64,16 @@ export function CommissionCharacterField({
 }: CommissionCharacterFieldProps) {
   const hasCharacters = options.length > 0
   const isDisabled = disabled || dataState !== 'ready' || !hasCharacters
+  const selectItems = useMemo(
+    () => options.map(option => ({
+      label: option.name,
+      value: String(option.id),
+    })),
+    [options],
+  )
 
   return (
-    <div className={alignedFieldStyles}>
+    <Field>
       <input
         type="hidden"
         name="characterId"
@@ -143,12 +81,13 @@ export function CommissionCharacterField({
           ? ''
           : String(selectedCharacterId)}
       />
-      <label className={fieldLabelStyles} htmlFor="create-commission-character">
+      <FieldLabel htmlFor="create-commission-character">
         Character
-      </label>
+      </FieldLabel>
       <Select
+        items={selectItems}
         value={selectedCharacterId === null
-          ? ''
+          ? null
           : String(selectedCharacterId)}
         onValueChange={value => onChange(value
           ? Number(value)
@@ -170,12 +109,12 @@ export function CommissionCharacterField({
           ))}
         </SelectContent>
       </Select>
-      <p className={fieldDescriptionStyles}>
+      <FieldDescription>
         {dataState === 'ready' && !hasCharacters
           ? 'Add a character to get started.'
           : 'Choose a character.'}
-      </p>
-    </div>
+      </FieldDescription>
+    </Field>
   )
 }
 
@@ -201,12 +140,12 @@ export function CommissionDateField({
   }
 
   return (
-    <div className={alignedFieldStyles}>
-      <label className={fieldLabelStyles} htmlFor="create-commission-date">
+    <Field>
+      <FieldLabel htmlFor="create-commission-date">
         Delivery date
-      </label>
+      </FieldLabel>
       <div className="flex min-w-0">
-        <input
+        <Input
           ref={dateInputRef}
           id="create-commission-date"
           type="text"
@@ -224,7 +163,7 @@ export function CommissionDateField({
               getCommissionDateValidityMessage(event.currentTarget.value),
             )
           }}
-          className={`${formControlStyles} min-w-0 rounded-r-none border-r-0 tabular-nums`}
+          className="min-w-0 rounded-r-none border-r-0 tabular-nums"
           aria-describedby="create-commission-date-hint"
         />
         <CommissionDatePicker
@@ -235,10 +174,10 @@ export function CommissionDateField({
           }}
         />
       </div>
-      <p id="create-commission-date-hint" className={fieldDescriptionStyles}>
+      <FieldDescription id="create-commission-date-hint">
         Use YYYY-MM-DD.
-      </p>
-    </div>
+      </FieldDescription>
+    </Field>
   )
 }
 
@@ -246,9 +185,6 @@ interface CommissionDatePickerProps {
   value: string
   onSelect: (value: string) => void
 }
-
-const monthNavigationButtonStyles
-  = `${buttonStyles.icon} size-9 pointer-coarse:size-11`
 
 function CommissionDatePicker({ value, onSelect }: CommissionDatePickerProps) {
   const selectedDate = parseIsoDate(value)
@@ -258,12 +194,6 @@ function CommissionDatePicker({ value, onSelect }: CommissionDatePickerProps) {
     () => selectedDate ?? parseIsoDate(today)!,
   )
   const [isOpen, setIsOpen] = useState(false)
-  const calendarDates = useMemo(
-    () => isOpen
-      ? buildCalendarDates(visibleMonth)
-      : [],
-    [isOpen, visibleMonth],
-  )
 
   const handleOpenChange = (open: boolean) => {
     if (open) {
@@ -275,242 +205,72 @@ function CommissionDatePicker({ value, onSelect }: CommissionDatePickerProps) {
   }
 
   return (
-    <Popover.Root open={isOpen} onOpenChange={handleOpenChange}>
-      <Popover.Trigger asChild>
-        <button
-          type="button"
-          aria-label="Choose delivery date"
-          aria-haspopup="dialog"
-          className="
-            inline-flex min-h-11 shrink-0 items-center justify-center
-            admin-input pointer-coarse:min-w-11 rounded-r-md border border-gray-300 px-3
-            text-gray-500 transition hover:bg-gray-100
-            focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-offset-2
-            dark:border-gray-700 dark:text-gray-300
-            dark:hover:bg-gray-800
-          "
-        >
-          <IconCalendar className="size-4" stroke={1.8} aria-hidden="true" />
-        </button>
-      </Popover.Trigger>
-      <Popover.Portal>
-        <Popover.Content
-          ref={calendarRef}
-          role="dialog"
-          aria-label="Choose delivery date"
-          side="bottom"
-          align="start"
-          sideOffset={8}
-          onOpenAutoFocus={(event) => {
-            event.preventDefault()
-            calendarRef.current?.querySelector<HTMLButtonElement>(
-              `[data-calendar-date="${formatIsoDate(selectedDate ?? parseIsoDate(today)!)}"]`,
-            )?.focus()
-          }}
-          className="
-            z-[90] w-[min(20rem,calc(100vw-2rem))] rounded-xl border
-            admin-surface border-gray-200 p-4 text-gray-900 shadow-xl
-            ring-1 ring-black/5 dark:border-gray-800
-            dark:text-gray-100 dark:ring-white/10
-          "
-        >
-          <header className="mb-3 flex items-center justify-between gap-3">
-            <button
-              type="button"
-              aria-label="Previous month"
-              onClick={() => setVisibleMonth(month => addMonths(month, -1))}
-              className={monthNavigationButtonStyles}
-            >
-              <IconChevronLeft className="size-4" stroke={1.8} aria-hidden="true" />
-            </button>
-            <h3 aria-live="polite" className="text-sm font-semibold">
-              {monthFormatter.format(visibleMonth)}
-            </h3>
-            <button
-              type="button"
-              aria-label="Next month"
-              onClick={() => setVisibleMonth(month => addMonths(month, 1))}
-              className={monthNavigationButtonStyles}
-            >
-              <IconChevronRight className="size-4" stroke={1.8} aria-hidden="true" />
-            </button>
-          </header>
-          <CommissionCalendarGrid
-            dates={calendarDates}
-            month={visibleMonth}
-            selectedValue={value}
-            today={today}
-            onSelect={(date) => {
-              onSelect(formatIsoDate(date))
-              setIsOpen(false)
-            }}
-            onMoveFocus={(date) => {
-              if (date.getUTCMonth() !== visibleMonth.getUTCMonth()) {
-                setVisibleMonth(date)
-              }
-              requestAnimationFrame(() => {
-                document.querySelector<HTMLButtonElement>(
-                  `[data-calendar-date="${formatIsoDate(date)}"]`,
-                )?.focus()
-              })
-            }}
+    <Popover open={isOpen} onOpenChange={handleOpenChange}>
+      <PopoverTrigger
+        render={(
+          <Button
+            type="button"
+            variant="outline"
+            size="icon"
+            aria-label="Choose delivery date"
+            aria-haspopup="dialog"
+            className="rounded-l-none rounded-r-lg focus-visible:z-10"
           />
-          <div className="mt-3 flex justify-end border-t border-gray-200 pt-3 dark:border-gray-800">
-            <button
-              type="button"
-              aria-label="Select today"
-              onClick={() => {
-                onSelect(getLocalIsoDate())
-                setIsOpen(false)
-              }}
-              className={buttonStyles.ghost}
-            >
-              Today
-            </button>
-          </div>
-        </Popover.Content>
-      </Popover.Portal>
-    </Popover.Root>
-  )
-}
-
-interface CommissionCalendarGridProps {
-  dates: Date[]
-  month: Date
-  selectedValue?: string
-  today: string
-  onSelect: (date: Date) => void
-  onMoveFocus: (date: Date) => void
-}
-
-function CommissionCalendarGrid({
-  dates,
-  month,
-  selectedValue,
-  today,
-  onSelect,
-  onMoveFocus,
-}: CommissionCalendarGridProps) {
-  // Roving tabindex: exactly one in-month day is the grid's tab stop, so Prev/Next never strands the grid.
-  const monthDates = dates.filter(date => date.getUTCMonth() === month.getUTCMonth()).map(formatIsoDate)
-  const tabStopValue = [selectedValue, today].find(value => value !== undefined && monthDates.includes(value))
-    ?? monthDates[0]
-  return (
-    <div role="grid" aria-label={monthFormatter.format(month)}>
-      <div role="row" className="mb-1 grid grid-cols-7">
-        {weekdayLabels.map(day => (
-          <div
-            key={day}
-            role="columnheader"
-            aria-label={day}
-            className="py-1 text-center text-xs font-medium text-gray-500 dark:text-gray-400"
-          >
-            {day.slice(0, 1)}
-          </div>
-        ))}
-      </div>
-      {Array.from({ length: 6 }, (_, week) => (
-        <div key={week} role="row" className="grid grid-cols-7">
-          {dates.slice(week * 7, week * 7 + 7).map(date => (
-            <CalendarDay
-              key={formatIsoDate(date)}
-              date={date}
-              month={month}
-              isSelected={formatIsoDate(date) === selectedValue}
-              isTabStop={formatIsoDate(date) === tabStopValue}
-              onSelect={onSelect}
-              onMoveFocus={onMoveFocus}
-            />
-          ))}
-        </div>
-      ))}
-    </div>
-  )
-}
-
-interface CalendarDayProps {
-  date: Date
-  month: Date
-  isSelected: boolean
-  isTabStop: boolean
-  onSelect: (date: Date) => void
-  onMoveFocus: (date: Date) => void
-}
-
-const arrowKeyDayOffsets: Record<string, number> = {
-  ArrowDown: 7,
-  ArrowLeft: -1,
-  ArrowRight: 1,
-  ArrowUp: -7,
-}
-
-function CalendarDay({
-  date,
-  month,
-  isSelected,
-  isTabStop,
-  onSelect,
-  onMoveFocus,
-}: CalendarDayProps) {
-  const dateValue = formatIsoDate(date)
-  const isCurrentMonth = date.getUTCMonth() === month.getUTCMonth()
-  return (
-    <div role="gridcell" aria-selected={isSelected}>
-      <button
-        type="button"
-        aria-label={dateFormatter.format(date)}
-        aria-pressed={isSelected}
-        data-calendar-date={dateValue}
-        onClick={() => onSelect(date)}
-        onKeyDown={(event) => {
-          const offset = arrowKeyDayOffsets[event.key]
-          if (offset === undefined) {
-            return
-          }
-          event.preventDefault()
-          onMoveFocus(new Date(Date.UTC(
-            date.getUTCFullYear(),
-            date.getUTCMonth(),
-            date.getUTCDate() + offset,
-          )))
-        }}
-        tabIndex={isTabStop
-          ? 0
-          : -1}
-        className={`
-          mx-auto flex size-9 items-center justify-center rounded-full
-          text-sm tabular-nums transition hover:bg-gray-100 focus-visible:outline-2
-          focus-visible:outline-offset-2 dark:hover:bg-gray-800
-          ${isCurrentMonth ? 'text-gray-800 dark:text-gray-100' : 'text-gray-500 dark:text-gray-400'}
-          ${isSelected ? 'bg-gray-900 font-semibold text-white hover:bg-gray-800 dark:bg-white dark:text-gray-900 dark:hover:bg-gray-200' : ''}
-        `}
+        )}
       >
-        {date.getUTCDate()}
-      </button>
-    </div>
+        <IconCalendar className="size-4" stroke={1.8} aria-hidden="true" />
+      </PopoverTrigger>
+      <PopoverContent
+        role="dialog"
+        aria-label="Choose delivery date"
+        side="bottom"
+        align="start"
+        sideOffset={8}
+        positionerClassName="z-80"
+        className="w-[min(20rem,calc(100vw-2rem))] p-4"
+        initialFocus={() => {
+          const targetIso = formatIsoDate(selectedDate ?? parseIsoDate(today)!)
+          return calendarRef.current?.querySelector<HTMLButtonElement>(
+            `[data-calendar-date="${targetIso}"]`,
+          ) ?? true
+        }}
+      >
+        <Calendar
+          ref={calendarRef}
+          value={value}
+          month={visibleMonth}
+          onMonthChange={setVisibleMonth}
+          today={today}
+          onSelect={(isoDate) => {
+            setToday(getLocalIsoDate())
+            onSelect(isoDate)
+            setIsOpen(false)
+          }}
+        />
+      </PopoverContent>
+    </Popover>
   )
 }
 
 export function CommissionCreatorField({ value, onChange }: ControlledTextFieldProps) {
   return (
-    <div className={alignedFieldStyles}>
-      <label className={fieldLabelStyles} htmlFor="create-commission-creator">
+    <Field>
+      <FieldLabel htmlFor="create-commission-creator">
         Creator (optional)
-      </label>
-      <input
+      </FieldLabel>
+      <Input
         id="create-commission-creator"
         type="text"
         name="creatorName"
         autoComplete="off"
         placeholder="Artist or studio"
-        className={formControlStyles}
         value={value}
         onChange={event => onChange(event.target.value)}
       />
-      <p className={fieldDescriptionStyles}>
+      <FieldDescription>
         Leave blank if unknown.
-      </p>
-    </div>
+      </FieldDescription>
+    </Field>
   )
 }
 
@@ -525,19 +285,25 @@ export function CommissionWorkGroupField({
   const selectedGroup = options.find(option => option.id === value)
   const isGrouped = Boolean(value)
   const previousSelectionRef = useRef({ value, partNumber })
+  const workGroupSelectItems = useMemo(
+    () => [
+      { label: 'New multi-part group', value: 'new' },
+      ...options.map(option => ({ label: option.label, value: option.id })),
+    ],
+    [options],
+  )
 
   return (
     <div className="min-w-0">
       <input type="hidden" name="workGroupId" value={value} />
       <div className="flex flex-wrap items-center gap-x-6 gap-y-1">
-        <label className="flex min-h-9 pointer-coarse:min-h-11 items-center gap-3 text-sm font-medium text-gray-700 dark:text-gray-200">
-          <input
-            type="checkbox"
+        <label className="flex min-h-9 cursor-pointer items-center gap-2.5 text-sm font-medium text-gray-700 select-none pointer-coarse:min-h-11 dark:text-gray-200">
+          <Checkbox
             checked={isGrouped}
             aria-expanded={isGrouped}
             aria-controls="commission-parting-fields"
-            onChange={(event) => {
-              if (!event.target.checked) {
+            onCheckedChange={(checked) => {
+              if (!checked) {
                 previousSelectionRef.current = { value, partNumber }
                 onChange('')
                 onPartNumberChange('')
@@ -547,7 +313,6 @@ export function CommissionWorkGroupField({
               onChange(nextValue)
               onPartNumberChange(previousSelectionRef.current.partNumber || partNumber || getDefaultPartNumber(nextValue, options))
             }}
-            className="size-4 shrink-0 accent-gray-900 focus-visible:outline-2 focus-visible:outline-offset-2 dark:accent-gray-100"
           />
           Part of a multi-part work
         </label>
@@ -556,13 +321,17 @@ export function CommissionWorkGroupField({
       {isGrouped
         ? (
             <div id="commission-parting-fields" className="mt-3 grid min-w-0 gap-4 md:grid-cols-[2fr_1fr]">
-              <div className={alignedFieldStyles}>
-                <label className={fieldLabelStyles} htmlFor="create-commission-work-group">
+              <Field>
+                <FieldLabel htmlFor="create-commission-work-group">
                   Part group
-                </label>
+                </FieldLabel>
                 <Select
+                  items={workGroupSelectItems}
                   value={value}
                   onValueChange={(nextValue) => {
+                    if (!nextValue) {
+                      return
+                    }
                     onChange(nextValue)
                     onPartNumberChange(
                       nextValue === 'new' && partNumber
@@ -587,15 +356,15 @@ export function CommissionWorkGroupField({
                     ))}
                   </SelectContent>
                 </Select>
-                <p className={fieldDescriptionStyles}>
+                <FieldDescription>
                   Keep separately published parts in one explicit group.
-                </p>
-              </div>
-              <div className={alignedFieldStyles}>
-                <label className={fieldLabelStyles} htmlFor="create-commission-part-number">
+                </FieldDescription>
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="create-commission-part-number">
                   Part number
-                </label>
-                <input
+                </FieldLabel>
+                <Input
                   id="create-commission-part-number"
                   type="number"
                   name="partNumber"
@@ -604,15 +373,15 @@ export function CommissionWorkGroupField({
                   required
                   value={partNumber}
                   onChange={event => onPartNumberChange(event.target.value)}
-                  className={`${formControlStyles} tabular-nums`}
+                  className="tabular-nums"
                   aria-label="Part number"
                 />
-                <p className={`${fieldDescriptionStyles} tabular-nums`}>
+                <FieldDescription className="tabular-nums">
                   {selectedGroup
                     ? `Next available: ${selectedGroup.highestPartNumber + 1}.`
                     : 'Use a positive whole number.'}
-                </p>
-              </div>
+                </FieldDescription>
+              </Field>
             </div>
           )
         : null}
@@ -625,23 +394,22 @@ export function CommissionLinksField({
   onChange,
 }: ControlledTextFieldProps) {
   return (
-    <div className={alignedFieldStyles}>
-      <label className={fieldLabelStyles} htmlFor="create-commission-links">
+    <Field>
+      <FieldLabel htmlFor="create-commission-links">
         Links (optional, one per line)
-      </label>
-      <textarea
+      </FieldLabel>
+      <Textarea
         id="create-commission-links"
         name="links"
         rows={3}
         placeholder="https://example.com"
-        className={formControlStyles}
         value={value}
         onChange={event => onChange(event.target.value)}
       />
-      <p className={fieldDescriptionStyles}>
+      <FieldDescription>
         Paste each URL on a separate line, or leave blank if none.
-      </p>
-    </div>
+      </FieldDescription>
+    </Field>
   )
 }
 
@@ -666,59 +434,56 @@ export function CommissionDesignDescriptionFields({
       @min-[30rem]/fields:grid-cols-2
     "
     >
-      <div className={alignedFieldStyles}>
-        <label className={fieldLabelStyles} htmlFor="create-commission-design">
+      <Field>
+        <FieldLabel htmlFor="create-commission-design">
           Design link (optional)
-        </label>
-        <input
+        </FieldLabel>
+        <Input
           id="create-commission-design"
           type="url"
           inputMode="url"
           name="design"
           placeholder="https://example.com"
-          className={formControlStyles}
           value={designValue}
           onChange={event => onDesignChange(event.target.value)}
         />
-      </div>
+      </Field>
 
-      <div className={alignedFieldStyles}>
-        <label className={fieldLabelStyles} htmlFor="create-commission-description">
+      <Field>
+        <FieldLabel htmlFor="create-commission-description">
           Description (optional)
-        </label>
-        <input
+        </FieldLabel>
+        <Input
           id="create-commission-description"
           type="text"
           name="description"
           placeholder={descriptionPlaceholder}
-          className={formControlStyles}
           value={descriptionValue}
           onChange={event => onDescriptionChange(event.target.value)}
         />
-      </div>
+      </Field>
     </div>
   )
 }
 
 export function CommissionKeywordField({ value, onChange }: ControlledTextFieldProps) {
   return (
-    <div className={alignedFieldStyles}>
-      <label className={fieldLabelStyles} htmlFor="create-commission-keyword">
+    <Field>
+      <FieldLabel htmlFor="create-commission-keyword">
         Keywords (optional, comma-separated, search-only)
-      </label>
-      <input
+      </FieldLabel>
+      <Input
         id="create-commission-keyword"
         type="text"
         name="keyword"
         placeholder="e.g. studio k, skeb, private tag"
-        className={formControlStyles}
         value={value}
         onChange={event => onChange(event.target.value)}
       />
-      <p className={fieldDescriptionStyles}>
+      <FieldDescription>
         Separate keywords with commas. They are searchable but never rendered publicly.
-      </p>
-    </div>
+      </FieldDescription>
+    </Field>
   )
 }
 
@@ -732,18 +497,13 @@ export function CommissionHiddenSwitch({
   onChange,
 }: CommissionHiddenSwitchProps) {
   return (
-    <label className="flex min-h-9 pointer-coarse:min-h-11 items-center gap-3 text-sm font-medium text-gray-700 dark:text-gray-200">
-      <input
+    <label className="flex min-h-9 cursor-pointer items-center gap-2.5 text-sm font-medium text-gray-700 select-none pointer-coarse:min-h-11 dark:text-gray-200">
+      <Checkbox
         id="commission-hidden"
-        type="checkbox"
         name="hidden"
         checked={isHidden}
-        onChange={event => onChange(event.target.checked)}
+        onCheckedChange={checked => onChange(checked)}
         aria-label="Hide commission from public list"
-        className="
-          size-4 shrink-0 accent-gray-900 focus-visible:outline-2
-          focus-visible:outline-offset-2 dark:accent-gray-100
-        "
       />
       Hidden
     </label>

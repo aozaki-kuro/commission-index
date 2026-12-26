@@ -1,8 +1,10 @@
-import type { InputHTMLAttributes } from 'react'
+import type { InputProps } from '@commission-index/ui/input'
+import { Button } from '@commission-index/ui/button'
+import { Input } from '@commission-index/ui/input'
 import { IconSearch, IconX } from '@tabler/icons-react'
-import { buttonStyles, formControlStyles } from '../app/ui'
+import { cn } from '../lib/cn'
 
-interface SearchInputProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 'type' | 'value' | 'onChange'> {
+interface SearchInputProps extends Omit<InputProps, 'type' | 'value' | 'onChange' | 'onValueChange'> {
   value: string
   onValueChange: (value: string) => void
   label?: string
@@ -32,18 +34,9 @@ export function SearchInput({
   ...inputProps
 }: SearchInputProps) {
   const hasChrome = showIcon || onClear !== undefined || resultCount !== null
-  const inputClassName = [
-    formControlStyles,
-    hasChrome
-      ? 'pr-20 pl-9 [&::-webkit-search-cancel-button]:hidden'
-      : null,
-    className,
-  ]
-    .filter(Boolean)
-    .join(' ')
 
   const input = (
-    <input
+    <Input
       {...inputProps}
       id={id}
       type="search"
@@ -55,7 +48,10 @@ export function SearchInput({
         }
         onKeyDown?.(event)
       }}
-      className={inputClassName}
+      className={cn(
+        hasChrome && 'pr-16 pl-9 [&::-webkit-search-cancel-button]:hidden',
+        className,
+      )}
     />
   )
 
@@ -83,7 +79,7 @@ export function SearchInput({
         <IconSearch
           className="
             pointer-events-none absolute top-1/2 left-3 size-4
-            -translate-y-1/2 text-gray-400
+            -translate-y-1/2 text-gray-400 dark:text-gray-500
           "
           stroke={1.8}
           aria-hidden="true"
@@ -92,18 +88,20 @@ export function SearchInput({
       {input}
       {onClear && value
         ? (
-            <button
+            <Button
               type="button"
+              variant="ghost"
+              size="icon-xs"
               onClick={onClear}
               aria-label={clearLabel}
-              className={`${buttonStyles.icon} absolute top-1/2 right-0 size-11 -translate-y-1/2`}
+              className="absolute top-1/2 right-1 -translate-y-1/2 text-gray-500 pointer-coarse:right-0 pointer-coarse:size-11 dark:text-gray-400"
             >
               <IconX className="size-3.5" stroke={1.8} aria-hidden="true" />
-            </button>
+            </Button>
           )
         : null}
       {resultCount !== null && (
-        <span aria-live="polite" className="pointer-events-none absolute top-1/2 right-11 -translate-y-1/2 text-caption tabular-nums text-gray-500 dark:text-gray-400">
+        <span aria-live="polite" className="pointer-events-none absolute top-1/2 right-9 -translate-y-1/2 text-caption tabular-nums text-gray-500 pointer-coarse:right-11 dark:text-gray-400">
           {resultCount}
           <span className="sr-only">{resultCountSrSuffix}</span>
         </span>

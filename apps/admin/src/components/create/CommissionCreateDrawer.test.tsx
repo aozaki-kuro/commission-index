@@ -151,6 +151,6 @@ describe('commission create drawer and form lifecycle', () => {
       characterIds: [2],
     })
     expect(markPendingRebuild).toHaveBeenCalledOnce()
-    expect(dom.container.querySelector('[data-notice-viewport="toast"]')?.textContent).toContain('Commission saved.')
+    expect(document.querySelector('[data-notice-viewport="toast"]')?.textContent).toContain('Commission saved.')
   })
 })

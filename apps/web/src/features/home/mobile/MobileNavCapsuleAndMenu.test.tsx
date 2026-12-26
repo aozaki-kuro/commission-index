@@ -1,0 +1,687 @@
+// @vitest-environment jsdom
+import type { HomeLocaleMessages, HomeLocaleOption } from '@features/home/i18n/homeLocale'
+import type { CharacterNavItem } from '@lib/characters/nav'
+import type { ReactNode } from 'react'
+import { MENU_TRANSITION_MS } from '@features/home/nav/hamburger/constants'
+import { mountMobileHamburgerMenu } from '@features/home/nav/hamburger/mobileHamburgerMenu'
+import { getHomeUiState, homeUiStore, setAgeGateOpen, setSearchOpen } from '@features/home/store/homeUiStore'
+import { AGE_GATE_STATE_EVENT } from '@features/home/warning/ageGate'
+import { act } from 'react'
+import { createRoot } from 'react-dom/client'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { MobileNavCapsuleAndMenu } from './MobileNavCapsuleAndMenu'
+
+const TEST_CONTROLS = {
+  openNavigationMenu: 'Open nav',
+  closeNavigationMenu: 'Close nav',
+  browseKeywordsButton: 'Tags',
+  search: 'Search',
+  byCharacter: 'By character',
+  byDate: 'By date',
+  activeCharacters: 'Active',
+  archivedCharacters: 'Archived',
+  noActiveCharacters: 'No active characters',
+  noArchivedCharacters: 'No archived characters',
+} as unknown as HomeLocaleMessages['controls']
+
+const ACTIVE_NAV_ITEMS: CharacterNavItem[] = [
+  {
+    displayName: 'Alpha',
+    sectionId: 'alpha',
+    titleId: 'alpha-title',
+    sectionHash: '#alpha',
+    titleHash: '#alpha-title',
+  },
+]
+
+const ARCHIVED_NAV_ITEMS: CharacterNavItem[] = [
+  {
+    displayName: 'Beta',
+    sectionId: 'beta',
+    titleId: 'beta-title',
+    sectionHash: '#beta',
+    titleHash: '#beta-title',
+  },
+]
+
+const MONTH_NAV_ITEMS: CharacterNavItem[] = [
+  {
+    displayName: '2026-01',
+    sectionId: 'month-2026-01',
+    titleId: 'month-2026-01-title',
+    sectionHash: '#month-2026-01',
+    titleHash: '#month-2026-01-title',
+  },
+]
+
+const LOCALE_OPTIONS: HomeLocaleOption[] = [
+  { locale: 'en', label: 'English', href: '/' },
+  { locale: 'ja', label: '日本語', href: '/ja/' },
+]
+
+function createDomHarness() {
+  let container: HTMLDivElement | null = null
+  let root: ReturnType<typeof createRoot> | null = null
+
+  const ensureMounted = () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+    if (!container) {
+      container = document.createElement('div')
+      document.body.append(container)
+      root = createRoot(container)
+    }
+    return { container, root: root! }
+  }
+
+  return {
+    get container() {
+      return ensureMounted().container
+    },
+    async render(node: ReactNode) {
+      const mounted = ensureMounted()
+      await act(async () => mounted.root.render(node))
+    },
+    async unmount() {
+      if (root) {
+        const current = root
+        root = null
+        await act(async () => current.unmount())
+      }
+      container?.remove()
+      container = null
+    },
+  }
+}
+
+function setupSurroundingDom() {
+  const wrapper = document.createElement('div')
+  wrapper.innerHTML = `
+    <div id="main-shell"></div>
+    <section id="alpha"></section>
+    <section id="beta"></section>
+    <section id="month-2026-01"></section>
+    <button id="outside-btn" type="button">Outside</button>
+    <button id="search-browse-trigger" type="button">All</button>
+    <button type="button" data-mobile-hamburger-inline-toggle="true" aria-expanded="false">Open nav</button>
+  `
+  document.body.append(wrapper)
+  return wrapper
+}
+
+describe('mobileNavCapsuleAndMenu', () => {
+  const dom = createDomHarness()
+  let surroundingDom: HTMLDivElement | null = null
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    homeUiStore.reset()
+    window.history.replaceState(null, '', '/')
+    delete document.documentElement.dataset.ageGateOpen
+    delete document.documentElement.dataset.ageGateInitial
+    surroundingDom = setupSurroundingDom()
+
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      cb(0)
+      return 1
+    })
+    vi.stubGlobal('matchMedia', vi.fn(() => ({
+      matches: false,
+      media: '',
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    })))
+  })
+
+  afterEach(async () => {
+    await dom.unmount()
+    surroundingDom?.remove()
+    surroundingDom = null
+    homeUiStore.reset()
+    vi.useRealTimers()
+    Reflect.deleteProperty(HTMLElement.prototype, 'animate')
+    document.body.innerHTML = ''
+    document.documentElement.className = ''
+  })
+
+  it('renders SSR capsule shell with preserved data-* hooks and zero eager portal', () => {
+    const html = renderToStaticMarkup(
+      <MobileNavCapsuleAndMenu
+        activeNavItems={ACTIVE_NAV_ITEMS}
+        archivedNavItems={ARCHIVED_NAV_ITEMS}
+        monthNavItems={MONTH_NAV_ITEMS}
+        controls={TEST_CONTROLS}
+        locale="en"
+        localeOptions={LOCALE_OPTIONS}
+        localeSwitcherLabel="Language"
+      />,
+    )
+
+    expect(html).toContain('data-mobile-hamburger="true"')
+    expect(html).toContain('data-mobile-hamburger-island="true"')
+    expect(html).toContain('data-mobile-hamburger-toggle-wrap="true"')
+    expect(html).toContain('data-mobile-floating-shell="true"')
+    expect(html).toContain('data-mobile-floating-capsule="true"')
+    expect(html).toContain('data-mobile-keyword-trigger="true"')
+    expect(html).toContain('data-mobile-capsule-divider="true"')
+    expect(html).toContain('data-mobile-hamburger-toggle="true"')
+    expect(html).toContain('data-mobile-hamburger-close="true"')
+    expect(html).toContain('data-mobile-hamburger-close-icon="true"')
+    expect(html).toContain('data-floating-search-visible=""')
+  })
+
+  it('opens with scroll lock, Base UI Dialog focus move, inert swapping, and restores opener focus on close', async () => {
+    await dom.render(
+      <MobileNavCapsuleAndMenu
+        activeNavItems={ACTIVE_NAV_ITEMS}
+        archivedNavItems={ARCHIVED_NAV_ITEMS}
+        monthNavItems={MONTH_NAV_ITEMS}
+        controls={TEST_CONTROLS}
+        locale="en"
+        localeOptions={LOCALE_OPTIONS}
+        localeSwitcherLabel="Language"
+      />,
+    )
+
+    // Legacy vanilla mount must yield immediately when island owns the root.
+    const legacyCleanup = mountMobileHamburgerMenu()
+
+    const root = document.querySelector<HTMLElement>('[data-mobile-hamburger="true"]')!
+    const capsule = document.querySelector<HTMLElement>('[data-mobile-floating-capsule="true"]')!
+    const toggle = document.querySelector<HTMLButtonElement>('[data-mobile-hamburger-toggle="true"]')!
+    const inlineToggle = document.querySelector<HTMLButtonElement>('[data-mobile-hamburger-inline-toggle="true"]')!
+    const closeButton = document.querySelector<HTMLButtonElement>('[data-mobile-hamburger-close="true"]')!
+    const panel = document.querySelector<HTMLElement>('[data-mobile-hamburger-panel="true"]')!
+    const searchAction = document.querySelector<HTMLButtonElement>('[data-mobile-hamburger-search-action="true"]')!
+    const outsideBtn = document.getElementById('outside-btn')!
+
+    expect(root.className).toContain('opacity-100')
+    expect(panel.getAttribute('role')).toBe('dialog')
+    expect(panel.hasAttribute('inert')).toBe(true)
+    expect(capsule.hasAttribute('inert')).toBe(false)
+    expect(closeButton.hasAttribute('inert')).toBe(true)
+
+    await act(async () => {
+      toggle.click()
+    })
+
+    expect(root.dataset.mobileHamburgerOpen).toBe('true')
+    expect(root.dataset.mobileHamburgerMounted).toBe('true')
+    expect(getHomeUiState().mobileMenuOpen).toBe(true)
+    expect(document.documentElement.classList.contains('overflow-hidden')).toBe(true)
+    expect(panel.hasAttribute('inert')).toBe(false)
+    expect(capsule.hasAttribute('inert')).toBe(true)
+    expect(closeButton.hasAttribute('inert')).toBe(false)
+    expect(document.activeElement).toBe(searchAction)
+
+    // Focus on centered close disc restores focus to capsule toggle opener.
+    await act(async () => {
+      closeButton.focus()
+      closeButton.click()
+    })
+    expect(root.dataset.mobileHamburgerOpen).toBe('false')
+    expect(getHomeUiState().mobileMenuOpen).toBe(false)
+    expect(document.activeElement).toBe(toggle)
+    expect(panel.hasAttribute('inert')).toBe(true)
+    expect(capsule.hasAttribute('inert')).toBe(false)
+    expect(closeButton.hasAttribute('inert')).toBe(true)
+    await act(async () => {
+      vi.advanceTimersByTime(MENU_TRANSITION_MS)
+    })
+    expect(root.dataset.mobileHamburgerMounted).toBe('false')
+
+    // Opening from masthead inline trigger restores focus to inlineToggle.
+    await act(async () => {
+      inlineToggle.click()
+    })
+    expect(root.dataset.mobileHamburgerOpen).toBe('true')
+    await act(async () => {
+      closeButton.focus()
+      closeButton.click()
+    })
+    expect(document.activeElement).toBe(inlineToggle)
+    await act(async () => {
+      vi.advanceTimersByTime(MENU_TRANSITION_MS)
+    })
+
+    // External focus stays untouched when closing.
+    await act(async () => {
+      toggle.click()
+    })
+    await act(async () => {
+      outsideBtn.focus()
+      closeButton.click()
+    })
+    expect(document.activeElement).toBe(outsideBtn)
+    await act(async () => {
+      vi.advanceTimersByTime(MENU_TRANSITION_MS)
+    })
+    expect(root.dataset.mobileHamburgerMounted).toBe('false')
+
+    legacyCleanup()
+  })
+
+  it('replays pre-hydration data-pending-open, dismisses on Escape, focuses jumped sections, and unlocks scroll on lg breakpoint', async () => {
+    const mediaListeners: Array<(event: MediaQueryListEvent) => void> = []
+    vi.stubGlobal('matchMedia', vi.fn(() => ({
+      matches: false,
+      media: '',
+      addEventListener: (_type: string, listener: (event: MediaQueryListEvent) => void) => {
+        mediaListeners.push(listener)
+      },
+      removeEventListener: vi.fn(),
+    })))
+
+    const inlineToggle = document.querySelector<HTMLButtonElement>('[data-mobile-hamburger-inline-toggle="true"]')!
+    inlineToggle.dataset.pendingOpen = 'true'
+
+    await dom.render(
+      <MobileNavCapsuleAndMenu
+        activeNavItems={ACTIVE_NAV_ITEMS}
+        archivedNavItems={ARCHIVED_NAV_ITEMS}
+        monthNavItems={MONTH_NAV_ITEMS}
+        controls={TEST_CONTROLS}
+        locale="en"
+        localeOptions={LOCALE_OPTIONS}
+        localeSwitcherLabel="Language"
+      />,
+    )
+
+    const root = document.querySelector<HTMLElement>('[data-mobile-hamburger="true"]')!
+    const panel = document.querySelector<HTMLElement>('[data-mobile-hamburger-panel="true"]')!
+    const navLink = document.querySelector<HTMLAnchorElement>('a[href="#alpha"]')!
+    const sectionAlpha = document.getElementById('alpha')!
+
+    expect(inlineToggle.dataset.mobileHamburgerReady).toBe('true')
+    expect(inlineToggle.dataset.pendingOpen).toBeUndefined()
+    expect(root.dataset.mobileHamburgerOpen).toBe('true')
+    expect(inlineToggle.getAttribute('aria-expanded')).toBe('true')
+
+    // Escape closes the Base UI Dialog and returns focus to inlineToggle.
+    await act(async () => {
+      panel.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    expect(root.dataset.mobileHamburgerOpen).toBe('false')
+    expect(inlineToggle.getAttribute('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(inlineToggle)
+
+    await act(async () => {
+      vi.advanceTimersByTime(MENU_TRANSITION_MS)
+    })
+
+    // Nav link jump moves focus to landed section.
+    await act(async () => {
+      inlineToggle.click()
+    })
+    await act(async () => {
+      navLink.focus()
+      navLink.click()
+    })
+    expect(root.dataset.mobileHamburgerOpen).toBe('false')
+    expect(document.activeElement).toBe(sectionAlpha)
+
+    await act(async () => {
+      vi.advanceTimersByTime(MENU_TRANSITION_MS)
+    })
+
+    // Crossing lg breakpoint closes immediately and releases scroll lock.
+    await act(async () => {
+      inlineToggle.click()
+    })
+    expect(document.documentElement.classList.contains('overflow-hidden')).toBe(true)
+    await act(async () => {
+      for (const listener of mediaListeners)
+        listener({ matches: true } as MediaQueryListEvent)
+    })
+    expect(root.dataset.mobileHamburgerOpen).toBe('false')
+    expect(root.dataset.mobileHamburgerMounted).toBe('false')
+    expect(document.documentElement.classList.contains('overflow-hidden')).toBe(false)
+  })
+
+  it('runs GPU WAAPI FLIP for Active/Archived sections, requests archived visibility, and respects prefers-reduced-motion', async () => {
+    const animateMock = vi.fn(() => ({
+      finished: Promise.resolve(),
+      cancel: vi.fn(),
+    }) as unknown as Animation)
+    Object.defineProperty(HTMLElement.prototype, 'animate', {
+      configurable: true,
+      writable: true,
+      value: animateMock,
+    })
+
+    const requestArchivedVisibility = vi.fn()
+
+    await dom.render(
+      <MobileNavCapsuleAndMenu
+        activeNavItems={ACTIVE_NAV_ITEMS}
+        archivedNavItems={ARCHIVED_NAV_ITEMS}
+        monthNavItems={MONTH_NAV_ITEMS}
+        controls={TEST_CONTROLS}
+        locale="en"
+        localeOptions={LOCALE_OPTIONS}
+        localeSwitcherLabel="Language"
+        deps={{ requestArchivedVisibility }}
+      />,
+    )
+
+    const toggle = document.querySelector<HTMLButtonElement>('[data-mobile-hamburger-toggle="true"]')!
+    const archivedToggle = document.querySelector<HTMLButtonElement>('[data-mobile-character-section-key="archived"]')!
+    const activePanel = document.querySelector<HTMLElement>('[data-mobile-character-section-panel="active"]')!
+    const archivedPanel = document.querySelector<HTMLElement>('[data-mobile-character-section-panel="archived"]')!
+
+    await act(async () => {
+      toggle.click()
+    })
+    await act(async () => {
+      archivedToggle.click()
+    })
+
+    expect(animateMock).toHaveBeenCalled()
+    expect(requestArchivedVisibility).toHaveBeenCalledWith(window, 'visible')
+    await vi.waitFor(() => {
+      expect(activePanel.hasAttribute('data-collapsed')).toBe(true)
+      expect(archivedPanel.hasAttribute('data-collapsed')).toBe(false)
+    })
+
+    // Under prefers-reduced-motion, section toggle snaps immediately without calling WAAPI animate().
+    animateMock.mockClear()
+    vi.stubGlobal('matchMedia', vi.fn((query: string) => ({
+      matches: query.includes('prefers-reduced-motion'),
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    })))
+
+    const activeToggle = document.querySelector<HTMLButtonElement>('[data-mobile-character-section-key="active"]')!
+    await act(async () => {
+      activeToggle.click()
+    })
+    expect(animateMock).not.toHaveBeenCalled()
+    expect(activePanel.hasAttribute('data-collapsed')).toBe(false)
+    expect(archivedPanel.hasAttribute('data-collapsed')).toBe(true)
+  })
+
+  it('runs search action on click (not pointerdown), bridges keyword trigger, and responds to age gate & swap teardown', async () => {
+    const trackEvent = vi.fn()
+    const jumpToSearch = vi.fn()
+    const openSearchPanel = vi.fn(() => true)
+
+    await dom.render(
+      <MobileNavCapsuleAndMenu
+        activeNavItems={ACTIVE_NAV_ITEMS}
+        archivedNavItems={ARCHIVED_NAV_ITEMS}
+        monthNavItems={MONTH_NAV_ITEMS}
+        controls={TEST_CONTROLS}
+        locale="en"
+        localeOptions={LOCALE_OPTIONS}
+        localeSwitcherLabel="Language"
+        deps={{ trackEvent, jumpToSearch, openSearchPanel }}
+      />,
+    )
+
+    const root = document.querySelector<HTMLElement>('[data-mobile-hamburger="true"]')!
+    const capsule = document.querySelector<HTMLElement>('[data-mobile-floating-capsule="true"]')!
+    const toggle = document.querySelector<HTMLButtonElement>('[data-mobile-hamburger-toggle="true"]')!
+    const keywordTrigger = document.querySelector<HTMLButtonElement>('[data-mobile-keyword-trigger="true"]')!
+    const closeButton = document.querySelector<HTMLButtonElement>('[data-mobile-hamburger-close="true"]')!
+    const inlineToggle = document.querySelector<HTMLButtonElement>('[data-mobile-hamburger-inline-toggle="true"]')!
+    const searchAction = document.querySelector<HTMLButtonElement>('[data-mobile-hamburger-search-action="true"]')!
+
+    // Keyword trigger delegates to openCommissionSearchPanel and marks defaultPrevented to avoid duplicate document fallback.
+    const keywordClickEvent = new MouseEvent('click', { bubbles: true, cancelable: true })
+    await act(async () => {
+      keywordTrigger.dispatchEvent(keywordClickEvent)
+    })
+    expect(openSearchPanel).toHaveBeenCalledOnce()
+    expect(keywordClickEvent.defaultPrevented).toBe(true)
+
+    await act(async () => {
+      setSearchOpen(true)
+    })
+    expect(root.dataset.searchOpen).toBe('true')
+    await act(async () => {
+      setSearchOpen(false)
+    })
+    expect(root.dataset.searchOpen).toBeUndefined()
+
+    // Search action inside menu runs on click, never pointerdown.
+    await act(async () => {
+      toggle.click()
+    })
+    const pointerDown = new Event('pointerdown', { bubbles: true, cancelable: true })
+    searchAction.dispatchEvent(pointerDown)
+    expect(pointerDown.defaultPrevented).toBe(true)
+    expect(jumpToSearch).not.toHaveBeenCalled()
+
+    await act(async () => {
+      searchAction.click()
+    })
+    expect(jumpToSearch).toHaveBeenCalledWith({ topGap: 40, focusMode: 'immediate' })
+    expect(trackEvent).toHaveBeenCalledOnce()
+
+    await act(async () => {
+      vi.advanceTimersByTime(MENU_TRANSITION_MS)
+    })
+
+    // ClientRouter swap teardown closes open menu and unlocks scroll immediately.
+    await act(async () => {
+      toggle.click()
+    })
+    expect(root.dataset.mobileHamburgerOpen).toBe('true')
+    await act(async () => {
+      homeUiStore.teardownForSwap(document, window)
+    })
+    expect(root.dataset.mobileHamburgerOpen).toBe('false')
+    expect(root.dataset.mobileHamburgerMounted).toBe('false')
+    expect(document.documentElement.classList.contains('overflow-hidden')).toBe(false)
+
+    // Age gate opening disables all capsule/inline controls and hides the root.
+    await act(async () => {
+      setAgeGateOpen(true)
+      window.dispatchEvent(new CustomEvent(AGE_GATE_STATE_EVENT, {
+        detail: { open: true },
+      }))
+    })
+    expect(root.className).toContain('invisible')
+    expect(capsule.hasAttribute('inert')).toBe(true)
+    expect(toggle.disabled).toBe(true)
+    expect(keywordTrigger.disabled).toBe(true)
+    expect(closeButton.disabled).toBe(true)
+    expect(inlineToggle.disabled).toBe(true)
+  })
+
+  it('preserves py-(--menu-pad) on all utility buttons and un-hides Dialog on Frame 0 before opening on Frame 2', async () => {
+    const rafQueue: FrameRequestCallback[] = []
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      rafQueue.push(cb)
+      return rafQueue.length
+    })
+    const flushNextFrame = (timestamp: number) => {
+      const currentFrame = rafQueue.splice(0, rafQueue.length)
+      for (const cb of currentFrame)
+        cb(timestamp)
+    }
+
+    await dom.render(
+      <MobileNavCapsuleAndMenu
+        activeNavItems={ACTIVE_NAV_ITEMS}
+        archivedNavItems={ARCHIVED_NAV_ITEMS}
+        monthNavItems={MONTH_NAV_ITEMS}
+        controls={TEST_CONTROLS}
+        locale="en"
+        localeOptions={LOCALE_OPTIONS}
+        localeSwitcherLabel="Language"
+      />,
+    )
+
+    const root = document.querySelector<HTMLElement>('[data-mobile-hamburger="true"]')!
+    const toggle = document.querySelector<HTMLButtonElement>('[data-mobile-hamburger-toggle="true"]')!
+    const closeButton = document.querySelector<HTMLButtonElement>('[data-mobile-hamburger-close="true"]')!
+    const panel = document.querySelector<HTMLElement>('[data-mobile-hamburger-panel="true"]')!
+    const viewport = document.querySelector<HTMLElement>('[data-slot="dialog-viewport"]')!
+    const searchAction = document.querySelector<HTMLButtonElement>('[data-mobile-hamburger-search-action="true"]')!
+    const viewModeButtons = Array.from(
+      document.querySelectorAll<HTMLButtonElement>('[data-mobile-hamburger-view-mode-toggle="true"]'),
+    )
+
+    // All three utility buttons must keep py-(--menu-pad) (never stripped by tailwind-merge p-0).
+    for (const button of [searchAction, ...viewModeButtons]) {
+      expect(button.className).toContain('py-(--menu-pad)')
+      expect(button.className).not.toMatch(/\bp-0\b/)
+    }
+
+    // Closed state: DialogViewport and DialogPopup are hidden.
+    expect(viewport.hasAttribute('hidden')).toBe(true)
+    expect(panel.hasAttribute('hidden')).toBe(true)
+
+    // Frame 0 (mounted=true, open=false): Dialog un-hides both viewport & panel at opacity-0 so 400ms fade & --i stagger can run.
+    await act(async () => {
+      toggle.click()
+    })
+    expect(root.dataset.mobileHamburgerMounted).toBe('true')
+    expect(root.dataset.mobileHamburgerOpen).toBe('false')
+    expect(viewport.hasAttribute('hidden')).toBe(false)
+    expect(viewport.classList.contains('hidden')).toBe(false)
+    expect(panel.hasAttribute('hidden')).toBe(false)
+    expect(panel.classList.contains('hidden')).toBe(false)
+    expect(panel.classList.contains('opacity-0')).toBe(true)
+
+    // Frame 1 -> schedules Frame 2.
+    await act(async () => {
+      flushNextFrame(16)
+    })
+    expect(root.dataset.mobileHamburgerOpen).toBe('false')
+
+    // Frame 2 -> commits open=true (triggers 400ms panel fade + --i row stagger + focus).
+    await act(async () => {
+      flushNextFrame(32)
+    })
+    expect(root.dataset.mobileHamburgerOpen).toBe('true')
+    expect(panel.classList.contains('opacity-100')).toBe(true)
+    expect(panel.hasAttribute('inert')).toBe(false)
+    expect(document.activeElement).toBe(searchAction)
+
+    // Close keeps Dialog un-hidden at opacity-0 for 220ms before hiding.
+    await act(async () => {
+      closeButton.click()
+    })
+    expect(root.dataset.mobileHamburgerOpen).toBe('false')
+    expect(root.dataset.mobileHamburgerMounted).toBe('true')
+    expect(panel.hasAttribute('hidden')).toBe(false)
+    expect(panel.classList.contains('opacity-0')).toBe(true)
+    expect(panel.hasAttribute('inert')).toBe(true)
+
+    await act(async () => {
+      vi.advanceTimersByTime(MENU_TRANSITION_MS)
+    })
+    expect(root.dataset.mobileHamburgerMounted).toBe('false')
+    expect(panel.hasAttribute('hidden')).toBe(true)
+  })
+
+  it('closes immediately when searchOpen turns true while open or mid-open rAF and untracks expired close timers', async () => {
+    let nextRafId = 1
+    const rafMap = new Map<number, FrameRequestCallback>()
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      const id = nextRafId++
+      rafMap.set(id, cb)
+      return id
+    })
+    vi.spyOn(window, 'cancelAnimationFrame').mockImplementation((id) => {
+      rafMap.delete(id)
+    })
+    const flushNextFrame = (timestamp: number) => {
+      const currentFrame = Array.from(rafMap.values())
+      rafMap.clear()
+      for (const cb of currentFrame)
+        cb(timestamp)
+    }
+
+    const untrackSpy = vi.fn()
+    vi.spyOn(homeUiStore, 'trackTimeout').mockImplementation(() => untrackSpy)
+
+    await dom.render(
+      <MobileNavCapsuleAndMenu
+        activeNavItems={ACTIVE_NAV_ITEMS}
+        archivedNavItems={ARCHIVED_NAV_ITEMS}
+        monthNavItems={MONTH_NAV_ITEMS}
+        controls={TEST_CONTROLS}
+        locale="en"
+        localeOptions={LOCALE_OPTIONS}
+        localeSwitcherLabel="Language"
+      />,
+    )
+
+    const root = document.querySelector<HTMLElement>('[data-mobile-hamburger="true"]')!
+    const toggle = document.querySelector<HTMLButtonElement>('[data-mobile-hamburger-toggle="true"]')!
+    const closeButton = document.querySelector<HTMLButtonElement>('[data-mobile-hamburger-close="true"]')!
+
+    // Case 1: searchOpen=true while menu is fully open immediately closes & unlocks scroll.
+    await act(async () => {
+      toggle.click()
+    })
+    await act(async () => {
+      flushNextFrame(16)
+    })
+    await act(async () => {
+      flushNextFrame(32)
+    })
+    expect(root.dataset.mobileHamburgerOpen).toBe('true')
+    expect(document.documentElement.classList.contains('overflow-hidden')).toBe(true)
+
+    await act(async () => {
+      setSearchOpen(true)
+    })
+    expect(root.dataset.mobileHamburgerOpen).toBe('false')
+    expect(root.dataset.mobileHamburgerMounted).toBe('false')
+    expect(document.documentElement.classList.contains('overflow-hidden')).toBe(false)
+
+    await act(async () => {
+      setSearchOpen(false)
+    })
+
+    // Case 2: searchOpen=true while opening (Frame 0, before Frame 2 rAF) cancels open rAFs cleanly.
+    await act(async () => {
+      toggle.click()
+    })
+    expect(root.dataset.mobileHamburgerMounted).toBe('true')
+    expect(root.dataset.mobileHamburgerOpen).toBe('false')
+
+    await act(async () => {
+      setSearchOpen(true)
+    })
+    expect(root.dataset.mobileHamburgerMounted).toBe('false')
+    await act(async () => {
+      flushNextFrame(48)
+      flushNextFrame(64)
+    })
+    expect(root.dataset.mobileHamburgerOpen).toBe('false')
+    expect(root.dataset.mobileHamburgerMounted).toBe('false')
+
+    await act(async () => {
+      setSearchOpen(false)
+    })
+
+    // Case 3: natural close timer expiry calls untrackCloseTimerRef so homeUiStore does not leak closures.
+    await act(async () => {
+      toggle.click()
+    })
+    await act(async () => {
+      flushNextFrame(80)
+    })
+    await act(async () => {
+      flushNextFrame(96)
+    })
+    expect(root.dataset.mobileHamburgerOpen).toBe('true')
+
+    await act(async () => {
+      closeButton.click()
+    })
+    expect(untrackSpy).not.toHaveBeenCalled()
+
+    await act(async () => {
+      vi.advanceTimersByTime(MENU_TRANSITION_MS)
+    })
+    expect(untrackSpy).toHaveBeenCalledOnce()
+    expect(root.dataset.mobileHamburgerMounted).toBe('false')
+  })
+})

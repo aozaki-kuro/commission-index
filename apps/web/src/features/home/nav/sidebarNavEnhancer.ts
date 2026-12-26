@@ -188,7 +188,7 @@ export function mountSidebarNavEnhancer({
     ...depsOverrides,
   }
   const navRoot = doc.getElementById(SIDEBAR_ROOT_ID)
-  if (!navRoot)
+  if (!navRoot || navRoot.dataset.sidebarReactIsland === 'true')
     return () => {}
   const controlsRoot = doc.getElementById(SIDEBAR_CONTROLS_ROOT_ID) ?? navRoot
   const viewModeToggles = [

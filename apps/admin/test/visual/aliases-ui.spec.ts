@@ -254,7 +254,7 @@ test('alias suggestions, Missing filter, and multi-column layout fit cleanly at 
   const keywordBefore = await measureKeywordGeometry()
   await page.getByRole('button', { name: 'Suggest alias for Tokino Sora', exact: true }).click()
   await expect(page.getByText('Tokino Sora already includes ときのそら.')).toBeVisible()
-  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.locator('[role="dialog"]:not([data-slot="toast-root"])')).toHaveCount(0)
   expect(await measureKeywordGeometry()).toEqual(keywordBefore)
 
   await page.getByRole('button', { name: 'Suggest missing (2)', exact: true }).click()

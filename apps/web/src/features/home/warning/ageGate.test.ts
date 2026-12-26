@@ -1,43 +1,51 @@
 // @vitest-environment jsdom
+import { homeUiStore } from '@features/home/store/homeUiStoreCore'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   AGE_CONFIRM_DURATION,
+  AGE_GATE_SHIELD_HANDOFF_EVENT,
+  AGE_GATE_SHOWN_TRACKED_ATTR,
   CONFIRMED_AGE_KEY,
   CONFIRMED_IN_MEMORY_FLAG,
   hasValidAgeConfirmation,
   readStoredAgeConfirmation,
   writeStoredAgeConfirmation,
 } from './ageGate'
-import { AGE_GATE_STATE_EVENT, mountAgeGate } from './ageGateMount'
+import { AGE_GATE_STATE_EVENT, mountAgeGatePreHydrationShield } from './ageGateMount'
 
+const trackRybbitEvent = vi.fn()
 vi.mock('@lib/analytics/track', () => ({
-  trackRybbitEvent: vi.fn(),
+  trackRybbitEvent: (...args: unknown[]) => trackRybbitEvent(...args),
 }))
 
-function mountGateDom() {
+function mountShieldDom() {
   document.body.innerHTML = `
-    <header id="outside-header"><button>Header</button></header>
+    <header id="outside-header"><button type="button">Header</button></header>
     <main>
-      <div id="content-sibling"><button>Item</button></div>
-      <div data-age-gate-root data-state="closed" class="hidden">
+      <div id="content-sibling"><button type="button">Item</button></div>
+      <div data-age-gate-shield="true">
         <div data-age-gate-overlay></div>
-        <div data-age-gate-panel>
+        <section data-age-gate-panel>
           <button type="button" data-age-gate-confirm>Confirm</button>
           <button type="button" data-age-gate-leave>Leave</button>
-        </div>
+        </section>
       </div>
     </main>
     <div id="already-inert" inert></div>
   `
 }
 
-describe('ageGate decision and mount', () => {
+describe('ageGate decision and pre-hydration shield', () => {
   beforeEach(() => {
+    trackRybbitEvent.mockReset()
+    homeUiStore.reset()
     localStorage.clear()
     delete (window as unknown as Record<string, unknown>)[CONFIRMED_IN_MEMORY_FLAG]
     delete document.documentElement.dataset.ageGateOpen
     delete document.documentElement.dataset.ageGateInitial
-    mountGateDom()
+    delete document.documentElement.dataset[AGE_GATE_SHOWN_TRACKED_ATTR]
+    document.documentElement.className = ''
+    mountShieldDom()
   })
 
   it('validates age confirmation timestamps, expiry, Lighthouse bypass, and memory flag', () => {
@@ -62,40 +70,31 @@ describe('ageGate decision and mount', () => {
     })).toBe(true)
   })
 
-  it('opens the gate when unconfirmed, marks ancestors siblings inert, and unlocks on confirm', () => {
+  it('locks scroll, marks non-shield elements inert, traps focus, tracks shown, and releases cleanly on confirm', () => {
+    document.documentElement.dataset.ageGateInitial = 'open'
+    document.documentElement.dataset.ageGateOpen = 'true'
+    homeUiStore.setAgeGateOpen(true)
+
     const events: boolean[] = []
-    const onGateState = (e: Event) => {
-      events.push((e as CustomEvent<{ open: boolean }>).detail.open)
+    const onGateState = (event: Event) => {
+      events.push((event as CustomEvent<{ open: boolean }>).detail.open)
     }
     window.addEventListener(AGE_GATE_STATE_EVENT, onGateState)
 
-    const cleanup = mountAgeGate()!
-    const root = document.querySelector<HTMLElement>('[data-age-gate-root]')!
+    const cleanup = mountAgeGatePreHydrationShield()!
     const confirmBtn = document.querySelector<HTMLButtonElement>('[data-age-gate-confirm]')!
+    const leaveBtn = document.querySelector<HTMLButtonElement>('[data-age-gate-leave]')!
     const header = document.getElementById('outside-header')!
     const sibling = document.getElementById('content-sibling')!
     const alreadyInert = document.getElementById('already-inert')!
 
-    expect(root.dataset.state).toBe('open')
+    expect(document.documentElement.classList.contains('overflow-hidden')).toBe(true)
+    expect(document.documentElement.classList.contains('touch-none')).toBe(true)
     expect(header.hasAttribute('inert')).toBe(true)
     expect(sibling.hasAttribute('inert')).toBe(true)
-    expect(document.activeElement).toBe(confirmBtn)
-
-    confirmBtn.click()
-    expect(root.dataset.state).toBe('closed')
-    expect(header.hasAttribute('inert')).toBe(false)
-    expect(sibling.hasAttribute('inert')).toBe(false)
     expect(alreadyInert.hasAttribute('inert')).toBe(true)
-    expect(Number(localStorage.getItem(CONFIRMED_AGE_KEY))).toBeGreaterThan(0)
-    expect(events).toEqual([true, false])
-    window.removeEventListener(AGE_GATE_STATE_EVENT, onGateState)
-    cleanup()
-  })
-
-  it('keeps focus trapped inside the panel and suppresses Escape dismissal while open', () => {
-    const cleanup = mountAgeGate()!
-    const confirmBtn = document.querySelector<HTMLButtonElement>('[data-age-gate-confirm]')!
-    const leaveBtn = document.querySelector<HTMLButtonElement>('[data-age-gate-leave]')!
+    expect(document.activeElement).toBe(confirmBtn)
+    expect(trackRybbitEvent).toHaveBeenCalledWith('age_gate', { action: 'shown' })
 
     const escapeEvent = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
     document.dispatchEvent(escapeEvent)
@@ -113,6 +112,45 @@ describe('ageGate decision and mount', () => {
     const forwardTab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })
     document.dispatchEvent(forwardTab)
     expect(document.activeElement).toBe(confirmBtn)
+
+    confirmBtn.click()
+
+    expect(document.documentElement.classList.contains('overflow-hidden')).toBe(false)
+    expect(document.documentElement.classList.contains('touch-none')).toBe(false)
+    expect(header.hasAttribute('inert')).toBe(false)
+    expect(sibling.hasAttribute('inert')).toBe(false)
+    expect(alreadyInert.hasAttribute('inert')).toBe(true)
+    expect(document.documentElement.dataset.ageGateInitial).toBeUndefined()
+    expect(document.documentElement.dataset.ageGateOpen).toBe('false')
+    expect(homeUiStore.getSnapshot().ageGateOpen).toBe(false)
+    expect(Number(localStorage.getItem(CONFIRMED_AGE_KEY))).toBeGreaterThan(0)
+    expect(trackRybbitEvent).toHaveBeenCalledTimes(2)
+    expect(trackRybbitEvent).toHaveBeenNthCalledWith(1, 'age_gate', { action: 'shown' })
+    expect(trackRybbitEvent).toHaveBeenNthCalledWith(2, 'age_gate', { action: 'confirmed' })
+    expect(events).toEqual([false])
+
+    window.removeEventListener(AGE_GATE_STATE_EVENT, onGateState)
+    cleanup()
+  })
+
+  it('releases only its own inert and scroll locks on shield handoff without disturbing pre-existing inert', () => {
+    document.documentElement.dataset.ageGateInitial = 'open'
+    document.documentElement.dataset.ageGateOpen = 'true'
+
+    const cleanup = mountAgeGatePreHydrationShield()!
+    const header = document.getElementById('outside-header')!
+    const alreadyInert = document.getElementById('already-inert')!
+
+    expect(header.hasAttribute('inert')).toBe(true)
+    expect(document.documentElement.classList.contains('overflow-hidden')).toBe(true)
+
+    window.dispatchEvent(new Event(AGE_GATE_SHIELD_HANDOFF_EVENT))
+
+    expect(header.hasAttribute('inert')).toBe(false)
+    expect(alreadyInert.hasAttribute('inert')).toBe(true)
+    expect(document.documentElement.classList.contains('overflow-hidden')).toBe(false)
+    expect(document.documentElement.classList.contains('touch-none')).toBe(false)
+
     cleanup()
   })
 
@@ -127,11 +165,11 @@ describe('ageGate decision and mount', () => {
       getItem: blocked,
       setItem: blocked,
     })
-    const cleanup = mountAgeGate()!
+    const cleanup = mountAgeGatePreHydrationShield()!
     document.querySelector<HTMLButtonElement>('[data-age-gate-confirm]')!.click()
 
     expect((window as unknown as Record<string, unknown>)[CONFIRMED_IN_MEMORY_FLAG]).toBe(true)
-    expect(document.querySelector<HTMLElement>('[data-age-gate-root]')?.dataset.state).toBe('closed')
+    expect(homeUiStore.getSnapshot().ageGateOpen).toBe(false)
     cleanup()
   })
 })

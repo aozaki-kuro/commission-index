@@ -1,8 +1,8 @@
 import type { ErrorInfo, ReactNode } from 'react'
+import { Button } from '@commission-index/ui/button'
 import { Component, lazy, startTransition, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { loadAliasesPage, loadEditPage, loadOverviewPage, loadSuggestionPage } from './app/routePreload'
 import { adminSections, getAdminSectionForPath, normalizeAdminPath } from './app/sections'
-import { adminActionLinkStyles, adminSurfaceStyles, buttonStyles } from './app/ui'
 import { AdminInternalLink } from './components/AdminInternalLink'
 import { AdminPageShell, AdminRootLayout } from './components/AdminLayout'
 import { FloatingNotice } from './components/FloatingNotice'
@@ -18,6 +18,9 @@ const AdminSuggestionPage = lazy(loadSuggestionPage)
 
 const LEGACY_CREATE_PATH = '/create'
 const MERGED_EDIT_PATH = '/edit'
+
+const focusOutlineClass
+  = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gray-500 dark:focus-visible:outline-gray-400'
 
 function resolveAdminRoutePath(pathname: string, syncHistory = false) {
   const normalized = normalizeAdminPath(pathname)
@@ -70,7 +73,7 @@ export class RouteLoadBoundary extends Component<RouteLoadBoundaryProps, RouteLo
       return (
         <section
           role="alert"
-          className="space-y-4 admin-surface rounded-2xl border border-red-200 p-6 dark:border-red-900"
+          className="space-y-4 rounded-2xl border border-red-200 bg-card p-6 dark:border-red-900"
         >
           <div className="space-y-1">
             <h2 className="text-sm font-semibold text-gray-900 dark:text-gray-100">
@@ -80,13 +83,13 @@ export class RouteLoadBoundary extends Component<RouteLoadBoundaryProps, RouteLo
               Reload the admin app to retry the page module.
             </p>
           </div>
-          <button
+          <Button
             type="button"
+            variant="secondary"
             onClick={() => window.location.reload()}
-            className={buttonStyles.secondary}
           >
             Reload admin
-          </button>
+          </Button>
         </section>
       )
     }
@@ -231,7 +234,7 @@ export function App() {
             </p>
           </header>
 
-          <section className={adminSurfaceStyles}>
+          <section className="space-y-6 rounded-xl border border-gray-200 bg-card p-4 text-sm sm:p-6 dark:border-gray-800">
             <h2 className="
               text-sm font-semibold text-gray-900
               dark:text-gray-100
@@ -249,7 +252,7 @@ export function App() {
                   key={section.key}
                   href={section.path}
                   onNavigate={navigateTo}
-                  className={adminActionLinkStyles}
+                  className={`inline-flex min-h-10 pointer-coarse:min-h-11 items-center justify-between gap-4 rounded-lg border border-gray-300/90 bg-card px-4 py-2.5 text-sm font-medium text-gray-800 no-underline transition-colors hover:border-gray-400 hover:bg-gray-900/4 hover:text-gray-950 ${focusOutlineClass} dark:border-gray-700 dark:text-gray-200 dark:hover:border-gray-600 dark:hover:bg-white/6 dark:hover:text-white`}
                 >
                   {section.title}
                   <span aria-hidden="true">→</span>
@@ -258,12 +261,7 @@ export function App() {
             </div>
             <a
               href={publicSiteUrl}
-              className="
-                inline-flex items-center gap-2 rounded-sm text-xs text-gray-600
-                hover:text-gray-900 focus-visible:outline-2 focus-visible:outline-offset-2
-                dark:text-gray-300
-                dark:hover:text-gray-100
-              "
+              className={`inline-flex items-center gap-2 rounded-sm text-xs text-gray-600 hover:text-gray-900 ${focusOutlineClass} dark:text-gray-300 dark:hover:text-gray-100`}
             >
               Open public site
               <span aria-hidden="true">↗</span>

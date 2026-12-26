@@ -1,7 +1,8 @@
 <script>
   import { buildNoticeFromContextMenu } from '@features/home/commission/commissionImageNoticeShared'
   import { mountHomePageClient } from '@features/home/homePageClient'
-  import { mountAgeGate } from '@features/home/warning/ageGateMount'
+  import { mountHomeUiStoreBridge } from '@features/home/store/homeUiStoreCore'
+  import { mountAgeGatePreHydrationShield } from '@features/home/warning/ageGateMount'
   import { bindSoftNavMount } from '@lib/astro/softNavMount'
 
   type NoticeClientModule = typeof import('@features/home/commission/commissionImageNoticeClient')
@@ -60,20 +61,19 @@
     }
   }
 
-  // Keep AgeGate and the image-notice contextmenu trigger in the main home module bundle so the page
-  // doesn't pay for extra script requests (the notice UI itself stays lazy-imported on first right-click).
-  bindSoftNavMount(() =>
-    document.querySelector('[data-age-gate-root]')
-      ? mountAgeGate()
-      : null)
+  // Keep the pre-hydration age-gate shield click handler, shared store swap bridge, and lazy
+  // image-notice trigger in the pure vanilla TS home entry bundle (zero React/Base UI static imports).
+  bindSoftNavMount(() => mountAgeGatePreHydrationShield())
 
   // Only mount on home pages — the shell element only exists there
   bindSoftNavMount(() => {
     if (!document.querySelector('[data-home-scroll-restore-shell]'))
       return null
+    const cleanupStoreBridge = mountHomeUiStoreBridge()
     const cleanupHome = mountHomePageClient()
     const cleanupNotice = mountCommissionImageNotice()
     return () => {
+      cleanupStoreBridge()
       cleanupNotice()
       cleanupHome()
     }

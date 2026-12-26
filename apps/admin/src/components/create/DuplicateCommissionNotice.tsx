@@ -45,7 +45,7 @@ export function DuplicateCommissionNotice({ hints }: DuplicateCommissionNoticePr
   return (
     <FloatingNotice tone="warning" onDismiss={() => setDismissedSignature(signature)}>
       <details>
-        <summary className="cursor-pointer rounded-sm tabular-nums font-medium focus-visible:outline-2 focus-visible:outline-offset-2">
+        <summary className="cursor-pointer rounded-sm tabular-nums font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gray-500 dark:focus-visible:outline-gray-400">
           {`${hints.length} possible duplicate ${hints.length === 1
             ? 'entry'
             : 'entries'}`}

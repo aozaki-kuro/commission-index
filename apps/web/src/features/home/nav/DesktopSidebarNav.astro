@@ -1,8 +1,7 @@
 ---
 import type { HomeLocaleMessages, HomeLocaleOption } from '@features/home/i18n/homeLocale'
 import type { CharacterNavItem } from '@lib/characters/nav'
-import { STYLES } from '@features/home/nav/hamburger/constants'
-import { Icon } from 'astro-icon/components'
+import { DesktopSidebarNav as DesktopSidebarNavIsland } from './DesktopSidebarNavIsland'
 
 interface DesktopSidebarNavProps {
   activeNavItems: CharacterNavItem[]
@@ -15,324 +14,40 @@ interface DesktopSidebarNavProps {
 }
 
 const {
-  activeNavItems: activeCharacterNavItems,
-  archivedNavItems: archivedCharacterNavItems,
+  activeNavItems,
+  archivedNavItems,
   monthNavItems,
   locale,
   localeOptions,
   localeSwitcherLabel,
   controls,
 } = Astro.props as DesktopSidebarNavProps
-const sidebarLeadSlotClass = 'flex h-5 w-4 shrink-0 items-center justify-center'
-const sidebarIconClass = 'h-3.5 w-3.5'
-// Sidebar links and toggles share one ink and hover only through the site link opacity (`a`/`data-link-style`); a
-// color hover or transition-colors on them would stack on that fade. Anchors inherit the ink from their `li` or
-// wrapper (the link rule only inherits color), and the `li` sets it because the base `p, li` rule would win otherwise.
-// The sidebar stays a step lighter than body text: it sits beside the listing the whole time, unlike the full-screen
-// hamburger panel.
-const sidebarLabelClass = 'text-sm leading-5 font-bold no-underline'
-const sidebarNavLinkClass
-  = `flex items-center gap-2 text-sm no-underline mb-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gray-500 dark:focus-visible:outline-gray-400 rounded-sm`
+
+// Pass only serializable string labels across the Astro -> React island boundary.
+const sidebarControls = {
+  search: controls.search,
+  byCharacter: controls.byCharacter,
+  byDate: controls.byDate,
+  activeCharacters: controls.activeCharacters,
+  archivedCharacters: controls.archivedCharacters,
+  timelineTitle: controls.timelineTitle,
+  backToTop: controls.backToTop,
+}
 ---
 
-<aside
-  id="home-controls"
-  class="
-    hidden
-    lg:fixed lg:top-52 lg:right-[calc(50%+22rem)] lg:bottom-0 lg:z-20 lg:block
-    lg:w-[min(calc(50vw-22.5rem),11.125rem)]
-  "
->
-  <div class="sticky top-4 space-y-2">
-    <div class="space-y-4 pb-2">
-      <div class="
-        flex min-h-5 items-center gap-2 text-gray-700
-        dark:text-gray-200
-      "
-      >
-        <span class={sidebarLeadSlotClass} aria-hidden="true">
-          <Icon name="tabler:search" class={`${sidebarIconClass} text-gray-400`} aria-hidden="true" />
-        </span>
-        <a
-          href="#commission-search"
-          data-sidebar-search-link="true"
-          class={`${sidebarLabelClass} rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gray-500 dark:focus-visible:outline-gray-400`}
-        >
-          {controls.search}
-        </a>
-      </div>
+<DesktopSidebarNavIsland
+  client:idle
+  activeNavItems={activeNavItems}
+  archivedNavItems={archivedNavItems}
+  monthNavItems={monthNavItems}
+  locale={locale}
+  localeOptions={localeOptions}
+  localeSwitcherLabel={localeSwitcherLabel}
+  controls={sidebarControls}
+/>
 
-      <details data-sidebar-locale-menu class="group">
-        <summary
-          data-link-style="true"
-          class="
-            flex min-h-5 list-none items-center gap-2 rounded-sm
-            text-gray-700 no-underline
-            focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gray-500
-            dark:text-gray-200 dark:focus-visible:outline-gray-400
-          "
-          aria-label={localeSwitcherLabel}
-        >
-          <span class={sidebarLeadSlotClass} aria-hidden="true">
-            <Icon name="tabler:chevron-right" class={`${sidebarIconClass} text-gray-400 transition-transform duration-200 group-open:rotate-90`} aria-hidden="true" />
-          </span>
-          <span class={sidebarLabelClass}>{localeSwitcherLabel}</span>
-        </summary>
-
-        <div data-sidebar-disclosure-clip class="overflow-hidden">
-          <ul class="space-y-2 *:first:mt-3">
-            {
-              localeOptions.map((option) => {
-                const isActive = option.locale === locale
-                return (
-                  <li class={`
-                    text-gray-700
-                    dark:text-gray-200
-                  `}
-                  >
-                    <a
-                      href={option.href}
-                      aria-current={isActive ? 'page' : undefined}
-                      class={sidebarNavLinkClass}
-                    >
-                      <span class={sidebarLeadSlotClass} aria-hidden="true">
-                        <span class={`
-                          size-1.5 rounded-full bg-gray-500/80 transition-[opacity,scale] duration-300
-                          dark:bg-gray-300/80
-                          ${isActive ? 'scale-100 opacity-100' : 'scale-95 opacity-0'}
-                        `}
-                        />
-                      </span>
-                      {option.label}
-                    </a>
-                  </li>
-                )
-              })
-            }
-          </ul>
-        </div>
-      </details>
-
-      <div class="space-y-2">
-        <button
-          type="button"
-          data-sidebar-view-mode-toggle="true"
-          data-view-mode="character"
-          aria-pressed="true"
-          data-link-style="true"
-          class="
-            flex min-h-5 w-full appearance-none items-center
-            gap-2 rounded-sm border-0 bg-transparent p-0 text-left text-gray-900
-            no-underline
-            focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gray-500
-            dark:text-white dark:focus-visible:outline-gray-400
-          "
-        >
-          <span class={sidebarLeadSlotClass} aria-hidden="true">
-            <Icon data-sidebar-view-mode-indicator name="tabler:arrow-badge-right-filled" class="size-4 scale-100 text-gray-500 opacity-100 transition-[opacity,scale] duration-300 dark:text-gray-400" aria-hidden="true" />
-          </span>
-          <span class={sidebarLabelClass}>
-            {controls.byCharacter}
-          </span>
-        </button>
-
-        <button
-          type="button"
-          data-sidebar-view-mode-toggle="true"
-          data-view-mode="timeline"
-          aria-pressed="false"
-          data-link-style="true"
-          class="
-            flex min-h-5 w-full appearance-none items-center
-            gap-2 rounded-sm border-0 bg-transparent p-0 text-left text-gray-700
-            no-underline
-            focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gray-500
-            dark:text-gray-200 dark:focus-visible:outline-gray-400
-          "
-        >
-          <span class={sidebarLeadSlotClass} aria-hidden="true">
-            <Icon data-sidebar-view-mode-indicator name="tabler:arrow-badge-right-filled" class="size-4 scale-95 text-gray-500 opacity-0 transition-[opacity,scale] duration-300 dark:text-gray-400" aria-hidden="true" />
-          </span>
-          <span class={sidebarLabelClass}>
-            {controls.byDate}
-          </span>
-        </button>
-      </div>
-
-    </div>
-
-  </div>
-</aside>
-
-{/* Both sidebars are left-aligned, so the right sidebar uses clamp padding to restore the 4rem optical gap from <main> at >=1088px while shrinking smoothly to 1rem (32px gap, matching the left side) at 1024px. */}
-<aside
-  id="character-list"
-  class="
-    hidden
-    lg:fixed lg:top-52 lg:left-[calc(50%+22rem)] lg:bottom-0 lg:z-20 lg:block
-    lg:w-[min(calc(50vw-22.5rem),13.625rem)]
-  "
->
-  <div class="sticky top-4 space-y-2 pl-[clamp(1rem,calc(50vw-31rem),3rem)]">
-    <nav>
-      <ul data-sidebar-nav-panel="character" class="space-y-2">
-        {
-          activeCharacterNavItems.length > 0
-? (
-            <li>
-              <div class="
-                flex min-h-5 items-center gap-2 pb-1 text-gray-700
-                dark:text-gray-200
-              "
-              >
-                <span class={sidebarLeadSlotClass} aria-hidden="true">
-                  <Icon name="tabler:flare" class={`${sidebarIconClass} text-gray-400`} aria-hidden="true" />
-                </span>
-                <span class="text-sm/5 font-bold">{controls.activeCharacters}</span>
-              </div>
-            </li>
-          )
-: null
-        }
-        {
-          activeCharacterNavItems.map(({ displayName, sectionHash, titleId, sectionId }) => (
-            <li class="text-gray-700 dark:text-gray-200">
-              <a
-                href={sectionHash}
-                data-sidebar-character-link="true"
-                data-sidebar-character-status="active"
-                data-sidebar-title-id={titleId}
-                class={sidebarNavLinkClass}
-                data-sidebar-section-id={sectionId}
-              >
-                <span class={sidebarLeadSlotClass} aria-hidden="true">
-                  <span
-                    data-sidebar-dot-for={titleId}
-                    class="size-1.5 scale-95 rounded-full bg-gray-500 opacity-0 transition-[opacity,scale] duration-300 dark:bg-gray-400"
-                  />
-                </span>
-                {displayName}
-              </a>
-            </li>
-          ))
-        }
-        {
-          archivedCharacterNavItems.length > 0
-? (
-            <li class="pt-2">
-              <details class="group" data-sidebar-archived-details="true">
-                <summary
-                  data-load-archived-characters="true"
-                  data-link-style="true"
-                  class="
-                    flex min-h-5 list-none items-center gap-2 rounded-sm
-                    text-gray-700 no-underline
-                    focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gray-500
-                    dark:text-gray-200 dark:focus-visible:outline-gray-400
-                  "
-                >
-                  <span class={sidebarLeadSlotClass} aria-hidden="true">
-                    <Icon name="tabler:chevron-right" class={`${sidebarIconClass} text-gray-400 transition-transform duration-200 group-open:rotate-90`} aria-hidden="true" />
-                  </span>
-                  <span class="text-sm/5 font-bold">{controls.archivedCharacters}</span>
-                </summary>
-
-                <div data-sidebar-disclosure-clip class="overflow-hidden">
-                  <ul class="space-y-2 *:first:mt-4">
-                    {
-                      archivedCharacterNavItems.map(({ displayName, sectionHash, titleId, sectionId }) => (
-                        <li class="text-gray-700 dark:text-gray-200">
-                          <a
-                            href={sectionHash}
-                            data-sidebar-character-link="true"
-                            data-sidebar-character-status="archived"
-                            data-sidebar-title-id={titleId}
-                            class={sidebarNavLinkClass}
-                            data-sidebar-section-id={sectionId}
-                          >
-                            <span class={sidebarLeadSlotClass} aria-hidden="true">
-                              <span
-                                data-sidebar-dot-for={titleId}
-                                class="size-1.5 scale-95 rounded-full bg-gray-500 opacity-0 transition-[opacity,scale] duration-300 dark:bg-gray-400"
-                              />
-                            </span>
-                            {displayName}
-                          </a>
-                        </li>
-                      ))
-                    }
-                  </ul>
-                </div>
-              </details>
-            </li>
-          )
-: null
-        }
-      </ul>
-
-      <ul data-sidebar-nav-panel="timeline" class="hidden space-y-2">
-        <li>
-          <div class="
-            flex min-h-5 items-center gap-2 pb-1 text-gray-700
-            dark:text-gray-200
-          "
-          >
-            <span class={sidebarLeadSlotClass} aria-hidden="true">
-              <Icon name="tabler:timeline" class="size-4 text-gray-400" aria-hidden="true" />
-            </span>
-            <span class="text-sm/5 font-bold">{controls.timelineTitle}</span>
-          </div>
-        </li>
-        {
-          monthNavItems.map(({ displayName, sectionHash, titleId, sectionId }) => (
-            <li class="text-gray-700 dark:text-gray-200">
-              <a
-                href={sectionHash}
-                data-sidebar-character-link="true"
-                data-sidebar-character-status="active"
-                data-sidebar-title-id={titleId}
-                class={sidebarNavLinkClass}
-                data-sidebar-section-id={sectionId}
-              >
-                <span class={sidebarLeadSlotClass} aria-hidden="true">
-                  <span
-                    data-sidebar-dot-for={titleId}
-                    class="size-1.5 scale-95 rounded-full bg-gray-500 opacity-0 transition-[opacity,scale] duration-300 dark:bg-gray-400"
-                  />
-                </span>
-                {displayName}
-              </a>
-            </li>
-          ))
-        }
-      </ul>
-    </nav>
-  </div>
-
-  <div
-    class="
-      pointer-events-none fixed bottom-8 left-[calc(50%+22rem)] z-20 hidden
-      w-[min(calc(50vw-22.5rem),13.625rem)]
-      lg:block
-    "
-  >
-    <div class="pl-[clamp(1rem,calc(50vw-31rem),3rem)]">
-      <button
-        type="button"
-        data-sidebar-back-to-top-button="true"
-        aria-label={controls.backToTop}
-        title={controls.backToTop}
-        class={`${STYLES.floatingButton} pointer-events-none translate-y-1 opacity-0`}
-      >
-        <Icon name="tabler:chevron-up" class="size-5" aria-hidden="true" />
-        <span class="sr-only">{controls.backToTop}</span>
-      </button>
-    </div>
-  </div>
-</aside>
-
-<style>
-  /* The shared floating-button recipe only transitions its hover; the show/hide toggled by sidebarNavEnhancer.ts needs
+<style is:global>
+  /* The shared floating-button recipe only transitions its hover; the show/hide toggled by DesktopSidebarNav needs
      opacity and `translate` (what Tailwind 4's translate-y-* sets, not `transform`). Unlayered, so it beats the
      recipe's transition utilities instead of racing them on class order. */
   [data-sidebar-back-to-top-button] {
@@ -344,8 +59,13 @@ const sidebarNavLinkClass
   }
 
   /* Both sidebar disclosures slide open and shut through sidebarDisclosureSlide.ts (transform/opacity, never a height
-     or grid-row transition, which WebKit lays out every frame). A closing list stays rendered under `data-closing`
-     until its slide settles. The list's top gap sits on its first item, inside the clip box. */
+     or grid-row transition, which WebKit lays out every frame). A closing CollapsiblePanel stays rendered under
+     `data-closing` until its WAAPI slide settles, overriding Tailwind v4 Preflight `[hidden] { display: none !important }`. */
+  [data-slot='collapsible-panel'][data-closing],
+  [data-sidebar-disclosure-clip][data-closing] {
+    display: block !important;
+  }
+
   details[data-closing]::details-content {
     content-visibility: visible;
   }

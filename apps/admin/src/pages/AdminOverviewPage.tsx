@@ -1,10 +1,12 @@
 import type { AdminCommissionSearchRow, CharacterRow, CommissionRow } from '@commission-index/domain'
-import type { KeyboardEvent, ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import type { DiscardGuard } from '../components/edit/CommissionSheetDrawer'
 import type { AdminOverviewPayload } from '../lib/adminApi'
-import { IconLoader2, IconPencil } from '@tabler/icons-react'
+import { Button } from '@commission-index/ui/button'
+import { Spinner } from '@commission-index/ui/spinner'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@commission-index/ui/tabs'
+import { IconPencil } from '@tabler/icons-react'
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
-import { buttonStyles } from '../app/ui'
 import { AdminBootstrapStatus } from '../components/AdminBootstrapStatus'
 import { commissionEditDrawerCache, loadCommissionEditDrawer } from '../components/edit/commissionEditDrawerLoader'
 import { FloatingNotice } from '../components/FloatingNotice'
@@ -17,12 +19,14 @@ import { compareCommissionsByDate, formatCommissionPublicId, getCommissionAccess
 import { subscribeToDataUpdates } from '../lib/dataUpdateSignal'
 import { rankPopularCommissions } from '../lib/popularCommissions'
 import { getCommissionSourceImageUrl, readPreviewImageVersion, subscribePreviewImageVersion } from '../lib/sourceImagePreview'
-import { handleTabListKeyDown } from '../lib/tablistKeyboard'
 import { rankUnpublishedInterest } from '../lib/unpublishedInterest'
 import { dismissWebsiteRebuildNotice, queueWebsiteRebuild } from '../lib/websiteRebuild'
 
 const emptyCharacters: CharacterRow[] = []
 const emptySearchRows: AdminCommissionSearchRow[] = []
+
+const focusOutlineClass
+  = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gray-500 dark:focus-visible:outline-gray-400'
 
 interface EditSession {
   commission: CommissionRow
@@ -142,7 +146,7 @@ function useAnalyticsFeed<T>(
   return [state, retry] as const
 }
 
-const placeholderStyles = 'rounded-lg border border-dashed border-gray-300 px-4 py-8 text-sm leading-relaxed text-gray-500 dark:border-gray-700 dark:text-gray-400'
+const placeholderStyles = 'rounded-xl border border-dashed border-gray-300 px-4 py-8 text-sm leading-relaxed text-gray-500 dark:border-gray-700 dark:text-gray-400'
 const galleryStyles = 'grid gap-x-5 gap-y-6 @min-[34rem]/workspace:grid-cols-2 @min-[62rem]/workspace:grid-cols-3'
 // Six cards fill the one-, two- and three-column grids evenly.
 const rankingLimit = 6
@@ -154,7 +158,6 @@ const rankingTabs: Array<{ key: RankingKey, label: string }> = [
   { key: 'wanted', label: 'Most wanted' },
   { key: 'popular', label: 'Popular' },
 ]
-const rankingTabKeys: readonly RankingKey[] = rankingTabs.map(tab => tab.key)
 
 export function AdminOverviewPage() {
   const [state, dispatch] = useReducer(overviewReducer, undefined, createInitialOverviewState)
@@ -173,7 +176,6 @@ export function AdminOverviewPage() {
     status: visibleRebuildStatus,
   } = useWebsiteRebuildStatus()
   const [activeRanking, setActiveRanking] = useState<RankingKey>('latest')
-  const tablistRef = useRef<HTMLDivElement>(null)
   const openRequestSeqRef = useRef(0)
   const editSessionSeqRef = useRef(0)
   const activeEditSessionSeqRef = useRef<number | null>(null)
@@ -514,17 +516,6 @@ export function AdminOverviewPage() {
     </ol>
   )
 
-  const handleTabKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    handleTabListKeyDown({
-      activeTab: activeRanking,
-      event,
-      getTabId: key => `overview-tab-${key}`,
-      onSelect: handleSelectRanking,
-      tablistRef,
-      tabs: rankingTabKeys,
-    })
-  }
-
   const panels: Record<RankingKey, { busy: boolean, caption: string | null, content: ReactNode }> = {
     latest: {
       busy: overviewLoading,
@@ -577,7 +568,7 @@ export function AdminOverviewPage() {
   const EditDrawer = commissionEditDrawerCache.Component
 
   return (
-    <div className="grid min-w-0 items-start gap-7 @min-[50rem]/workspace:grid-cols-[minmax(0,1fr)_17rem] @min-[50rem]/workspace:gap-x-8">
+    <div className="grid min-w-0 items-start gap-7 @min-[50rem]/workspace:grid-cols-[minmax(0,1fr)_17rem] @min-[50rem]/workspace:grid-rows-[auto_1fr] @min-[50rem]/workspace:gap-x-8">
       <AdminBootstrapStatus errorMessage={state.errorMessage} isLoading={state.isLoading} hasPayload={payload !== null} onRetry={reloadAll} />
       {(visibleRebuildStatus === 'success' || visibleRebuildStatus === 'error' || visibleRebuildStatus === 'unconfirmed') && (
         <FloatingNotice
@@ -596,13 +587,15 @@ export function AdminOverviewPage() {
         <FloatingNotice tone="error" onDismiss={() => setLoadError(null)}>
           <p className="text-inherit">{loadError.message}</p>
           {loadError.retryable && (
-            <button
+            <Button
               type="button"
+              variant="link"
+              size="xs"
               onClick={() => handleOpenCommission(loadError.item)}
-              className="mt-2 inline-flex items-center rounded-sm font-medium underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2 pointer-coarse:min-h-11"
+              className="mt-2 text-inherit decoration-current/60 pointer-coarse:min-h-11"
             >
               Try again
-            </button>
+            </Button>
           )}
         </FloatingNotice>
       )}
@@ -619,7 +612,7 @@ export function AdminOverviewPage() {
         </dl>
       </section>
 
-      <section aria-labelledby="overview-publish" className="admin-surface min-w-0 space-y-4 rounded-xl border border-gray-200 p-4 sm:p-6 @min-[50rem]/workspace:col-start-2 @min-[50rem]/workspace:row-span-2 @min-[50rem]/workspace:row-start-1 dark:border-gray-800">
+      <section aria-labelledby="overview-publish" className="min-w-0 space-y-4 rounded-xl border border-gray-200 bg-card p-4 sm:p-6 @min-[50rem]/workspace:col-start-2 @min-[50rem]/workspace:row-span-2 @min-[50rem]/workspace:row-start-1 dark:border-gray-800">
         <div className="flex min-w-0 flex-col items-start gap-4">
           <div className="min-w-0 flex-1 space-y-1">
             <h2 id="overview-publish" className="text-base font-semibold text-gray-900 dark:text-gray-100">Publish website</h2>
@@ -637,14 +630,14 @@ export function AdminOverviewPage() {
               </p>
             )}
           </div>
-          <button type="button" onClick={() => void queueWebsiteRebuild()} disabled={isDispatching} className={`${buttonStyles.secondary} w-full`}>
+          <Button type="button" variant="secondary" onClick={() => void queueWebsiteRebuild()} disabled={isDispatching} className="w-full">
             {isDispatching ? 'Queueing…' : 'Rebuild website'}
-          </button>
+          </Button>
         </div>
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-gray-200 pt-4 text-caption dark:border-gray-800">
           <p className={hasPending ? 'text-amber-700 dark:text-amber-300' : 'text-gray-500 dark:text-gray-400'}>{hasPending ? 'Saved changes are waiting to be published.' : 'You can rebuild at any time.'}</p>
           <details className="group w-full">
-            <summary className="cursor-pointer rounded text-gray-500 focus-visible:outline-2 focus-visible:outline-offset-2 dark:text-gray-400">Connection details</summary>
+            <summary className={`cursor-pointer rounded text-gray-500 ${focusOutlineClass} dark:text-gray-400`}>Connection details</summary>
             <dl className="mt-3 space-y-2 break-words text-gray-600 dark:text-gray-300">
               <div className="flex flex-wrap gap-x-2">
                 <dt>Connection:</dt>
@@ -669,61 +662,54 @@ export function AdminOverviewPage() {
                 </div>
               )}
             </dl>
-            <button type="button" onClick={reloadAll} disabled={state.isLoading} className={`${buttonStyles.secondary} mt-3 min-w-28`}>{state.isLoading ? 'Checking…' : 'Refresh data'}</button>
+            <Button type="button" variant="secondary" size="sm" onClick={reloadAll} disabled={state.isLoading} className="mt-3 min-w-28">
+              {state.isLoading ? 'Checking…' : 'Refresh data'}
+            </Button>
           </details>
         </div>
       </section>
 
-      <section aria-labelledby="overview-commissions" className="min-w-0 space-y-4 @min-[50rem]/workspace:col-start-1">
-        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
-          <h2 id="overview-commissions" className="text-base font-semibold text-gray-900 dark:text-gray-100">Commissions</h2>
-          <div
-            ref={tablistRef}
-            role="tablist"
-            aria-label="Commission lists"
-            onKeyDown={handleTabKeyDown}
-            className="grid grid-cols-3 gap-1 rounded-lg bg-gray-100/80 p-1 dark:bg-gray-900"
-          >
-            {rankingTabs.map(tab => (
-              <button
-                key={tab.key}
-                id={`overview-tab-${tab.key}`}
-                type="button"
-                role="tab"
-                aria-selected={activeRanking === tab.key}
-                aria-controls={`overview-panel-${tab.key}`}
-                tabIndex={activeRanking === tab.key
-                  ? 0
-                  : -1}
-                onClick={() => handleSelectRanking(tab.key)}
-                className={`
-                  inline-flex min-h-11 min-w-0 items-center justify-center rounded-md px-2 py-2 text-caption font-medium transition
-                  focus-visible:outline-2 focus-visible:outline-offset-2 sm:px-4 sm:text-sm
-                  ${activeRanking === tab.key
-                ? 'bg-white text-gray-900 dark:bg-gray-800 dark:text-gray-100'
-                : 'text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200'}
-                `}
-              >
-                {tab.label}
-              </button>
-            ))}
+      <section aria-labelledby="overview-commissions" className="min-w-0 @min-[50rem]/workspace:col-start-1">
+        <Tabs
+          value={activeRanking}
+          onValueChange={value => handleSelectRanking(value as RankingKey)}
+          className="gap-4"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
+            <h2 id="overview-commissions" className="text-base font-semibold text-gray-900 dark:text-gray-100">Commissions</h2>
+            <TabsList
+              variant="line"
+              activateOnFocus
+              aria-label="Commission lists"
+              className="w-auto max-w-full border-b border-gray-200 dark:border-gray-800"
+            >
+              {rankingTabs.map(tab => (
+                <TabsTrigger
+                  key={tab.key}
+                  id={`overview-tab-${tab.key}`}
+                  value={tab.key}
+                  className="px-2.5 sm:px-3.5"
+                >
+                  {tab.label}
+                </TabsTrigger>
+              ))}
+            </TabsList>
           </div>
-        </div>
-        {/* Panels stay mounted so a feed's state survives switching tabs. */}
-        {rankingTabs.map(tab => (
-          <div
-            key={tab.key}
-            id={`overview-panel-${tab.key}`}
-            role="tabpanel"
-            aria-labelledby={`overview-tab-${tab.key}`}
-            aria-busy={panels[tab.key].busy}
-            hidden={activeRanking !== tab.key}
-            className="min-w-0 space-y-3"
-          >
-            {panels[tab.key].caption && <p className="text-caption tabular-nums text-gray-500 dark:text-gray-400">{panels[tab.key].caption}</p>}
-            {panels[tab.key].content}
-          </div>
-        ))}
+          {/* Panels stay mounted so a feed's state survives switching tabs. */}
+          {rankingTabs.map(tab => (
+            <TabsContent
+              key={tab.key}
+              id={`overview-panel-${tab.key}`}
+              value={tab.key}
+              keepMounted
+              aria-busy={panels[tab.key].busy}
+              className="min-w-0 space-y-3"
+            >
+              {panels[tab.key].caption && <p className="text-caption tabular-nums text-gray-500 dark:text-gray-400">{panels[tab.key].caption}</p>}
+              {panels[tab.key].content}
+            </TabsContent>
+          ))}
+        </Tabs>
       </section>
 
       {hasOpenedEditDrawer && EditDrawer && (
@@ -755,7 +741,9 @@ function AnalyticsPlaceholder({ status, hasOverview, overviewLoading, noun, onRe
     return (
       <div role="alert" className={`${placeholderStyles} flex flex-wrap items-center justify-between gap-3`}>
         <p>{`Could not load visitor ${noun}.`}</p>
-        <button type="button" onClick={onRetry} className={`${buttonStyles.secondary} min-w-28`}>Try again</button>
+        <Button type="button" variant="secondary" size="sm" onClick={onRetry} className="min-w-28">
+          Try again
+        </Button>
       </div>
     )
   }
@@ -813,7 +801,8 @@ function CommissionCard({
         onFocus={onPrefetch}
         aria-label={`Edit ${getCommissionAccessibleLabel(item)}`}
         className={cn(
-          'group admin-surface flex h-full w-full min-w-0 flex-col overflow-hidden rounded-xl border text-left transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2',
+          'group flex h-full w-full min-w-0 flex-col overflow-hidden rounded-xl border bg-card text-left transition-colors duration-150',
+          focusOutlineClass,
           isSelected
             ? 'border-blue-500 dark:border-blue-400'
             : isLoading
@@ -835,7 +824,7 @@ function CommissionCard({
           <span className="flex min-w-0 items-center justify-between gap-2">
             <span className="min-w-0 truncate text-sm font-medium tabular-nums text-gray-900 dark:text-gray-100" title={title}>{title}</span>
             {isLoading
-              ? <IconLoader2 className="size-4 shrink-0 text-gray-500 motion-safe:animate-spin dark:text-gray-400" stroke={1.8} aria-hidden="true" />
+              ? <Spinner className="text-gray-500 dark:text-gray-400" />
               : (
                   <IconPencil
                     className={cn(

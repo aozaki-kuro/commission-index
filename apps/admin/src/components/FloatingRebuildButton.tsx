@@ -1,5 +1,7 @@
+import { Button } from '@commission-index/ui/button'
 import { IconCheck } from '@tabler/icons-react'
 import { useWebsiteRebuildStatus } from '../hooks/useWebsiteRebuildStatus'
+import { cn } from '../lib/cn'
 import { queueWebsiteRebuild } from '../lib/websiteRebuild'
 import { FloatingNotice } from './FloatingNotice'
 
@@ -17,7 +19,7 @@ export function FloatingRebuildButton() {
         : 'Rebuild'
 
   const toneStyles = status === 'error' || status === 'unconfirmed'
-    ? 'border-red-300 text-red-600 hover:border-red-400 dark:border-red-700 dark:text-red-300 dark:hover:border-red-600'
+    ? 'border-red-300 text-red-600 hover:border-red-400 hover:text-red-700 dark:border-red-700 dark:text-red-300 dark:hover:border-red-600 dark:hover:text-red-200'
     : status === 'success'
       ? 'border-emerald-300 text-emerald-700 dark:border-emerald-700 dark:text-emerald-300'
       : 'border-amber-400 text-amber-700 hover:border-amber-500 hover:text-amber-800 dark:border-amber-500 dark:text-amber-300 dark:hover:border-amber-400 dark:hover:text-amber-200'
@@ -39,23 +41,17 @@ export function FloatingRebuildButton() {
                 ? 'Waiting for the public site to confirm the update.'
                 : 'Saved changes are ready to publish.')}
         </p>
-        <button
+        <Button
           type="button"
+          variant="outline"
+          size="xs"
           onClick={() => void queueWebsiteRebuild()}
           disabled={status === 'pending'}
-          // Compact tone-coloured action sized to the notice text, so it stays outside buttonStyles.
-          className={`
-        admin-surface shrink-0 rounded-md border px-3 py-1.5 pointer-coarse:min-h-11
-        text-xs font-medium
-        transition
-        focus-visible:outline-2 focus-visible:outline-offset-2
-        disabled:cursor-not-allowed disabled:opacity-50
-        ${toneStyles}
-      `}
+          className={cn('shrink-0 bg-card pointer-coarse:min-h-11', toneStyles)}
         >
-          {status === 'success' && <IconCheck className="mr-1 inline size-3.5 align-text-bottom" stroke={1.8} aria-hidden="true" />}
+          {status === 'success' && <IconCheck className="size-3.5" stroke={1.8} aria-hidden="true" />}
           {label}
-        </button>
+        </Button>
       </div>
     </FloatingNotice>
   )

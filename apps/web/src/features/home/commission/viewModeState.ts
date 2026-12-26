@@ -1,4 +1,5 @@
 import { COMMISSION_VIEW_MODE_CHANGE_EVENT } from '@features/home/events'
+import { homeUiStore, toStoreViewMode } from '@features/home/store/homeUiStoreCore'
 
 export type CommissionViewMode = 'character' | 'timeline'
 
@@ -34,6 +35,7 @@ export function replaceCommissionViewModeInAddress(win: Window, mode: Commission
   }
 
   win.history.replaceState(win.history.state, '', `${url.pathname}${url.search}${url.hash}`)
+  homeUiStore.setViewMode(toStoreViewMode(mode))
   win.dispatchEvent(new Event(COMMISSION_VIEW_MODE_CHANGE_EVENT))
 }
 

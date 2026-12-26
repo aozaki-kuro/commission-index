@@ -55,6 +55,10 @@ export function mountCommissionSearchIsland({
   const searchRoot = document.getElementById('commission-search')
   const browsePopover = document.getElementById('search-browse-popover')
 
+  // Yield immediately when SearchSpotlightIsland (React + Base UI) already owns this root.
+  if (searchRoot?.dataset.searchIsland === 'true' || searchRoot?.dataset.searchHydrated === 'true')
+    return () => {}
+
   function removeEarlyListeners() {
     keywordList?.removeEventListener('click', onEarlyChipClick)
     searchRoot?.removeEventListener('focusin', onEarlyInteraction)

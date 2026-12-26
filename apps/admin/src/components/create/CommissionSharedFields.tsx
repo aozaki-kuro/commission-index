@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import type { WorkGroupCandidate } from '../../lib/commissionWorkGroups'
+import { Separator } from '@commission-index/ui/separator'
 import { useMemo } from 'react'
 import { buildWorkGroupOptions } from '../../lib/commissionWorkGroups'
 import {
@@ -107,11 +108,9 @@ export function CommissionSharedFields({
         />
       </div>
 
-      <div className="
-        space-y-5 border-t border-gray-200 pt-5
-        dark:border-gray-800
-      "
-      >
+      <Separator />
+
+      <div className="space-y-5">
         <CommissionLinksField
           value={linksValue}
           onChange={onLinksChange}

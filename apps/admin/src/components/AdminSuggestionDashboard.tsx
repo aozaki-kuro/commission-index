@@ -1,8 +1,13 @@
 import type { DragHandleProps } from '../hooks/useNativeDragReorder'
 import { dedupeKeywords, MAX_FEATURED_KEYWORDS, normalizeKeyword, normalizeKeywordKey } from '@commission-index/domain'
+import { Badge } from '@commission-index/ui/badge'
+import { Button } from '@commission-index/ui/button'
+import { Field, FieldLabel } from '@commission-index/ui/field'
+import { Input } from '@commission-index/ui/input'
+import { Separator } from '@commission-index/ui/separator'
+import { Skeleton } from '@commission-index/ui/skeleton'
 import { IconArrowDown, IconArrowUp, IconGripHorizontal, IconX } from '@tabler/icons-react'
 import { useActionState, useCallback, useDeferredValue, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { adminSurfaceStyles, buttonStyles, formControlStyles } from '../app/ui'
 import { arrayMove, useNativeDragReorder } from '../hooks/useNativeDragReorder'
 import { saveHomeFeaturedKeywordsAction } from '../lib/adminActions'
 import { writeCachedAdminJson } from '../lib/adminApi'
@@ -36,20 +41,54 @@ type MoveDirection = 'up' | 'down'
 
 function KeywordItem({ dragHandleProps, isDragging, keyword, index, count, onRemove, onMove }: KeywordItemProps) {
   return (
-    <div className={`flex min-w-0 items-center gap-1 py-1 ${isDragging ? 'opacity-55' : ''}`}>
-      <button type="button" className={`${buttonStyles.icon} size-11 cursor-grab active:cursor-grabbing max-sm:hidden`} aria-label={`Drag ${keyword}`} {...dragHandleProps}>
+    <div className={`flex min-w-0 items-center gap-1 py-1.5 ${isDragging ? 'opacity-55' : ''}`}>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-sm"
+        className="cursor-grab text-gray-500 active:cursor-grabbing max-sm:hidden dark:text-gray-400"
+        aria-label={`Drag ${keyword}`}
+        {...dragHandleProps}
+      >
         <IconGripHorizontal className="size-4" stroke={1.8} aria-hidden="true" />
-      </button>
+      </Button>
       <span className="min-w-0 flex-1 truncate text-sm text-gray-800 dark:text-gray-200" title={keyword}>{keyword}</span>
-      <button type="button" className={`${buttonStyles.icon} size-11`} disabled={index === 0} aria-label={`Move ${keyword} up`} data-move-keyword={keyword} data-move-direction="up" onClick={event => onMove(keyword, index, 'up', event.currentTarget)}>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-sm"
+        disabled={index === 0}
+        aria-label={`Move ${keyword} up`}
+        data-move-keyword={keyword}
+        data-move-direction="up"
+        className="text-gray-500 dark:text-gray-400"
+        onClick={event => onMove(keyword, index, 'up', event.currentTarget)}
+      >
         <IconArrowUp className="size-4" stroke={1.8} aria-hidden="true" />
-      </button>
-      <button type="button" className={`${buttonStyles.icon} size-11`} disabled={index === count - 1} aria-label={`Move ${keyword} down`} data-move-keyword={keyword} data-move-direction="down" onClick={event => onMove(keyword, index, 'down', event.currentTarget)}>
+      </Button>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-sm"
+        disabled={index === count - 1}
+        aria-label={`Move ${keyword} down`}
+        data-move-keyword={keyword}
+        data-move-direction="down"
+        className="text-gray-500 dark:text-gray-400"
+        onClick={event => onMove(keyword, index, 'down', event.currentTarget)}
+      >
         <IconArrowDown className="size-4" stroke={1.8} aria-hidden="true" />
-      </button>
-      <button type="button" className={`${buttonStyles.icon} size-11`} aria-label={`Remove ${keyword}`} onClick={() => onRemove(keyword)}>
+      </Button>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-sm"
+        aria-label={`Remove ${keyword}`}
+        className="text-gray-500 dark:text-gray-400"
+        onClick={() => onRemove(keyword)}
+      >
         <IconX className="size-4" stroke={1.8} aria-hidden="true" />
-      </button>
+      </Button>
     </div>
   )
 }
@@ -176,14 +215,14 @@ export function AdminSuggestionDashboard({ featuredKeywords, keywordOptions, isR
   }
 
   return (
-    <form action={formAction} className={`${adminSurfaceStyles} min-w-0`}>
+    <form action={formAction} className="min-w-0 space-y-6 rounded-xl border border-gray-200 bg-card p-4 text-sm text-card-foreground sm:p-6 dark:border-gray-800">
       <input type="hidden" name="keywordsJson" value={JSON.stringify(selectedKeywords)} />
       <header className="flex items-baseline justify-end border-b border-gray-200 pb-4 dark:border-gray-800">
-        <span className="tabular-nums text-caption text-gray-500 dark:text-gray-400">
+        <Badge variant="secondary" className="tabular-nums text-caption font-normal text-gray-600 dark:text-gray-300">
           {isReady
             ? `${selectedKeywords.length} / ${MAX_FEATURED_KEYWORDS} selected`
             : '— / 6 selected'}
-        </span>
+        </Badge>
       </header>
       <fieldset disabled={disabled} aria-busy={!isReady && isLoading} className="min-w-0 space-y-6">
         <div className="grid min-w-0 gap-8 @min-[48rem]/workspace:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
@@ -195,7 +234,19 @@ export function AdminSuggestionDashboard({ featuredKeywords, keywordOptions, isR
               </div>
               <div ref={orderListRef} className="h-80 overflow-y-auto border-y border-gray-200 dark:border-gray-800">
                 {!isReady
-                  ? <p className="p-3 text-sm text-gray-500 dark:text-gray-400">{isLoading ? 'Loading featured keywords…' : 'Featured keywords are unavailable.'}</p>
+                  ? isLoading
+                    ? (
+                        <div className="divide-y divide-gray-200 dark:divide-gray-800">
+                          <span className="sr-only">Loading featured keywords…</span>
+                          {[0, 1, 2, 3].map(index => (
+                            <div key={index} aria-hidden="true" className="flex items-center gap-2 py-2.5">
+                              <Skeleton animated className="h-5 flex-1 rounded" />
+                              <Skeleton animated className="size-8 rounded-md" />
+                            </div>
+                          ))}
+                        </div>
+                      )
+                    : <p className="p-3 text-sm text-gray-500 dark:text-gray-400">Featured keywords are unavailable.</p>
                   : selectedKeywords.length === 0
                     ? <p className="p-3 text-sm text-gray-500 dark:text-gray-400">No featured keywords. Choose from the keyword pool or add your own below.</p>
                     : (
@@ -237,7 +288,16 @@ export function AdminSuggestionDashboard({ featuredKeywords, keywordOptions, isR
               />
               <div className="h-40 overflow-y-auto pr-1">
                 {!isReady
-                  ? <p className="text-sm text-gray-500 dark:text-gray-400">{isLoading ? 'Loading keywords…' : 'Keywords are unavailable.'}</p>
+                  ? isLoading
+                    ? (
+                        <div className="flex flex-wrap gap-2">
+                          <span className="sr-only">Loading keywords…</span>
+                          {[0, 1, 2, 3, 4, 5].map(index => (
+                            <Skeleton key={index} animated aria-hidden="true" className="h-8 w-20 rounded-lg" />
+                          ))}
+                        </div>
+                      )
+                    : <p className="text-sm text-gray-500 dark:text-gray-400">Keywords are unavailable.</p>
                   : filteredOptions.length === 0
                     ? <p className="text-sm text-gray-500 dark:text-gray-400">{searchInput ? 'No matching keywords.' : 'No keywords yet. Add one below.'}</p>
                     : (
@@ -245,18 +305,22 @@ export function AdminSuggestionDashboard({ featuredKeywords, keywordOptions, isR
                           {filteredOptions.map((keyword) => {
                             const isSelected = selectedKeySet.has(normalizeKeywordKey(keyword))
                             return (
-                              <button
+                              <Button
                                 key={keyword}
                                 type="button"
+                                variant={isSelected
+                                  ? 'default'
+                                  : 'outline'}
+                                size="sm"
                                 aria-pressed={isSelected}
                                 onClick={() => isSelected
                                   ? removeKeyword(keyword)
                                   : addKeyword(keyword)}
                                 disabled={!isSelected && !canAddMore}
-                                className={`max-w-full rounded-md border px-3 py-2 pointer-coarse:min-h-11 text-left text-sm break-words transition focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-50 ${isSelected ? 'border-gray-900 bg-gray-900 text-white dark:border-gray-100 dark:bg-gray-100 dark:text-gray-900' : 'border-gray-300 bg-transparent text-gray-600 hover:border-gray-400 hover:text-gray-900 dark:border-gray-700 dark:text-gray-300 dark:hover:text-gray-100'}`}
+                                className="h-auto min-h-8 max-w-full py-1.5 text-left whitespace-normal break-words pointer-coarse:min-h-11"
                               >
                                 {keyword}
-                              </button>
+                              </Button>
                             )
                           })}
                         </div>
@@ -264,10 +328,11 @@ export function AdminSuggestionDashboard({ featuredKeywords, keywordOptions, isR
               </div>
             </div>
             <p className="text-caption text-gray-500 dark:text-gray-400">Select to add; select again to remove.</p>
-            <div className="space-y-2 border-t border-gray-200 pt-5 dark:border-gray-800">
-              <label htmlFor="suggestion-manual" className={labelStyles}>Add a keyword</label>
-              <div className="flex min-w-0 gap-3">
-                <input
+            <Separator className="my-5" />
+            <Field className="gap-2">
+              <FieldLabel htmlFor="suggestion-manual" className={labelStyles}>Add a keyword</FieldLabel>
+              <div className="flex min-w-0 gap-2.5">
+                <Input
                   id="suggestion-manual"
                   type="text"
                   value={manualInput}
@@ -278,12 +343,12 @@ export function AdminSuggestionDashboard({ featuredKeywords, keywordOptions, isR
                       addManual()
                     }
                   }}
-                  className={`${formControlStyles} min-w-0 flex-1`}
+                  className="min-w-0 flex-1"
                   placeholder="Enter a keyword"
                 />
-                <button type="button" onClick={addManual} disabled={!canAddManual} className={`${buttonStyles.secondary} shrink-0`}>Add</button>
+                <Button type="button" variant="secondary" onClick={addManual} disabled={!canAddManual} className="shrink-0">Add</Button>
               </div>
-            </div>
+            </Field>
           </section>
         </div>
       </fieldset>

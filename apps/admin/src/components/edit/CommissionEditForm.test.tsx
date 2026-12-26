@@ -90,7 +90,7 @@ describe('commission edit form and drawer lifecycle', () => {
   const typeCreator = (value: string) =>
     setInputValue(document.querySelector<HTMLInputElement>('input[name="creatorName"]')!, value)
   const toggleMultiPart = () =>
-    act(async () => document.querySelector<HTMLInputElement>('input[type="checkbox"][aria-controls="commission-parting-fields"]')!.click())
+    act(async () => document.querySelector<HTMLElement>('[role="checkbox"][aria-controls="commission-parting-fields"]')!.click())
   const unloadPrevented = () => {
     const event = new Event('beforeunload', { cancelable: true })
     window.dispatchEvent(event)
@@ -160,7 +160,7 @@ describe('commission edit form and drawer lifecycle', () => {
     }))
     await act(async () => btn('Delete').click())
     const dialog = document.querySelector('[role="alertdialog"]')!
-    expect(document.activeElement?.textContent).toBe('Cancel')
+    await vi.waitFor(() => expect(document.activeElement?.textContent).toBe('Cancel'))
     await act(async () => [
       ...dialog.querySelectorAll('button'),
     ].find(el => el.textContent === 'Delete')!.click())
@@ -179,7 +179,7 @@ describe('commission edit form and drawer lifecycle', () => {
       ...document.querySelector('[role="alertdialog"]')!.querySelectorAll('button'),
     ].find(el => el.textContent === 'Delete')!.click())
     expect(api.deleted).toHaveBeenCalledOnce()
-    expect(dom.container.querySelector('[data-notice-viewport="toast"]')?.textContent).toContain('Entry deleted.')
+    expect(document.querySelector('[data-notice-viewport="toast"]')?.textContent).toContain('Entry deleted.')
   })
 
   it('locks replacement upload while pending and skips cropper for compliant 1280×525 uploads', async () => {
@@ -212,7 +212,7 @@ describe('commission edit form and drawer lifecycle', () => {
     await act(async () => input.dispatchEvent(new Event('change', { bubbles: true })))
     await vi.waitFor(() => expect(api.upload).toHaveBeenCalledTimes(2))
     expect(document.body.textContent).not.toContain('Confirm crop')
-    expect(dom.container.querySelector('[data-notice-viewport="toast"]')?.textContent).toContain('Replaced.')
+    expect(document.querySelector('[data-notice-viewport="toast"]')?.textContent).toContain('Replaced.')
   })
 
   it('guards Esc/Cancel/switch-record discard on CommissionEditDrawer with Keep editing default and closes clean immediately', async () => {
@@ -228,14 +228,14 @@ describe('commission edit form and drawer lifecycle', () => {
     await dom.render(<DrawerHarness />)
 
     // Clean Esc closes immediately.
-    await act(async () => (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+    await act(async () => (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
     expect(api.closed).toHaveBeenCalledTimes(1)
 
     // Dirty Esc prompts with Keep editing focused.
     await typeCreator('Dirty')
-    await act(async () => (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+    await act(async () => (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
     expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain('Discard unsaved changes?')
-    expect(document.activeElement?.textContent).toBe('Keep editing')
+    await vi.waitFor(() => expect(document.activeElement?.textContent).toBe('Keep editing'))
     await act(async () => btn('Keep editing').click())
     expect(document.querySelector('[role="alertdialog"]')).toBeNull()
 

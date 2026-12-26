@@ -263,7 +263,7 @@ test('featured chips render before the search controller loads and run on early 
   const controllerHeld = new Promise<void>((resolve) => {
     releaseController = resolve
   })
-  await page.route(/commissionSearchController/, async (route) => {
+  await page.route(/SearchSpotlightIsland/, async (route) => {
     heldController = true
     await controllerHeld
     await route.continue()
@@ -292,7 +292,7 @@ test('a chip tapped before the search island mounts still runs its search', asyn
   })
   await page.goto('/')
   await expectFixtureData(page)
-  await page.route(/CommissionSearchIsland\.astro\?astro&type=script/, async (route) => {
+  await page.route(/SearchSpotlightIsland/, async (route) => {
     await islandHeld
     await route.continue()
   })

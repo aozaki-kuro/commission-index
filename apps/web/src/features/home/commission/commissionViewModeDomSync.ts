@@ -1,5 +1,7 @@
+import type { CommissionViewMode } from '@features/home/commission/viewModeState'
 import { readCommissionViewMode } from '@features/home/commission/viewModeState'
 import { COMMISSION_VIEW_MODE_CHANGE_EVENT, COMMISSION_VIEW_PANEL_SHOWN_EVENT } from '@features/home/events'
+import { homeUiStore, toCommissionViewMode, toStoreViewMode } from '@features/home/store/homeUiStoreCore'
 import { prefersReducedMotion } from '@lib/utils/prefersReducedMotion'
 
 const PANEL_SELECTOR = '[data-commission-view-panel]'
@@ -62,9 +64,8 @@ export function mountCommissionViewModeDomSync({
     }
   }
 
-  const syncPanelsByMode = () => {
+  const syncPanels = (mode: CommissionViewMode) => {
     cancelPendingTransition()
-    const mode = readCommissionViewMode(win)
     const panels = doc.querySelectorAll<HTMLElement>(PANEL_SELECTOR)
 
     let outgoing: HTMLElement | null = null
@@ -142,11 +143,32 @@ export function mountCommissionViewModeDomSync({
     later(onOutDone, FADE_OUT_MS + 50)
   }
 
+  let lastStoreViewMode = homeUiStore.getSnapshot().viewMode
+
+  const syncPanelsByMode = () => {
+    const mode = readCommissionViewMode(win)
+    const nextStoreViewMode = toStoreViewMode(mode)
+    lastStoreViewMode = nextStoreViewMode
+    homeUiStore.setViewMode(nextStoreViewMode)
+    syncPanels(mode)
+  }
+
+  const unsubscribeStore = homeUiStore.subscribe(() => {
+    const nextStoreViewMode = homeUiStore.getSnapshot().viewMode
+    if (nextStoreViewMode === lastStoreViewMode)
+      return
+    lastStoreViewMode = nextStoreViewMode
+    syncPanels(toCommissionViewMode(nextStoreViewMode))
+  })
+  const unregisterSwapCleanup = homeUiStore.registerSwapCleanup(cancelPendingTransition)
+
   win.addEventListener('popstate', syncPanelsByMode)
   win.addEventListener(COMMISSION_VIEW_MODE_CHANGE_EVENT, syncPanelsByMode)
   syncPanelsByMode()
 
   return () => {
+    unsubscribeStore()
+    unregisterSwapCleanup()
     win.removeEventListener('popstate', syncPanelsByMode)
     win.removeEventListener(COMMISSION_VIEW_MODE_CHANGE_EVENT, syncPanelsByMode)
     cancelPendingTransition()

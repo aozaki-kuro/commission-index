@@ -1,4 +1,5 @@
 import { readCommissionViewMode } from '@features/home/commission/viewModeState'
+import { homeUiStore } from '@features/home/store/homeUiStoreCore'
 
 export const ARCHIVED_CHARACTERS_SHOW_REQUEST_EVENT = 'home:archived-show-request'
 export const ARCHIVED_CHARACTERS_COLLAPSE_REQUEST_EVENT = 'home:archived-collapse-request'
@@ -35,6 +36,7 @@ export function isArchivedCharactersVisible(doc?: Document) {
 }
 
 export function dispatchArchivedCharactersStateChange(win: Window, state: ArchivedCharactersState) {
+  homeUiStore.setArchivedVisible(state.visibility === 'visible')
   win.dispatchEvent(
     new CustomEvent<ArchivedCharactersState>(ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT, {
       detail: state,

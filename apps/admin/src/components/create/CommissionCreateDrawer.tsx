@@ -50,7 +50,7 @@ export function CommissionCreateDrawer({
       discardGuardRef={discardGuardRef}
       onClose={onClose}
       title={(
-        <span className="block truncate text-base font-semibold text-gray-900 dark:text-gray-100">
+        <span className="block truncate text-base font-semibold text-gray-950 dark:text-gray-100">
           New commission
         </span>
       )}

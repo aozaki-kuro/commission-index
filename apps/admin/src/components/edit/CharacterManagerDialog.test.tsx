@@ -109,8 +109,8 @@ describe('character manager dialog', () => {
   const clickMenuItem = async (triggerSelector: string, itemLabel: string) => {
     await act(async () => document.querySelector<HTMLButtonElement>(triggerSelector)!.click())
     await act(async () => [
-      ...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
-    ].find(button => button.textContent?.trim() === itemLabel)!.click())
+      ...document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+    ].find(item => item.textContent?.trim() === itemLabel)!.click())
   }
 
   it('auto-focuses create input when requested, creates a character, locks dismissal while pending, and stays open', async () => {
@@ -123,7 +123,7 @@ describe('character manager dialog', () => {
 
     const dialog = getDialog()!
     const nameInput = dialog.querySelector<HTMLInputElement>('#manage-character-name')!
-    expect(document.activeElement).toBe(nameInput)
+    await vi.waitFor(() => expect(document.activeElement).toBe(nameInput))
 
     await setInputValue(nameInput, 'Lucia')
     const form = dialog.querySelector('form')!
@@ -329,10 +329,9 @@ describe('character manager dialog', () => {
     await act(async () => [
       ...alertDialog.querySelectorAll<HTMLButtonElement>('button'),
     ].find(button => button.textContent === 'Cancel')!.click())
-    await act(async () => new Promise(resolve => setTimeout(resolve, 0)))
-    expect(document.querySelector('[role="alertdialog"]')).toBeNull()
+    await vi.waitFor(() => expect(document.querySelector('[role="alertdialog"]')).toBeNull())
     expect(getDialog()).toBe(dialog)
-    expect(document.activeElement).toBe(moreButton)
+    await vi.waitFor(() => expect(document.activeElement).toBe(moreButton))
 
     // Confirming delete calls action and removes row on success.
     await clickMenuItem('[aria-label="More actions for First"]', 'Delete')
@@ -344,12 +343,13 @@ describe('character manager dialog', () => {
     expect(dialog.querySelector<HTMLButtonElement>('[aria-label="Close"]')!.disabled).toBe(true)
 
     await act(async () => finishDelete({ status: 'success', message: 'First deleted.' }))
-    await act(async () => new Promise(resolve => setTimeout(resolve, 0)))
-    expect(dialog.querySelector('#admin-character-manage-1')).toBeNull()
+    await vi.waitFor(() => expect(dialog.querySelector('#admin-character-manage-1')).toBeNull())
     expect(dialog.querySelector('footer')?.textContent).toContain('1 active · 1 archived')
     expect(document.querySelector('[data-notice-viewport="toast"]')?.textContent).toContain('First deleted.')
-    expect(dialog.contains(document.activeElement)).toBe(true)
-    expect(document.activeElement).toBe(dialog.querySelector('#manage-character-name'))
+    await vi.waitFor(() => {
+      expect(dialog.contains(document.activeElement)).toBe(true)
+      expect(document.activeElement).toBe(dialog.querySelector('#manage-character-name'))
+    })
     expect(onDataChanged).toHaveBeenCalledTimes(1)
   })
 
@@ -463,9 +463,8 @@ describe('character manager dialog', () => {
     await act(async () => [
       ...dialog.querySelectorAll<HTMLButtonElement>('button'),
     ].find(button => button.textContent === 'Done')!.click())
-    await act(async () => new Promise(resolve => setTimeout(resolve, 0)))
-    expect(getDialog()).toBeNull()
-    expect(document.activeElement?.getAttribute('aria-label')).toBe('Open character manager')
+    await vi.waitFor(() => expect(getDialog()).toBeNull())
+    await vi.waitFor(() => expect(document.activeElement?.getAttribute('aria-label')).toBe('Open character manager'))
 
     // When primary returnFocusRef unmounts before close, focus falls back to fallbackReturnFocusRef.
     function FallbackFocusHarness() {
@@ -505,8 +504,7 @@ describe('character manager dialog', () => {
     await act(async () => [
       ...getDialog()!.querySelectorAll<HTMLButtonElement>('button'),
     ].find(button => button.textContent === 'Done')!.click())
-    await act(async () => new Promise(resolve => setTimeout(resolve, 0)))
-    expect(getDialog()).toBeNull()
-    expect(document.activeElement?.getAttribute('aria-label')).toBe('Fallback trigger')
+    await vi.waitFor(() => expect(getDialog()).toBeNull())
+    await vi.waitFor(() => expect(document.activeElement?.getAttribute('aria-label')).toBe('Fallback trigger'))
   })
 })
