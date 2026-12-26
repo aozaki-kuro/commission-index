@@ -1,4 +1,4 @@
-import type { AdminCommissionSearchRow, CharacterRow, CommissionRow } from '@commission-index/domain'
+import type { AdminBootstrapData, AdminCommissionSearchRow, CharacterRow, CommissionRow } from '@commission-index/domain'
 import type { ReactNode } from 'react'
 import type { DiscardGuard } from '../components/edit/CommissionSheetDrawer'
 import type { AdminOverviewPayload } from '../lib/adminApi'
@@ -14,14 +14,14 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@commission-index/ui/t
 import { IconChevronDown, IconPencil } from '@tabler/icons-react'
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { AdminBootstrapStatus } from '../components/AdminBootstrapStatus'
-import { commissionEditDrawerCache, loadCommissionEditDrawer } from '../components/edit/commissionEditDrawerLoader'
+import { commissionEditDrawerLoader } from '../components/edit/commissionEditDrawerLoader'
 import { FloatingNotice } from '../components/FloatingNotice'
+import { useBootstrapFreshness } from '../hooks/useBootstrapFreshness'
 import { useHasOpened } from '../hooks/useHasOpened'
 import { useWebsiteRebuildStatus } from '../hooks/useWebsiteRebuildStatus'
-import { fetchCharacterCommissionsAction } from '../lib/adminActions'
 import { AdminAnalyticsNotConfiguredError, fetchAdminInterest, fetchAdminLinkClicks, fetchAdminOverviewPayload, getAdminApiBaseUrl, readCachedAdminJson } from '../lib/adminApi'
 import { cn } from '../lib/cn'
-import { compareCommissionsByDate, formatCommissionPublicId, getCommissionAccessibleLabel, getCommissionTitle } from '../lib/commissionPresentation'
+import { compareCommissionsByDate, formatCommissionPublicId, getCommissionAccessibleLabel, getCommissionTitle, toCommissionRow } from '../lib/commissionPresentation'
 import { subscribeToDataUpdates } from '../lib/dataUpdateSignal'
 import { rankPopularCommissions } from '../lib/popularCommissions'
 import { getCommissionSourceImageUrl, readPreviewImageVersion, subscribePreviewImageVersion } from '../lib/sourceImagePreview'
@@ -170,8 +170,9 @@ export function AdminOverviewPage() {
   const [overviewReloadToken, setOverviewReloadToken] = useState(0)
   const [analyticsReloadToken, setAnalyticsReloadToken] = useState(0)
   const [editSession, setEditSession] = useState<EditSession | null>(null)
-  const [loadingCommissionId, setLoadingCommissionId] = useState<number | null>(null)
+  const [pendingCommissionId, setPendingCommissionId] = useState<number | null>(null)
   const [loadError, setLoadError] = useState<{ item: AdminCommissionSearchRow, message: string, retryable: boolean } | null>(null)
+  const [chunkError, setChunkError] = useState<{ item: AdminCommissionSearchRow, message: string } | null>(null)
   const editingCommission = editSession?.commission ?? null
   const activeSessionSeq = editSession?.seq ?? null
   const hasOpenedEditDrawer = useHasOpened(editSession !== null)
@@ -188,22 +189,31 @@ export function AdminOverviewPage() {
   const mountedRef = useRef(true)
   const drawerDiscardGuardRef = useRef<DiscardGuard | null>(null)
   const activeRankingRef = useRef<RankingKey>(activeRanking)
-  const loadingCommissionIdRef = useRef<number | null>(null)
-  const pendingEditItemRef = useRef<AdminCommissionSearchRow | null>(null)
+  const pendingCommissionIdRef = useRef<number | null>(null)
   const isOverviewLoadingRef = useRef(state.isLoading)
   const lastOpenedRef = useRef<{ commissionId: number, tab: RankingKey } | null>(null)
   const pendingFocusRestoreRef = useRef<{ commissionId: number, tab: RankingKey } | null>(null)
+  const triggerOverviewReload = useCallback(() => {
+    isOverviewLoadingRef.current = true
+    dispatch({ type: 'loading' })
+    setOverviewReloadToken(value => value + 1)
+  }, [])
+  const {
+    beginEffectRequest,
+    ensureFreshBootstrap,
+    getLatestFreshBootstrap,
+    isCurrentVersion,
+    markFailed,
+    markFresh,
+    scheduleReload: scheduleOverviewReload,
+  } = useBootstrapFreshness(triggerOverviewReload)
   const reloadOverview = useCallback(() => {
-    isOverviewLoadingRef.current = true
-    dispatch({ type: 'loading' })
-    setOverviewReloadToken(value => value + 1)
-  }, [])
+    void scheduleOverviewReload()
+  }, [scheduleOverviewReload])
   const reloadAll = useCallback(() => {
-    isOverviewLoadingRef.current = true
-    dispatch({ type: 'loading' })
-    setOverviewReloadToken(value => value + 1)
+    void scheduleOverviewReload()
     setAnalyticsReloadToken(value => value + 1)
-  }, [])
+  }, [scheduleOverviewReload])
   const [interest, retryInterest] = useAnalyticsFeed('/api/admin/interest', fetchAdminInterest, analyticsReloadToken)
   const [linkClicks, retryLinkClicks] = useAnalyticsFeed('/api/admin/link-clicks', fetchAdminLinkClicks, analyticsReloadToken)
 
@@ -213,7 +223,7 @@ export function AdminOverviewPage() {
       mountedRef.current = false
       openRequestSeqRef.current += 1
       activeEditSessionSeqRef.current = null
-      pendingEditItemRef.current = null
+      pendingCommissionIdRef.current = null
     }
   }, [])
 
@@ -227,31 +237,64 @@ export function AdminOverviewPage() {
 
   useEffect(() => {
     const controller = new AbortController()
+    let isDisposed = false
+    const version = beginEffectRequest()
     dispatch({ type: 'loading' })
     void fetchAdminOverviewPayload({
       signal: controller.signal,
       preferPreloaded: overviewReloadToken === 0,
+      onBootstrapError: (error) => {
+        if (isDisposed || controller.signal.aborted || !isCurrentVersion(version)) {
+          return
+        }
+        if (error instanceof DOMException && error.name === 'AbortError') {
+          return
+        }
+        markFailed(version)
+      },
       onPartial: (partial) => {
-        if (!controller.signal.aborted)
-          dispatch({ type: 'partial', partial })
+        if (isDisposed || controller.signal.aborted || !isCurrentVersion(version)) {
+          return
+        }
+        dispatch({ type: 'partial', partial })
+        if (partial.bootstrap) {
+          markFresh(version, partial.bootstrap)
+        }
       },
     })
       .then((payload) => {
-        if (!controller.signal.aborted)
-          dispatch({ type: 'loaded', payload })
+        if (isDisposed || controller.signal.aborted || !isCurrentVersion(version)) {
+          return
+        }
+        dispatch({ type: 'loaded', payload })
+        markFresh(version, payload.bootstrap)
       })
       .catch((error) => {
-        if (!controller.signal.aborted) {
-          dispatch({
-            type: 'failed',
-            message: error instanceof Error
-              ? error.message
-              : 'Could not load overview.',
-          })
+        if (isDisposed || controller.signal.aborted || !isCurrentVersion(version)) {
+          return
         }
+        if (error instanceof DOMException && error.name === 'AbortError') {
+          return
+        }
+        dispatch({
+          type: 'failed',
+          message: error instanceof Error
+            ? error.message
+            : 'Could not load overview.',
+        })
+        markFailed(version)
       })
-    return () => controller.abort()
-  }, [overviewReloadToken])
+    return () => {
+      isDisposed = true
+      controller.abort()
+    }
+  }, [
+    beginEffectRequest,
+    isCurrentVersion,
+    markFailed,
+    markFresh,
+    overviewReloadToken,
+  ])
 
   const { payload, partialPayload } = state
   const resolvedBootstrap = partialPayload.bootstrap ?? payload?.bootstrap ?? null
@@ -324,10 +367,10 @@ export function AdminOverviewPage() {
 
   const cancelPendingOpen = useCallback(() => {
     openRequestSeqRef.current += 1
-    loadingCommissionIdRef.current = null
-    pendingEditItemRef.current = null
-    setLoadingCommissionId(null)
+    pendingCommissionIdRef.current = null
+    setPendingCommissionId(null)
     setLoadError(null)
+    setChunkError(null)
   }, [])
 
   const handleSelectRanking = useCallback((tab: RankingKey) => {
@@ -341,80 +384,163 @@ export function AdminOverviewPage() {
   }, [cancelPendingOpen])
 
   const prefetchEditDrawer = useCallback(() => {
-    void loadCommissionEditDrawer().catch(() => {})
+    void commissionEditDrawerLoader.load().catch(() => {})
   }, [])
 
-  const fetchAndOpenCommission = useCallback((item: AdminCommissionSearchRow) => {
-    const seq = openRequestSeqRef.current + 1
-    openRequestSeqRef.current = seq
-    pendingFocusRestoreRef.current = null
-    loadingCommissionIdRef.current = item.id
-    pendingEditItemRef.current = item
-    setLoadingCommissionId(item.id)
-    setLoadError(null)
+  const openEditSession = useCallback((commission: CommissionRow) => {
+    lastOpenedRef.current = { commissionId: commission.id, tab: activeRankingRef.current }
+    const sessionSeq = editSessionSeqRef.current + 1
+    editSessionSeqRef.current = sessionSeq
+    activeEditSessionSeqRef.current = sessionSeq
+    setChunkError(null)
+    setEditSession({ commission, seq: sessionSeq })
+  }, [])
 
-    void Promise.all([
-      fetchCharacterCommissionsAction(item.characterId),
-      loadCommissionEditDrawer(),
-    ])
-      .then(([commissions]) => {
-        if (!mountedRef.current || openRequestSeqRef.current !== seq) {
-          return
-        }
-        const found = commissions.find(commission => commission.id === item.id)
-        loadingCommissionIdRef.current = null
-        pendingEditItemRef.current = null
-        setLoadingCommissionId(null)
-        if (found) {
-          lastOpenedRef.current = { commissionId: item.id, tab: activeRankingRef.current }
-          const sessionSeq = editSessionSeqRef.current + 1
-          editSessionSeqRef.current = sessionSeq
-          activeEditSessionSeqRef.current = sessionSeq
-          setEditSession({ commission: found, seq: sessionSeq })
-          return
-        }
+  const selectCommission = useCallback((item: AdminCommissionSearchRow, forceRefresh = false) => {
+    setLoadError(null)
+    setChunkError(null)
+    pendingFocusRestoreRef.current = null
+
+    const finishWithBootstrap = (
+      target: AdminCommissionSearchRow,
+      freshBootstrap: AdminBootstrapData | null,
+      seq: number,
+    ) => {
+      if (!mountedRef.current || openRequestSeqRef.current !== seq) {
+        return
+      }
+      pendingCommissionIdRef.current = null
+      setPendingCommissionId(null)
+
+      if (!freshBootstrap) {
         setLoadError({
-          item,
+          item: target,
+          message: 'Could not load the latest commission. Try again before editing.',
+          retryable: true,
+        })
+        return
+      }
+
+      const freshRow = freshBootstrap.commissionSearchRows.find(row => row.id === target.id)
+      if (!freshRow) {
+        setLoadError({
+          item: target,
           message: 'This commission is no longer available.',
           retryable: false,
         })
-        reloadOverview()
-      })
-      .catch((error) => {
+        return
+      }
+
+      openEditSession(toCommissionRow(freshRow))
+    }
+
+    const awaitFreshOrOpen = (target: AdminCommissionSearchRow, force: boolean) => {
+      const refreshPromise = ensureFreshBootstrap(force)
+
+      if (!refreshPromise && !force) {
+        cancelPendingOpen()
+        const latestBootstrap = getLatestFreshBootstrap()
+        const freshRow = latestBootstrap
+          ? latestBootstrap.commissionSearchRows.find(row => row.id === target.id)
+          : target
+        if (!freshRow) {
+          setLoadError({
+            item: target,
+            message: 'This commission is no longer available.',
+            retryable: false,
+          })
+          return
+        }
+
+        if (commissionEditDrawerLoader.cache.Component) {
+          openEditSession(toCommissionRow(freshRow))
+          return
+        }
+
+        activeEditSessionSeqRef.current = null
+        setEditSession(null)
+        const seq = openRequestSeqRef.current + 1
+        openRequestSeqRef.current = seq
+        pendingCommissionIdRef.current = freshRow.id
+        setPendingCommissionId(freshRow.id)
+
+        void commissionEditDrawerLoader.load().then(
+          () => {
+            if (!mountedRef.current || openRequestSeqRef.current !== seq) {
+              return
+            }
+            // Re-check bootstrap freshness in case a data update arrived while the drawer chunk was downloading.
+            awaitFreshOrOpen(freshRow, false)
+          },
+          (error: unknown) => {
+            if (!mountedRef.current || openRequestSeqRef.current !== seq) {
+              return
+            }
+            pendingCommissionIdRef.current = null
+            setPendingCommissionId(null)
+            setChunkError({
+              item: freshRow,
+              message: error instanceof Error
+                ? error.message
+                : 'Could not load the commission editor. Try again.',
+            })
+          },
+        )
+        return
+      }
+
+      if (!refreshPromise) {
+        cancelPendingOpen()
+        setLoadError({
+          item: target,
+          message: 'Could not load the latest commission. Try again before editing.',
+          retryable: true,
+        })
+        return
+      }
+
+      activeEditSessionSeqRef.current = null
+      setEditSession(null)
+      const seq = openRequestSeqRef.current + 1
+      openRequestSeqRef.current = seq
+      pendingCommissionIdRef.current = target.id
+      setPendingCommissionId(target.id)
+      prefetchEditDrawer()
+
+      void refreshPromise.then((freshBootstrap) => {
         if (!mountedRef.current || openRequestSeqRef.current !== seq) {
           return
         }
-        loadingCommissionIdRef.current = null
-        pendingEditItemRef.current = null
-        setLoadingCommissionId(null)
-        setLoadError({
-          item,
-          message: error instanceof Error
-            ? error.message
-            : 'Could not load commission details.',
-          retryable: true,
-        })
+        if (!freshBootstrap) {
+          finishWithBootstrap(target, null, seq)
+          return
+        }
+        const freshRow = freshBootstrap.commissionSearchRows.find(row => row.id === target.id)
+        if (!freshRow || commissionEditDrawerLoader.cache.Component) {
+          finishWithBootstrap(target, freshBootstrap, seq)
+          return
+        }
+        awaitFreshOrOpen(freshRow, false)
       })
-  }, [reloadOverview])
-
-  const handleExternalDataUpdate = useCallback(() => {
-    reloadOverview()
-    const pendingItem = pendingEditItemRef.current
-    if (pendingItem) {
-      fetchAndOpenCommission(pendingItem)
     }
-  }, [fetchAndOpenCommission, reloadOverview])
 
-  useEffect(() => subscribeToDataUpdates(handleExternalDataUpdate), [handleExternalDataUpdate])
+    awaitFreshOrOpen(item, forceRefresh)
+  }, [
+    cancelPendingOpen,
+    ensureFreshBootstrap,
+    getLatestFreshBootstrap,
+    openEditSession,
+    prefetchEditDrawer,
+  ])
 
-  const handleOpenCommission = useCallback((item: AdminCommissionSearchRow) => {
-    if (editingCommission?.id === item.id || loadingCommissionIdRef.current === item.id) {
+  useEffect(() => subscribeToDataUpdates(reloadOverview), [reloadOverview])
+
+  const handleOpenCommission = useCallback((item: AdminCommissionSearchRow, forceRefresh = false) => {
+    if (!forceRefresh && (editingCommission?.id === item.id || pendingCommissionIdRef.current === item.id)) {
       return
     }
     const startOpen = () => {
-      activeEditSessionSeqRef.current = null
-      setEditSession(null)
-      fetchAndOpenCommission(item)
+      selectCommission(item, forceRefresh)
     }
     const guard = drawerDiscardGuardRef.current
     if (editingCommission !== null && guard) {
@@ -422,7 +548,7 @@ export function AdminOverviewPage() {
       return
     }
     startOpen()
-  }, [editingCommission, fetchAndOpenCommission])
+  }, [editingCommission, selectCommission])
 
   const handleCloseDrawer = useCallback(() => {
     cancelPendingOpen()
@@ -457,7 +583,7 @@ export function AdminOverviewPage() {
   }, [activeSessionSeq, handleDrawerDeleteForSession])
 
   const handleDrawerCloseAutoFocus = useCallback((event: Event) => {
-    if (loadingCommissionIdRef.current !== null) {
+    if (pendingCommissionIdRef.current !== null) {
       return
     }
     const target = lastOpenedRef.current
@@ -511,7 +637,7 @@ export function AdminOverviewPage() {
           key={row.id}
           item={row}
           metrics={itemMetrics}
-          isLoading={loadingCommissionId === row.id}
+          isLoading={pendingCommissionId === row.id}
           isSelected={editingCommission?.id === row.id}
           onEdit={handleOpenCommission}
           onPrefetch={prefetchEditDrawer}
@@ -571,7 +697,7 @@ export function AdminOverviewPage() {
     },
   }
 
-  const EditDrawer = commissionEditDrawerCache.Component
+  const EditDrawer = commissionEditDrawerLoader.cache.Component
 
   return (
     <div className="grid min-w-0 items-start gap-7 @min-[50rem]/workspace:grid-cols-[minmax(0,1fr)_17rem] @min-[50rem]/workspace:grid-rows-[auto_1fr] @min-[50rem]/workspace:gap-x-8">
@@ -597,12 +723,26 @@ export function AdminOverviewPage() {
               type="button"
               variant="link"
               size="xs"
-              onClick={() => handleOpenCommission(loadError.item)}
+              onClick={() => handleOpenCommission(loadError.item, true)}
               className="mt-2 text-inherit decoration-current/60 pointer-coarse:min-h-11"
             >
-              Try again
+              Retry opening commission
             </Button>
           )}
+        </FloatingNotice>
+      )}
+      {!loadError && chunkError && (
+        <FloatingNotice tone="error" onDismiss={() => setChunkError(null)}>
+          <p className="text-inherit">{chunkError.message}</p>
+          <Button
+            type="button"
+            variant="link"
+            size="xs"
+            onClick={() => handleOpenCommission(chunkError.item)}
+            className="mt-2 text-inherit decoration-current/60 pointer-coarse:min-h-11"
+          >
+            Try again
+          </Button>
         </FloatingNotice>
       )}
 

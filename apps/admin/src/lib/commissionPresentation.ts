@@ -1,8 +1,18 @@
+import type { AdminCommissionSearchRow, CommissionRow } from '@commission-index/domain'
+import { parseCommissionLinksJson } from '@commission-index/domain'
+
 interface CommissionIdentity {
   id: number
   publicId: string
   commissionDate: string | null
   creatorName: string | null
+}
+
+export function toCommissionRow(row: AdminCommissionSearchRow): CommissionRow {
+  return {
+    ...row,
+    links: parseCommissionLinksJson(row.links),
+  }
 }
 
 export function formatCommissionPublicId(publicId: string) {

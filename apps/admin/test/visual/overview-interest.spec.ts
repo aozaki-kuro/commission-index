@@ -215,6 +215,7 @@ function createInlineEditFixtures(): CommissionRow[] {
 async function mockInlineOverviewApi(page: Page) {
   const liveCommissions = createInlineEditFixtures()
   const counts = {
+    characterCommissionRequests: 0,
     interestRequests: 0,
     linkClickRequests: 0,
   }
@@ -238,6 +239,10 @@ async function mockInlineOverviewApi(page: Page) {
     }),
     commissions: () => liveCommissions,
     onRoute: async (route, pathname, method) => {
+      if (method === 'GET' && /\/characters\/\d+\/commissions$/.test(pathname)) {
+        counts.characterCommissionRequests += 1
+        return false
+      }
       if (method === 'GET' && pathname.endsWith('/interest')) {
         counts.interestRequests += 1
         return false
@@ -329,6 +334,7 @@ test('an overview card edits inline without navigating away, updates lists, and 
   await expect(page.getByRole('tab', { name: 'Most wanted', exact: true })).toHaveAttribute('aria-selected', 'true')
   await expect(mostWanted).toContainText('No votes yet.')
   await expect(page.getByRole('tab', { name: 'Most wanted', exact: true })).toBeFocused()
+  expect(counts.characterCommissionRequests).toBe(0)
   expect(counts.interestRequests).toBe(interestBeforeSave)
   expect(counts.linkClickRequests).toBe(linkClicksBeforeSave)
 
@@ -367,6 +373,7 @@ test('an overview card deletes inline, refreshes the list, flags pending rebuild
   await expect(latest.getByRole('button', { name: /^Edit 2026-09-29 · Nanashi/ })).toBeVisible()
   await expect(page.getByText('Saved changes are waiting to be published.')).toBeVisible()
   await expect(page.getByRole('tab', { name: 'Latest', exact: true })).toBeFocused()
+  expect(counts.characterCommissionRequests).toBe(0)
   expect(counts.interestRequests).toBe(interestBeforeDelete)
   expect(counts.linkClickRequests).toBe(linkClicksBeforeDelete)
 })

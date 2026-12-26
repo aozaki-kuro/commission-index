@@ -33,6 +33,7 @@ interface FetchAdminJsonOptions {
 }
 
 interface FetchAdminOverviewOptions extends FetchAdminJsonOptions {
+  onBootstrapError?: (error: unknown) => void
   onPartial?: (partial: Partial<AdminOverviewPayload>) => void
 }
 
@@ -385,7 +386,7 @@ export function fetchAdminLinkClicks(signalOrOptions?: AbortSignal | FetchAdminA
 export async function fetchAdminOverviewPayload(
   options: FetchAdminOverviewOptions = {},
 ): Promise<AdminOverviewPayload> {
-  const { onPartial, ...fetchOptions } = options
+  const { onBootstrapError, onPartial, ...fetchOptions } = options
   const healthPromise = fetchAdminJsonWithRetry<AdminHealthPayload>('/api/admin/health', fetchOptions)
   const bootstrapPromise = fetchAdminJsonWithRetry<AdminBootstrapData>('/api/admin/bootstrap', fetchOptions)
   const aliasesPromise = fetchAdminJsonWithRetry<AdminAliasesData>('/api/admin/aliases/bootstrap', fetchOptions)
@@ -393,28 +394,41 @@ export async function fetchAdminOverviewPayload(
 
   if (onPartial) {
     void healthPromise.then(health => onPartial({ health }), () => {})
-    void bootstrapPromise.then(bootstrap => onPartial({ bootstrap }), () => {})
     void aliasesPromise.then(aliases => onPartial({ aliases }), () => {})
     void suggestionPromise.then(suggestion => onPartial({ suggestion }), () => {})
   }
-
-  const [health, bootstrap, aliases, suggestion] = await Promise.all([
-    healthPromise,
-    bootstrapPromise,
-    aliasesPromise,
-    suggestionPromise,
-  ])
-
-  const payload = {
-    aliases,
-    bootstrap,
-    health,
-    suggestion,
+  if (onPartial || onBootstrapError) {
+    void bootstrapPromise.then(
+      bootstrap => onPartial?.({ bootstrap }),
+      error => onBootstrapError?.(error),
+    )
   }
 
-  writeCachedAdminJson('/api/admin/overview', payload)
+  try {
+    const [health, bootstrap, aliases, suggestion] = await Promise.all([
+      healthPromise,
+      bootstrapPromise,
+      aliasesPromise,
+      suggestionPromise,
+    ])
 
-  return payload
+    const payload = {
+      aliases,
+      bootstrap,
+      health,
+      suggestion,
+    }
+
+    writeCachedAdminJson('/api/admin/overview', payload)
+
+    return payload
+  }
+  catch (error) {
+    // Wait for /api/admin/bootstrap to settle so an earlier failure in health/aliases/suggestion
+    // does not prematurely mark bootstrap failed while it is still succeeding.
+    await bootstrapPromise.catch(() => {})
+    throw error
+  }
 }
 
 export async function suggestAdminAliases(

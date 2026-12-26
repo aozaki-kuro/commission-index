@@ -1,4 +1,4 @@
-import type { CharacterStatus, CommissionRow } from '@commission-index/domain'
+import type { CharacterStatus } from '@commission-index/domain'
 import type { FormState } from './formState'
 import { getAdminApiUrl } from './adminApi'
 
@@ -287,28 +287,4 @@ export async function saveHomeFeaturedKeywordsAction(
   catch (error) {
     return toErrorState(error, 'Failed to save featured keywords.')
   }
-}
-
-export async function fetchCharacterCommissionsAction(
-  characterId: number,
-): Promise<CommissionRow[]> {
-  if (!Number.isFinite(characterId) || characterId <= 0) {
-    throw new Error('Invalid character identifier.')
-  }
-
-  const response = await fetch(getAdminApiUrl(`/api/admin/characters/${characterId}/commissions`), {
-    method: 'GET',
-    cache: 'no-store',
-  })
-
-  if (!response.ok) {
-    throw new Error(`Failed to load commissions (${response.status}).`)
-  }
-
-  const payload = (await response.json()) as { commissions?: CommissionRow[] } | null
-  if (!payload || !Array.isArray(payload.commissions)) {
-    throw new Error('Invalid commissions payload.')
-  }
-
-  return payload.commissions
 }

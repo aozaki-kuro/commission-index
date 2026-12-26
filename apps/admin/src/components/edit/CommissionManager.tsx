@@ -6,7 +6,6 @@ import type {
   CreatorAliasRow,
 } from '@commission-index/domain'
 import type { DiscardGuard } from './CommissionSheetDrawer'
-import { parseCommissionLinksJson } from '@commission-index/domain'
 import { Button } from '@commission-index/ui/button'
 import {
   DropdownMenu,
@@ -36,17 +35,13 @@ import {
 } from 'react'
 import { useAdminCommissionSearch } from '../../hooks/useAdminCommissionSearch'
 import { useHasOpened } from '../../hooks/useHasOpened'
-import { compareCommissionsByDate } from '../../lib/commissionPresentation'
+import { compareCommissionsByDate, toCommissionRow } from '../../lib/commissionPresentation'
 import { notifyDataUpdate } from '../../lib/dataUpdateSignal'
 import { createLazyComponentLoader, useLazyComponent } from '../../lib/lazyComponent'
 import { markPendingRebuild } from '../../lib/pendingRebuildSignal'
 import { FloatingNotice } from '../FloatingNotice'
 import { SearchInput } from '../SearchInput'
-import {
-  commissionEditDrawerCache,
-  loadCommissionEditDrawer,
-  subscribeCommissionEditDrawer,
-} from './commissionEditDrawerLoader'
+import { commissionEditDrawerLoader } from './commissionEditDrawerLoader'
 import { CommissionThumbnailGrid, CommissionThumbnailGridSkeleton } from './CommissionThumbnailGrid'
 import { SortableDivider } from './SortableDivider'
 
@@ -56,11 +51,6 @@ const characterManagerDialogLoader = createLazyComponentLoader(() =>
 const commissionCreateDrawerLoader = createLazyComponentLoader(() =>
   import('../create/CommissionCreateDrawer').then(m => m.CommissionCreateDrawer),
 )
-const commissionEditDrawerLoader = {
-  cache: commissionEditDrawerCache,
-  load: loadCommissionEditDrawer,
-  subscribe: subscribeCommissionEditDrawer,
-}
 const keywordReplaceDialogLoader = createLazyComponentLoader(() =>
   import('./KeywordReplaceDialog').then(m => m.KeywordReplaceDialog),
 )
@@ -84,13 +74,6 @@ interface CommissionManagerProps {
   isCharacterDataStale?: boolean
   isRefreshing?: boolean
   onRefresh?: () => void
-}
-
-function toCommissionRow(row: AdminCommissionSearchRow): CommissionRow {
-  return {
-    ...row,
-    links: parseCommissionLinksJson(row.links),
-  }
 }
 
 function CharacterSectionSkeleton({ thumbnailCount }: { thumbnailCount: number }) {

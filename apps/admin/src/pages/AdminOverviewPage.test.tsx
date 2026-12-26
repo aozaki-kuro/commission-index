@@ -15,7 +15,7 @@ const api = vi.hoisted(() => ({
   fetchOverview: vi.fn(),
   fetchInterest: vi.fn(),
   fetchLinkClicks: vi.fn(),
-  fetchCharacterCommissions: vi.fn(),
+  readCachedAdminJson: vi.fn(),
   dataUpdateListeners: new Set<() => void>(),
   deferredDiscard: null as (() => void) | null,
   pendingDelete: null as (() => void) | null,
@@ -29,11 +29,7 @@ vi.mock('../lib/adminApi', () => ({
   fetchAdminOverviewPayload: api.fetchOverview,
   getAdminApiBaseUrl: () => '',
   getAdminApiUrl: (pathname: string) => pathname,
-  readCachedAdminJson: () => null,
-}))
-
-vi.mock('../lib/adminActions', () => ({
-  fetchCharacterCommissionsAction: api.fetchCharacterCommissions,
+  readCachedAdminJson: api.readCachedAdminJson,
 }))
 
 vi.mock('../lib/dataUpdateSignal', () => ({
@@ -216,6 +212,7 @@ describe('admin overview inline editing lifecycle', () => {
     api.deferredDiscard = null
     api.pendingDelete = null
     api.pendingSave = null
+    api.readCachedAdminJson.mockReset().mockReturnValue(null)
     api.fetchOverview.mockReset().mockResolvedValue(buildOverviewPayload())
     api.fetchInterest.mockReset().mockResolvedValue({
       since: '2026-10-31',
@@ -230,9 +227,6 @@ describe('admin overview inline editing lifecycle', () => {
         { url: 'https://example.com/work/1', count: 12 },
       ],
     })
-    api.fetchCharacterCommissions.mockReset().mockImplementation(async (characterId: number) =>
-      baseCommissions.filter(item => item.characterId === characterId),
-    )
   })
 
   afterEach(async () => {
@@ -263,63 +257,117 @@ describe('admin overview inline editing lifecycle', () => {
     ].find(button => button.textContent === label)!.click())
   }
 
-  it('fetches full row with card loading state, ignores duplicate loading clicks, restores card focus on clean close, and retries on failure', async () => {
-    let resolveLoad!: (rows: CommissionRow[]) => void
-    api.fetchCharacterCommissions.mockImplementationOnce(() => new Promise((resolve) => {
-      resolveLoad = resolve
-    }))
-
+  it('opens immediately from fresh bootstrap with prefetched chunk, zero loading cursor, and restores focus on close', async () => {
     await renderPage()
     const card1 = getCard('latest', 1)!
-    await act(async () => card1.click())
 
-    expect(api.fetchCharacterCommissions).toHaveBeenCalledExactlyOnceWith(1)
-    expect(card1.getAttribute('aria-busy')).toBe('true')
-    expect(card1.className).toContain('cursor-progress')
-    expect(card1.querySelector('svg[class*="animate-spin"]')).not.toBeNull()
-    expect(dom.container.querySelector('[role="dialog"]')).toBeNull()
-
-    // Clicking an already-loading card does not issue a duplicate fetch.
-    await act(async () => card1.click())
-    expect(api.fetchCharacterCommissions).toHaveBeenCalledTimes(1)
-
-    await act(async () => resolveLoad(baseCommissions.filter(item => item.characterId === 1)))
-    await vi.waitFor(() => {
-      expect(dom.container.querySelector('[role="dialog"]')?.getAttribute('data-editing-id')).toBe('1')
+    // Hover/focus preloads the drawer chunk before clicking.
+    await act(async () => {
+      card1.focus()
+      await Promise.resolve()
     })
+    const overviewCallsBefore = api.fetchOverview.mock.calls.length
+
+    await act(async () => card1.click())
+
+    // No secondary fetch or loading cursor when bootstrap is fresh and chunk is loaded.
+    expect(api.fetchOverview).toHaveBeenCalledTimes(overviewCallsBefore)
     expect(card1.getAttribute('aria-busy')).toBeNull()
+    expect(card1.className).not.toContain('cursor-progress')
+    expect(card1.querySelector('svg[class*="animate-spin"]')).toBeNull()
+    expect(dom.container.querySelector('[role="dialog"]')?.getAttribute('data-editing-id')).toBe('1')
     expect(card1.className).toContain('border-blue-500')
     expect(card1.className).toContain('dark:border-blue-400')
     expect(card1.className).not.toContain('ring-')
     expect(card1.className).not.toContain('hover:border-gray-400')
 
     // Clicking the already-open card is a no-op.
-    api.fetchCharacterCommissions.mockClear()
     await act(async () => card1.click())
-    expect(api.fetchCharacterCommissions).not.toHaveBeenCalled()
+    expect(api.fetchOverview).toHaveBeenCalledTimes(overviewCallsBefore)
 
     // Clean close restores focus to the card button via onCloseAutoFocus.
     await clickButtonByText('Close editor')
     expect(dom.container.querySelector('[role="dialog"]')).toBeNull()
     expect(document.activeElement).toBe(card1)
+  })
 
-    // Load failure shows retryable error notice and recovers via Try again.
-    api.fetchCharacterCommissions.mockRejectedValueOnce(new Error('Network offline'))
+  it('awaits fresh bootstrap with card loading state when refreshing or stale, ignores duplicate clicks, and retries on failure', async () => {
+    let resolveInitial!: (payload: AdminOverviewPayload) => void
+    api.readCachedAdminJson.mockImplementation((pathname: string) =>
+      pathname === '/api/admin/overview'
+        ? buildOverviewPayload()
+        : null,
+    )
+    api.fetchOverview.mockImplementationOnce(() => new Promise((resolve) => {
+      resolveInitial = resolve
+    }))
+
+    await renderPage()
+    const card1 = getCard('latest', 1)!
+    await act(async () => card1.click())
+
+    expect(api.fetchOverview).toHaveBeenCalledTimes(1)
+    expect(card1.getAttribute('aria-busy')).toBe('true')
+    expect(card1.className).toContain('cursor-progress')
+    expect(card1.querySelector('svg[class*="animate-spin"]')).not.toBeNull()
+    expect(dom.container.querySelector('[role="dialog"]')).toBeNull()
+
+    // Clicking an already-loading card does not trigger another refresh.
+    await act(async () => card1.click())
+    expect(api.fetchOverview).toHaveBeenCalledTimes(1)
+
+    await act(async () => resolveInitial(buildOverviewPayload([
+      {
+        ...baseCommissions[0]!,
+        creatorName: 'Fresh Bootstrap Artist',
+      },
+      baseCommissions[1]!,
+      baseCommissions[2]!,
+    ])))
+    await vi.waitFor(() => {
+      expect(dom.container.querySelector('[role="dialog"]')?.getAttribute('data-editing-id')).toBe('1')
+    })
+    expect(dom.container.querySelector('[role="dialog"]')?.getAttribute('data-creator')).toBe('Fresh Bootstrap Artist')
+    expect(card1.getAttribute('aria-busy')).toBeNull()
+
+    // Failed cross-tab refresh leaves bootstrap stale -> clicking retries -> failure shows Try again -> recovers.
+    await clickButtonByText('Close editor')
+    api.fetchOverview
+      .mockRejectedValueOnce(new Error('Network offline'))
+      .mockRejectedValueOnce(new Error('Still offline'))
+      .mockResolvedValueOnce(buildOverviewPayload())
+
+    await act(async () => {
+      for (const listener of api.dataUpdateListeners) {
+        listener()
+      }
+    })
+    await vi.waitFor(() => {
+      expect(api.fetchOverview).toHaveBeenCalledTimes(2)
+    })
+
     await act(async () => getCard('latest', 3)!.click())
     await vi.waitFor(() => {
-      expect(dom.container.textContent).toContain('Network offline')
+      expect(dom.container.textContent).toContain('Could not load the latest commission. Try again before editing.')
     })
-    await clickButtonByText('Try again')
+    expect(dom.container.querySelector('[role="dialog"]')).toBeNull()
+
+    await clickButtonByText('Retry opening commission')
     await vi.waitFor(() => {
       expect(dom.container.querySelector('[role="dialog"]')?.getAttribute('data-editing-id')).toBe('3')
     })
   })
 
-  it('waits for both detail fetch and drawer chunk import, cancelling cleanly when switching tabs while chunk is pending', async () => {
-    let resolveDetail!: (rows: CommissionRow[]) => void
+  it('waits for both bootstrap refresh and drawer chunk import, cancelling cleanly when switching tabs while chunk is pending', async () => {
+    let resolveBootstrap!: (payload: AdminOverviewPayload) => void
     let resolveDrawerChunk!: (mod: { CommissionEditDrawer: CommissionEditDrawerType }) => void
-    api.fetchCharacterCommissions.mockImplementationOnce(() => new Promise((resolve) => {
-      resolveDetail = resolve
+    api.readCachedAdminJson.mockImplementation((pathname: string) =>
+      pathname === '/api/admin/overview'
+        ? buildOverviewPayload()
+        : null,
+    )
+    api.fetchOverview.mockImplementationOnce(() => new Promise((resolve) => {
+      resolveBootstrap = resolve
     }))
     resetCommissionEditDrawerLoaderForTest(() => new Promise((resolve) => {
       resolveDrawerChunk = resolve
@@ -329,8 +377,8 @@ describe('admin overview inline editing lifecycle', () => {
     await act(async () => getCard('latest', 1)!.click())
     expect(getCard('latest', 1)!.getAttribute('aria-busy')).toBe('true')
 
-    // Detail resolves first while drawer chunk is still pending: card stays loading and drawer stays closed.
-    await act(async () => resolveDetail([baseCommissions[0]!]))
+    // Bootstrap resolves first while drawer chunk is still pending: card stays loading and drawer stays closed.
+    await act(async () => resolveBootstrap(buildOverviewPayload()))
     expect(getCard('latest', 1)!.getAttribute('aria-busy')).toBe('true')
     expect(dom.container.querySelector('[role="dialog"]')).toBeNull()
 
@@ -338,6 +386,41 @@ describe('admin overview inline editing lifecycle', () => {
     expect(getCard('latest', 1)!.getAttribute('aria-busy')).toBeNull()
 
     await act(async () => resolveDrawerChunk({ CommissionEditDrawer: MockCommissionEditDrawer }))
+    expect(dom.container.querySelector('[role="dialog"]')).toBeNull()
+  })
+
+  it('re-checks bootstrap freshness after the drawer chunk resolves when a cross-tab update deletes the target commission mid-load', async () => {
+    let resolveDrawerChunk!: (mod: { CommissionEditDrawer: CommissionEditDrawerType }) => void
+    resetCommissionEditDrawerLoaderForTest(() => new Promise((resolve) => {
+      resolveDrawerChunk = resolve
+    }))
+
+    await renderPage()
+    await act(async () => getCard('latest', 3)!.click())
+    expect(getCard('latest', 3)!.getAttribute('aria-busy')).toBe('true')
+    expect(dom.container.querySelector('[role="dialog"]')).toBeNull()
+
+    // While the drawer chunk is still downloading, a cross-tab update arrives and deletes card 3.
+    let resolveRefresh!: (payload: AdminOverviewPayload) => void
+    api.fetchOverview.mockImplementationOnce(() => new Promise((resolve) => {
+      resolveRefresh = resolve
+    }))
+    await act(async () => {
+      for (const listener of api.dataUpdateListeners) {
+        listener()
+      }
+    })
+
+    // Chunk finishes while the cross-tab refresh is still in flight -> must NOT open stale card 3.
+    await act(async () => resolveDrawerChunk({ CommissionEditDrawer: MockCommissionEditDrawer }))
+    expect(dom.container.querySelector('[role="dialog"]')).toBeNull()
+    expect(getCard('latest', 3)!.getAttribute('aria-busy')).toBe('true')
+
+    // Refreshed bootstrap omits card 3 -> surfaces unavailable notice instead of opening deleted row.
+    await act(async () => resolveRefresh(buildOverviewPayload(baseCommissions.filter(item => item.id !== 3))))
+    await vi.waitFor(() => {
+      expect(dom.container.textContent).toContain('This commission is no longer available.')
+    })
     expect(dom.container.querySelector('[role="dialog"]')).toBeNull()
   })
 
@@ -378,7 +461,16 @@ describe('admin overview inline editing lifecycle', () => {
       expect(importMock).toHaveBeenCalledTimes(2)
       expect(dom.container.querySelector('[role="dialog"]')).toBeNull()
 
-      // Clicking Try again retries the chunk import and opens the drawer.
+      // Hovering/focusing another card after failure prefetches the chunk without auto-opening the failed card.
+      await act(async () => {
+        getCard('latest', 3)!.focus()
+      })
+      await vi.waitFor(() => {
+        expect(importMock).toHaveBeenCalledTimes(3)
+      })
+      expect(dom.container.querySelector('[role="dialog"]')).toBeNull()
+
+      // Clicking Try again explicitly opens the previously failed card.
       await clickButtonByText('Try again')
       await vi.waitFor(() => {
         expect(dom.container.querySelector('[role="dialog"]')?.getAttribute('data-editing-id')).toBe('1')
@@ -390,15 +482,28 @@ describe('admin overview inline editing lifecycle', () => {
     }
   })
 
-  it('closes the open drawer before switching cards on discard confirmation and surfaces B load failure cleanly', async () => {
+  it('closes the open drawer before switching cards on discard confirmation and surfaces stale-refresh failure cleanly', async () => {
     await renderPage()
     await act(async () => getCard('latest', 1)!.click())
     await vi.waitFor(() => {
       expect(dom.container.querySelector('[role="dialog"]')?.getAttribute('data-editing-id')).toBe('1')
     })
 
+    // A cross-tab update fails in the background, marking bootstrap stale while card 1 stays open.
+    api.fetchOverview
+      .mockRejectedValueOnce(new Error('Background refresh failed'))
+      .mockRejectedValueOnce(new Error('Switch refresh failed'))
+      .mockResolvedValueOnce(buildOverviewPayload())
+    await act(async () => {
+      for (const listener of api.dataUpdateListeners) {
+        listener()
+      }
+    })
+    await vi.waitFor(() => {
+      expect(api.fetchOverview).toHaveBeenCalledTimes(2)
+    })
+
     await clickButtonByText('Make dirty')
-    api.fetchCharacterCommissions.mockRejectedValueOnce(new Error('Switch fetch failed'))
     await act(async () => getCard('latest', 3)!.click())
 
     // Dirty card 1 stays open until Discard is confirmed.
@@ -408,11 +513,11 @@ describe('admin overview inline editing lifecycle', () => {
     await act(async () => api.deferredDiscard?.())
     await vi.waitFor(() => {
       expect(dom.container.querySelector('[role="dialog"]')).toBeNull()
-      expect(dom.container.textContent).toContain('Switch fetch failed')
+      expect(dom.container.textContent).toContain('Could not load the latest commission. Try again before editing.')
     })
 
     // Retrying from the error notice opens card 3 without another discard prompt.
-    await clickButtonByText('Try again')
+    await clickButtonByText('Retry opening commission')
     await vi.waitFor(() => {
       expect(dom.container.querySelector('[role="dialog"]')?.getAttribute('data-editing-id')).toBe('3')
     })
@@ -429,10 +534,22 @@ describe('admin overview inline editing lifecycle', () => {
     await clickButtonByText('Start delayed save')
     await clickButtonByText('Make dirty')
 
-    let resolveB!: (rows: CommissionRow[]) => void
-    api.fetchCharacterCommissions.mockImplementationOnce(() => new Promise((resolve) => {
-      resolveB = resolve
-    }))
+    let resolveCrossTab!: (payload: AdminOverviewPayload) => void
+    let resolveLateDeleteReload!: (payload: AdminOverviewPayload) => void
+    api.fetchOverview
+      .mockImplementationOnce(() => new Promise((resolve) => {
+        resolveCrossTab = resolve
+      }))
+      .mockImplementationOnce(() => new Promise((resolve) => {
+        resolveLateDeleteReload = resolve
+      }))
+
+    // Put overview into refreshing state so switching to card 3 awaits fresh bootstrap.
+    await act(async () => {
+      for (const listener of api.dataUpdateListeners) {
+        listener()
+      }
+    })
     await act(async () => getCard('latest', 3)!.click())
     await act(async () => api.deferredDiscard?.())
     expect(getCard('latest', 3)!.getAttribute('aria-busy')).toBe('true')
@@ -445,7 +562,10 @@ describe('admin overview inline editing lifecycle', () => {
     })
     expect(getCard('latest', 3)!.getAttribute('aria-busy')).toBe('true')
 
-    await act(async () => resolveB([baseCommissions[2]!]))
+    await act(async () => {
+      resolveCrossTab(buildOverviewPayload())
+      resolveLateDeleteReload(buildOverviewPayload())
+    })
     await vi.waitFor(() => {
       expect(dom.container.querySelector('[role="dialog"]')?.getAttribute('data-editing-id')).toBe('3')
     })
@@ -468,12 +588,21 @@ describe('admin overview inline editing lifecycle', () => {
     expect(dom.container.querySelector('[role="dialog"]')?.getAttribute('data-creator')).toBe('Artist Three')
   })
 
-  it('omits Try again and refreshes overview when the requested commission is no longer found', async () => {
-    await renderPage()
-    const overviewCallsBefore = api.fetchOverview.mock.calls.length
-    api.fetchCharacterCommissions.mockResolvedValueOnce([])
+  it('omits Try again when the requested commission disappears from the refreshed bootstrap', async () => {
+    let resolveInitial!: (payload: AdminOverviewPayload) => void
+    api.readCachedAdminJson.mockImplementation((pathname: string) =>
+      pathname === '/api/admin/overview'
+        ? buildOverviewPayload()
+        : null,
+    )
+    api.fetchOverview.mockImplementationOnce(() => new Promise((resolve) => {
+      resolveInitial = resolve
+    }))
 
+    await renderPage()
     await act(async () => getCard('latest', 3)!.click())
+    await act(async () => resolveInitial(buildOverviewPayload(baseCommissions.filter(item => item.id !== 3))))
+
     await vi.waitFor(() => {
       expect(dom.container.textContent).toContain('This commission is no longer available.')
     })
@@ -481,23 +610,20 @@ describe('admin overview inline editing lifecycle', () => {
     expect([
       ...dom.container.querySelectorAll('button'),
     ].find(button => button.textContent === 'Try again')).toBeUndefined()
-    await vi.waitFor(() => {
-      expect(api.fetchOverview).toHaveBeenCalledTimes(overviewCallsBefore + 1)
-    })
     expect(api.fetchInterest).toHaveBeenCalledTimes(1)
     expect(api.fetchLinkClicks).toHaveBeenCalledTimes(1)
   })
 
-  it('drops stale responses in rapid-click races and ignores responses after unmount', async () => {
-    let resolveA!: (rows: CommissionRow[]) => void
-    let resolveB!: (rows: CommissionRow[]) => void
-    api.fetchCharacterCommissions
-      .mockImplementationOnce(() => new Promise((resolve) => {
-        resolveA = resolve
-      }))
-      .mockImplementationOnce(() => new Promise((resolve) => {
-        resolveB = resolve
-      }))
+  it('keeps the latest selection in rapid-click races and ignores bootstrap resolution after unmount', async () => {
+    let resolveInitial!: (payload: AdminOverviewPayload) => void
+    api.readCachedAdminJson.mockImplementation((pathname: string) =>
+      pathname === '/api/admin/overview'
+        ? buildOverviewPayload()
+        : null,
+    )
+    api.fetchOverview.mockImplementationOnce(() => new Promise((resolve) => {
+      resolveInitial = resolve
+    }))
 
     await renderPage()
     await act(async () => getCard('latest', 1)!.click())
@@ -507,30 +633,36 @@ describe('admin overview inline editing lifecycle', () => {
     expect(getCard('latest', 1)!.getAttribute('aria-busy')).toBeNull()
     expect(getCard('latest', 3)!.getAttribute('aria-busy')).toBe('true')
 
-    await act(async () => resolveB([baseCommissions[2]!]))
+    await act(async () => resolveInitial(buildOverviewPayload()))
     await vi.waitFor(() => {
       expect(dom.container.querySelector('[role="dialog"]')?.getAttribute('data-editing-id')).toBe('3')
     })
 
-    // Late resolution of card A must not replace card B in the open drawer.
-    await act(async () => resolveA([baseCommissions[0]!]))
-    expect(dom.container.querySelector('[role="dialog"]')?.getAttribute('data-editing-id')).toBe('3')
-
-    // Unmounting while a load is pending safely drops late resolution.
+    // Unmounting while a refresh-backed open is pending safely drops late resolution.
     await clickButtonByText('Close editor')
-    let resolveAfterUnmount!: (rows: CommissionRow[]) => void
-    api.fetchCharacterCommissions.mockImplementationOnce(() => new Promise((resolve) => {
+    let resolveAfterUnmount!: (payload: AdminOverviewPayload) => void
+    api.fetchOverview.mockImplementationOnce(() => new Promise((resolve) => {
       resolveAfterUnmount = resolve
     }))
+    await act(async () => {
+      for (const listener of api.dataUpdateListeners) {
+        listener()
+      }
+    })
     await act(async () => getCard('latest', 1)!.click())
     await dom.unmount()
-    await act(async () => resolveAfterUnmount([baseCommissions[0]!]))
+    await act(async () => resolveAfterUnmount(buildOverviewPayload()))
   })
 
   it('cancels a pending open request when switching tabs but keeps loading when re-clicking the active tab', async () => {
-    let resolveLoad!: (rows: CommissionRow[]) => void
-    api.fetchCharacterCommissions.mockImplementationOnce(() => new Promise((resolve) => {
-      resolveLoad = resolve
+    let resolveFirst!: (payload: AdminOverviewPayload) => void
+    api.readCachedAdminJson.mockImplementation((pathname: string) =>
+      pathname === '/api/admin/overview'
+        ? buildOverviewPayload()
+        : null,
+    )
+    api.fetchOverview.mockImplementationOnce(() => new Promise((resolve) => {
+      resolveFirst = resolve
     }))
 
     await renderPage()
@@ -541,24 +673,29 @@ describe('admin overview inline editing lifecycle', () => {
     await act(async () => getTab('latest').click())
     expect(getCard('latest', 1)!.getAttribute('aria-busy')).toBe('true')
 
-    await act(async () => resolveLoad([baseCommissions[0]!]))
+    await act(async () => resolveFirst(buildOverviewPayload()))
     await vi.waitFor(() => {
       expect(dom.container.querySelector('[role="dialog"]')?.getAttribute('data-editing-id')).toBe('1')
     })
 
     // Switching to another tab cancels an in-flight card load.
     await clickButtonByText('Close editor')
-    let resolveCancelled!: (rows: CommissionRow[]) => void
-    api.fetchCharacterCommissions.mockImplementationOnce(() => new Promise((resolve) => {
+    let resolveCancelled!: (payload: AdminOverviewPayload) => void
+    api.fetchOverview.mockImplementationOnce(() => new Promise((resolve) => {
       resolveCancelled = resolve
     }))
+    await act(async () => {
+      for (const listener of api.dataUpdateListeners) {
+        listener()
+      }
+    })
     await act(async () => getCard('latest', 1)!.click())
     expect(getCard('latest', 1)!.getAttribute('aria-busy')).toBe('true')
 
     await act(async () => getTab('wanted').click())
     expect(getCard('latest', 1)!.getAttribute('aria-busy')).toBeNull()
 
-    await act(async () => resolveCancelled([baseCommissions[0]!]))
+    await act(async () => resolveCancelled(buildOverviewPayload()))
     expect(dom.container.querySelector('[role="dialog"]')).toBeNull()
   })
 
@@ -632,65 +769,152 @@ describe('admin overview inline editing lifecycle', () => {
     expect(dom.container.querySelector('[role="dialog"]')?.getAttribute('data-creator')).toBe('Artist One')
   })
 
-  it('invalidates and re-fetches an in-flight card open when a cross-tab update arrives, without touching already-open drawers', async () => {
-    await renderPage()
-
-    let resolveStale!: (rows: CommissionRow[]) => void
-    let resolveFresh!: (rows: CommissionRow[]) => void
-    api.fetchCharacterCommissions
-      .mockImplementationOnce(() => new Promise<CommissionRow[]>((resolve) => {
+  it('supersedes an in-flight bootstrap open when a cross-tab update arrives, without touching already-open drawers', async () => {
+    let resolveStale!: (payload: AdminOverviewPayload) => void
+    let resolveFresh!: (payload: AdminOverviewPayload) => void
+    api.readCachedAdminJson.mockImplementation((pathname: string) =>
+      pathname === '/api/admin/overview'
+        ? buildOverviewPayload()
+        : null,
+    )
+    api.fetchOverview
+      .mockImplementationOnce(() => new Promise((resolve) => {
         resolveStale = resolve
       }))
-      .mockImplementationOnce(() => new Promise<CommissionRow[]>((resolve) => {
+      .mockImplementationOnce(() => new Promise((resolve) => {
         resolveFresh = resolve
       }))
 
+    await renderPage()
     await act(async () => getCard('latest', 1)!.click())
-    expect(api.fetchCharacterCommissions).toHaveBeenCalledTimes(1)
+    expect(api.fetchOverview).toHaveBeenCalledTimes(1)
     expect(dom.container.querySelector('[role="dialog"]')).toBeNull()
 
-    // Cross-tab update invalidates the in-flight detail request and starts a fresh fetch.
+    // Cross-tab update supersedes the in-flight bootstrap and starts a fresh fetch.
     await act(async () => {
       for (const listener of api.dataUpdateListeners) {
         listener()
       }
     })
-    expect(api.fetchCharacterCommissions).toHaveBeenCalledTimes(2)
+    expect(api.fetchOverview).toHaveBeenCalledTimes(2)
 
-    // Pre-update response must be ignored.
+    // Pre-update bootstrap response must be ignored.
     await act(async () => {
-      resolveStale([
+      resolveStale(buildOverviewPayload([
         {
           ...baseCommissions[0]!,
           creatorName: 'Stale Cross-Tab Artist',
         },
-      ])
+        baseCommissions[1]!,
+        baseCommissions[2]!,
+      ]))
       await Promise.resolve()
     })
     expect(dom.container.querySelector('[role="dialog"]')).toBeNull()
 
-    // Post-update response opens the drawer with fresh data.
+    // Post-update bootstrap opens the drawer with fresh data.
     await act(async () => {
-      resolveFresh([
+      resolveFresh(buildOverviewPayload([
         {
           ...baseCommissions[0]!,
           creatorName: 'Fresh Cross-Tab Artist',
         },
-      ])
+        baseCommissions[1]!,
+        baseCommissions[2]!,
+      ]))
     })
     await vi.waitFor(() => {
       expect(dom.container.querySelector('[role="dialog"]')?.getAttribute('data-editing-id')).toBe('1')
     })
     expect(dom.container.querySelector('[role="dialog"]')?.getAttribute('data-creator')).toBe('Fresh Cross-Tab Artist')
 
-    // Another cross-tab update while the drawer is already open does not re-fetch or clobber it.
+    // Another cross-tab update while the drawer is already open refreshes overview without clobbering the draft.
+    api.fetchOverview.mockResolvedValueOnce(buildOverviewPayload())
     await act(async () => {
       for (const listener of api.dataUpdateListeners) {
         listener()
       }
     })
-    expect(api.fetchCharacterCommissions).toHaveBeenCalledTimes(2)
     expect(dom.container.querySelector('[role="dialog"]')?.getAttribute('data-creator')).toBe('Fresh Cross-Tab Artist')
+  })
+
+  it('marks bootstrap fresh as soon as partial bootstrap arrives even if another overview feed fails', async () => {
+    let triggerPartial!: (partial: Partial<AdminOverviewPayload>) => void
+    let rejectOverview!: (error: Error) => void
+    api.fetchOverview.mockImplementationOnce(({ onPartial }: { onPartial?: (partial: Partial<AdminOverviewPayload>) => void }) =>
+      new Promise<AdminOverviewPayload>((_, reject) => {
+        triggerPartial = partial => onPartial?.(partial)
+        rejectOverview = reject
+      }),
+    )
+
+    await dom.render(
+      <FloatingNoticeProvider>
+        <AdminOverviewPage />
+      </FloatingNoticeProvider>,
+    )
+    const freshBootstrap = buildOverviewPayload().bootstrap
+    await act(async () => {
+      triggerPartial({ bootstrap: freshBootstrap })
+    })
+    await vi.waitFor(() => {
+      expect(getCard('latest', 1)).not.toBeNull()
+    })
+    await act(async () => {
+      rejectOverview(new Error('Aliases feed unavailable'))
+    })
+
+    // Bootstrap already arrived fresh for this request version, so opening card 1 stays synchronous without refetching.
+    const callsBeforeClick = api.fetchOverview.mock.calls.length
+    await act(async () => getCard('latest', 1)!.click())
+    await vi.waitFor(() => {
+      expect(dom.container.querySelector('[role="dialog"]')?.getAttribute('data-editing-id')).toBe('1')
+    })
+    expect(api.fetchOverview).toHaveBeenCalledTimes(callsBeforeClick)
+  })
+
+  it('resolves the latest fresh bootstrap row even if a click lands before React commits the refreshed list', async () => {
+    let triggerPartial!: (partial: Partial<AdminOverviewPayload>) => void
+    api.readCachedAdminJson.mockImplementation((pathname: string) =>
+      pathname === '/api/admin/overview'
+        ? buildOverviewPayload()
+        : null,
+    )
+    api.fetchOverview.mockImplementationOnce(({ onPartial }: { onPartial?: (partial: Partial<AdminOverviewPayload>) => void }) =>
+      new Promise<AdminOverviewPayload>(() => {
+        triggerPartial = partial => onPartial?.(partial)
+      }),
+    )
+
+    await renderPage()
+    const staleCard1 = getCard('latest', 1)!
+    const staleCard3 = getCard('latest', 3)!
+    await act(async () => {
+      staleCard1.focus()
+      await Promise.resolve()
+    })
+
+    // Fire partial bootstrap and click stale DOM nodes in the same tick before React commits updated cards.
+    const updatedBootstrap = buildOverviewPayload([
+      {
+        ...baseCommissions[0]!,
+        creatorName: 'Pre-Commit Fresh Artist',
+      },
+      baseCommissions[1]!,
+    ]).bootstrap
+
+    await act(async () => {
+      triggerPartial({ bootstrap: updatedBootstrap })
+      staleCard3.click()
+    })
+    expect(dom.container.querySelector('[role="dialog"]')).toBeNull()
+    expect(dom.container.textContent).toContain('This commission is no longer available.')
+
+    await act(async () => {
+      staleCard1.click()
+    })
+    expect(dom.container.querySelector('[role="dialog"]')?.getAttribute('data-editing-id')).toBe('1')
+    expect(dom.container.querySelector('[role="dialog"]')?.getAttribute('data-creator')).toBe('Pre-Commit Fresh Artist')
   })
 
   it('restores focus to the active ranking tab when a saved or deleted card disappears from the panel', async () => {
