@@ -252,8 +252,8 @@ importers:
         specifier: workspace:*
         version: link:../../packages/ui
       '@fontsource/ibm-plex-sans':
-        specifier: ^5.3.1
-        version: 5.3.1
+        specifier: ^6.0.0
+        version: 6.0.0
       '@tabler/icons-react':
         specifier: ^3.61.0
         version: 3.61.0(react@19.3.1)
@@ -1323,8 +1323,8 @@ packages:
   '@floating-ui/utils@0.2.13':
     resolution: {integrity: sha512-5dSoJ3TQsGLtUbvINWs/cpQv8VIzMF7s3axJYsYdhE7D8CFVwT60c3RTEuXZVCmwlIp36dqaeBQ5mvy4c0A2jg==}
 
-  '@fontsource/ibm-plex-sans@5.3.1':
-    resolution: {integrity: sha512-hoPG0UApEs3Ih291ylTaf0nRsX8XJOC6xixDJrjyycEUtsNaEG7u4d2YSljBtxfeMtyBJYITGZXq2ssa1J4nQA==}
+  '@fontsource/ibm-plex-sans@6.0.0':
+    resolution: {integrity: sha512-L8r1xxGj/CtzvHP8wpyJlubDdzG34PE1cK9gjxedSpHmm1GEqUduYEDMSNCjClqUNqIq3sZil40djT9ZItIB3w==}
 
   '@humanfs/core@0.19.2':
     resolution: {integrity: sha512-UhXNm+CFMWcbChXywFwkmhqjs3PRCmcSa/hfBgLIb7oQ5HNb1wS0icWsGtSAUNgefHeI+eBrA8I1fxmbHsGdvA==}
@@ -5708,7 +5708,7 @@ snapshots:
 
   '@floating-ui/utils@0.2.13': {}
 
-  '@fontsource/ibm-plex-sans@5.3.1': {}
+  '@fontsource/ibm-plex-sans@6.0.0': {}
 
   '@humanfs/core@0.19.2':
     dependencies:
