@@ -13,6 +13,7 @@ export {
   setAgeGateOpen,
   setArchivedVisible,
   setFloatingSearchVisible,
+  setHomeLocale,
   setHomeViewMode,
   setMobileMenuOpen,
   setSearchOpen,

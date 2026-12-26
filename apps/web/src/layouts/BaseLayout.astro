@@ -2,7 +2,6 @@
 import { SiteMeta } from '@config/siteMeta'
 import AnalyticsScript from '@layouts/AnalyticsScript.astro'
 import { Font } from 'astro:assets'
-import { ClientRouter } from 'astro:transitions'
 
 import '@styles/globals.css'
 
@@ -90,9 +89,6 @@ const socialImageUrl = new URL(SiteMeta.socialImage, SiteMeta.canonicalUrl).toSt
         }
 
         syncThemeColor()
-        document.addEventListener('astro:after-swap', () => {
-          syncThemeColor()
-        })
 
         if (typeof darkModeMediaQuery.addEventListener === 'function') {
           darkModeMediaQuery.addEventListener('change', (event) => {
@@ -136,7 +132,6 @@ const socialImageUrl = new URL(SiteMeta.socialImage, SiteMeta.canonicalUrl).toSt
     <meta name="msapplication-TileColor" content={SiteMeta.themeColor} />
     <meta name="msapplication-config" content="/favicon/browserconfig.xml" />
     <link rel="manifest" href="/favicon/site.webmanifest" />
-    <ClientRouter />
     <slot name="head" />
     <title>{pageTitle}</title>
   </head>

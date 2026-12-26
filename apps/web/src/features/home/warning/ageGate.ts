@@ -1,8 +1,8 @@
 // Single definition shared by the module script (ageGateMount.ts / HomeClientScript.astro) and the pre-paint inline
 // script in HomePage.astro (passed through define:vars), so the two decisions cannot drift apart.
 export const CONFIRMED_AGE_KEY = 'hasConfirmedAge'
-// `window` property set when a confirmation could not be persisted. `window` survives ClientRouter soft
-// navigations (language switches) and resets on a full load, which is the lifetime we want.
+// `window` property set when a confirmation could not be persisted. `window` survives in-place
+// language switches and resets on a full reload, which is the lifetime we want.
 export const CONFIRMED_IN_MEMORY_FLAG = '__ageConfirmedInMemory'
 export const AGE_CONFIRM_DURATION = 30 * 24 * 60 * 60 * 1000
 export const LIGHTHOUSE_USER_AGENT_TOKEN = 'lighthouse'

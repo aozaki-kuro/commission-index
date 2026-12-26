@@ -531,18 +531,6 @@ describe('mobileNavCapsuleAndMenu', () => {
       vi.advanceTimersByTime(MENU_TRANSITION_MS)
     })
 
-    // ClientRouter swap teardown closes open menu and unlocks scroll immediately.
-    await act(async () => {
-      toggle.click()
-    })
-    expect(root.dataset.mobileHamburgerOpen).toBe('true')
-    await act(async () => {
-      homeUiStore.teardownForSwap(document, window)
-    })
-    expect(root.dataset.mobileHamburgerOpen).toBe('false')
-    expect(root.dataset.mobileHamburgerMounted).toBe('false')
-    expect(document.documentElement.classList.contains('overflow-hidden')).toBe(false)
-
     // Age gate opening disables all capsule/inline controls and hides the root.
     await act(async () => {
       setAgeGateOpen(true)
@@ -646,7 +634,7 @@ describe('mobileNavCapsuleAndMenu', () => {
     expect(panel.hasAttribute('hidden')).toBe(true)
   })
 
-  it('closes immediately when searchOpen turns true while open or mid-open rAF and untracks expired close timers', async () => {
+  it('closes immediately when searchOpen turns true while open or mid-open rAF and clears close timers on settle', async () => {
     let nextRafId = 1
     const rafMap = new Map<number, FrameRequestCallback>()
     vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
@@ -663,9 +651,6 @@ describe('mobileNavCapsuleAndMenu', () => {
       for (const cb of currentFrame)
         cb(timestamp)
     }
-
-    const untrackSpy = vi.fn()
-    vi.spyOn(homeUiStore, 'trackTimeout').mockImplementation(() => untrackSpy)
 
     await dom.render(
       <MobileNavCapsuleAndMenu
@@ -729,7 +714,7 @@ describe('mobileNavCapsuleAndMenu', () => {
       setSearchOpen(false)
     })
 
-    // Case 3: natural close timer expiry calls untrackCloseTimerRef so homeUiStore does not leak closures.
+    // Case 3: natural close timer expiry finishes unmounting the menu panel cleanly.
     await act(async () => {
       toggle.click()
     })
@@ -744,12 +729,12 @@ describe('mobileNavCapsuleAndMenu', () => {
     await act(async () => {
       closeButton.click()
     })
-    expect(untrackSpy).not.toHaveBeenCalled()
+    expect(root.dataset.mobileHamburgerOpen).toBe('false')
+    expect(root.dataset.mobileHamburgerMounted).toBe('true')
 
     await act(async () => {
       vi.advanceTimersByTime(MENU_TRANSITION_MS)
     })
-    expect(untrackSpy).toHaveBeenCalledOnce()
     expect(root.dataset.mobileHamburgerMounted).toBe('false')
   })
 })

@@ -9,7 +9,7 @@ interface Props {
   featuredKeywords?: string[]
   suggestionAliasGroups?: SearchSuggestionAliasGroup[]
   keywordBrowseCharactersLabel?: string
-  keywordBrowseSections?: { label: string, groups: KeywordBrowseGroup[] }[]
+  keywordBrowseSections?: { kind?: 'active' | 'archived', label: string, groups: KeywordBrowseGroup[] }[]
   keywordBrowseArtists?: { label: string, creators: string[] }
 }
 
@@ -35,7 +35,7 @@ const {
 
 {/* Capture chip taps, trigger clicks, and Cmd/Ctrl+K or `/` before client:idle hydrates SearchSpotlightIsland so
     early interactions replay seamlessly with zero eager React/Base UI preload in <head>. */}
-<script is:inline data-astro-rerun>
+<script is:inline>
 (() => {
   const root = document.getElementById('commission-search')
   if (!root || root.dataset.searchHydrated === 'true')
@@ -117,10 +117,5 @@ const {
   document.addEventListener('click', onEarlyDocClick)
   document.addEventListener('keydown', onEarlyKeyDown)
   window.addEventListener('commission:open-search-panel', onEarlyOpenEvent)
-  document.addEventListener('astro:before-swap', () => {
-    document.removeEventListener('click', onEarlyDocClick)
-    document.removeEventListener('keydown', onEarlyKeyDown)
-    window.removeEventListener('commission:open-search-panel', onEarlyOpenEvent)
-  }, { once: true })
 })()
 </script>

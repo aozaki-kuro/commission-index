@@ -78,27 +78,35 @@ const archivedCommissionCount = archivedChars.reduce(
         <>
           <div data-archived-sections-placeholder="true" class="pb-8">
             <div class="mx-auto max-w-lg pt-12 text-center">
-              <p class="
-                text-base/7 font-semibold text-gray-700
-                dark:text-gray-200
-              "
+              <p
+                data-i18n="controls.archivedCharactersCollapsedTitle"
+                class="
+                  text-base/7 font-semibold text-gray-700
+                  dark:text-gray-200
+                "
               >
                 {messages.controls.archivedCharactersCollapsedTitle}
               </p>
-              <p class="
-                mx-auto mt-2 max-w-md text-sm/6 text-gray-500
-                dark:text-gray-400
-              "
+              <p
+                data-i18n="controls.collapsedArchivedSummary"
+                data-i18n-chars={archivedCharacterCount}
+                data-i18n-commissions={archivedCommissionCount}
+                class="
+                  mx-auto mt-2 max-w-md text-sm/6 text-gray-500
+                  dark:text-gray-400
+                "
               >
                 {messages.controls.formatCollapsedArchivedSummary(
                   archivedCharacterCount,
                   archivedCommissionCount,
                 )}
               </p>
-              <p class="
-                mx-auto mt-1 max-w-md text-sm/6 text-gray-500
-                dark:text-gray-400
-              "
+              <p
+                data-i18n="controls.archivedCharactersCollapsedHint"
+                class="
+                  mx-auto mt-1 max-w-md text-sm/6 text-gray-500
+                  dark:text-gray-400
+                "
               >
                 {messages.controls.archivedCharactersCollapsedHint}
               </p>
@@ -134,7 +142,7 @@ const archivedCommissionCount = archivedChars.reduce(
                     stroke-linejoin="round"
                   />
                 </svg>
-                <span>{messages.controls.loadArchivedCharacters}</span>
+                <span data-i18n="controls.loadArchivedCharacters">{messages.controls.loadArchivedCharacters}</span>
               </button>
             </div>
           </div>
@@ -177,7 +185,6 @@ const archivedCommissionCount = archivedChars.reduce(
 
 <script
   is:inline
-  data-astro-rerun
   define:vars={{
     viewModeToggleTables: [
       SIDEBAR_VIEW_MODE_TOGGLE_CLASSES,

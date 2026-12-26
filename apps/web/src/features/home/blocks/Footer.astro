@@ -23,9 +23,9 @@ const currentYear = new Date().getFullYear()
     dark:*:text-gray-400
   "
   >
-    {messages.footer.rightsLines.map(line => <p>{line}</p>)}
-    <p>{messages.footer.obscuredNames}</p>
-    <p>{messages.footer.noIndexing}</p>
+    {messages.footer.rightsLines.map((line, index) => <p data-i18n="footer.rightsLine" data-i18n-index={index}>{line}</p>)}
+    <p data-i18n="footer.obscuredNames">{messages.footer.obscuredNames}</p>
+    <p data-i18n="footer.noIndexing">{messages.footer.noIndexing}</p>
   </div>
 
   <div class="

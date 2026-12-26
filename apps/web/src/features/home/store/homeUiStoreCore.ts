@@ -1,8 +1,13 @@
+import type { WebLocale } from '@config/locales'
 import type { CommissionViewMode } from '@features/home/commission/viewModeState'
+import type { HomeLocaleMessages } from '@features/home/i18n/homeLocale'
+import { DEFAULT_WEB_LOCALE, resolveWebLocaleFromPathname } from '@config/locales'
 
 export type HomeViewMode = 'character' | 'date'
 
 export interface HomeUiState {
+  readonly locale: WebLocale
+  readonly localeMessages: HomeLocaleMessages | null
   readonly viewMode: HomeViewMode
   readonly archivedVisible: boolean
   readonly searchQuery: string
@@ -15,14 +20,9 @@ export interface HomeUiState {
 type Listener = () => void
 type Cleanup = () => void
 
-type IdleWindow = Window & {
-  cancelIdleCallback?: (handle: number) => void
-}
-
-const OVERLAY_INERT_SELECTOR
-  = '[data-base-ui-inert], [data-age-gate-inert], #mobile-character-menu[inert], #search-browse-popover[inert]'
-
 const DEFAULT_HOME_UI_STATE: HomeUiState = Object.freeze({
+  locale: DEFAULT_WEB_LOCALE,
+  localeMessages: null,
   viewMode: 'character',
   archivedVisible: false,
   searchQuery: '',
@@ -64,6 +64,7 @@ export interface HomeUiStore {
   getServerSnapshot: () => HomeUiState
   subscribe: (listener: Listener) => Cleanup
   patch: (partial: Partial<HomeUiState>) => void
+  setLocale: (locale: WebLocale, localeMessages: HomeLocaleMessages | null) => void
   setViewMode: (viewMode: HomeViewMode) => void
   setArchivedVisible: (archivedVisible: boolean) => void
   setSearchQuery: (searchQuery: string) => void
@@ -73,11 +74,6 @@ export interface HomeUiStore {
   setFloatingSearchVisible: (floatingSearchVisible: boolean) => void
   resetTransientOverlays: () => void
   reset: () => void
-  registerSwapCleanup: (cleanup: Cleanup) => Cleanup
-  trackTimeout: (handle: number, win?: Window) => Cleanup
-  trackIdleCallback: (handle: number, win?: Window) => Cleanup
-  trackAnimation: (animation: Animation) => Cleanup
-  teardownForSwap: (doc?: Document, win?: Window) => void
 }
 
 export function createHomeUiStore(initial?: Partial<HomeUiState>): HomeUiStore {
@@ -86,7 +82,6 @@ export function createHomeUiStore(initial?: Partial<HomeUiState>): HomeUiStore {
     ...initial,
   })
   const listeners = new Set<Listener>()
-  const swapCleanups = new Set<Cleanup>()
 
   const notify = () => {
     for (const listener of [...listeners]) {
@@ -104,108 +99,6 @@ export function createHomeUiStore(initial?: Partial<HomeUiState>): HomeUiStore {
     notify()
   }
 
-  const registerSwapCleanup = (cleanup: Cleanup): Cleanup => {
-    swapCleanups.add(cleanup)
-    return () => {
-      swapCleanups.delete(cleanup)
-    }
-  }
-
-  const trackTimeout = (handle: number, win?: Window): Cleanup => {
-    const resolvedWin = win ?? (typeof window !== 'undefined'
-      ? window
-      : null)
-    let active = true
-    const clear = () => {
-      if (!active)
-        return
-      active = false
-      resolvedWin?.clearTimeout(handle)
-    }
-    const unregister = registerSwapCleanup(clear)
-    return () => {
-      active = false
-      unregister()
-    }
-  }
-
-  const trackIdleCallback = (handle: number, win?: Window): Cleanup => {
-    const resolvedWin = (win ?? (typeof window !== 'undefined'
-      ? window
-      : null)) as IdleWindow | null
-    let active = true
-    const cancel = () => {
-      if (!active)
-        return
-      active = false
-      resolvedWin?.cancelIdleCallback?.(handle)
-    }
-    const unregister = registerSwapCleanup(cancel)
-    return () => {
-      active = false
-      unregister()
-    }
-  }
-
-  const trackAnimation = (animation: Animation): Cleanup => {
-    let active = true
-    const cancel = () => {
-      if (!active)
-        return
-      active = false
-      try {
-        animation.cancel()
-      }
-      catch {
-        // Ignore already-cancelled animations in jsdom/browsers.
-      }
-    }
-    const unregister = registerSwapCleanup(cancel)
-    return () => {
-      active = false
-      unregister()
-    }
-  }
-
-  const teardownForSwap = (doc?: Document) => {
-    const resolvedDoc = doc ?? (typeof document !== 'undefined'
-      ? document
-      : null)
-
-    // 1. Reset transient overlay open states synchronously so Base UI portals close before swap.
-    patch(TRANSIENT_OVERLAY_RESET)
-
-    // 2. Run and clear all registered swap cleanups (timers, rAFs, WAAPI animations, rICs, portals).
-    const cleanups = [...swapCleanups]
-    swapCleanups.clear()
-    for (const cleanup of cleanups) {
-      try {
-        cleanup()
-      }
-      catch {
-        // One failing cleanup must not prevent scroll-lock/inert release.
-      }
-    }
-
-    if (!resolvedDoc)
-      return
-
-    // 3. Release <html> / <body> scroll locks and transient age-gate attributes.
-    const html = resolvedDoc.documentElement
-    html.classList.remove('overflow-hidden', 'touch-none')
-    html.style.removeProperty('overflow')
-    resolvedDoc.body?.style.removeProperty('overflow')
-    delete html.dataset.ageGateOpen
-    delete html.dataset.ageGateInitial
-
-    // 4. Clear inert attributes owned by overlays/portals before Astro swaps the document,
-    // without touching unrelated inert elements outside overlay ownership.
-    for (const element of resolvedDoc.querySelectorAll<HTMLElement>(OVERLAY_INERT_SELECTOR)) {
-      element.removeAttribute('inert')
-      delete element.dataset.ageGateInert
-    }
-  }
-
   return {
     getSnapshot: () => state,
     getServerSnapshot: () => DEFAULT_HOME_UI_STATE,
@@ -216,6 +109,7 @@ export function createHomeUiStore(initial?: Partial<HomeUiState>): HomeUiStore {
       }
     },
     patch,
+    setLocale: (locale, localeMessages) => patch({ locale, localeMessages }),
     setViewMode: viewMode => patch({ viewMode }),
     setArchivedVisible: archivedVisible => patch({ archivedVisible }),
     setSearchQuery: searchQuery => patch({ searchQuery }),
@@ -225,14 +119,8 @@ export function createHomeUiStore(initial?: Partial<HomeUiState>): HomeUiStore {
     setFloatingSearchVisible: floatingSearchVisible => patch({ floatingSearchVisible }),
     resetTransientOverlays: () => patch(TRANSIENT_OVERLAY_RESET),
     reset: () => {
-      swapCleanups.clear()
       patch(DEFAULT_HOME_UI_STATE)
     },
-    registerSwapCleanup,
-    trackTimeout,
-    trackIdleCallback,
-    trackAnimation,
-    teardownForSwap,
   }
 }
 
@@ -244,6 +132,10 @@ export function getHomeUiState(): HomeUiState {
 
 export function subscribeHomeUiState(listener: Listener): Cleanup {
   return homeUiStore.subscribe(listener)
+}
+
+export function setHomeLocale(locale: WebLocale, localeMessages: HomeLocaleMessages | null): void {
+  homeUiStore.setLocale(locale, localeMessages)
 }
 
 export function setHomeViewMode(mode: HomeViewMode): void {
@@ -285,8 +177,8 @@ interface HomeUiStoreBridgeOptions {
 }
 
 /**
- * Keeps the browser-scoped `homeUiStore` synchronized with legacy Phase 3 DOM/window events,
- * URL query state (`?view=timeline`, `?q=`), and Astro `<ClientRouter />` `astro:before-swap` teardown.
+ * Keeps the browser-scoped `homeUiStore` synchronized with DOM/window events
+ * and URL query state (`?view=timeline`, `?q=`, locale pathname).
  */
 export function mountHomeUiStoreBridge({
   store = homeUiStore,
@@ -295,6 +187,7 @@ export function mountHomeUiStoreBridge({
 }: HomeUiStoreBridgeOptions = {}): Cleanup {
   const syncFromAddressAndDom = () => {
     const params = new URLSearchParams(win.location.search)
+    const locale = resolveWebLocaleFromPathname(win.location.pathname)
     const viewMode: HomeViewMode = params.get('view') === 'timeline'
       ? 'date'
       : 'character'
@@ -305,6 +198,7 @@ export function mountHomeUiStoreBridge({
       || doc.documentElement.dataset.ageGateInitial === 'open'
 
     store.patch({
+      locale,
       viewMode,
       archivedVisible,
       searchQuery,
@@ -340,10 +234,6 @@ export function mountHomeUiStoreBridge({
     }
   }
 
-  const onBeforeSwap = () => {
-    store.teardownForSwap(doc, win)
-  }
-
   syncFromAddressAndDom()
 
   win.addEventListener('popstate', syncViewModeFromAddress)
@@ -351,7 +241,6 @@ export function mountHomeUiStoreBridge({
   win.addEventListener('home:archived-state-change', onArchivedStateChange)
   win.addEventListener('hamburger-menu-open-change', onHamburgerOpenChange)
   win.addEventListener('age-gate-state-change', onAgeGateStateChange)
-  doc.addEventListener('astro:before-swap', onBeforeSwap)
 
   return () => {
     win.removeEventListener('popstate', syncViewModeFromAddress)
@@ -359,10 +248,5 @@ export function mountHomeUiStoreBridge({
     win.removeEventListener('home:archived-state-change', onArchivedStateChange)
     win.removeEventListener('hamburger-menu-open-change', onHamburgerOpenChange)
     win.removeEventListener('age-gate-state-change', onAgeGateStateChange)
-    doc.removeEventListener('astro:before-swap', onBeforeSwap)
-    // Explicitly tear down on cleanup too: `bindSoftNavMount` registers its own `astro:before-swap`
-    // listener before `astro:page-load` mounts this bridge, so removing `onBeforeSwap` above would
-    // otherwise prevent teardown from firing during `<ClientRouter />` soft navigation.
-    store.teardownForSwap(doc, win)
   }
 }

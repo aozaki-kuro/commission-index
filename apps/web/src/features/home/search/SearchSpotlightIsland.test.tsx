@@ -5,11 +5,13 @@ import {
   ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT,
 } from '@features/home/commission/archivedCharactersState'
 import { COMMISSION_VIEW_MODE_CHANGE_EVENT } from '@features/home/events'
+import { getHomeLocaleMessages } from '@features/home/i18n/homeLocale'
 import {
   getHomeUiState,
   homeUiStore,
   mountHomeUiStoreBridge,
   setAgeGateOpen,
+  setHomeLocale,
   setMobileMenuOpen,
   setSearchOpen,
 } from '@features/home/store/homeUiStore'
@@ -708,7 +710,7 @@ describe('searchSpotlightIsland', () => {
     expect(panel.hidden).toBe(true)
   })
 
-  it('replays pre-hydration data-pending-keyword & data-pending-open and cleans up on astro:before-swap', async () => {
+  it('replays pre-hydration data-pending-keyword & data-pending-open and cleans up on unmount', async () => {
     mountCommissionsListingDom()
     const unbindBridge = mountHomeUiStoreBridge()
 
@@ -749,21 +751,17 @@ describe('searchSpotlightIsland', () => {
     expect(getHomeUiState().searchOpen).toBe(true)
     expect(document.documentElement.dataset.searchPanelOpen).toBe('true')
 
-    // 3. ClientRouter `astro:before-swap` tears down open Spotlight, store state, and timers
+    // 3. Unmounting cleans up timers and html scroll-lock attribute without leaking `?q=`
     history.replaceState(null, '', '/')
     const input = document.getElementById('commission-search-input') as HTMLInputElement
     await act(async () => {
       setNativeInputValue(input, 'Snow')
     })
-    await act(async () => {
-      document.dispatchEvent(new Event('astro:before-swap'))
-    })
+    await dom.unmount()
 
-    expect(panel.hidden).toBe(true)
-    expect(getHomeUiState().searchOpen).toBe(false)
     expect(document.documentElement.dataset.searchPanelOpen).toBeUndefined()
 
-    // Advancing timers after swap must not leak `?q=` onto the next page
+    // Advancing timers after unmount must not leak `?q=`
     await flushFrames()
     expect(window.location.search).toBe('')
 
@@ -1077,5 +1075,23 @@ describe('searchSpotlightIsland', () => {
     })
     await flushFrames()
     expect(panel.hidden).toBe(false)
+  })
+
+  it('re-localizes search status when popstate and locale switch happen in the same frame with ?q=', async () => {
+    mountCommissionsListingDom()
+    await dom.render(<SearchSpotlightIsland {...DEFAULT_PROPS} />)
+    await flushFrames()
+
+    // Simulate popstate onto /ja/?q=Summer queueing a rAF recompute right before homeUiStore switches to ja.
+    window.history.replaceState(null, '', '/ja/?q=Summer')
+    await act(async () => {
+      window.dispatchEvent(new PopStateEvent('popstate'))
+      setHomeLocale('ja', getHomeLocaleMessages('ja'))
+    })
+    await flushFrames()
+
+    expect(document.getElementById('commission-search')?.dataset.locale).toBe('ja')
+    expect(document.getElementById('search-active-count')?.textContent).toBe('1件')
+    expect(document.getElementById('search-live-region')?.textContent).toContain('検索結果')
   })
 })

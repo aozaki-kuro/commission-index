@@ -57,10 +57,12 @@ const {
 
 const keywordBrowseSections = [
   {
+    kind: 'active' as const,
     label: messages.controls.activeCharacters,
     groups: keywordBrowseGroups.filter(group => activeCharacterNameSet.has(group.character)),
   },
   {
+    kind: 'archived' as const,
     label: messages.controls.archivedCharacters,
     groups: keywordBrowseGroups.filter(group => !activeCharacterNameSet.has(group.character)),
   },
@@ -135,9 +137,7 @@ lighthouseToken: LIGHTHOUSE_USER_AGENT_TOKEN,
 }}
   >
     // Mirrors hasValidAgeConfirmation() in warning/ageGate.ts: show the gate in the first frame
-    // instead of waiting for the module script. Unreadable storage opens the gate too, unless the user
-    // already confirmed in memory (soft navigation); ClientRouter skips re-running identical head
-    // scripts, but the flag keeps this safe if it ever does.
+    // instead of waiting for the module script. Unreadable storage opens the gate too.
     {
       const open = () => {
         document.documentElement.dataset.ageGateInitial = 'open'

@@ -14,3 +14,16 @@ export function normalizeWebLocale(locale?: string | null): WebLocale {
     ? (normalized as WebLocale)
     : DEFAULT_WEB_LOCALE
 }
+
+export function getWebLocalePathname(locale: WebLocale): string {
+  return locale === DEFAULT_WEB_LOCALE
+    ? '/'
+    : `/${locale}/`
+}
+
+export function resolveWebLocaleFromPathname(pathname: string): WebLocale {
+  const firstSegment = pathname.replace(/^\/+/, '').split('/', 1)[0]?.toLowerCase() ?? ''
+  return WEB_LOCALE_SET.has(firstSegment)
+    ? (firstSegment as WebLocale)
+    : DEFAULT_WEB_LOCALE
+}

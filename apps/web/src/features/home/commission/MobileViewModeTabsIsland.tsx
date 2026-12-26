@@ -25,6 +25,9 @@ export function MobileViewModeTabs({
   byDateLabel,
 }: MobileViewModeTabsProps) {
   const viewMode = useHomeUiState(state => state.viewMode)
+  const storeMessages = useHomeUiState(state => state.localeMessages)
+  const activeByCharacterLabel = storeMessages?.controls.byCharacter ?? byCharacterLabel
+  const activeByDateLabel = storeMessages?.controls.byDate ?? byDateLabel
   const containerRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
@@ -80,7 +83,7 @@ export function MobileViewModeTabs({
             suppressHydrationWarning
             className={MOBILE_TAB_TRIGGER_CLASS}
           >
-            {byCharacterLabel}
+            {activeByCharacterLabel}
           </TabsTrigger>
           <TabsTrigger
             value="date"
@@ -89,7 +92,7 @@ export function MobileViewModeTabs({
             suppressHydrationWarning
             className={MOBILE_TAB_TRIGGER_CLASS}
           >
-            {byDateLabel}
+            {activeByDateLabel}
           </TabsTrigger>
         </TabsList>
       </Tabs>

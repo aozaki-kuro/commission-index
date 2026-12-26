@@ -29,13 +29,20 @@ const resolvedSummary = summary ?? buildHomeUpdateSummary(commissionData, active
       md:mt-10
     "
     >
-      <p class="mb-2">
+      <p
+        class="mb-2"
+        data-i18n="update.totalCommissions"
+        data-i18n-count={resolvedSummary.totalCommissions}
+        data-i18n-milestone={isMilestoneCommissionCount(resolvedSummary.totalCommissions)
+? 'true'
+: undefined}
+      >
         {messages.update.formatTotalCommissions(resolvedSummary.totalCommissions)}
         {isMilestoneCommissionCount(resolvedSummary.totalCommissions)
 ? ' 🎉'
 : ''}
       </p>
-      <p>{messages.update.noActiveUpdatesFound}</p>
+      <p data-i18n="update.noActiveUpdatesFound">{messages.update.noActiveUpdatesFound}</p>
     </div>
   )
 : (
@@ -47,7 +54,14 @@ const resolvedSummary = summary ?? buildHomeUpdateSummary(commissionData, active
         md:mt-10
       "
     >
-      <p class="mb-2">
+      <p
+        class="mb-2"
+        data-i18n="update.totalCommissions"
+        data-i18n-count={resolvedSummary.totalCommissions}
+        data-i18n-milestone={isMilestoneCommissionCount(resolvedSummary.totalCommissions)
+? 'true'
+: undefined}
+      >
         {messages.update.formatTotalCommissions(resolvedSummary.totalCommissions)}
         {isMilestoneCommissionCount(resolvedSummary.totalCommissions)
 ? ' 🎉'
@@ -55,7 +69,7 @@ const resolvedSummary = summary ?? buildHomeUpdateSummary(commissionData, active
       </p>
 
       <div class="flex items-baseline">
-        <p class="mr-2 shrink-0 whitespace-nowrap">{messages.update.lastUpdate}</p>
+        <p class="mr-2 shrink-0 whitespace-nowrap" data-i18n="update.lastUpdate">{messages.update.lastUpdate}</p>
         <div class="flex flex-col space-y-2">
           {
             resolvedSummary.entries.map(entry => (

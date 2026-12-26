@@ -24,7 +24,9 @@ const formattedDate = formatCommissionDate(commission.commissionDate)
 const isoDate = formattedDate.replaceAll('/', '-')
 const quotedDescription = `"${description}"`
 
-const creatorName = commission.creatorName?.trim() || messages.listing.anonymousCreator
+const trimmedCreatorName = commission.creatorName?.trim() ?? ''
+const isAnonymousCreator = !trimmedCreatorName
+const creatorName = trimmedCreatorName || messages.listing.anonymousCreator
 const partLabel = commission.partNumber == null
 ? null
 : messages.listing.formatPartLabel(commission.partNumber)
@@ -48,14 +50,14 @@ const rootClass = `flex w-full flex-wrap items-center gap-y-2 font-mono text-cap
         )
       : null}
 
-    <span>{creatorName}</span>
+    <span data-i18n={isAnonymousCreator ? 'listing.anonymousCreator' : undefined}>{creatorName}</span>
 
     {
       partLabel
 ? (
         <>
           <span class="mx-2 select-none md:mx-4">|</span>
-          <span data-commission-part-label>{partLabel}</span>
+          <span data-commission-part-label data-commission-part-number={commission.partNumber}>{partLabel}</span>
         </>
       )
 : null
@@ -84,7 +86,7 @@ const rootClass = `flex w-full flex-wrap items-center gap-y-2 font-mono text-cap
     {
       displayLinks.designLink
 ? (
-        <a href={displayLinks.designLink} class={COMMISSION_LINK_TEXT_CLASS} target="_blank">
+        <a href={displayLinks.designLink} data-i18n="listing.designLink" class={COMMISSION_LINK_TEXT_CLASS} target="_blank">
           {messages.listing.designLink}
         </a>
       )

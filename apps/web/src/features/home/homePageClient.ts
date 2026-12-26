@@ -151,7 +151,7 @@ export function mountHomePageClient({ deps: depsOverrides }: MountHomePageClient
     document.addEventListener('pointerdown', onEarlyInteraction, true)
     document.addEventListener('keydown', onEarlyInteraction, true)
     document.addEventListener('click', onEarlyInlineHamburgerClick, true)
-    // Inline script in Description.astro records taps that happened before astro:page-load; load immediately instead of waiting for idle.
+    // Inline script in Description.astro records taps that happened before mountHomePageClient runs; load immediately instead of waiting for idle.
     if (document.querySelector<HTMLElement>(INLINE_HAMBURGER_TOGGLE_SELECTOR)?.dataset.pendingOpen === 'true') {
       startDeferredLoad()
     }

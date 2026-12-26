@@ -70,7 +70,6 @@ import {
 } from '@features/home/search/searchQueryHelpers'
 import {
   getHomeUiState,
-  homeUiStore,
   setMobileMenuOpen,
   setSearchOpen,
   setSearchQuery,
@@ -134,6 +133,7 @@ const SUGGESTION_ITEM_CLASS = [
 ].join(' ')
 
 export interface KeywordBrowseSection {
+  kind?: 'active' | 'archived'
   label: string
   groups: KeywordBrowseGroup[]
 }
@@ -212,14 +212,41 @@ export function SearchSpotlightIsland({
   keywordBrowseSections = [],
   keywordBrowseArtists,
 }: SearchSpotlightIslandProps) {
-  const controls = useMemo(() => resolveHomeSearchControls(locale), [locale])
+  const storeLocale = useHomeUiState(state => state.locale)
+  const storeMessages = useHomeUiState(state => state.localeMessages)
+  const activeLocale = storeMessages
+    ? storeLocale
+    : locale
+  const controls = useMemo(() => resolveHomeSearchControls(activeLocale), [activeLocale])
+  const activeBrowseCharactersLabel = storeMessages?.controls.browseCharacters ?? keywordBrowseCharactersLabel
+  const activeBrowseSections = useMemo(
+    () => storeMessages
+      ? keywordBrowseSections.map(section => ({
+          ...section,
+          label: section.kind === 'archived'
+            ? storeMessages.controls.archivedCharacters
+            : section.kind === 'active'
+              ? storeMessages.controls.activeCharacters
+              : section.label,
+        }))
+      : keywordBrowseSections,
+    [keywordBrowseSections, storeMessages],
+  )
+  const activeBrowseArtists = useMemo(
+    () => keywordBrowseArtists
+      ? (storeMessages
+          ? { ...keywordBrowseArtists, label: storeMessages.controls.browseArtists }
+          : keywordBrowseArtists)
+      : undefined,
+    [keywordBrowseArtists, storeMessages],
+  )
   const featuredKeywordBatch = useMemo(
     () => computeFeaturedKeywordChips(featuredKeywords, suggestionAliasGroups),
     [featuredKeywords, suggestionAliasGroups],
   )
   const hasFeaturedKeywords = featuredKeywordBatch.length > 0
-  const hasBrowseSections = keywordBrowseSections.length > 0
-    || Boolean(keywordBrowseArtists && keywordBrowseArtists.creators.length > 0)
+  const hasBrowseSections = activeBrowseSections.length > 0
+    || Boolean(activeBrowseArtists && activeBrowseArtists.creators.length > 0)
 
   // Store subscription (synced into ref in layout effect so age-gate transitions never re-run the mount effect)
   const storeAgeGateOpen = useHomeUiState(state => state.ageGateOpen)
@@ -585,6 +612,11 @@ export function SearchSpotlightIsland({
     updateBarAndPanelUi,
   ])
 
+  const recomputeRef = useRef(recompute)
+  useIsomorphicLayoutEffect(() => {
+    recomputeRef.current = recompute
+  }, [recompute])
+
   const requestImmediateRecompute = useCallback(() => {
     if (disposedRef.current)
       return
@@ -601,10 +633,10 @@ export function SearchSpotlightIsland({
         return
       isRecomputingRef.current = true
       try {
-        recompute()
+        recomputeRef.current()
         if (isRerunRequestedRef.current) {
           isRerunRequestedRef.current = false
-          recompute()
+          recomputeRef.current()
         }
       }
       finally {
@@ -632,7 +664,7 @@ export function SearchSpotlightIsland({
       return
     }
     immediateRecomputeRafIdRef.current = requestAnimationFrame(runImmediateRecompute)
-  }, [recompute])
+  }, [])
 
   const scheduleRecompute = useCallback((options?: { immediate?: boolean }) => {
     if (disposedRef.current)
@@ -1184,7 +1216,6 @@ export function SearchSpotlightIsland({
     })
 
     spotlightTransitionRef.current = createSpotlightTransition({
-      trackAnimation: anim => homeUiStore.trackAnimation(anim),
       deferCleanup: true,
     })
 
@@ -1368,15 +1399,6 @@ export function SearchSpotlightIsland({
       setHtmlSearchPanelOpen(false)
     }
 
-    const unregisterSwap = homeUiStore.registerSwapCleanup(() => {
-      disposedRef.current = true
-      dialogOpenRef.current = false
-      isClosingRef.current = false
-      setDialogOpen(false)
-      setIsClosing(false)
-      cleanupTimersAndAnimations()
-    })
-
     // Replay pre-hydration interactions captured by CommissionSearchIsland.astro inline script.
     // Process pendingKeyword AND pendingOpen/storeOpenAtMount in sequence so tapping a chip and
     // then pressing ⌘K / Tags before hydration preserves both actions without dropping the open intent.
@@ -1421,7 +1443,6 @@ export function SearchSpotlightIsland({
 
     return () => {
       disposedRef.current = true
-      unregisterSwap()
       unsubStore()
       setFuseHydrationCallback(null)
       unsubViewMode()
@@ -1445,6 +1466,13 @@ export function SearchSpotlightIsland({
     requestSearchIndex,
     setHtmlSearchPanelOpen,
   ])
+
+  // Re-localize active search status/hidden-archived copy when locale changes in place.
+  useEffect(() => {
+    if (!storeMessages || !queryRef.current)
+      return
+    scheduleRecomputeRef.current({ immediate: true })
+  }, [storeMessages])
 
   // ==================== Derived render values ====================
 
@@ -1507,7 +1535,7 @@ export function SearchSpotlightIsland({
       id="commission-search"
       data-search-island="true"
       className="mt-4 mb-6 md:mt-4 md:mb-8 lg:mt-6 lg:mb-10"
-      data-locale={locale}
+      data-locale={activeLocale}
     >
       {/* Idle discovery row: compact rounded-lg Spotlight trigger + rounded-full featured tag pills. */}
       <div
@@ -1897,14 +1925,14 @@ export function SearchSpotlightIsland({
                           panelView.showTypingMode && 'hidden',
                         )}
                       >
-                        {keywordBrowseSections.length > 0 && (
+                        {activeBrowseSections.length > 0 && (
                           <div data-browse-column="true">
-                            {keywordBrowseCharactersLabel && (
-                              <h2 data-browse-heading="true">{keywordBrowseCharactersLabel}</h2>
+                            {activeBrowseCharactersLabel && (
+                              <h2 data-browse-heading="true">{activeBrowseCharactersLabel}</h2>
                             )}
-                            {keywordBrowseSections.map(section => (
-                              <section key={section.label}>
-                                {keywordBrowseCharactersLabel
+                            {activeBrowseSections.map(section => (
+                              <section key={section.kind ?? section.label}>
+                                {activeBrowseCharactersLabel
                                   ? <h3 className="sr-only">{section.label}</h3>
                                   : <h2 className="sr-only">{section.label}</h2>}
                                 <ul>
@@ -1998,11 +2026,11 @@ export function SearchSpotlightIsland({
                             ))}
                           </div>
                         )}
-                        {keywordBrowseArtists && keywordBrowseArtists.creators.length > 0 && (
+                        {activeBrowseArtists && activeBrowseArtists.creators.length > 0 && (
                           <div data-browse-column="true">
-                            <h2 data-browse-heading="true">{keywordBrowseArtists.label}</h2>
+                            <h2 data-browse-heading="true">{activeBrowseArtists.label}</h2>
                             <ul data-browse-artists="true">
-                              {keywordBrowseArtists.creators.map((creator) => {
+                              {activeBrowseArtists.creators.map((creator) => {
                                 const creatorLower = creator.trim().toLowerCase()
                                 const isCreatorActive = panelView.activePositiveTerms.has(creatorLower)
                                 return (

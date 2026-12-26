@@ -53,14 +53,27 @@ const legacyAnchorIds = new Set<string>()
       ? `© ${year} ${copyrightCreator} & Crystallize`
       : `${copyrightCreator} & Crystallize`
     // Same labels IllustratorInfo renders under the image; the copyright line above feeds only the notice.
+    const dateLabel = formatCommissionDate(commission.commissionDate)
     const imageAlt = buildCommissionImageAlt({
       characterName: character,
       creatorLabel: creator || messages.listing.anonymousCreator,
-      dateLabel: formatCommissionDate(commission.commissionDate),
+      dateLabel,
       partLabel: commission.partNumber == null
 ? null
 : messages.listing.formatPartLabel(commission.partNumber),
     })
+    const isAnonymousCreator = !creator
+    const i18nAnonYear = isAnonymousCreator
+      ? year
+      : undefined
+    const i18nAltMeta = isAnonymousCreator || commission.partNumber != null
+      ? {
+          char: character,
+          creator,
+          date: dateLabel,
+          part: commission.partNumber ?? undefined,
+        }
+      : undefined
     const sourceImage = resolveSourceImageByCommissionId(commission.id)
     const elementId = getCommissionEntryAnchorId(character, commission.publicId)
     const searchKey = buildCommissionSearchDomKey(entryAnchorPrefix, commission.publicId)
@@ -115,15 +128,21 @@ const legacyAnchorIds = new Set<string>()
               sourceImage={sourceImage}
               priority={priorityFirstImage && entryIndex === 0}
               eager={priorityFirstImage && entryIndex === 1}
+              i18nAnonYear={i18nAnonYear}
+              i18nAltMeta={i18nAltMeta}
             />
           )
 : (
             <div
               data-commission-image="true"
               data-commission-alt={altText}
+              data-i18n-anon-year={i18nAnonYear}
               class="relative"
             >
-              <div class="flex aspect-1280/525 items-center justify-center bg-gray-100 text-caption text-gray-600 dark:bg-gray-800 dark:text-gray-300">
+              <div
+                data-i18n="listing.sourceImageNotFound"
+                class="flex aspect-1280/525 items-center justify-center bg-gray-100 text-caption text-gray-600 dark:bg-gray-800 dark:text-gray-300"
+              >
                 {messages.listing.sourceImageNotFound}
               </div>
             </div>
