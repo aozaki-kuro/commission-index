@@ -1,7 +1,19 @@
 import type { AliasSuggestionItem, AliasSuggestionKind } from '@commission-index/domain'
 import type { RefObject } from 'react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { buttonStyles } from '../app/ui'
+import { Button } from '@commission-index/ui/button'
+import { Checkbox } from '@commission-index/ui/checkbox'
+import {
+  Dialog,
+  DialogClose,
+  DialogCloseButton,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@commission-index/ui/dialog'
+import { Spinner } from '@commission-index/ui/spinner'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useToast } from '../hooks/useToast'
 import { suggestAdminAliases } from '../lib/adminApi'
 import {
@@ -9,16 +21,7 @@ import {
   SUGGEST_BATCH_CHUNK_SIZE,
   SUGGESTION_SOURCE_LABELS,
 } from './aliasSuggestionUtils'
-import { DialogNoticeSlot, FloatingNotice } from './FloatingNotice'
-import {
-  Dialog,
-  DialogClose,
-  DialogCloseButton,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from './ui/dialog'
+import { DialogNoticeSlot, FloatingNotice, FloatingNoticeProvider } from './FloatingNotice'
 
 interface AliasSuggestionBatchSession {
   id: number
@@ -44,24 +47,33 @@ export function AliasSuggestionsDialog({
   returnFocusRef,
 }: AliasSuggestionsDialogProps) {
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog
+      open={open}
+      onOpenChange={(nextOpen, eventDetails) => {
+        if (!nextOpen && eventDetails.reason === 'outside-press') {
+          const target = eventDetails.event?.target
+          if (target instanceof Element && target.closest('[data-notice-viewport="toast"]') !== null) {
+            eventDetails.cancel()
+            return
+          }
+        }
+        onOpenChange(nextOpen)
+      }}
+    >
       <DialogContent
         className="h-[min(42rem,calc(100dvh-2rem))] max-h-[calc(100dvh-2rem)]"
-        onCloseAutoFocus={(event) => {
-          if (returnFocusRef?.current) {
-            event.preventDefault()
-            returnFocusRef.current.focus()
-          }
-        }}
+        finalFocus={() => returnFocusRef?.current ?? true}
       >
-        <AliasSuggestionsDialogBody
-          key={session.id}
-          open={open}
-          onOpenChange={onOpenChange}
-          kind={kind}
-          session={session}
-          onApply={onApply}
-        />
+        <FloatingNoticeProvider local>
+          <AliasSuggestionsDialogBody
+            key={session.id}
+            open={open}
+            onOpenChange={onOpenChange}
+            kind={kind}
+            session={session}
+            onApply={onApply}
+          />
+        </FloatingNoticeProvider>
       </DialogContent>
     </Dialog>
   )
@@ -74,6 +86,7 @@ function AliasSuggestionsDialogBody({
   session,
   onApply,
 }: Omit<AliasSuggestionsDialogProps, 'returnFocusRef'>) {
+  const checkboxId = useId()
   const toast = useToast()
   const [resultsByTerm, setResultsByTerm] = useState<Record<string, AliasSuggestionItem>>({})
   const [selectedTerms, setSelectedTerms] = useState<Set<string>>(() => new Set())
@@ -255,7 +268,7 @@ function AliasSuggestionsDialogBody({
   return (
     <>
       <DialogHeader>
-        <DialogTitle className="text-base font-semibold text-gray-900 dark:text-gray-100">
+        <DialogTitle>
           {dialogTitle}
         </DialogTitle>
         <DialogCloseButton />
@@ -273,15 +286,16 @@ function AliasSuggestionsDialogBody({
                 : `${selectedCount} of ${actionableTerms.length} selected`}
             </p>
             {actionableTerms.length > 1 && (
-              <button
+              <Button
                 type="button"
+                variant="ghost"
+                size="sm"
                 onClick={handleToggleAll}
-                className={buttonStyles.ghost}
               >
                 {allSelected
                   ? 'Clear'
                   : 'Select all'}
-              </button>
+              </Button>
             )}
           </div>
         </div>
@@ -300,25 +314,27 @@ function AliasSuggestionsDialogBody({
                     <span className="min-w-0 text-sm font-medium [overflow-wrap:anywhere] text-gray-700 dark:text-gray-300">
                       {term}
                     </span>
-                    <span className="shrink-0 text-xs text-gray-500 dark:text-gray-400">
-                      Checking…
+                    <span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-gray-500 dark:text-gray-400">
+                      <Spinner className="size-3.5 motion-reduce:animate-none" />
+                      <span>Checking…</span>
                     </span>
                   </div>
                 )
               }
 
               if (isActionable) {
+                const termLabelId = `${checkboxId}-${encodeURIComponent(term)}`
                 return (
                   <div key={term} className="py-3 first:pt-0 last:pb-0">
                     <label className="flex cursor-pointer items-start gap-3">
-                      <input
-                        type="checkbox"
+                      <Checkbox
                         checked={selectedTerms.has(term)}
-                        onChange={() => handleToggleTerm(term)}
-                        className="mt-1 size-4 shrink-0 rounded border-gray-300 accent-gray-900 focus-visible:outline-2 focus-visible:outline-offset-2 dark:border-gray-700 dark:accent-gray-100"
+                        onCheckedChange={() => handleToggleTerm(term)}
+                        aria-labelledby={termLabelId}
+                        className="mt-0.5 pointer-coarse:-my-3 pointer-coarse:-ml-3"
                       />
                       <span className="min-w-0 flex-1 space-y-0.5">
-                        <span className="block text-sm font-medium [overflow-wrap:anywhere] text-gray-900 dark:text-gray-100">
+                        <span id={termLabelId} className="block text-sm font-medium [overflow-wrap:anywhere] text-gray-900 dark:text-gray-100">
                           {term}
                         </span>
                         <span className="block text-sm font-medium [overflow-wrap:anywhere] text-emerald-700 dark:text-emerald-300">
@@ -358,13 +374,14 @@ function AliasSuggestionsDialogBody({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span>{errorNotice}</span>
             {remainingTerms.length > 0 && !isRunning && (
-              <button
+              <Button
                 type="button"
+                variant="secondary"
+                size="sm"
                 onClick={handleRetryRemaining}
-                className={buttonStyles.secondary}
               >
                 Retry remaining
-              </button>
+              </Button>
             )}
           </div>
         </FloatingNotice>
@@ -375,26 +392,24 @@ function AliasSuggestionsDialogBody({
         </FloatingNotice>
       )}
 
-      <footer className="flex shrink-0 items-center justify-end gap-3 border-t border-gray-200 px-5 py-4 dark:border-gray-800">
-        <DialogClose asChild>
-          <button
-            type="button"
-            className={`${buttonStyles.secondary} min-w-20 shrink-0`}
-          >
-            Cancel
-          </button>
+      <DialogFooter className="flex-row items-center justify-end gap-3 px-5 py-4">
+        <DialogClose
+          render={<Button type="button" variant="secondary" className="min-w-20 shrink-0" />}
+        >
+          Cancel
         </DialogClose>
-        <button
+        <Button
           type="button"
+          variant="default"
           onClick={handleApply}
           disabled={isRunning || selectedCount === 0}
-          className={`${buttonStyles.primary} min-w-40 shrink-0 tabular-nums`}
+          className="min-w-40 shrink-0 tabular-nums"
         >
           {`Apply ${selectedCount} ${selectedCount === 1
             ? 'suggestion'
             : 'suggestions'}`}
-        </button>
-      </footer>
+        </Button>
+      </DialogFooter>
     </>
   )
 }

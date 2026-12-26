@@ -333,7 +333,7 @@ test('exact 1280x525 uploads skip cropper in create and edit, transparent flatte
   const character = page.locator('[data-character-section]').first()
   await character.locator('[data-commission-id]').first().click()
 
-  const editDialog = page.getByRole('dialog')
+  const editDialog = page.locator('[role="dialog"]:not([data-slot="toast-root"])')
   await editDialog.locator('input[type="file"]').setInputFiles({
     buffer: exactPng,
     mimeType: 'image/png',
@@ -349,13 +349,18 @@ async function instrumentCropExitEvents(page: Page) {
   await page.evaluate(() => {
     const events: string[] = []
     Object.assign(window, { cropExitEvents: events })
-    document.addEventListener('animationend', (event) => {
+    document.addEventListener('transitionrun', (event) => {
+      if (event.propertyName !== 'opacity') {
+        return
+      }
       const target = event.target as HTMLElement
       const isOverlay = target.getAttribute('data-dialog-overlay') === 'crop'
-      if (isOverlay && event.animationName === 'dialog-overlay-out') {
+      const isCropContent = target.getAttribute('data-slot') === 'dialog-content'
+        && target.getAttribute('data-dialog-variant') === 'crop'
+      if (isOverlay) {
         events.push('overlay')
       }
-      else if (!isOverlay && event.animationName === 'dialog-crop-content-out') {
+      else if (isCropContent) {
         events.push('content')
       }
     })
@@ -441,7 +446,7 @@ test('crop lifecycle create no-preference Use image', async ({ page }) => {
   const crop = page.getByRole('dialog', { name: /Crop source image/ })
   await expect(crop.getByRole('button', { name: 'Use image' })).toBeEnabled()
   await page.mouse.click(5, 5)
-  await expect(crop).toHaveAttribute('data-state', 'open')
+  await expect(crop).toHaveAttribute('data-open', '')
   await crop.getByRole('button', { name: 'Rotate image left 90 degrees' }).click()
   await expect(page.getByLabel('Image rotation')).toHaveText('-90°')
 
@@ -451,7 +456,7 @@ test('crop lifecycle create no-preference Use image', async ({ page }) => {
   await expect(page.locator('[data-dialog-overlay="crop"]')).toHaveCount(0)
   const events = await page.evaluate(() => (window as unknown as { cropExitEvents: string[] }).cropExitEvents)
   expect(events.sort()).toEqual(['content', 'overlay'])
-  await expect(page.getByRole('dialog')).toHaveCount(1)
+  await expect(page.locator('[role="dialog"]:not([data-slot="toast-root"])')).toHaveCount(1)
   expect(await input.evaluate((element: HTMLInputElement) => element.files?.[0]?.type)).toBe('image/jpeg')
 })
 
@@ -479,7 +484,7 @@ test('crop lifecycle edit reduce Escape and Use image', async ({ page }) => {
   await expect(crop).toHaveCount(0)
   await expect(page.locator('[data-dialog-overlay="crop"]')).toHaveCount(0)
   expect(await page.evaluate(() => (window as unknown as { cropExitEvents: string[] }).cropExitEvents)).toEqual([])
-  await expect(page.getByRole('dialog')).toHaveCount(1)
+  await expect(page.locator('[role="dialog"]:not([data-slot="toast-root"])')).toHaveCount(1)
 
   await input.setInputFiles({
     buffer: await createTestSourceImage(page),

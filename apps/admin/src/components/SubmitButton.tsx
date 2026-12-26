@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
+import { Button } from '@commission-index/ui/button'
 import { useFormStatus } from 'react-dom'
-import { buttonStyles } from '../app/ui'
 
 interface SubmitButtonProps {
   children: ReactNode
@@ -14,12 +14,12 @@ export function SubmitButton({
   const { pending } = useFormStatus()
 
   return (
-    <button
+    <Button
       type="submit"
       disabled={pending || disabled}
-      className={`${buttonStyles.primary} min-w-[150px] shrink-0 whitespace-nowrap`}
+      className="min-w-[150px] shrink-0 whitespace-nowrap"
     >
       {pending ? 'Saving…' : children}
-    </button>
+    </Button>
   )
 }

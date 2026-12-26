@@ -1,4 +1,5 @@
 import { HAMBURGER_MENU_MOUNTED_CHANGE_EVENT, HAMBURGER_MENU_OPEN_CHANGE_EVENT } from '@features/home/events'
+import { getHomeUiState, setFloatingSearchVisible } from '@features/home/store/homeUiStoreCore'
 import { isAgeGateOpen } from '@features/home/warning/ageGate'
 
 const HAMBURGER_SELECTOR = '[data-mobile-hamburger="true"]'
@@ -13,6 +14,9 @@ const DIRECTION_THRESHOLD_PX = 8
 const ALWAYS_SHOWN_TOP_PX = 16
 const BOTTOM_TOLERANCE_PX = 1
 
+// Prevent duplicate listener attachment when both the hydrated mobile island and deferred mounts invoke this helper.
+const mountedRoots = new WeakSet<HTMLElement>()
+
 interface MountFloatingButtonsAutoHideOptions {
   win?: Window
   doc?: Document
@@ -26,8 +30,10 @@ export function mountFloatingButtonsAutoHide({
   const primaryAnchor = doc.querySelector<HTMLElement>(SEARCH_BROWSE_TRIGGER_SELECTOR)
   const fallbackAnchor = doc.querySelector<HTMLElement>(SEARCH_SECTION_SELECTOR)
   const topControlAnchor = primaryAnchor ?? fallbackAnchor
-  if (!hamburger)
+  if (!hamburger || mountedRoots.has(hamburger))
     return () => {}
+
+  mountedRoots.add(hamburger)
 
   const desktopMedia = typeof win.matchMedia === 'function'
     ? win.matchMedia(DESKTOP_MEDIA_QUERY)
@@ -70,10 +76,9 @@ export function mountFloatingButtonsAutoHide({
 
   const syncSearchVisible = (focusTarget: EventTarget | null = doc.activeElement) => {
     const topVisible = isTopControlNotScrolledPast()
-    hamburger.toggleAttribute(
-      SEARCH_VISIBLE_ATTRIBUTE,
-      topVisible && !isHamburgerOpen() && !hasRootKeyboardFocus(focusTarget),
-    )
+    const nextSearchVisible = topVisible && !isHamburgerOpen() && !hasRootKeyboardFocus(focusTarget)
+    hamburger.toggleAttribute(SEARCH_VISIBLE_ATTRIBUTE, nextSearchVisible)
+    setFloatingSearchVisible(nextSearchVisible)
   }
 
   const setHidden = (hidden: boolean) => {
@@ -99,7 +104,7 @@ export function mountFloatingButtonsAutoHide({
     // keyboard-originated focus may pin; otherwise one toggle tap would disable auto-hide for good.
     if (activeEl && hamburger.contains(activeEl) && activeEl.matches(':focus-visible'))
       return true
-    return isAgeGateOpen(doc)
+    return isAgeGateOpen(doc) || getHomeUiState().ageGateOpen
   }
 
   const update = () => {
@@ -197,5 +202,6 @@ export function mountFloatingButtonsAutoHide({
   return () => {
     desktopMedia?.removeEventListener?.('change', onDesktopMediaChange)
     detachMobile()
+    mountedRoots.delete(hamburger)
   }
 }

@@ -1,4 +1,6 @@
 ---
+import { MobileViewModeTabs as MobileViewModeTabsIsland } from './MobileViewModeTabsIsland'
+
 interface MobileViewModeTabsProps {
   byCharacterLabel: string
   byDateLabel: string
@@ -14,65 +16,26 @@ const { byCharacterLabel, byDateLabel } = Astro.props as MobileViewModeTabsProps
     lg:hidden
   "
 >
-  <div class="relative flex items-end gap-0">
-    <span
-      aria-hidden="true"
-      class="
-        absolute inset-x-0 bottom-0 h-px bg-gray-300/80
-        dark:bg-gray-700
-      "
-    />
-
-    <button
-      type="button"
-      data-mobile-view-mode-toggle="true"
-      data-view-mode="character"
-      aria-pressed="true"
-      class="
-        relative px-2 pt-1 pb-2 text-sm/5 text-gray-700 no-underline
-        transition-[color,opacity]
-        hover:opacity-70
-        focus-visible:outline-2 focus-visible:outline-offset-2
-        focus-visible:outline-gray-500
-        dark:focus-visible:outline-gray-400
-        dark:text-gray-300
-      "
-    >
-      <span>{byCharacterLabel}</span>
-      <span
-        data-mobile-view-mode-indicator
-        aria-hidden="true"
-        class="
-          absolute bottom-0 left-0 h-px w-full origin-left scale-x-100 rounded-full
-          bg-current opacity-100 transition-[scale,opacity] duration-200
-        "
-      />
-    </button>
-
-    <button
-      type="button"
-      data-mobile-view-mode-toggle="true"
-      data-view-mode="timeline"
-      aria-pressed="false"
-      class="
-        relative px-2 pt-1 pb-2 text-sm/5 text-gray-500 no-underline
-        transition-[color,opacity]
-        hover:opacity-70
-        focus-visible:outline-2 focus-visible:outline-offset-2
-        focus-visible:outline-gray-500
-        dark:focus-visible:outline-gray-400
-        dark:text-gray-400
-      "
-    >
-      <span>{byDateLabel}</span>
-      <span
-        data-mobile-view-mode-indicator
-        aria-hidden="true"
-        class="
-          absolute bottom-0 left-0 h-px w-full origin-left scale-x-0 rounded-full
-          bg-current opacity-0 transition-[scale,opacity] duration-200
-        "
-      />
-    </button>
-  </div>
+  <MobileViewModeTabsIsland
+    client:idle
+    byCharacterLabel={byCharacterLabel}
+    byDateLabel={byDateLabel}
+  />
 </div>
+{/* Capture taps before client:idle hydrates MobileViewModeTabs so tapping before hydration switches view mode seamlessly. */}
+<script is:inline data-astro-rerun>
+document.querySelector('[data-mobile-view-tabs="true"]')?.addEventListener('click', (event) => {
+  if (document.documentElement.dataset.ageGateOpen === 'true')
+    return
+  const root = event.currentTarget
+  if (!(root instanceof HTMLElement) || root.dataset.mobileViewTabsReady === 'true')
+    return
+  const target = event.target
+  if (!(target instanceof Element))
+    return
+  const button = target.closest('[data-mobile-view-mode-toggle="true"]')
+  const mode = button?.getAttribute('data-view-mode')
+  if (mode === 'character' || mode === 'timeline')
+    root.dataset.pendingViewMode = mode
+})
+</script>

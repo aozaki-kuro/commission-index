@@ -6,9 +6,9 @@ import type {
 import type { ChangeEvent, DragEvent, ReactNode } from 'react'
 import type { FormState } from '../../lib/formState'
 import type { CropEditorState } from '../../lib/imageCrop'
+import { Button } from '@commission-index/ui/button'
 import { IconCrop, IconPhotoUp } from '@tabler/icons-react'
 import { useActionState, useEffect, useMemo, useRef, useState } from 'react'
-import { buttonStyles } from '../../app/ui'
 import { useSourceImagePicker } from '../../hooks/useSourceImagePicker'
 import { useToast } from '../../hooks/useToast'
 import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard'
@@ -506,13 +506,14 @@ export function AddCommissionForm({
                     flex aspect-1280/525 w-full cursor-pointer flex-col items-center
                     justify-center gap-2 rounded-xl px-4 text-center transition
                     focus-visible:outline-2 focus-visible:outline-offset-2
+                    focus-visible:outline-gray-500 dark:focus-visible:outline-gray-400
                     disabled:cursor-not-allowed disabled:opacity-50
                     ${isDropTarget
                   ? 'border-2 border-dashed border-gray-500 bg-gray-100 text-gray-900 dark:border-gray-400 dark:bg-gray-800/80 dark:text-gray-100'
                   : 'border border-dashed border-gray-300 bg-gray-50/90 text-gray-600 hover:border-gray-400 hover:bg-gray-100/80 hover:text-gray-900 dark:border-gray-700 dark:bg-gray-900/40 dark:text-gray-300 dark:hover:border-gray-500 dark:hover:bg-gray-800/60 dark:hover:text-gray-100'}
                   `}
                 >
-                  <span className="admin-surface inline-flex size-10 items-center justify-center rounded-full border border-gray-200 text-gray-600 dark:border-gray-800 dark:text-gray-300">
+                  <span className="inline-flex size-10 items-center justify-center rounded-full border border-gray-200 bg-white text-gray-600 dark:border-gray-800 dark:bg-gray-900 dark:text-gray-300">
                     <IconPhotoUp className="size-5" stroke={1.8} aria-hidden="true" />
                   </span>
                   <span className="text-sm font-medium">
@@ -600,13 +601,14 @@ export function AddCommissionForm({
       >
         {onCancel
           ? (
-              <button
+              <Button
                 type="button"
+                variant="secondary"
                 onClick={onCancel}
-                className={`${buttonStyles.secondary} min-w-20 shrink-0`}
+                className="min-w-20 shrink-0"
               >
                 Cancel
-              </button>
+              </Button>
             )
           : null}
         <SubmitButton disabled={bootstrapState !== 'ready' || isInspectingImage}>Save commission</SubmitButton>

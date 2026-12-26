@@ -22,8 +22,6 @@ const INLINE_HAMBURGER_TOGGLE_SELECTOR = '[data-mobile-hamburger-inline-toggle="
 type DeferredMountName = keyof DeferredMounts
 
 const DEFERRED_MOUNT_ORDER: readonly DeferredMountName[] = [
-  'mountSidebarNavEnhancer',
-  'mountMobileHamburgerMenu',
   'mountMobileViewModeTabs',
   'mountUnpublishedInterestButtons',
   'mountFloatingButtonsAutoHide',

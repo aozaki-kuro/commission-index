@@ -256,7 +256,7 @@ test('legacy /create redirect and create/edit drawers align fields, float notice
   // Open Edit drawer directly from the expanded gallery: verify short ID placement, alignment, part toggle, floating error, and backdrop discard with menu open.
   const firstSection = page.locator('[data-character-section]').first()
   await firstSection.locator('[data-commission-id]').click()
-  const editDialog = page.getByRole('dialog')
+  const editDialog = page.locator('[role="dialog"]:not([data-slot="toast-root"])')
   await page.evaluate(() => document.fonts.ready)
 
   const identity = editDialog.locator('[data-commission-public-id]')
@@ -284,11 +284,15 @@ test('legacy /create redirect and create/edit drawers align fields, float notice
   expect(await relativeBox(save)).toEqual(saveBefore)
   await editDialog.getByRole('button', { name: 'Dismiss notification' }).click()
 
-  // Dirty edit + open Character menu + backdrop click prompts discard confirmation.
+  // Dirty edit + open Character menu: outside press closes Select first (topmost layer),
+  // then backdrop click prompts discard confirmation.
   await character.click()
   await page.getByRole('option', { name: 'Character 2', exact: true }).click()
   await character.click()
   await expect(page.getByRole('listbox')).toBeVisible()
+  await page.mouse.click(backdropClick.position.x, backdropClick.position.y)
+  await expect(page.getByRole('listbox')).toBeHidden()
+  await expect(editDialog).toBeVisible()
   await page.locator('[data-dialog-overlay="sheet"]').click(backdropClick)
   const confirmation = page.getByRole('alertdialog', { name: 'Discard unsaved changes?' })
   await expect(confirmation.getByRole('button', { name: 'Keep editing' })).toBeFocused()
@@ -371,7 +375,7 @@ test('cold character sections, character filter, and orthogonal search preserve 
   await expect(matchCard).toHaveCount(1)
   expect(control.characterRequests).toBe(0)
   await matchCard.click()
-  await expect(page.getByRole('dialog')).toBeVisible()
+  await expect(page.locator('[role="dialog"]:not([data-slot="toast-root"])')).toBeVisible()
   expect(control.characterRequests).toBe(0)
 })
 
@@ -384,9 +388,11 @@ test('normal motion retains page and dialog animations', async ({ page }) => {
   await expect(page.locator('#admin-content > div')).toHaveCSS('animation-name', 'tabFade')
   const first = page.locator('[data-character-section]').first()
   await first.locator('[data-commission-id]').click()
-  await expect(page.getByRole('dialog')).toHaveCSS('animation-name', 'dialog-content-in')
+  const editDialog = page.locator('[role="dialog"]:not([data-slot="toast-root"])')
+  await expect(editDialog).toHaveCSS('transition-property', /opacity.*scale|scale.*opacity/)
+  await expect(editDialog).toHaveCSS('transition-duration', '0.2s')
   await page.emulateMedia({ reducedMotion: 'reduce' })
-  await expect(page.getByRole('dialog')).toHaveCSS('animation-name', 'none')
+  await expect(editDialog).toHaveCSS('transition-property', 'none')
 })
 
 test('reload restores a long-list anchor after delayed data without another scroll jump', async ({ page }) => {
@@ -528,7 +534,7 @@ test('character manager rename cancel, archive reorder roundtrip, menu stacking,
 
   // Short mobile viewport (320×568) at 200% text zoom keeps the scrollable body usable, last row actions reachable, and Done clickable.
   await page.setViewportSize({ width, height: 568 })
-  const scrollBodyHeight = await managerDialog.locator('.overflow-y-auto').evaluate(element => element.clientHeight)
+  const scrollBodyHeight = await managerDialog.locator('.overflow-y-auto:not([data-notice-viewport])').evaluate(element => element.clientHeight)
   expect(scrollBodyHeight).toBeGreaterThanOrEqual(100)
   const lastRowActions = secondRow.getByRole('button', { name: /^More actions for / })
   await lastRowActions.scrollIntoViewIfNeeded()

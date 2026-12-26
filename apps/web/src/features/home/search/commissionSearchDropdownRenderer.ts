@@ -45,7 +45,9 @@ const BADGE_CLASS = [
 
 const DROPDOWN_ITEM_BASE_CLASS = [
   'relative flex cursor-pointer rounded-lg',
-  'text-sm outline-none select-none',
+  'text-sm select-none',
+  'focus-visible:outline-2 focus-visible:outline-offset-2',
+  'focus-visible:outline-gray-500 dark:focus-visible:outline-gray-400',
   'data-[disabled=true]:pointer-events-none',
   'data-[disabled=true]:opacity-50',
   'px-3 py-2 text-gray-700',

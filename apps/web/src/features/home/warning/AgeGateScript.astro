@@ -1,5 +1,6 @@
 ---
 import { getHomeLocaleMessages, normalizeHomeLocale } from '@features/home/i18n/homeLocale'
+import { AgeGateDialog } from './AgeGateDialog'
 
 interface AgeGateScriptProps {
   locale?: string
@@ -7,47 +8,36 @@ interface AgeGateScriptProps {
 
 const { locale } = Astro.props as AgeGateScriptProps
 const messages = getHomeLocaleMessages(normalizeHomeLocale(locale))
-// No server `aria-hidden` on the root: the pre-paint script can show the gate before the mount runs, and a
-// visible gate must not be hidden from assistive tech. Closed, the `hidden` class (display: none) already
-// removes it from the accessibility tree; the mount sets `aria-hidden` once it owns the state.
+// Static frame-0 pre-paint shield: renders opaque immediately when HomePage.astro's inline head
+// script sets `html[data-age-gate-initial="open"]`, then hands off seamlessly to the `client:idle`
+// Base UI AlertDialog island with identical monochrome layout and crystal mark (zero flash, zero
+// eager React/Base UI modulepreload ahead of the LCP image).
 ---
 
 <div
-  data-age-gate-root
-  data-state="closed"
+  data-age-gate-shield="true"
   class="fixed inset-0 z-90 hidden items-center justify-center p-4"
 >
   <div
     data-age-gate-overlay
-    class="
-      absolute inset-0 z-0 bg-black/25 opacity-0 backdrop-blur-xl
-      data-[state=closed]:animate-[dialog-overlay-out_200ms_ease-in]
-      data-[state=closed]:opacity-0
-      data-[state=open]:animate-[dialog-overlay-in_300ms_ease-out]
-      data-[state=open]:opacity-100
-      dark:bg-white/5
-    "
+    class="absolute inset-0 z-0 bg-black/25 backdrop-blur-xl dark:bg-white/5"
   />
 
   <section
     role="alertdialog"
     aria-modal="true"
-    aria-labelledby="age-gate-title"
-    aria-describedby="age-gate-description"
-    class="
-      relative z-10 w-full max-w-md overflow-hidden rounded-2xl border-none
-      bg-white p-6 text-left opacity-0 shadow-xl
-      data-[state=closed]:animate-[dialog-content-out_200ms_ease-in]
-      data-[state=closed]:opacity-0
-      data-[state=open]:scale-100
-      data-[state=open]:animate-[dialog-content-in_300ms_ease-out]
-      data-[state=open]:opacity-100
-      dark:bg-gray-900 dark:ring-1 dark:ring-white/10
-    "
+    aria-labelledby="age-gate-shield-title"
+    aria-describedby="age-gate-shield-description"
     data-age-gate-panel
-    data-state="closed"
+    class="
+      relative z-10 flex max-h-[calc(100dvh-2rem)] w-full max-w-md flex-col
+      overflow-y-auto overscroll-contain rounded-2xl border border-gray-200/80
+      bg-white p-6 text-center text-gray-900 shadow-[0_20px_50px_rgba(0,0,0,0.2)]
+      dark:border-gray-800 dark:bg-gray-900 dark:text-gray-100
+      dark:shadow-[0_24px_60px_rgba(0,0,0,0.55)]
+    "
   >
-    <div class="flex items-center justify-center">
+    <div class="mb-2 flex items-center justify-center">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="88" height="88" aria-hidden="true" class="select-none">
         <path fill="#9D3757" d="M32 9L52 24L44 47H20L12 24L32 9Z" />
         <path fill="#C15779" d="M32 9L44 24H20L32 9Z" />
@@ -55,40 +45,37 @@ const messages = getHomeLocaleMessages(normalizeHomeLocale(locale))
       </svg>
     </div>
 
-    <h2
-      id="age-gate-title"
-      class="
-        mt-2 text-center text-lg/6 font-bold text-gray-900 select-none
-        dark:text-gray-100
-      "
-    >
-      {messages.warning.title}
-    </h2>
-    <p id="age-gate-description" class="sr-only">{messages.warning.srDescription}</p>
+    <div class="flex flex-col items-center gap-2 text-center">
+      <h2
+        id="age-gate-shield-title"
+        class="text-center text-lg/6 font-bold text-gray-900 select-none dark:text-gray-100"
+      >
+        {messages.warning.title}
+      </h2>
+      <p
+        id="age-gate-shield-description"
+        class="text-center text-sm text-gray-500 select-none dark:text-gray-400"
+      >
+        <span class="sr-only">{messages.warning.srDescription}</span>
+        {messages.warning.contentLine1}
+        <br />
+        {messages.warning.contentLine2}
+      </p>
+    </div>
 
-    <p class="
-      mt-2 text-center text-sm text-gray-500 select-none
-      dark:text-gray-400
-    "
-    >
-      {messages.warning.contentLine1}
-      <br />
-      {messages.warning.contentLine2}
-    </p>
-
-    <div class="mt-4 flex items-center justify-center gap-3">
+    <div class="mt-5 flex flex-row flex-wrap items-center justify-center gap-3">
       <button
         type="button"
         data-age-gate-confirm
         class="
-          inline-flex h-9 items-center justify-center rounded-md border
-          border-transparent bg-blue-100 px-4 py-2 text-caption
-          font-semibold text-blue-900 transition-colors
-          hover:bg-blue-200
+          inline-flex h-9 shrink-0 items-center justify-center rounded-lg border
+          border-transparent bg-gray-900 px-3.5 text-sm font-medium
+          whitespace-nowrap text-white select-none transition-colors
+          hover:bg-gray-800
           focus-visible:outline-2 focus-visible:outline-offset-2
           focus-visible:outline-gray-500
-          dark:bg-blue-900/40 dark:text-blue-100
-          dark:hover:bg-blue-900/55
+          pointer-coarse:min-h-11
+          dark:bg-gray-100 dark:text-gray-950 dark:hover:bg-gray-200
           dark:focus-visible:outline-gray-400
         "
       >
@@ -99,14 +86,15 @@ const messages = getHomeLocaleMessages(normalizeHomeLocale(locale))
         type="button"
         data-age-gate-leave
         class="
-          inline-flex h-9 items-center justify-center rounded-md border
-          border-transparent bg-red-100 px-4 py-2 text-caption
-          font-semibold text-red-900 transition-colors
-          hover:bg-red-200
+          inline-flex h-9 shrink-0 items-center justify-center rounded-lg border
+          border-gray-300/80 bg-gray-900/5 px-3.5 text-sm font-medium
+          whitespace-nowrap text-gray-800 select-none transition-colors
+          hover:border-gray-400 hover:bg-gray-900/8
           focus-visible:outline-2 focus-visible:outline-offset-2
           focus-visible:outline-gray-500
-          dark:bg-red-900/40 dark:text-red-100
-          dark:hover:bg-red-900/55
+          pointer-coarse:min-h-11
+          dark:border-gray-700 dark:bg-white/8 dark:text-gray-200
+          dark:hover:border-gray-500 dark:hover:bg-white/12
           dark:focus-visible:outline-gray-400
         "
       >
@@ -116,18 +104,21 @@ const messages = getHomeLocaleMessages(normalizeHomeLocale(locale))
   </section>
 </div>
 
+<AgeGateDialog client:idle messages={messages.warning} />
+
 <style is:global>
   /* Pre-paint state: the inline script in HomePage.astro sets the attribute before first paint so
-     the gate is already opaque in the first frame. Unlayered rules beat the Tailwind utilities. */
-  html[data-age-gate-initial='open'] [data-age-gate-root] {
+     the static shield is already opaque in frame 0 until AgeGateDialog adopts state on idle.
+     While adopting, suppress the Base UI portal enter transition so handoff has zero flicker. */
+  html[data-age-gate-initial='open'] [data-age-gate-shield='true'] {
     display: flex;
   }
 
-  html[data-age-gate-initial='open'] [data-age-gate-overlay],
-  html[data-age-gate-initial='open'] [data-age-gate-panel] {
+  html[data-age-gate-initial='open'] [data-age-gate-root],
+  html[data-age-gate-initial='open'] [data-slot='alert-dialog-backdrop'] {
+    transition: none;
     opacity: 1;
     scale: 1;
-    animation: none;
   }
 
   /* Keep mobile floating roots hidden while the age gate is shown, including before deferred mounts hydrate. */

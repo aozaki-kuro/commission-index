@@ -1,3 +1,4 @@
+import { Button } from '@commission-index/ui/button'
 import { useState } from 'react'
 import { FloatingNotice } from './FloatingNotice'
 
@@ -25,19 +26,21 @@ function BootstrapError({ errorMessage, isLoading, hasPayload, onRetry }: AdminB
   return (
     <FloatingNotice tone="error" onDismiss={() => setDismissed(true)}>
       <details>
-        <summary className="cursor-pointer font-medium focus-visible:outline-2 focus-visible:outline-offset-2">
+        <summary className="cursor-pointer rounded-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gray-500 dark:focus-visible:outline-gray-400">
           {hasPayload ? 'Refresh failed. Showing saved data.' : 'Admin data could not be loaded.'}
         </summary>
         <p className="mt-2 whitespace-pre-wrap text-xs text-inherit">{errorMessage}</p>
       </details>
-      <button
+      <Button
         type="button"
+        variant="link"
+        size="xs"
         onClick={onRetry}
         disabled={isLoading}
-        className="mt-2 rounded-sm font-medium underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2 disabled:opacity-50"
+        className="mt-2 text-inherit decoration-current/60 pointer-coarse:min-h-11"
       >
         {isLoading ? 'Retrying…' : 'Try again'}
-      </button>
+      </Button>
     </FloatingNotice>
   )
 }

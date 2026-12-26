@@ -286,14 +286,17 @@ describe('commission manager flattened gallery, filter, search, and refresh safe
       ...document.querySelectorAll<HTMLElement>('[role="option"]'),
     ].find(item => item.textContent?.trim().startsWith(optionPrefix))
     expect(option).toBeDefined()
-    await act(async () => option!.click())
+    await act(async () => {
+      option!.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }))
+      option!.click()
+    })
   }
 
   const clickMenuItem = async (triggerSelector: string, itemLabel: string) => {
     await act(async () => dom.container.querySelector<HTMLButtonElement>(triggerSelector)!.click())
     await act(async () => [
-      ...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
-    ].find(b => b.textContent?.trim() === itemLabel)!.click())
+      ...document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+    ].find(item => item.textContent?.trim() === itemLabel)!.click())
   }
 
   const triggerKeywordReplace = async () => {

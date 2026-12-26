@@ -1,9 +1,42 @@
 import process from 'node:process'
+import react from '@astrojs/react'
 import tailwindcss from '@tailwindcss/vite'
 import icon from 'astro-icon'
 import { defineConfig, fontProviders, sharpImageService } from 'astro/config'
 import { assetsPipelineIntegration } from './server/assetsPipelineAstro'
 import { DEFAULT_WEB_LOCALE, WEB_LOCALES } from './src/config/locales'
+
+const REACT_VENDOR_PACKAGES = new Set([
+  'react',
+  'react-dom',
+  'scheduler',
+  'use-sync-external-store',
+  '@astrojs/react',
+  '@astrojs/react-renderer',
+])
+
+const UI_VENDOR_PACKAGES = new Set([
+  '@tabler/icons-react',
+  'class-variance-authority',
+  'clsx',
+  'tailwind-merge',
+  'tabbable',
+])
+
+function getNodeModulePackageName(id: string): string | null {
+  const normalized = id.replaceAll('\\', '/')
+  const marker = '/node_modules/'
+  const markerIndex = normalized.lastIndexOf(marker)
+  if (markerIndex === -1)
+    return null
+  const rest = normalized.slice(markerIndex + marker.length)
+  const [first, second] = rest.split('/')
+  if (!first)
+    return null
+  if (first.startsWith('@') && second)
+    return `${first}/${second}`
+  return first
+}
 
 export default defineConfig({
   output: 'static',
@@ -72,6 +105,7 @@ export default defineConfig({
   ],
 
   integrations: [
+    react(),
     icon(),
     assetsPipelineIntegration(),
   ],
@@ -83,16 +117,43 @@ export default defineConfig({
       tsconfigPaths: true,
     },
     optimizeDeps: {
-      include: ['fuse.js'],
+      include: [
+        'fuse.js',
+        'react',
+        'react-dom',
+        'react-dom/client',
+        'react/jsx-runtime',
+        'react/jsx-dev-runtime',
+        '@commission-index/ui > @base-ui/react/alert-dialog',
+        '@commission-index/ui > @base-ui/react/button',
+        '@commission-index/ui > @base-ui/react/collapsible',
+        '@commission-index/ui > @base-ui/react/combobox',
+        '@commission-index/ui > @base-ui/react/dialog',
+        '@commission-index/ui > @base-ui/react/tabs',
+        '@commission-index/ui > class-variance-authority',
+        '@commission-index/ui > clsx',
+        '@commission-index/ui > tailwind-merge',
+        '@tabler/icons-react',
+      ],
     },
     build: {
       rolldownOptions: {
         output: {
           manualChunks: (id) => {
-            if (!id.includes('node_modules'))
+            const pkg = getNodeModulePackageName(id)
+            if (!pkg)
               return
-            if (id.includes('fuse.js'))
+            if (pkg === 'fuse.js')
               return 'vendor-search'
+            if (REACT_VENDOR_PACKAGES.has(pkg))
+              return 'vendor-react'
+            if (
+              UI_VENDOR_PACKAGES.has(pkg)
+              || pkg.startsWith('@base-ui/')
+              || pkg.startsWith('@floating-ui/')
+            ) {
+              return 'vendor-ui'
+            }
             return 'vendor'
           },
         },

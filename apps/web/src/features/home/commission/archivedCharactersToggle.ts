@@ -9,6 +9,7 @@ import {
   persistReloadArchivedCharactersVisibility,
   readSavedArchivedCharactersVisibility,
 } from '@features/home/commission/archivedCharactersState'
+import { homeUiStore } from '@features/home/store/homeUiStoreCore'
 
 const ARCHIVED_DIVIDER_SELECTOR = '[data-archived-divider="true"]'
 const ARCHIVED_PLACEHOLDER_SELECTOR = '[data-archived-sections-placeholder="true"]'
@@ -29,7 +30,10 @@ export function mountArchivedCharactersToggle({
 
   const divider = panel.querySelector<HTMLElement>(ARCHIVED_DIVIDER_SELECTOR)
   const placeholder = panel.querySelector<HTMLElement>(ARCHIVED_PLACEHOLDER_SELECTOR)
-  const sidebarDetails = doc.querySelector<HTMLDetailsElement>(SIDEBAR_ARCHIVED_DETAILS_SELECTOR)
+  const sidebarCandidate = doc.querySelector<HTMLElement>(SIDEBAR_ARCHIVED_DETAILS_SELECTOR)
+  const sidebarDetails = sidebarCandidate instanceof HTMLDetailsElement
+    ? sidebarCandidate
+    : null
 
   // The pre-paint inline script may already have shown archived for a hash target, so the panel
   // attribute is the source of truth rather than an assumed initial `hidden`.
@@ -97,8 +101,22 @@ export function mountArchivedCharactersToggle({
     setVisibility('visible')
   }
   else {
-    syncSidebarDetails(readVisibility() === 'visible')
+    const initialVisible = readVisibility() === 'visible'
+    syncSidebarDetails(initialVisible)
+    homeUiStore.setArchivedVisible(initialVisible)
   }
+
+  let lastStoreArchivedVisible = homeUiStore.getSnapshot().archivedVisible
+  const unsubscribeStore = homeUiStore.subscribe(() => {
+    const nextVisible = homeUiStore.getSnapshot().archivedVisible
+    if (nextVisible === lastStoreArchivedVisible)
+      return
+    lastStoreArchivedVisible = nextVisible
+    if (nextVisible)
+      onShowRequest()
+    else
+      onCollapseRequest()
+  })
 
   panel.addEventListener('click', onPanelClick)
   sidebarDetails?.addEventListener('toggle', onSidebarDetailsToggle)
@@ -108,6 +126,7 @@ export function mountArchivedCharactersToggle({
   win.addEventListener('beforeunload', persistReloadVisibility)
 
   return () => {
+    unsubscribeStore()
     panel.removeEventListener('click', onPanelClick)
     sidebarDetails?.removeEventListener('toggle', onSidebarDetailsToggle)
     win.removeEventListener(ARCHIVED_CHARACTERS_SHOW_REQUEST_EVENT, onShowRequest)

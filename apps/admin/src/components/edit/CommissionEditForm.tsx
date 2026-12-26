@@ -5,6 +5,7 @@ import type {
 } from '@commission-index/domain'
 import type { ChangeEvent } from 'react'
 import type { FormState } from '../../lib/formState'
+import { Button } from '@commission-index/ui/button'
 import { IconPhotoUp, IconTrash } from '@tabler/icons-react'
 import {
   useActionState,
@@ -13,7 +14,6 @@ import {
   useState,
   useTransition,
 } from 'react'
-import { buttonStyles } from '../../app/ui'
 import { useSourceImagePicker } from '../../hooks/useSourceImagePicker'
 import { useToast } from '../../hooks/useToast'
 import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard'
@@ -48,7 +48,7 @@ import { DialogNoticeSlot, FloatingNotice } from '../FloatingNotice'
 import { FormStatusIndicator } from '../FormStatusIndicator'
 import { LazyImageCropDialog } from '../image/LazyImageCropDialog'
 import { SubmitButton } from '../SubmitButton'
-import { ConfirmAlertDialog } from '../ui/dialog'
+import { ConfirmAlertDialog } from './ConfirmAlertDialog'
 
 interface CommissionEditFormProps {
   characters: CharacterRow[]
@@ -429,27 +429,29 @@ export function CommissionEditForm({
         sm:pb-4
       "
       >
-        <button
+        <Button
           type="button"
+          variant="ghost-destructive"
           onClick={() => setIsDeleteDialogOpen(true)}
           disabled={isDeleting || isUploading || isSaving || isInspectingImage}
-          className={`${buttonStyles.ghostDanger} -ml-2 shrink-0`}
+          className="-ml-2 shrink-0"
         >
           <IconTrash className="size-4 shrink-0" stroke={1.8} aria-hidden="true" />
           <span>Delete</span>
-        </button>
+        </Button>
 
         <div className="ml-auto flex shrink-0 items-center gap-2 sm:gap-3">
           {onCancel
             ? (
-                <button
+                <Button
                   type="button"
+                  variant="secondary"
                   onClick={onCancel}
                   disabled={isDeleting}
-                  className={`${buttonStyles.secondary} min-w-20 shrink-0`}
+                  className="min-w-20 shrink-0"
                 >
                   Cancel
-                </button>
+                </Button>
               )
             : null}
           <SubmitButton disabled={isDeleting || isUploading || isInspectingImage}>Save changes</SubmitButton>
@@ -461,8 +463,8 @@ export function CommissionEditForm({
         title="Delete commission?"
         description="This will permanently remove this commission and its source image. This action cannot be undone."
         detail={(
-          <p className="text-sm text-gray-700 dark:text-gray-200">
-            <span className="font-semibold">{getCommissionTitle(commission)}</span>
+          <p className="text-sm text-gray-700 [overflow-wrap:anywhere] dark:text-gray-200">
+            <span className="font-semibold [overflow-wrap:anywhere]">{getCommissionTitle(commission)}</span>
             {' · '}
             <span>{commission.characterName}</span>
           </p>

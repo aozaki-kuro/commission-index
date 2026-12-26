@@ -1,0 +1,113 @@
+/* Shared Web-led Design System Theme Tokens (@commission-index/ui)
+   Single source of truth for both apps/web and apps/admin:
+   - Pure achromatic oklch neutral gray scale (0 chroma — zero blue/cool drift against #171717)
+   - Light #ffffff / Dark #171717 canvas (retiring Admin's #000000 pitch-black canvas)
+   - menu-glass frosted floating surfaces
+   - --ease-enter / --ease-exit motion curves
+   - --text-2xs (11px fixed) / --text-caption (13px rem) */
+
+@theme {
+  --color-gray-50: oklch(98.5% 0 0);
+  --color-gray-100: oklch(97% 0 0);
+  --color-gray-200: oklch(92.2% 0 0);
+  --color-gray-300: oklch(87% 0 0);
+  --color-gray-400: oklch(70.8% 0 0);
+  --color-gray-500: oklch(55.6% 0 0);
+  --color-gray-600: oklch(43.9% 0 0);
+  --color-gray-700: oklch(37.1% 0 0);
+  --color-gray-800: oklch(26.9% 0 0);
+  --color-gray-900: oklch(20.5% 0 0);
+  --color-gray-950: oklch(14.5% 0 0);
+
+  --text-2xs: 11px;
+  --text-caption: 0.8125rem;
+}
+
+@theme static {
+  --ease-enter: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-exit: ease-in;
+  --ease-apple-spring: cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+}
+
+:root {
+  --background: #ffffff;
+  --foreground: oklch(20.5% 0 0);
+  --card: #ffffff;
+  --card-foreground: oklch(20.5% 0 0);
+  --popover: rgb(255 255 255 / 0.84);
+  --popover-foreground: oklch(20.5% 0 0);
+  --primary: oklch(20.5% 0 0);
+  --primary-foreground: #ffffff;
+  --secondary: rgb(23 23 23 / 0.05);
+  --secondary-foreground: oklch(26.9% 0 0);
+  --muted: oklch(97% 0 0);
+  --muted-foreground: oklch(55.6% 0 0);
+  --accent: rgb(23 23 23 / 0.06);
+  --accent-foreground: oklch(14.5% 0 0);
+  --destructive: oklch(57.7% 0.245 27.325);
+  --destructive-foreground: #ffffff;
+  --border: oklch(92.2% 0 0);
+  --input: oklch(87% 0 0);
+  --ring: oklch(55.6% 0 0);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #171717;
+    --foreground: oklch(97% 0 0);
+    --card: oklch(23% 0 0);
+    --card-foreground: oklch(97% 0 0);
+    --popover: rgb(23 23 23 / 0.84);
+    --popover-foreground: oklch(97% 0 0);
+    --primary: oklch(97% 0 0);
+    --primary-foreground: oklch(14.5% 0 0);
+    --secondary: rgb(255 255 255 / 0.08);
+    --secondary-foreground: oklch(92.2% 0 0);
+    --muted: oklch(26.9% 0 0);
+    --muted-foreground: oklch(70.8% 0 0);
+    --accent: rgb(255 255 255 / 0.1);
+    --accent-foreground: #ffffff;
+    --destructive: oklch(63.7% 0.237 25.331);
+    --destructive-foreground: #ffffff;
+    --border: oklch(26.9% 0 0);
+    --input: oklch(37.1% 0 0);
+    --ring: oklch(70.8% 0 0);
+  }
+}
+
+/* Unified frosted material for floating menus, popovers, dropdowns, and toasts across Web and Admin. */
+@utility menu-glass {
+  @apply rounded-xl border border-gray-200/80 bg-white/80 shadow-[0_10px_30px_rgba(0,0,0,0.12)] backdrop-blur-xl dark:border-gray-800 dark:bg-gray-900/80 dark:shadow-[0_12px_34px_rgba(0,0,0,0.42)];
+
+  @media (prefers-reduced-transparency: reduce) {
+    background-color: #ffffff;
+    backdrop-filter: none;
+  }
+
+  @media (prefers-color-scheme: dark) and (prefers-reduced-transparency: reduce) {
+    background-color: oklch(23% 0 0);
+    backdrop-filter: none;
+  }
+}

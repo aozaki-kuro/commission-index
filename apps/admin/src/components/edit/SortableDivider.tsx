@@ -1,3 +1,5 @@
+import { Separator } from '@commission-index/ui/separator'
+
 interface SortableDividerProps {
   archivedCount: number
 }
@@ -10,11 +12,7 @@ export function SortableDivider({
       className="relative flex items-center gap-3 py-3"
       data-stale-divider="true"
     >
-      <div className="
-        flex-1 border-t border-gray-200
-        dark:border-gray-800
-      "
-      />
+      <Separator className="flex-1" />
       <span className="
         shrink-0 text-caption tabular-nums font-medium text-gray-500
         dark:text-gray-400
@@ -24,11 +22,7 @@ export function SortableDivider({
         {archivedCount}
         )
       </span>
-      <div className="
-        flex-1 border-t border-gray-200
-        dark:border-gray-800
-      "
-      />
+      <Separator className="flex-1" />
     </div>
   )
 }

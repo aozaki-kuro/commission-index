@@ -1,14 +1,14 @@
 import type { CharacterAliasRow, CreatorAliasRow, KeywordAliasRow } from '@commission-index/domain'
-import type { ComponentProps, KeyboardEvent } from 'react'
+import type { ComponentProps } from 'react'
 import type { AliasRow } from './AliasPanel'
 import { hasCjkCharacter } from '@commission-index/domain'
-import { useCallback, useMemo, useRef, useState } from 'react'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@commission-index/ui/tabs'
+import { useMemo, useState } from 'react'
 import {
   saveCharacterAliasesBatchAction,
   saveCreatorAliasesBatchAction,
   saveKeywordAliasesBatchAction,
 } from '../lib/adminActions'
-import { handleTabListKeyDown } from '../lib/tablistKeyboard'
 import { AliasPanel } from './AliasPanel'
 
 interface AdminAliasesDashboardProps {
@@ -21,8 +21,6 @@ interface AdminAliasesDashboardProps {
 }
 
 type AliasTab = 'character' | 'creator' | 'keyword'
-
-const aliasTabs: AliasTab[] = ['character', 'creator', 'keyword']
 
 function toCharacterAliasRows(characters: CharacterAliasRow[]): AliasRow[] {
   return characters.map(row => ({
@@ -81,53 +79,6 @@ interface AliasTabConfig {
   tab: AliasTab
 }
 
-interface TabButtonProps {
-  activeTab: AliasTab
-  count: number | null
-  label: string
-  onSelect: (tab: AliasTab) => void
-  tab: AliasTab
-}
-
-function TabButton({ activeTab, count, label, onSelect, tab }: TabButtonProps) {
-  const isActive = activeTab === tab
-
-  return (
-    <button
-      id={`aliases-tab-${tab}`}
-      type="button"
-      role="tab"
-      aria-selected={isActive}
-      aria-controls={`aliases-panel-${tab}`}
-      tabIndex={isActive
-        ? 0
-        : -1}
-      onClick={() => onSelect(tab)}
-      className={`
-        relative inline-flex min-h-11 min-w-0 items-center justify-center gap-1 rounded-md px-2 py-2 text-xs font-medium sm:gap-2 sm:px-4 sm:text-sm
-        transition
-        focus-visible:outline-2 focus-visible:outline-offset-2
-        ${isActive
-      ? `bg-white text-gray-900 dark:bg-gray-800 dark:text-gray-100`
-      : `text-gray-500 hover:text-gray-700
-         dark:text-gray-400 dark:hover:text-gray-200`}
-      `}
-    >
-      {label}
-      <span className={`
-        inline-flex min-w-5 items-center justify-center
-        tabular-nums text-caption leading-none
-        ${isActive
-      ? `text-gray-600 dark:text-gray-300`
-      : `text-gray-500 dark:text-gray-400`}
-      `}
-      >
-        {count ?? '—'}
-      </span>
-    </button>
-  )
-}
-
 export function AdminAliasesDashboard({
   characters,
   creators,
@@ -137,7 +88,6 @@ export function AdminAliasesDashboard({
   onSaved,
 }: AdminAliasesDashboardProps) {
   const [activeTab, setActiveTab] = useState<AliasTab>('character')
-  const tablistRef = useRef<HTMLDivElement>(null)
 
   const characterRows = useMemo(() => toCharacterAliasRows(characters), [characters])
   const creatorRows = useMemo(() => toCreatorAliasRows(creators), [creators])
@@ -198,57 +148,51 @@ export function AdminAliasesDashboard({
 
   const activeDescription = tabs.find(item => item.tab === activeTab)?.description ?? ''
 
-  const handleTabKeyDown = useCallback((event: KeyboardEvent<HTMLDivElement>) => {
-    handleTabListKeyDown({
-      activeTab,
-      event,
-      getTabId: tab => `aliases-tab-${tab}`,
-      includeVertical: true,
-      onSelect: setActiveTab,
-      tablistRef,
-      tabs: aliasTabs,
-    })
-  }, [activeTab])
-
   return (
-    <section className="space-y-4">
-      <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-        <div
-          ref={tablistRef}
-          role="tablist"
-          aria-label="Alias mapping sections"
-          onKeyDown={handleTabKeyDown}
-          className="
-            grid grid-cols-3 gap-1 rounded-lg bg-gray-100/80 p-1 sm:w-fit sm:min-w-96
-            dark:bg-gray-900
-          "
-        >
-          {tabs.map(({ label, rows, tab }) => (
-            <TabButton
-              key={tab}
-              activeTab={activeTab}
-              count={isLoading || isUnavailable
-                ? null
-                : rows.length}
-              label={label}
-              onSelect={setActiveTab}
-              tab={tab}
-            />
-          ))}
+    <section className="w-full min-w-0 space-y-4">
+      <Tabs
+        value={activeTab}
+        onValueChange={(value) => {
+          if (typeof value === 'string') {
+            setActiveTab(value as AliasTab)
+          }
+        }}
+        className="gap-4"
+      >
+        <div className="space-y-2.5">
+          <TabsList
+            variant="line"
+            activateOnFocus
+            aria-label="Alias mapping sections"
+            className="flex-wrap gap-x-1 sm:gap-x-2"
+          >
+            {tabs.map(({ label, rows, tab }) => (
+              <TabsTrigger
+                key={tab}
+                id={`aliases-tab-${tab}`}
+                value={tab}
+                className="gap-1.5 px-2.5 sm:px-3.5"
+              >
+                <span>{label}</span>
+                <span className="inline-flex min-w-4 items-center justify-center tabular-nums text-caption leading-none text-gray-500 group-data-[active]/tab:text-gray-700 dark:text-gray-400 dark:group-data-[active]/tab:text-gray-300">
+                  {isLoading || isUnavailable
+                    ? '—'
+                    : rows.length}
+                </span>
+              </TabsTrigger>
+            ))}
+          </TabsList>
+          <p className="min-w-0 text-sm leading-relaxed text-gray-600 dark:text-gray-400">
+            {activeDescription}
+          </p>
         </div>
-        <p className="min-w-0 text-sm leading-relaxed text-gray-600 dark:text-gray-400">
-          {activeDescription}
-        </p>
-      </div>
 
-      <div>
         {tabs.map(({ panel, rows, tab }) => (
-          <div
+          <TabsContent
             key={tab}
             id={`aliases-panel-${tab}`}
-            role="tabpanel"
-            aria-labelledby={`aliases-tab-${tab}`}
-            hidden={activeTab !== tab}
+            value={tab}
+            keepMounted
           >
             <AliasPanel
               rows={rows}
@@ -257,9 +201,9 @@ export function AdminAliasesDashboard({
               isUnavailable={isUnavailable}
               onSaved={onSaved}
             />
-          </div>
+          </TabsContent>
         ))}
-      </div>
+      </Tabs>
     </section>
   )
 }

@@ -25,14 +25,32 @@ product context is `PRODUCT.md`.
 
 ## Home Page Architecture (Astro-first)
 
-Static markup is Astro templates. All client-side behavior uses Astro script components
-(`HomeClientScript.astro`, which also mounts the age gate and lazy image-notice trigger) and vanilla TS modules.
-`astro.config.ts` sets `build.inlineStylesheets: 'always'` to eliminate render-blocking CSS requests,
+Static artwork listing markup (`StaticCommissionSections.astro`, `CommissionEntries.astro`, `IllustratorInfo.astro`,
+`ProtectedCommissionImage.astro`) stays pure zero-hydration Astro templates. Interactive UI runs as `@astrojs/react`
+`client:idle` islands over `@commission-index/ui` (`@base-ui/react`) — `AgeGateDialog`, `MobileViewModeTabsIsland`,
+`DesktopSidebarNavIsland`, `MobileNavCapsuleAndMenu`, and `SearchSpotlightIsland` — plus `ImageCopyrightNotice`
+(lazy-mounted via `createRoot` on first `contextmenu`), paired with vanilla TS DOM effectors (`HomeClientScript.astro` /
+`homePageClient.ts`). `astro.config.ts` splits React (`vendor-react`) and Base UI/icon/utility packages (`vendor-ui`)
+into dedicated chunks and sets `build.inlineStylesheets: 'always'` to eliminate render-blocking CSS requests.
 `BaseLayout.astro` emits the LCP `<link rel="preload" as="image" ... fetchpriority="high">` immediately after
 `<meta name="viewport">` ahead of `<Font>` preloads, and `server/assetsPipelineAstro.ts` (`server/modulePreload.ts`)
 injects `<link rel="modulepreload">` tags at build time (`astro:build:done`) only for external `/_astro/*.js` entry
 scripts and their static imports (never lazy `import(...)` / `__vite__mapDeps` chunks).
 
+- **Island & store boundaries:** `src/features/home/store/homeUiStoreCore.ts` (pure vanilla TS) is split from
+  `homeUiStore.ts` (React `useSyncExternalStore` hook). Vanilla entry scripts (`HomeClientScript.astro`,
+  `homePageClient.ts`, `commissionImageNoticeClient.ts`, DOM effectors) must import only `homeUiStoreCore.ts` so
+  `vendor-react` and `vendor-ui` stay out of `<link rel="modulepreload">` ahead of the LCP image; React islands import
+  `homeUiStore.ts`. On `astro:before-swap`, `mountHomeUiStoreBridge` runs `teardownForSwap()` to reset transient
+  overlay open states, flush registered swap cleanups (timers, `requestIdleCallback`, WAAPI animations), release
+  `<html>`/`<body>` scroll locks, and remove stray `inert` attributes.
+- **No colliding `.astro`/`.tsx` basenames:** never place `.astro` and `.tsx` files with the same basename in the same
+  directory (use `*Island.tsx` suffixes such as `MobileViewModeTabsIsland.tsx`, `DesktopSidebarNavIsland.tsx`,
+  `SearchSpotlightIsland.tsx`, or distinct names) so Astro/Vite module resolution never collides.
+- **Shared UI & Tailwind `@source`:** `src/styles/globals.css` imports `@commission-index/ui/styles/theme.css` and
+  declares `@source '../../../../packages/ui/src/**/*.{ts,tsx}';` (4 levels up from `apps/web/src/styles/`) so
+  Tailwind v4 emits all utilities used by shared `@commission-index/ui` components. `@commission-index/ui` exposes
+  explicit subpath exports only (no barrel `index.ts`); icons use `@tabler/icons-react` with `stroke={1.8}`.
 - **Static listing:** every character and timeline section is server-rendered; there is no deferred batch, manifest
   or section fetch. Archived sections sit in `[data-archived-sections-container]` (`hidden` until shown).
   `commission/archivedCharactersToggle.ts` owns show/collapse (class `hidden` on the container, divider and
@@ -68,16 +86,19 @@ scripts and their static imports (never lazy `import(...)` / `__vite__mapDeps` c
   hash-clear frame (sidebar) and `closeMenu()` (hamburger) stay at the call sites.
 - **Generated-data getters:** `data/cachedOutsideDev.ts` is the one "re-read in dev, cache in a build" wrapper; use it
   for a plain getter and keep bespoke caches (per-limit, path/mtime keyed) as they are.
-- **Deferred mounts:** `homePageClient.ts` mounts the critical group statically and loads every other mount
-  (sidebar, hamburger, mobile tabs, interest buttons, floating-button auto-hide)
+- **Deferred mounts:** `homePageClient.ts` mounts the critical group statically and loads the deferred vanilla mounts
+  (`mountMobileViewModeTabs`, `mountUnpublishedInterestButtons`, `mountFloatingButtonsAutoHide`)
   from `homePageDeferredMounts.ts` through one `import()` at idle, so they stay out of the eager entry
-  chunk. A teardown before the chunk resolves skips the mounts; order lives in `DEFERRED_MOUNT_ORDER`. Do not import
-  a deferred module statically from a critical one, or the chunk split is lost.
+  chunk (`DesktopSidebarNavIsland`, `MobileNavCapsuleAndMenu`, and `SearchSpotlightIsland` hydrate directly via Astro
+  `client:idle`). A teardown before the chunk resolves skips the mounts; order lives in `DEFERRED_MOUNT_ORDER`. Do not
+  import a deferred module statically from a critical one, or the chunk split is lost.
 - **Floating buttons auto-hide:** below `lg` the bottom-center dual-slot floating capsule (`[data-mobile-hamburger="true"]` in `MobileHamburgerMenu.astro`, `bottom-[max(1.25rem,env(safe-area-inset-bottom))]`, left `Tags` opening `#search-browse-popover` and right `Menu` opening `#mobile-character-menu`, sharing one single frosted glass shell `[data-mobile-floating-shell="true"]` that contracts `6rem -> 2.5rem` into the centered `×` close button `[data-mobile-hamburger-close="true"]` with asymmetric icon timing so glass rings never stack mid-transition) gets `data-floating-hidden` (`nav/hamburger/floatingButtonsAutoHide.ts`, mounted from `homePageClient.ts`) while scrolling down; never hidden near the top/bottom, while the menu is open, keyboard focus is inside, or the age gate is open. CSS-only hide (no `aria-hidden`/`inert`). The root also sets `data-floating-search-visible` until `#search-browse-trigger` (falling back to `#commission-search`) scrolls past the top edge (`rect.bottom <= 0`, clearing while `data-mobile-hamburger-open="true"` via `HAMBURGER_MENU_OPEN_CHANGE_EVENT`, or when keyboard-focused) so the capsule never collides with the first-screen search/tag/tab rows on any mobile viewport height; on the first screen `<lg`, the masthead inline trigger beside `<h1>` (`[data-mobile-hamburger-inline-toggle="true"]` in `Description.astro`) opens the same menu (an inline script queues pre-`astro:page-load` clicks via `data-pending-open` and `homePageClient.ts` starts deferred loading immediately when set, and `[data-mobile-floating-shell]` stays `2.5rem` while `data-floating-search-visible` + `data-mobile-hamburger-mounted="true"` so first-screen open/close glides as a pure 40px circle without expanding to 96px). Keep auto-hide transforms on `[data-mobile-hamburger-toggle-wrap="true"]`, never on `[data-mobile-hamburger]`, so the `fixed inset-0` panel/backdrop never inherit a transformed containing block; never put `pointer-events-auto` directly on `[data-mobile-floating-capsule]` or its buttons.
   It stays hidden while the reader pauses and returns on ~8px of upward travel, like iOS Safari's toolbar (owner ruled
   2026-11-02): a pause is when the reader is looking at the artwork under it, and scroll-pause-scroll reading would
   flash an idle reveal in and out. Do not add a show-on-idle timer.
-- **Mobile hamburger menu:** a full-screen frosted panel styled after apple.com's mobile menu (every link one
+- **Mobile hamburger menu:** `MobileHamburgerMenu.astro` wraps the `client:idle` `MobileNavCapsuleAndMenu.tsx` island
+  (Base UI `Dialog` `variant="fullscreen-menu"` with pre-hydration capsule tap capture) as a full-screen frosted panel
+  styled after apple.com's mobile menu (every link one
   28px/600 tier in the page's heading ink `gray-800`/`gray-100`, hovered only by the site link opacity via
   `data-link-style` — no color hover or `transition-colors`, which would stack on it; group labels are the quiet `text-sm` gray-500/400 sentence-case label and never hover-recolor, rows staggered in via `--i` on `[data-mobile-hamburger-row]`). The panel is
   `z-65`, below the toggle wrap's `z-70` inside the root's stacking context, so the centered `×` stays clickable on top of it.
@@ -87,8 +108,9 @@ scripts and their static imports (never lazy `import(...)` / `__vite__mapDeps` c
   Language is the last group (~1% of mobile sessions switch it): the current locale is marked by ink and weight only,
   since a trailing mark would shift the row.
   The Active/Archived lists collapse with `data-collapsed` (grid row 0fr plus `visibility: hidden`), not `hidden`; a
-  test or script must read that attribute. The layout snaps and `mobileHamburgerMenu.ts` slides the lists (FLIP via
-  `element.animate`, transform/opacity only), so on a close `data-collapsed` lands when the slide settles, not on the
+  test or script must read that attribute. The layout snaps and `MobileNavCapsuleAndMenu.tsx` slides the lists (FLIP via
+  `element.animate`, transform/opacity only; legacy `mobileHamburgerMenu.ts` is retained only for compatibility/tests),
+  so on a close `data-collapsed` lands when the slide settles, not on the
   tap. Never animate a layout property (height, `grid-template-rows`) in this panel: WebKit cannot hand it to Core
   Animation, so on iPhone it lays out and repaints the full-screen panel on the main thread every frame (~60Hz) and
   visibly stutters while desktop Chrome looks clean. Never put a WAAPI transform on a `[data-mobile-hamburger-row]`
@@ -104,8 +126,10 @@ scripts and their static imports (never lazy `import(...)` / `__vite__mapDeps` c
   (every 40px round button, icons `size-5`, dark surface `gray-900/80` like the menus); `STYLES.floatingCapsule` and `STYLES.floatingCapsuleSlot` share the same neutral frosted material for `[data-mobile-floating-shell]` (which contracts to 40px and shifts to the soft-gray solid sheet-close disc `gray-200/95` / dark `gray-700/92` with a 48px `::after` hit area when `[data-mobile-hamburger-open="true"]`, matching `[data-browse-close]`). Its hairline ring plus a tight
   and a wide shadow keep the controls apart from artwork behind them; do not soften them back. Only `listItem` belongs
   to this menu.
-- **Desktop sidebars:** landmark section ids are `#home-controls` and `#character-list`. Both sidebars are left-aligned, so `#character-list` (and its back-to-top wrapper) keep `pl-[clamp(1rem,calc(50vw-31rem),3rem)]` to preserve the `4rem` (`64px`) optical gap from `<main>` at `>= 1088px` while scaling down to `1rem` at `1024px` without clipping. Every link and toggle is one ink, `gray-700`/`gray-200` (the selected view toggle
-  `gray-900`/white, kept in sync by `sidebarNavEnhancer.ts`), hovered only by the site link opacity; same no-color-hover
+- **Desktop sidebars:** `DesktopSidebarNav.astro` wraps the `client:idle` `DesktopSidebarNavIsland.tsx` island (Base UI
+  `Collapsible` + `sidebarDisclosureSlide.ts`). Landmark section ids are `#home-controls` and `#character-list`. Both sidebars are left-aligned, so `#character-list` (and its back-to-top wrapper) keep `pl-[clamp(1rem,calc(50vw-31rem),3rem)]` to preserve the `4rem` (`64px`) optical gap from `<main>` at `>= 1088px` while scaling down to `1rem` at `1024px` without clipping. Every link and toggle is one ink, `gray-700`/`gray-200` (the selected view toggle
+  `gray-900`/white, kept in sync by `DesktopSidebarNavIsland.tsx` via `homeUiStore`; legacy `sidebarNavEnhancer.ts` is
+  retained only for compatibility/tests), hovered only by the site link opacity; same no-color-hover
   rule as the hamburger. The ink sits on each `li` (or wrapper), because the base `p, li` rule beats an inherited
   color; anchors inherit it. The base link rule sets no color of its own (`dark:text-inherit`), so never restate a
   parent's ink on an `<a>`.
@@ -117,33 +141,39 @@ scripts and their static imports (never lazy `import(...)` / `__vite__mapDeps` c
 - **Focus:** one style, `focus-visible:outline-2 outline-offset-2 outline-gray-500` with `dark:` `outline-gray-400`;
   no rings. Never pair it with `outline-none`: Tailwind 4 `outline-none` sets `--tw-outline-style: none`, which the
   `outline-2` variant reads, so the focus outline never draws.
-- **Palette:** `gray-*` is aliased to Tailwind's achromatic neutral scale in `globals.css` `@theme` so it matches
+- **Palette:** `gray-*` is aliased to Tailwind's achromatic neutral `oklch` scale in `@commission-index/ui/styles/theme.css`
+  (imported by `src/styles/globals.css`) so it matches
   the `#171717` page. Write `gray-*`; never reintroduce blue-tinted grays, Apple system greys (`rgb(29 29 31)`) or
   `backdrop-saturate-*` on frosted surfaces, and no other hue family (`stone`, `zinc`, `slate`) for neutral UI. Image
   placeholders share one static matte fill, `gray-100`/`gray-800`, with no pulse or shimmer sweep. Light-mode
   screenshots cannot see palette drift (it is under the pixel threshold); check dark mode by eye.
-- **Type and stacking tokens:** 11px text is `text-2xs` (`--text-2xs` in `globals.css` `@theme`, font size only, so
+- **Type and stacking tokens:** 11px text is `text-2xs` (`--text-2xs` in `@commission-index/ui/styles/theme.css`, font size only, so
   line-height still comes from the element), and 13px auxiliary text is `text-caption` (`--text-caption: 0.8125rem`); do not write `text-[11px]`. The `2xs` token is `11px`, not rem, in both apps so
   it means one thing (admin's mobile nav relies on it not scaling). z-index uses bare Tailwind steps (`z-70`), never
   `z-[70]`; current layers: page 10–30 (image overlay, suggestion list, sidebars, back-to-top), image notice 50,
   hamburger backdrop/panel/toggle 60/65/70, floating capsule root 80, age gate 90.
-- **Menu material and motion:** every floating menu (unified search/tags popover, language disclosures) uses the
-  `menu-glass` utility in `globals.css`; do not restate its classes. A breakpoint or variant utility layered on top
+- **Menu material and motion:** every floating menu (unified search/tags popover, language disclosures, image copyright notice) uses the
+  `menu-glass` utility in `@commission-index/ui/styles/theme.css`; do not restate its classes. A breakpoint or variant utility layered on top
   wins over its `dark:` tint, so put per-breakpoint tints in scoped CSS with a dark override (the mobile browse panel does).
-  Motion uses the two `@theme static` tokens in `globals.css`: `--ease-enter` (`cubic-bezier(0.22,1,0.36,1)`) and
-  `--ease-exit` (`ease-in`). Popovers open in 180ms enter and close in
+  Motion uses the `@theme static` tokens in `@commission-index/ui/styles/theme.css`: `--ease-enter` (`cubic-bezier(0.22,1,0.36,1)`),
+  `--ease-exit` (`ease-in`), and `--ease-apple-spring` (`cubic-bezier(0.32,0.72,0,1)`). Popovers open in 180ms enter and close in
   120ms exit; sidebar disclosures open in 240ms enter and close in 120ms exit. The desktop/tablet Spotlight search
-  modal (`>= 48rem`, `#search-browse-popover`) uses 210ms `--ease-enter` open and 155ms `cubic-bezier(0.32,0.72,0,1)`
+  modal (`>= 48rem`, `#search-browse-popover` inside `SearchSpotlightIsland.tsx`) uses 210ms `--ease-enter` open and 155ms `cubic-bezier(0.32,0.72,0,1)`
   close so the larger modal surface settles cleanly alongside its frosted `::backdrop`. The mobile hamburger panel and rows are excluded: they keep apple.com's curve and stagger. The
   full-screen browse panel below `48rem` is excluded too: it fades like the hamburger panel (220ms ease-out both ways),
-  its close driven by `search/browsePopoverClose.ts` because WebKit cuts a closing popover.
-  The `<details>` menus (sidebar locale and archived) slide through `nav/sidebarDisclosureSlide.ts`: the summary click
-  is intercepted, the list in `[data-sidebar-disclosure-clip]` slides by transform/opacity and the details' following
-  siblings ride along. `open` flips on the click and `data-closing` keeps a closing list rendered (via
-  `::details-content`) until the slide settles. Never animate their height or a `grid-template-rows` row: WebKit lays
-  that out every frame, the hamburger gotcha above. Set `open` through the slide's `setOpen`, not directly (except the
-  mount snap in `sidebarNavEnhancer.ts`). Tailwind 4 `scale-*`/`translate-*` set the
-  `scale`/`translate` properties: transition those, not `transform`.
+  its close driven by `SearchSpotlightIsland.tsx` (legacy `search/browsePopoverClose.ts` is retained only for
+  compatibility/tests) because WebKit cuts a closing popover.
+  The sidebar disclosures (`Collapsible` in `DesktopSidebarNavIsland.tsx`, plus legacy `<details>` compatibility in
+  `sidebarNavEnhancer.ts`) slide through `nav/sidebarDisclosureSlide.ts`: the trigger click
+  is intercepted, the list in `[data-sidebar-disclosure-clip]` slides by transform/opacity and the following
+  siblings ride along. `DesktopSidebarNavIsland.tsx` keeps `<Collapsible open={open || isClosing}>` unhidden throughout
+  the 120ms close WAAPI and defers `animation.cancel()` via `onFinish(cancel)` + a one-shot `MutationObserver` on
+  `CollapsiblePanel`'s `hidden` attribute (with `useEffect` fallback, zero `flushSync`) alongside
+  `[data-sidebar-disclosure-clip][data-closing] { display: block !important }` defense-in-depth against Tailwind
+  Preflight `[hidden]` (plus `::details-content` for `<details>`). Never animate their height or a `grid-template-rows`
+  row: WebKit lays that out every frame, the hamburger gotcha above. Tailwind 4 `scale-*`/`translate-*` set the
+  `scale`/`translate` properties: transition those, not `transform`. Preserve all §3 signature motion contracts in
+  `docs/ui-system-plan.md` across island edits.
 - **Vite 8 / LightningCSS production CSS gotchas:** `astro dev` serves unminified CSS while `astro build` runs Vite 8's LightningCSS minifier. Never declare standalone `translate` alongside `transform` in the same scoped rule (LightningCSS downlevels `translate` into `transform`, letting the later `transform` overwrite it — center fixed dialogs with `inset: <top> 0 auto 0; margin: 0 auto;` instead of `left: 50%; translate: -50% 0`), and never place `-webkit-backdrop-filter` _after_ standard `backdrop-filter` (LightningCSS deduplicates in declaration order and drops the unprefixed `backdrop-filter`, breaking blur in Chrome/Firefox). Always inspect `apps/web/dist/index.html` after editing scoped modal/backdrop CSS.
 - **Reload restore failsafe:** `html[data-home-scroll-restoring]` hides the listing shell (inline head script in
   `HomePage.astro`) until the client clears it; a 1.5 s delayed `forwards` animation on the same rule shows it anyway if
@@ -174,7 +204,7 @@ scripts and their static imports (never lazy `import(...)` / `__vite__mapDeps` c
 - **Unpublished interest:** the "want this" button keys its localStorage flag and `i_want_to_see_it { commission }`
   on `commission.publicId`; admin joins vote counts on that id (`GET /api/admin/interest`). Never key it on
   character name or date — same-day works collided and renames orphaned the votes.
-- **Age gate first frame:** an inline head script in `HomePage.astro` sets `html[data-age-gate-initial=open]` (and `data-age-gate-open`) before paint when `warning/ageGate.ts` says the gate must show; CSS in `AgeGateScript.astro` renders it opaque with no animation (its crystal mark is an inline `<svg>` so no extra image request fires while open). `mountAgeGate` removes the attribute and suppresses the entrance animation inline until the next state change. ClientRouter's `swapRootAttributes` resets `<html>` attributes from the server HTML on every swap, so the attribute cannot go stale. The root is server-rendered without `aria-hidden` (closed it is `display: none`, which already hides it from assistive tech), so a gate the pre-paint script shows is never aria-hidden; `mountAgeGate` (`warning/ageGateMount.ts`, registered in `HomeClientScript.astro`) owns `aria-hidden` afterwards. While open it sets `inert` on every sibling along the gate's ancestor chain up to `<body>` (the gate sits inside `<main>`, so no single container works), skips elements that were already inert, and removes only its own on close and teardown, alongside the Tab trap
+- **Age gate first frame:** an inline head script in `HomePage.astro` sets `html[data-age-gate-initial=open]` (and `data-age-gate-open`) before paint when `warning/ageGate.ts` says the gate must show. `AgeGateScript.astro` renders a static frame-0 pre-paint shield (`[data-age-gate-shield="true"]`, monochrome buttons + inline crystal `<svg>`) opaque with no animation so no extra image or eager React/Base UI preload fires ahead of the LCP image; `mountAgeGatePreHydrationShield` (`warning/ageGateMount.ts`, registered in `HomeClientScript.astro`) handles early shield clicks before the `client:idle` `AgeGateDialog` Base UI `AlertDialog` island adopts state, clears `data-age-gate-initial`, and takes over modal focus/inert handling with zero flicker. ClientRouter's `swapRootAttributes` resets `<html>` attributes from the server HTML on every swap, so the attribute cannot go stale.
 - **Age gate persistence is best-effort:** unreadable or unwritable `localStorage` shows the gate on every full load (the inline head script and the module agree). A confirmation that cannot be persisted is remembered in memory via the `window[CONFIRMED_IN_MEMORY_FLAG]` flag (`warning/ageGate.ts`), which survives ClientRouter soft navigations (language switches) and resets on a full load. ClientRouter does not re-run an identical inline head script on swap, and the flag keeps the first frame closed even if it did
 - **Hidden DOM + observers:** sections rendered with `display: none` must not be marked "entered viewport"
   by visibility observers; toggling visibility must let observers pick up newly laid-out elements without
@@ -190,13 +220,21 @@ JSON / HTML, or the archived toggle / hash navigation contract change.
 
 ## Search UX
 
-- Search UI must be layout-stable on first paint — no shell-to-content swaps
+- Search UI is owned by `CommissionSearchIsland.astro` wrapping `SearchSpotlightIsland.tsx` (`client:idle`, Base UI
+  `Dialog` `variant="spotlight"` + `Combobox`) with inline pre-hydration capture (`data-pending-keyword`,
+  `data-pending-open`, `Cmd/Ctrl+K`, `/`), preserving `searchBarTransition.ts` (`260ms/280ms` strip clip morph), the
+  `720px` desktop GPU Spotlight (`210ms/155ms` + mid-flight reversal + 1-rAF deferred card filter), and the `< 48rem`
+  full-screen frosted sheet + `[data-browse-close]` morph. Search UI must be layout-stable on first paint — no
+  shell-to-content swaps.
 - Production search index: `/search/home-search-entries.<v>.json` (not DOM metadata), `v` from the root `data-search-index-version` attribute (`#--------Commissions--------`); a 404 retries once with `v` from `/search/home-search-version.json` (`no-cache`); no unversioned index route exists
-- The index is fetched only when needed: at controller init for a `?q=` load, pre-hydration typing (`earlyInputQuery` from `input.value`), or when there are no featured keywords
-  (the keyword row is built from the entry pool), otherwise on the first search interaction
-  (`prepareSearchInteraction`: input focus/pointerdown/typing, chip, unified search/tags popover, `Cmd/Ctrl+K` or `/`) or a `popstate` onto `?q=`. Early `focusin`, `input`, `Cmd/Ctrl+K`, `/`, or popover `beforetoggle` on the unhydrated island cancels the idle callback and loads the controller immediately. A
-  query applied while the index is in flight is held, not run against the index-less DOM (that would hide every
-  entry and announce no results); a failed load falls back to the DOM index and retries on the next interaction
+- The index is fetched only when needed: on `SearchSpotlightIsland.tsx` mount for a `?q=` load or when there are no
+  featured keywords (the keyword row is built from the entry pool), otherwise on the first search interaction
+  (input focus/pointerdown/typing, chip click, unified search/tags Spotlight open, `Cmd/Ctrl+K` or `/`) or a `popstate`
+  onto `?q=` (legacy `commissionSearchController.ts` / `commissionSearchIsland.ts` helpers remain only for
+  compatibility/tests). Pre-hydration interactions on `CommissionSearchIsland.astro` queue `data-pending-keyword` and/or
+  `data-pending-open` and replay in sequence on `client:idle` hydration. A query applied while the index is in flight is
+  held, not run against the index-less DOM (that would hide every entry and announce no results); a failed load falls
+  back to the DOM index and retries on the next interaction.
 - Published works render valid `http(s)` links from any host in `linkDisplay.ts` (known platforms prioritized first, remaining valid hosts rendered after)
 - Search locale labels resolve from `homeSearchControls.ts` (not the full `homeLocale` graph)
 - `?q=` mirrors the applied query: written via `replaceState(history.state, …)` ~300 ms after it is applied (never `pushState`; `null` state would wipe ClientRouter's), removed on clear; a self-write fires no location-change event; a `popstate` that changes `?q=` makes the address win over typed text, a hash-only one keeps it

@@ -1,4 +1,5 @@
 import type { CommissionRow } from '@commission-index/domain'
+import { Skeleton } from '@commission-index/ui/skeleton'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   formatCommissionPublicId,
@@ -177,10 +178,11 @@ function ThumbnailCard({
       className={`
         group min-w-0 overflow-hidden rounded-lg border text-left transition
         focus-visible:outline-2 focus-visible:outline-offset-2
+        focus-visible:outline-gray-500 dark:focus-visible:outline-gray-400
         ${isSelected
       ? `
-            border-blue-500 ring-2 ring-blue-500
-            dark:border-blue-400 dark:ring-blue-400
+            border-blue-500 shadow-[0_0_0_1px_var(--color-blue-500)]
+            dark:border-blue-400 dark:shadow-[0_0_0_1px_var(--color-blue-400)]
           `
       : `
             border-transparent
@@ -289,22 +291,10 @@ export function CommissionThumbnailGridSkeleton({ count }: { count: number }) {
     <div className={gridStyles}>
       {Array.from({ length: count }, (_, i) => (
         <div key={i} className="overflow-hidden rounded-lg border border-transparent bg-gray-100/70 dark:bg-gray-800/60">
-          <div className="
-            aspect-1280/525 w-full motion-safe:animate-pulse bg-gray-200/80
-            dark:bg-gray-800
-          "
-          />
+          <Skeleton animated className="aspect-1280/525 w-full rounded-none" />
           <div className="px-3 py-2">
-            <div className="
-              h-5 w-3/4 motion-safe:animate-pulse rounded bg-gray-200/80
-              dark:bg-gray-800
-            "
-            />
-            <div className="
-              h-4 w-1/3 motion-safe:animate-pulse rounded bg-gray-200/80
-              dark:bg-gray-800
-            "
-            />
+            <Skeleton animated className="h-5 w-3/4 rounded" />
+            <Skeleton animated className="h-4 w-1/3 rounded" />
           </div>
         </div>
       ))}

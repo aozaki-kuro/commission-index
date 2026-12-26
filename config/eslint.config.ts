@@ -5,14 +5,19 @@ const eslintConfig = antfu({
   astro: true,
   typescript: true,
   test: true,
-  // React rules scoped to apps/admin only (apps/web is vanilla TS)
+  // React rules cover the shared UI package plus both React-enabled apps (leaving .astro files to astro rules).
   // TODO(upstream-type): react() reads `files` at runtime, but the published OptionsReact type omits it.
   react: {
-    files: ['apps/admin/**/*.{ts,tsx}'],
+    files: [
+      'packages/ui/**/*.{ts,tsx}',
+      'apps/web/**/*.{ts,tsx}',
+      'apps/admin/**/*.{ts,tsx}',
+    ],
   } as OptionsReact,
   ignores: [
     '**/.wrangler/**',
     '**/.claude/**',
+    '.agents/**',
     'docs/**',
     '.superpowers/**',
   ],
@@ -20,6 +25,12 @@ const eslintConfig = antfu({
     css: true,
     html: true,
     markdown: 'prettier',
+  },
+}, {
+  // Shared shadcn/ui primitives co-export CVA variant builders, class tokens, and toast managers alongside components.
+  files: ['packages/ui/src/**/*.{ts,tsx}'],
+  rules: {
+    'react-refresh/only-export-components': 'off',
   },
 })
 

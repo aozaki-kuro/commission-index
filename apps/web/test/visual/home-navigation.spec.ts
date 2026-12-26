@@ -129,9 +129,10 @@ test.describe('desktop deep links and sidebar', () => {
     await expandArchived(page)
     await expect(title.first()).toBeVisible()
 
-    const details = page.locator('details[data-sidebar-archived-details]')
-    await details.locator('summary').click()
-    await expect(details).not.toHaveAttribute('open', '')
+    const archivedDisclosure = page.locator('[data-sidebar-archived-details="true"]')
+    const archivedTrigger = archivedDisclosure.locator('[data-load-archived-characters="true"]')
+    await archivedTrigger.click()
+    await expect(archivedTrigger).toHaveAttribute('aria-expanded', 'false')
     await expect(characterPanel(page)).toHaveAttribute('data-archived-visibility', 'hidden')
     await expect(title.first()).toBeHidden()
   })
@@ -189,6 +190,11 @@ test.describe('mobile navigation and restore', () => {
   test('expanding archived from the bottom expands downward without scroll-anchoring to the footer', async ({ page }) => {
     await page.goto('/')
     await expectFixtureData(page)
+    await page.evaluate(async () => {
+      if ('fonts' in document) {
+        await document.fonts.ready
+      }
+    })
 
     await page.evaluate(() => {
       window.scrollTo(0, document.documentElement.scrollHeight)

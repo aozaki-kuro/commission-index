@@ -241,6 +241,11 @@ if (initialMode === 'timeline') {
         return
 
       const active = button.dataset.viewMode === initialMode
+      if (button.getAttribute('role') === 'tab') {
+        button.setAttribute('aria-selected', String(active))
+        button.toggleAttribute('data-active', active)
+        return
+      }
       button.setAttribute('aria-pressed', String(active))
 
       activeTextClasses.forEach((className) => {

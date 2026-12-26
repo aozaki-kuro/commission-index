@@ -55,7 +55,7 @@ describe('commission form fields', () => {
     const calendar = await openCalendar()
     expect(calendar.textContent).toContain('April 2026')
     expect(tabbableDays(calendar)).toEqual(['2026-04-01'])
-    expect(document.activeElement?.getAttribute('data-calendar-date')).toBe('2026-04-01')
+    await vi.waitFor(() => expect(document.activeElement?.getAttribute('data-calendar-date')).toBe('2026-04-01'))
 
     await act(async () => calendar.querySelector<HTMLButtonElement>('button[aria-label="Next month"]')?.click())
     expect(tabbableDays(calendar)).toEqual(['2026-05-01'])
@@ -73,6 +73,26 @@ describe('commission form fields', () => {
     expect(input.validationMessage).toBe('Commission date cannot be in the future.')
     await setInputValue(input, '2026-10-10')
     expect(input.validity.customError).toBe(false)
+  })
+
+  it('recomputes local today live when Today is clicked after midnight while the popover is open', async () => {
+    vi.useFakeTimers({
+      toFake: ['Date'],
+    })
+    vi.setSystemTime(new Date(2026, 3, 15, 23, 59, 0))
+    await dom.render(createElement(DateFieldHarness, { initialValue: '' }))
+
+    await act(async () => dom.container.querySelector<HTMLButtonElement>('button[aria-label="Choose delivery date"]')?.click())
+    const calendar = document.querySelector<HTMLElement>('[role="dialog"][aria-label="Choose delivery date"]')!
+    expect(calendar.querySelector('[data-calendar-date="2026-04-15"]')?.hasAttribute('data-today')).toBe(true)
+
+    // Advance past local midnight while the popover remains open.
+    vi.setSystemTime(new Date(2026, 3, 16, 0, 1, 0))
+    await act(async () => calendar.querySelector<HTMLButtonElement>('button[aria-label="Select today"]')?.click())
+
+    const input = dom.container.querySelector<HTMLInputElement>('input[name="commissionDate"]')!
+    expect(input.value).toBe('2026-04-16')
+    expect(document.querySelector('[role="dialog"][aria-label="Choose delivery date"]')).toBeNull()
   })
 
   it('builds work-group options/defaults and preserves opt-in part selection across uncheck/recheck', async () => {
@@ -116,7 +136,7 @@ describe('commission form fields', () => {
     expect(getDefaultPartNumber('', [])).toBe('')
 
     await dom.render(<PartingHarness />)
-    const checkbox = () => dom.container.querySelector<HTMLInputElement>('input[type="checkbox"]')!
+    const checkbox = () => dom.container.querySelector<HTMLElement>('[role="checkbox"]')!
     expect(new FormData(dom.container.querySelector('form')!).get('workGroupId')).toBe('')
     await act(async () => checkbox().click())
     expect(new FormData(dom.container.querySelector('form')!).get('workGroupId')).toBe('new')

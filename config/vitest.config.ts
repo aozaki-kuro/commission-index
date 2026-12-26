@@ -38,9 +38,9 @@ export default defineConfig({
           name: 'unit',
           isolate: false,
           include: [
-            'packages/*/{src,test}/**/*.test.{ts,tsx}',
+            'packages/*/{src,test}/**/*.test.ts',
             'apps/admin-worker/{src,test}/**/*.test.ts',
-            'apps/web/{src,data,server,test}/**/*.test.{ts,tsx}',
+            'apps/web/{src,data,server,test}/**/*.test.ts',
             'apps/admin/{src,test}/**/*.test.ts',
           ],
         },
@@ -48,9 +48,11 @@ export default defineConfig({
       {
         extends: true,
         test: {
-          name: 'admin-tsx',
+          name: 'ui-tsx',
           isolate: true,
           include: [
+            'packages/ui/{src,test}/**/*.test.tsx',
+            'apps/web/{src,test}/**/*.test.tsx',
             'apps/admin/{src,test}/**/*.test.tsx',
           ],
         },

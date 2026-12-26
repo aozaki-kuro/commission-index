@@ -12,6 +12,9 @@ const icons = {
   suggestion: IconSearch,
 }
 
+const focusOutlineClass
+  = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gray-500 dark:focus-visible:outline-gray-400'
+
 function LiveBuildVersion() {
   const info = useSyncExternalStore(subscribeToLiveBuildInfo, getLiveBuildInfo, getServerLiveBuildInfo)
   if (!info)
@@ -48,12 +51,15 @@ export function AdminSectionNav({ current, onNavigate, publicSiteUrl }: AdminSec
           </p>
           <p className="mt-0.5 pl-6 text-caption text-gray-500 dark:text-gray-400">Private collection</p>
         </div>
-        <a href={publicSiteUrl} className="inline-flex min-h-11 items-center gap-1 rounded-sm text-caption text-gray-600 no-underline focus-visible:outline-2 focus-visible:outline-offset-2 lg:hidden dark:text-gray-400">
+        <a
+          href={publicSiteUrl}
+          className={`inline-flex min-h-9 pointer-coarse:min-h-11 items-center gap-1 rounded-md text-caption text-gray-600 no-underline ${focusOutlineClass} lg:hidden dark:text-gray-400`}
+        >
           Public Site
           <IconArrowUpRight className="size-3.5" stroke={1.8} aria-hidden="true" />
         </a>
       </div>
-      <div className="grid shrink-0 grid-cols-4 gap-1 lg:flex lg:flex-col lg:gap-1.5">
+      <div className="grid shrink-0 grid-cols-4 gap-1 lg:flex lg:flex-col lg:gap-1">
         {adminSections.map((item) => {
           const Icon = icons[item.key]
           const content = (
@@ -68,7 +74,7 @@ export function AdminSectionNav({ current, onNavigate, publicSiteUrl }: AdminSec
                   <span
                     key={item.key}
                     aria-current="page"
-                    className="flex min-h-14 min-w-0 flex-col items-center justify-center gap-1 rounded-md bg-gray-200/65 px-1 text-2xs font-semibold text-gray-950 sm:text-xs lg:min-h-11 lg:flex-row lg:justify-start lg:gap-3 lg:px-3 lg:text-sm dark:bg-gray-800 dark:text-gray-100"
+                    className="flex min-h-14 min-w-0 flex-col items-center justify-center gap-1 rounded-lg bg-gray-900/6 px-1 text-2xs font-semibold text-gray-950 sm:text-xs lg:min-h-9 pointer-coarse:lg:min-h-11 lg:flex-row lg:justify-start lg:gap-3 lg:px-3 lg:text-sm dark:bg-white/10 dark:text-gray-100"
                   >
                     {content}
                   </span>
@@ -78,7 +84,7 @@ export function AdminSectionNav({ current, onNavigate, publicSiteUrl }: AdminSec
                     key={item.key}
                     href={item.path}
                     onNavigate={onNavigate}
-                    className="flex min-h-14 min-w-0 flex-col items-center justify-center gap-1 rounded-md px-1 text-2xs font-normal text-gray-600 no-underline transition-colors hover:bg-gray-200/40 hover:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 sm:text-xs lg:min-h-11 lg:flex-row lg:justify-start lg:gap-3 lg:px-3 lg:text-sm dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-100"
+                    className={`flex min-h-14 min-w-0 flex-col items-center justify-center gap-1 rounded-lg px-1 text-2xs font-normal text-gray-600 no-underline transition-colors hover:bg-gray-900/5 hover:text-gray-950 hover:opacity-100 ${focusOutlineClass} sm:text-xs lg:min-h-9 pointer-coarse:lg:min-h-11 lg:flex-row lg:justify-start lg:gap-3 lg:px-3 lg:text-sm dark:text-gray-400 dark:hover:bg-white/8 dark:hover:text-gray-100`}
                   >
                     {content}
                   </AdminInternalLink>
@@ -89,7 +95,10 @@ export function AdminSectionNav({ current, onNavigate, publicSiteUrl }: AdminSec
 
       <div className="mt-auto hidden shrink-0 border-t border-gray-200 pt-5 lg:block dark:border-gray-800">
         <LiveBuildVersion />
-        <a href={publicSiteUrl} className="flex min-h-11 items-center justify-between rounded-sm px-3 text-sm text-gray-600 no-underline focus-visible:outline-2 focus-visible:outline-offset-2 dark:text-gray-400">
+        <a
+          href={publicSiteUrl}
+          className={`flex min-h-9 pointer-coarse:min-h-11 items-center justify-between rounded-md px-3 text-sm text-gray-600 no-underline ${focusOutlineClass} dark:text-gray-400`}
+        >
           Public Site
           <IconArrowUpRight className="size-4" stroke={1.8} aria-hidden="true" />
         </a>

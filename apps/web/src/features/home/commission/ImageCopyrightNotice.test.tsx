@@ -1,0 +1,108 @@
+// @vitest-environment jsdom
+import { homeUiStore } from '@features/home/store/homeUiStoreCore'
+import { act } from 'react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { mountCommissionImageNoticeClient } from './commissionImageNoticeClient'
+import { buildNoticeFromContextMenu } from './commissionImageNoticeShared'
+
+describe('imageCopyrightNotice & mountCommissionImageNoticeClient', () => {
+  beforeEach(() => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+    vi.useFakeTimers()
+    homeUiStore.reset()
+    document.body.innerHTML = `
+      <div data-commission-image="true" data-commission-alt="© Artist &amp; Crystallize">
+        <img alt="Kaede by Artist" />
+      </div>
+    `
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      cb(0)
+      return 1
+    })
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    homeUiStore.reset()
+    document.body.innerHTML = ''
+  })
+
+  it('clamps contextmenu coordinates inside the viewport', () => {
+    const img = document.querySelector('img')!
+    const event = new MouseEvent('contextmenu', {
+      bubbles: true,
+      cancelable: true,
+      clientX: 2000,
+      clientY: 2000,
+    })
+    Object.defineProperty(event, 'target', { value: img })
+
+    const notice = buildNoticeFromContextMenu(event, {
+      innerWidth: 500,
+      innerHeight: 400,
+    } as Window)
+
+    expect(event.defaultPrevented).toBe(true)
+    expect(notice).toEqual({
+      left: 500 - 356,
+      top: 400 - 120,
+      text: '© Artist & Crystallize',
+    })
+  })
+
+  it('mounts a positioned menu-glass status notice, auto-hides after 2200ms + 180ms fade, and dismisses on scroll', async () => {
+    let cleanup: (() => void) | null = null
+
+    await act(async () => {
+      cleanup = mountCommissionImageNoticeClient({
+        left: 64,
+        top: 92,
+        text: '© Artist & Crystallize',
+      })
+    })
+
+    const noticeEl = document.querySelector<HTMLElement>('[data-commission-image-notice="true"]')
+    expect(noticeEl).not.toBeNull()
+    expect(noticeEl?.getAttribute('role')).toBe('status')
+    expect(noticeEl?.className).toContain('menu-glass')
+    expect(noticeEl?.className).toContain('duration-180')
+    expect(noticeEl?.className).toContain('opacity-100')
+    expect(noticeEl?.style.left).toBe('64px')
+    expect(noticeEl?.style.top).toBe('92px')
+    expect(noticeEl?.textContent).toBe('© Artist & Crystallize')
+
+    // Auto-hide starts at 2200ms (fades to opacity-0) and unmounts after 180ms fade.
+    await act(async () => {
+      vi.advanceTimersByTime(2200)
+    })
+    expect(noticeEl?.className).toContain('opacity-0')
+
+    await act(async () => {
+      vi.advanceTimersByTime(180)
+    })
+    expect(document.querySelector('[data-commission-image-notice="true"]')).toBeNull()
+
+    // Subsequent contextmenu over [data-commission-image] reopens notice and scroll dismisses it.
+    const img = document.querySelector('img')!
+    await act(async () => {
+      img.dispatchEvent(new MouseEvent('contextmenu', {
+        bubbles: true,
+        cancelable: true,
+        clientX: 40,
+        clientY: 50,
+      }))
+    })
+    expect(document.querySelector('[data-commission-image-notice="true"]')?.textContent).toBe('© Artist & Crystallize')
+
+    await act(async () => {
+      window.dispatchEvent(new Event('scroll'))
+      vi.advanceTimersByTime(180)
+    })
+    expect(document.querySelector('[data-commission-image-notice="true"]')).toBeNull()
+
+    await act(async () => {
+      cleanup?.()
+    })
+    expect(document.querySelector('[data-commission-image-notice-host="true"]')).toBeNull()
+  })
+})

@@ -124,13 +124,27 @@ test('overview lists rank unpublished votes and popular link clicks at 320px', a
 
 test('most wanted shows a calm not-connected state on 503 and never retries it', async ({ page }) => {
   const control = await mockOverview(page, 'not-configured')
+  await page.setViewportSize({ width: 1280, height: 900 })
   await page.goto('/')
+  const heading = page.getByRole('heading', { level: 2, name: 'Commissions', exact: true })
+  const tablist = page.getByRole('tablist', { name: 'Commission lists', exact: true })
+  await expect(heading).toBeVisible()
+  await expect(tablist).toBeVisible()
+  const latestHeadingY = (await heading.boundingBox())!.y
+  const latestTablistY = (await tablist.boundingBox())!.y
   const section = await openList(page, 'Most wanted')
   await expect(section).toContainText('Visitor analytics is not connected.')
   await expect(section).toHaveAttribute('aria-busy', 'false')
   await expect(section.getByRole('button')).toHaveCount(0)
   await expect(section.getByRole('alert')).toHaveCount(0)
+  expect(Math.abs((await heading.boundingBox())!.y - latestHeadingY)).toBeLessThanOrEqual(1)
+  expect(Math.abs((await tablist.boundingBox())!.y - latestTablistY)).toBeLessThanOrEqual(1)
+  await openList(page, 'Popular')
+  expect(Math.abs((await heading.boundingBox())!.y - latestHeadingY)).toBeLessThanOrEqual(1)
+  expect(Math.abs((await tablist.boundingBox())!.y - latestTablistY)).toBeLessThanOrEqual(1)
   await expect((await openList(page, 'Latest')).getByRole('listitem')).toHaveCount(rows.length)
+  expect(Math.abs((await heading.boundingBox())!.y - latestHeadingY)).toBeLessThanOrEqual(1)
+  expect(Math.abs((await tablist.boundingBox())!.y - latestTablistY)).toBeLessThanOrEqual(1)
   // A 503 throws AdminAnalyticsNotConfiguredError immediately instead of scheduling the 250ms retry.
   // Dev mode runs React.StrictMode (2 mount fetches: preload + remount); prod preview runs 1.
   const isDevStrictMode = await page.evaluate(() => document.querySelector('script[src*="/@vite/client"]') !== null)
@@ -280,7 +294,7 @@ test('an overview card edits inline without navigating away, updates lists, and 
   const wantedCard = mostWanted.getByRole('button', { name: /^Edit 2026-08-15 · Nanashi/ })
   await wantedCard.click()
 
-  const dialog = page.getByRole('dialog')
+  const dialog = page.locator('[role="dialog"]:not([data-slot="toast-root"])')
   await expect(dialog).toBeVisible()
   await expect(page).toHaveURL(/\/$/)
   await expect(page.locator('h1')).toHaveText('Admin Overview')
@@ -338,7 +352,7 @@ test('an overview card deletes inline, refreshes the list, flags pending rebuild
   const linkClicksBeforeDelete = counts.linkClickRequests
 
   await targetCard.click()
-  const dialog = page.getByRole('dialog')
+  const dialog = page.locator('[role="dialog"]:not([data-slot="toast-root"])')
   await expect(dialog).toBeVisible()
 
   await dialog.getByRole('button', { name: 'Delete', exact: true }).click()

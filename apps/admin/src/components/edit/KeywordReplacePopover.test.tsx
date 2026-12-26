@@ -115,7 +115,6 @@ describe('keyword replacement metadata contract', () => {
     await act(async () => buttons().find(b => b.getAttribute('aria-label') === 'Dismiss notification')!.click())
     expect(dialog.textContent).not.toContain('Offline')
     await act(async () => buttons().find(b => b.textContent === 'Cancel')!.click())
-    await act(async () => new Promise(resolve => setTimeout(resolve, 0)))
-    expect(document.activeElement?.getAttribute('aria-label')).toBe('Replace keywords')
+    await vi.waitFor(() => expect(document.activeElement?.getAttribute('aria-label')).toBe('Replace keywords'))
   })
 })

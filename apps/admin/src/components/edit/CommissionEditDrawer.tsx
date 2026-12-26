@@ -66,7 +66,7 @@ export function CommissionEditDrawer({
       titleAttr={displayCommission?.publicId}
       title={(
         <>
-          <span className="block truncate text-base font-semibold text-gray-900 dark:text-gray-100">
+          <span className="block truncate text-base font-semibold text-gray-950 dark:text-gray-100">
             {displayCommission
               ? getCommissionTitle(displayCommission)
               : ''}

@@ -60,6 +60,33 @@ function preloadPrimaryFonts(): Plugin {
 
 export default defineConfig({
   envPrefix: ['VITE_', 'ADMIN_'],
+  optimizeDeps: {
+    include: [
+      '@commission-index/ui > @base-ui/react/alert-dialog',
+      '@commission-index/ui > @base-ui/react/button',
+      '@commission-index/ui > @base-ui/react/checkbox',
+      '@commission-index/ui > @base-ui/react/collapsible',
+      '@commission-index/ui > @base-ui/react/combobox',
+      '@commission-index/ui > @base-ui/react/dialog',
+      '@commission-index/ui > @base-ui/react/field',
+      '@commission-index/ui > @base-ui/react/fieldset',
+      '@commission-index/ui > @base-ui/react/input',
+      '@commission-index/ui > @base-ui/react/menu',
+      '@commission-index/ui > @base-ui/react/merge-props',
+      '@commission-index/ui > @base-ui/react/popover',
+      '@commission-index/ui > @base-ui/react/select',
+      '@commission-index/ui > @base-ui/react/separator',
+      '@commission-index/ui > @base-ui/react/switch',
+      '@commission-index/ui > @base-ui/react/tabs',
+      '@commission-index/ui > @base-ui/react/toast',
+      '@commission-index/ui > @base-ui/react/use-render',
+      '@commission-index/ui > class-variance-authority',
+      '@commission-index/ui > clsx',
+      '@commission-index/ui > tailwind-merge',
+      '@tabler/icons-react',
+      'cropperjs',
+    ],
+  },
   plugins: [
     fontsourceWoff2Only(),
     tailwindcss(),
@@ -72,8 +99,8 @@ export default defineConfig({
           if (id.includes('node_modules/react-dom') || id.includes('node_modules/react/') || id.includes('node_modules/scheduler')) {
             return 'react-vendor'
           }
-          if (id.includes('node_modules/@radix-ui/') || id.includes('node_modules/@floating-ui/')) {
-            return 'radix-vendor'
+          if (id.includes('node_modules/@base-ui/') || id.includes('node_modules/@floating-ui/')) {
+            return 'ui-vendor'
           }
           return undefined
         },

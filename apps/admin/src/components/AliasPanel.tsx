@@ -1,8 +1,11 @@
 import type { AliasSuggestionItem, AliasSuggestionKind } from '@commission-index/domain'
 import type { FormState } from '../lib/formState'
+import { Button } from '@commission-index/ui/button'
+import { FieldLabel } from '@commission-index/ui/field'
+import { Input } from '@commission-index/ui/input'
+import { Skeleton } from '@commission-index/ui/skeleton'
 import { IconSparkles } from '@tabler/icons-react'
 import { lazy, Suspense, useActionState, useDeferredValue, useEffect, useId, useMemo, useRef, useState } from 'react'
-import { buttonStyles, formControlStyles } from '../app/ui'
 import { useHasOpened } from '../hooks/useHasOpened'
 import { useToast } from '../hooks/useToast'
 import { suggestAdminAliases } from '../lib/adminApi'
@@ -42,6 +45,18 @@ interface AliasPanelProps {
 }
 
 const ALIAS_GRID_CLASSES = 'grid grid-cols-1 gap-x-6 @min-[54rem]/aliases:grid-cols-2 @min-[82rem]/aliases:grid-cols-3'
+
+const activeFilterButtonClassName = [
+  'rounded-md bg-white text-gray-950 shadow-xs hover:bg-white hover:text-gray-950',
+  'aria-pressed:bg-white aria-pressed:text-gray-950',
+  'dark:bg-gray-900 dark:text-gray-100 dark:hover:bg-gray-900 dark:hover:text-gray-100',
+  'dark:aria-pressed:bg-gray-900 dark:aria-pressed:text-gray-100',
+].join(' ')
+
+const inactiveFilterButtonClassName = [
+  'rounded-md text-gray-600 hover:bg-transparent hover:text-gray-900',
+  'dark:text-gray-400 dark:hover:bg-transparent dark:hover:text-gray-100',
+].join(' ')
 
 export function AliasPanel({
   rows,
@@ -323,11 +338,11 @@ export function AliasPanel({
   }
 
   return (
-    <form action={action} className="admin-surface min-w-0 rounded-xl border border-gray-200 text-sm dark:border-gray-800" aria-busy={isLoading || pending}>
+    <form action={action} className="min-w-0 rounded-xl border border-gray-200 bg-card text-sm text-card-foreground dark:border-gray-800" aria-busy={isLoading || pending}>
       <input type="hidden" name="rowsJson" value={buildPayload(changedRows, values)} />
       <h2 className="sr-only">{title}</h2>
 
-      <div className="admin-glass sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2.5 rounded-t-xl border-b border-gray-200 px-4 py-3 sm:px-6 dark:border-gray-800">
+      <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2.5 rounded-t-xl border-b border-gray-200/80 bg-white/85 px-4 py-3 backdrop-blur-xl sm:px-6 dark:border-gray-800 dark:bg-card/85">
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
           <SearchInput
             id={`${id}-filter`}
@@ -338,35 +353,39 @@ export function AliasPanel({
             placeholder={`Filter ${columnHeader.toLowerCase()} or alias`}
             className="min-w-0 sm:w-56"
           />
-          <div role="group" aria-label="Filter entries" className="inline-flex flex-wrap items-center gap-1 rounded-lg bg-gray-100/80 p-1 dark:bg-gray-900">
-            <button
+          <div
+            role="group"
+            aria-label="Filter entries"
+            className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-gray-200/90 bg-gray-100/80 p-0.5 dark:border-gray-800 dark:bg-white/6"
+          >
+            <Button
               type="button"
+              variant="ghost"
+              size="sm"
               aria-pressed={!missingOnly}
               disabled={isLoading || isUnavailable}
               onClick={() => setMissingOnly(false)}
-              className={`inline-flex min-h-9 pointer-coarse:min-h-11 items-center justify-center rounded-md px-3 text-sm font-medium transition focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-50 ${
-                !missingOnly
-                  ? 'bg-white text-gray-900 dark:bg-gray-800 dark:text-gray-100'
-                  : 'text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-100'
-              }`}
+              className={!missingOnly
+                ? activeFilterButtonClassName
+                : inactiveFilterButtonClassName}
             >
               All
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
+              variant="ghost"
+              size="sm"
               aria-pressed={missingOnly}
               disabled={isLoading || isUnavailable}
               onClick={() => setMissingOnly(true)}
-              className={`inline-flex min-h-9 pointer-coarse:min-h-11 items-center justify-center rounded-md px-3 text-sm font-medium tabular-nums transition focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-50 ${
-                missingOnly
-                  ? 'bg-white text-gray-900 dark:bg-gray-800 dark:text-gray-100'
-                  : 'text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-100'
-              }`}
+              className={`tabular-nums ${missingOnly
+                ? activeFilterButtonClassName
+                : inactiveFilterButtonClassName}`}
             >
               {isLoading || isUnavailable
                 ? 'Missing'
                 : `Missing (${missingBaselineCount})`}
-            </button>
+            </Button>
           </div>
           <span className="tabular-nums text-caption text-gray-500 dark:text-gray-400" aria-live="polite">
             {changedRows.length > 0
@@ -379,9 +398,10 @@ export function AliasPanel({
 
         <div className="flex flex-wrap items-center gap-2">
           {suggestionKind && (
-            <button
+            <Button
               ref={suggestMissingButtonRef}
               type="button"
+              variant="secondary"
               onMouseEnter={() => void loadAliasSuggestionsDialog()}
               onFocus={() => void loadAliasSuggestionsDialog()}
               onClick={() => {
@@ -394,11 +414,11 @@ export function AliasPanel({
                 setBatchDialogOpen(true)
               }}
               disabled={pending || isLoading || isUnavailable || missingDraftRows.length === 0}
-              className={`${buttonStyles.secondary} tabular-nums`}
+              className="tabular-nums"
             >
               <IconSparkles className="size-4 shrink-0" stroke={1.8} aria-hidden="true" />
               <span>{`Suggest missing (${missingDraftRows.length})`}</span>
-            </button>
+            </Button>
           )}
           <fieldset disabled={pending || isLoading || isUnavailable || changedRows.length === 0} className="min-w-0">
             <SubmitButton>{saveLabel}</SubmitButton>
@@ -412,8 +432,8 @@ export function AliasPanel({
               <div aria-hidden="true" className={ALIAS_GRID_CLASSES}>
                 {[0, 1, 2, 3, 4, 5].map(index => (
                   <div key={index} className="border-b border-gray-200 py-3 dark:border-gray-800">
-                    <div className="mb-1.5 h-5 w-32 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
-                    <div className="h-11 rounded-md bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800" />
+                    <Skeleton animated className="mb-1.5 h-5 w-32 rounded" />
+                    <Skeleton animated className="h-9 w-full rounded-lg pointer-coarse:min-h-11" />
                   </div>
                 ))}
               </div>
@@ -441,10 +461,10 @@ export function AliasPanel({
                       return (
                         <div key={row.key} className="min-w-0 scroll-mt-48 border-b border-gray-200 py-3 md:scroll-mt-28 dark:border-gray-800">
                           <div className="mb-1.5 grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-2">
-                            <label htmlFor={inputId} className="min-w-0 text-sm font-medium [overflow-wrap:anywhere] text-gray-900 dark:text-gray-100">
+                            <FieldLabel htmlFor={inputId} className="min-w-0 text-sm font-medium [overflow-wrap:anywhere] text-gray-900 dark:text-gray-100">
                               {row.key}
                               <span className="sr-only"> aliases</span>
-                            </label>
+                            </FieldLabel>
                             <span className="shrink-0 tabular-nums text-caption text-gray-500 dark:text-gray-400">
                               {row.count}
                               {' '}
@@ -456,7 +476,7 @@ export function AliasPanel({
 
                           <div className="flex min-w-0 items-center gap-1.5">
                             <div className="relative min-w-0 flex-1">
-                              <input
+                              <Input
                                 id={inputId}
                                 type="text"
                                 value={values[row.key]}
@@ -465,7 +485,7 @@ export function AliasPanel({
                                   ? 'Unsaved change'
                                   : undefined}
                                 onChange={event => setDrafts(current => ({ ...current, [row.key]: event.target.value }))}
-                                className={`${formControlStyles} min-w-0 scroll-mt-48 pr-8 md:scroll-mt-28`}
+                                className="scroll-mt-48 pr-8 md:scroll-mt-28"
                                 placeholder={placeholder}
                               />
                               {isDirty && (

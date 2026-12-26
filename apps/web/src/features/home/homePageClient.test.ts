@@ -19,8 +19,6 @@ function createMockMounts() {
     return () => cleanups.push(name)
   })
   const deferredMounts = {
-    mountSidebarNavEnhancer: make('sidebar'),
-    mountMobileHamburgerMenu: make('hamburger'),
     mountMobileViewModeTabs: make('viewTabs'),
     mountUnpublishedInterestButtons: make('interest'),
     mountFloatingButtonsAutoHide: make('floatingHide'),
@@ -99,7 +97,7 @@ describe('mountHomePageClient', () => {
     document.getElementById('btn')!.dispatchEvent(new Event('pointerdown', { bubbles: true }))
     expect(cancelDeferred).toHaveBeenCalledOnce()
     await vi.waitFor(() => {
-      expect(order).toContain('sidebar')
+      expect(order).toContain('viewTabs')
     })
     cleanup()
   })
@@ -121,7 +119,7 @@ describe('mountHomePageClient', () => {
     expect(inlineMenu.dataset.pendingOpen).toBe('true')
     expect(cancelDeferred).toHaveBeenCalledOnce()
     await vi.waitFor(() => {
-      expect(first.order).toContain('hamburger')
+      expect(first.order).toContain('floatingHide')
     })
     cleanupFirst()
 
@@ -138,7 +136,7 @@ describe('mountHomePageClient', () => {
     })
     expect(scheduleDeferredMount).not.toHaveBeenCalled()
     await vi.waitFor(() => {
-      expect(second.order).toContain('hamburger')
+      expect(second.order).toContain('floatingHide')
     })
     cleanupSecond()
   })

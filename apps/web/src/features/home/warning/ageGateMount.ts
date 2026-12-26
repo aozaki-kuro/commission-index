@@ -1,185 +1,74 @@
+import { homeUiStore } from '@features/home/store/homeUiStoreCore'
 import { ANALYTICS_EVENTS } from '@lib/analytics/events'
 import { trackRybbitEvent } from '@lib/analytics/track'
-import { prefersReducedMotion } from '@lib/utils/prefersReducedMotion'
-import { AGE_GATE_STATE_EVENT, CONFIRMED_AGE_KEY, CONFIRMED_IN_MEMORY_FLAG, hasValidAgeConfirmation, readStoredAgeConfirmation, writeStoredAgeConfirmation } from './ageGate'
+import {
+  AGE_GATE_SHIELD_HANDOFF_EVENT,
+  AGE_GATE_SHOWN_TRACKED_ATTR,
+  AGE_GATE_STATE_EVENT,
+  CONFIRMED_IN_MEMORY_FLAG,
+  writeStoredAgeConfirmation,
+} from './ageGate'
 
 export { AGE_GATE_STATE_EVENT }
 
 const AGE_CONFIRM_EVENT = 'age-confirm-changed'
+const SHIELD_SELECTOR = '[data-age-gate-shield="true"]'
 const INITIAL_ATTRIBUTE = 'ageGateInitial'
-const EXIT_ANIMATION_MS = 220
+const LEAVE_DESTINATION_URL = 'https://www.google.com'
+const FOCUSABLE_SELECTOR
+  = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
 
-const memoryFlags = window as unknown as Record<string, unknown>
-
-// The gate renders inside <main>, so no single container can go inert: walk up from the gate and inert
-// every sibling along the way (listing, floating buttons, anything outside <main>). Elements that were
-// already inert are skipped so release never clears an `inert` someone else owns (e.g. the closed hamburger).
-function inertOutside(root: HTMLElement): HTMLElement[] {
+// The static shield renders inside <main>, so walk up to <body> and mark every non-shield sibling
+// along the ancestor chain (including non-shield body children) `inert`, skipping elements that
+// were already `inert` so release never clears an `inert` owned by another overlay.
+function markOutsideShieldInert(shield: HTMLElement, doc: Document): HTMLElement[] {
   const marked: HTMLElement[] = []
-  for (let node: HTMLElement | null = root; node && node !== document.body; node = node.parentElement) {
-    for (const sibling of node.parentElement?.children ?? []) {
+  for (let node: HTMLElement | null = shield; node && node !== doc.body; node = node.parentElement) {
+    const parent: HTMLElement | null = node.parentElement
+    if (!parent)
+      break
+    for (const sibling of Array.from(parent.children)) {
       if (sibling === node || !(sibling instanceof HTMLElement) || sibling.hasAttribute('inert'))
         continue
       sibling.setAttribute('inert', '')
+      sibling.dataset.ageGateInert = 'true'
       marked.push(sibling)
     }
   }
   return marked
 }
 
-// Elements are queried per mount: after a soft navigation the old nodes are gone.
-export function mountAgeGate(): (() => void) | null {
-  const root = document.querySelector<HTMLElement>('[data-age-gate-root]')
-  const overlay = root?.querySelector<HTMLElement>('[data-age-gate-overlay]')
-  const panel = root?.querySelector<HTMLElement>('[data-age-gate-panel]')
-  const confirmButton = root?.querySelector<HTMLButtonElement>('[data-age-gate-confirm]')
-  const leaveButton = root?.querySelector<HTMLButtonElement>('[data-age-gate-leave]')
-
-  if (!root || !overlay || !panel || !confirmButton || !leaveButton) {
-    console.warn('[age-gate] root elements are missing')
+/**
+ * Pure vanilla TS pre-hydration modal guard & click handler for the static frame-0 age-gate shield.
+ * Locks scroll, marks outside content `inert`, focuses Confirm, traps Tab/Shift+Tab + blocks Escape,
+ * and records `age_gate` (`shown`) once before the `client:idle` Base UI `AgeGateDialog` hydrates,
+ * releasing ONLY its own isolation on handoff or pre-hydration confirm.
+ */
+export function mountAgeGatePreHydrationShield(
+  win: Window = window,
+  doc: Document = document,
+): (() => void) | null {
+  const shield = doc.querySelector<HTMLElement>(SHIELD_SELECTOR)
+  if (!shield)
     return null
-  }
 
-  let hasOpened = false
-  let isOpen = false
-  let closeTimerId: number | null = null
-  let inertElements: HTMLElement[] = []
-  const originalHtmlOverflow = document.documentElement.style.overflow
-  const originalBodyOverflow = document.body.style.overflow
+  const confirmButton = shield.querySelector<HTMLButtonElement>('[data-age-gate-confirm]')
+  const leaveButton = shield.querySelector<HTMLButtonElement>('[data-age-gate-leave]')
+  if (!confirmButton || !leaveButton)
+    return null
 
-  const clearCloseTimer = () => {
-    if (closeTimerId === null)
-      return
-    window.clearTimeout(closeTimerId)
-    closeTimerId = null
-  }
-
-  const hideRoot = () => {
-    clearCloseTimer()
-    root.classList.add('hidden')
-    root.classList.remove('flex')
-  }
-
-  const releaseInert = () => {
-    for (const element of inertElements)
-      element.removeAttribute('inert')
-    inertElements = []
-  }
-
-  // Unreadable storage opens the gate (matches the pre-paint script); a confirmation that storage could
-  // not persist lives in a window flag so it also survives soft navigations, which remount this island.
-  const isConfirmed = () => hasValidAgeConfirmation({
-    userAgent: navigator.userAgent,
-    storedValue: readStoredAgeConfirmation(() => localStorage),
-    now: Date.now(),
-    confirmedInMemory: memoryFlags[CONFIRMED_IN_MEMORY_FLAG] === true,
-  })
-
-  // The pre-paint script may already show the gate. Adopt that frame as-is: the entrance animation
-  // would restart from opacity 0 once the opt-in attribute (which forces animation: none) is removed,
-  // so keep it suppressed inline until the next state change.
-  let entranceSuppressed = false
-  const releaseEntranceSuppression = () => {
-    if (!entranceSuppressed)
-      return
-    overlay.style.removeProperty('animation')
-    panel.style.removeProperty('animation')
-    entranceSuppressed = false
-  }
-
-  const updateState = (open: boolean) => {
-    clearCloseTimer()
-    const adoptingInitial = document.documentElement.dataset[INITIAL_ATTRIBUTE] === 'open'
-    if (adoptingInitial && open && !isOpen) {
-      overlay.style.animation = 'none'
-      panel.style.animation = 'none'
-      entranceSuppressed = true
-    }
-    else {
-      releaseEntranceSuppression()
-    }
-    delete document.documentElement.dataset[INITIAL_ATTRIBUTE]
-    const wasOpen = isOpen
-    isOpen = open
-    // Once per mount: `shown` minus `confirmed` is how many visitors the gate turned away.
-    if (open && !hasOpened)
-      trackRybbitEvent(ANALYTICS_EVENTS.ageGate, { action: 'shown' })
-    if (open)
-      hasOpened = true
-
-    if (open) {
-      root.classList.remove('hidden')
-      root.classList.add('flex')
-    }
-    root.classList.toggle('pointer-events-none', !open)
-    root.classList.toggle('pointer-events-auto', open)
-
-    const state = open ? 'open' : 'closed'
-    root.dataset.state = state
-    root.setAttribute('aria-hidden', open ? 'false' : 'true')
-    root.toggleAttribute('inert', !open)
-    overlay.dataset.state = state
-    panel.dataset.state = state
-    document.documentElement.dataset.ageGateOpen = open ? 'true' : 'false'
-    window.dispatchEvent(
-      new CustomEvent(AGE_GATE_STATE_EVENT, {
-        detail: { open },
-      }),
-    )
-
-    if (open) {
-      if (inertElements.length === 0)
-        inertElements = inertOutside(root)
-      document.documentElement.style.overflow = 'hidden'
-      document.body.style.overflow = 'hidden'
-      confirmButton.focus()
-      return
-    }
-
-    if (root.contains(document.activeElement) && document.activeElement instanceof HTMLElement) {
-      document.activeElement.blur()
-    }
-    releaseInert()
-    document.documentElement.style.overflow = originalHtmlOverflow
-    document.body.style.overflow = originalBodyOverflow
-
-    if (!wasOpen || prefersReducedMotion()) {
-      hideRoot()
-      return
-    }
-    closeTimerId = window.setTimeout(hideRoot, EXIT_ANIMATION_MS)
-  }
-
-  const syncOpenState = () => {
-    updateState(!isConfirmed())
-  }
-
-  const onConfirmAge = () => {
-    trackRybbitEvent(ANALYTICS_EVENTS.ageGate, { action: 'confirmed' })
-    if (!writeStoredAgeConfirmation(() => localStorage, String(Date.now())))
-      memoryFlags[CONFIRMED_IN_MEMORY_FLAG] = true
-    window.dispatchEvent(new Event(AGE_CONFIRM_EVENT))
-  }
-
-  const onLeave = () => {
-    window.location.href = 'https://www.google.com'
-  }
-
-  const onStorage = (event: StorageEvent) => {
-    if (event.key !== null && event.key !== CONFIRMED_AGE_KEY)
-      return
-    syncOpenState()
-  }
+  let isIsolationActive = false
+  let markedInert: HTMLElement[] = []
+  let addedOverflowHidden = false
+  let addedTouchNone = false
 
   const getFocusableElements = () =>
-    [
-      ...panel.querySelectorAll<HTMLElement>(
-        'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
-      ),
-    ].filter(element => !element.hasAttribute('disabled') && element.getAttribute('aria-hidden') !== 'true')
+    Array.from(shield.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
+      element => !element.hasAttribute('disabled') && element.getAttribute('aria-hidden') !== 'true',
+    )
 
   const onKeyDown = (event: KeyboardEvent) => {
-    if (!isOpen)
+    if (!isIsolationActive)
       return
 
     if (event.key === 'Escape') {
@@ -191,52 +80,113 @@ export function mountAgeGate(): (() => void) | null {
       return
 
     const focusable = getFocusableElements()
-    if (focusable.length === 0) {
-      event.preventDefault()
-      return
-    }
-
     const first = focusable[0]
     const last = focusable.at(-1)
     if (!first || !last) {
       event.preventDefault()
       return
     }
-    const active = document.activeElement
 
+    const active = doc.activeElement
     if (event.shiftKey) {
-      if (active === first || !panel.contains(active)) {
+      if (active === first || !shield.contains(active)) {
         event.preventDefault()
         last.focus()
       }
       return
     }
 
-    if (active === last || !panel.contains(active)) {
+    if (active === last || !shield.contains(active)) {
       event.preventDefault()
       first.focus()
     }
   }
 
-  confirmButton.addEventListener('click', onConfirmAge)
+  const releasePreHydrationIsolation = () => {
+    if (!isIsolationActive)
+      return
+    isIsolationActive = false
+    doc.removeEventListener('keydown', onKeyDown, true)
+
+    for (const element of markedInert) {
+      element.removeAttribute('inert')
+      delete element.dataset.ageGateInert
+    }
+    markedInert = []
+
+    const html = doc.documentElement
+    if (addedOverflowHidden) {
+      html.classList.remove('overflow-hidden')
+      addedOverflowHidden = false
+    }
+    if (addedTouchNone) {
+      html.classList.remove('touch-none')
+      addedTouchNone = false
+    }
+  }
+
+  const activatePreHydrationIsolation = () => {
+    if (isIsolationActive)
+      return
+    isIsolationActive = true
+
+    const html = doc.documentElement
+    if (html.dataset[AGE_GATE_SHOWN_TRACKED_ATTR] !== 'true') {
+      html.dataset[AGE_GATE_SHOWN_TRACKED_ATTR] = 'true'
+      trackRybbitEvent(ANALYTICS_EVENTS.ageGate, { action: 'shown' })
+    }
+
+    if (!html.classList.contains('overflow-hidden')) {
+      html.classList.add('overflow-hidden')
+      addedOverflowHidden = true
+    }
+    if (!html.classList.contains('touch-none')) {
+      html.classList.add('touch-none')
+      addedTouchNone = true
+    }
+
+    markedInert = markOutsideShieldInert(shield, doc)
+    doc.addEventListener('keydown', onKeyDown, true)
+    confirmButton.focus()
+  }
+
+  const onConfirm = () => {
+    releasePreHydrationIsolation()
+    if (doc.documentElement.dataset[AGE_GATE_SHOWN_TRACKED_ATTR] !== 'true') {
+      doc.documentElement.dataset[AGE_GATE_SHOWN_TRACKED_ATTR] = 'true'
+      trackRybbitEvent(ANALYTICS_EVENTS.ageGate, { action: 'shown' })
+    }
+    trackRybbitEvent(ANALYTICS_EVENTS.ageGate, { action: 'confirmed' })
+    const persisted = writeStoredAgeConfirmation(() => win.localStorage, String(Date.now()))
+    if (!persisted) {
+      const memoryFlags = win as unknown as Record<string, unknown>
+      memoryFlags[CONFIRMED_IN_MEMORY_FLAG] = true
+    }
+    delete doc.documentElement.dataset[INITIAL_ATTRIBUTE]
+    doc.documentElement.dataset.ageGateOpen = 'false'
+    homeUiStore.setAgeGateOpen(false)
+    win.dispatchEvent(new CustomEvent(AGE_GATE_STATE_EVENT, {
+      detail: { open: false },
+    }))
+    win.dispatchEvent(new Event(AGE_CONFIRM_EVENT))
+  }
+
+  const onLeave = () => {
+    win.location.href = LEAVE_DESTINATION_URL
+  }
+
+  if (doc.documentElement.dataset[INITIAL_ATTRIBUTE] === 'open') {
+    activatePreHydrationIsolation()
+  }
+
+  confirmButton.addEventListener('click', onConfirm)
   leaveButton.addEventListener('click', onLeave)
-  window.addEventListener('storage', onStorage)
-  window.addEventListener(AGE_CONFIRM_EVENT, syncOpenState)
-  document.addEventListener('keydown', onKeyDown)
-  syncOpenState()
+  win.addEventListener(AGE_GATE_SHIELD_HANDOFF_EVENT, releasePreHydrationIsolation)
 
   return () => {
-    clearCloseTimer()
-    confirmButton.removeEventListener('click', onConfirmAge)
+    releasePreHydrationIsolation()
+    confirmButton.removeEventListener('click', onConfirm)
     leaveButton.removeEventListener('click', onLeave)
-    window.removeEventListener('storage', onStorage)
-    window.removeEventListener(AGE_CONFIRM_EVENT, syncOpenState)
-    document.removeEventListener('keydown', onKeyDown)
-    delete document.documentElement.dataset.ageGateOpen
-    delete document.documentElement.dataset[INITIAL_ATTRIBUTE]
-    releaseEntranceSuppression()
-    releaseInert()
-    document.documentElement.style.overflow = originalHtmlOverflow
-    document.body.style.overflow = originalBodyOverflow
+    win.removeEventListener(AGE_GATE_SHIELD_HANDOFF_EVENT, releasePreHydrationIsolation)
   }
 }

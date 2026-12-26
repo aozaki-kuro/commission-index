@@ -1,37 +1,48 @@
 import type { CharacterRow, CharacterStatus } from '@commission-index/domain'
+import type { DialogProps } from '@commission-index/ui/dialog'
 import type { FormEvent, RefObject } from 'react'
-import {
-  IconArchiveFilled,
-  IconArrowDown,
-  IconArrowUp,
-  IconDeviceFloppy,
-  IconGripHorizontal,
-  IconPencil,
-  IconTrash,
-  IconX,
-} from '@tabler/icons-react'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { buttonStyles, formControlStyles } from '../../app/ui'
-import { useCharacterManager } from '../../hooks/useCharacterManager'
-import { arrayMove, useNativeDragReorder } from '../../hooks/useNativeDragReorder'
-import { DropIndicator } from '../DropIndicator'
-import { DialogNoticeSlot, FloatingNotice } from '../FloatingNotice'
-import { ActionMenuPopover } from '../ui/action-menu'
+import { Button } from '@commission-index/ui/button'
 import {
   Dialog,
+  DialogBackdrop,
   DialogClose,
   DialogCloseButton,
-  DialogContent,
   DialogHeader,
+  DialogPopup,
+  DialogPortal,
   DialogTitle,
-} from '../ui/dialog'
+  DialogViewport,
+} from '@commission-index/ui/dialog'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@commission-index/ui/dropdown-menu'
+import { Input } from '@commission-index/ui/input'
 import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from '../ui/select'
+} from '@commission-index/ui/select'
+import {
+  IconArchiveFilled,
+  IconArrowDown,
+  IconArrowUp,
+  IconDeviceFloppy,
+  IconDots,
+  IconGripHorizontal,
+  IconPencil,
+  IconTrash,
+  IconX,
+} from '@tabler/icons-react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCharacterManager } from '../../hooks/useCharacterManager'
+import { arrayMove, useNativeDragReorder } from '../../hooks/useNativeDragReorder'
+import { DropIndicator } from '../DropIndicator'
+import { DialogNoticeSlot, FloatingNotice, FloatingNoticeProvider } from '../FloatingNotice'
 import { CharacterDeleteDialog } from './CharacterDeleteDialog'
 import { SortableDivider } from './SortableDivider'
 
@@ -40,13 +51,84 @@ const useSafeLayoutEffect = typeof window === 'undefined'
   : useLayoutEffect
 
 type MoveDirection = 'down' | 'up'
-
-const inlineEditStyles = `${formControlStyles} min-w-0 font-medium`
+type DialogOpenChangeHandler = NonNullable<DialogProps['onOpenChange']>
 
 const statusOptions: Array<{ label: string, value: CharacterStatus }> = [
   { label: 'Active', value: 'active' },
   { label: 'Archived', value: 'archived' },
 ]
+
+function isToastInteraction(target: EventTarget | null) {
+  return target instanceof Element && target.closest('[data-notice-viewport="toast"]') !== null
+}
+
+function CharacterRowActionMenu({
+  characterName,
+  disabled,
+  onDelete,
+  onRename,
+}: {
+  characterName: string
+  disabled: boolean
+  onDelete: (trigger: HTMLButtonElement | null) => void
+  onRename: () => void
+}) {
+  const triggerRef = useRef<HTMLButtonElement | null>(null)
+  const skipCloseFocusRef = useRef(false)
+
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        render={(
+          <Button
+            ref={triggerRef}
+            type="button"
+            variant="ghost"
+            size="icon"
+            disabled={disabled}
+            aria-label={`More actions for ${characterName}`}
+          />
+        )}
+      >
+        <IconDots className="size-4" stroke={1.8} aria-hidden="true" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        align="end"
+        sideOffset={6}
+        positionerClassName="z-80"
+        className="min-w-40"
+        aria-label={`Actions for ${characterName}`}
+        finalFocus={() => {
+          if (skipCloseFocusRef.current) {
+            skipCloseFocusRef.current = false
+            return false
+          }
+          return true
+        }}
+      >
+        <DropdownMenuItem
+          onClick={() => {
+            skipCloseFocusRef.current = true
+            onRename()
+          }}
+        >
+          <IconPencil className="size-4 shrink-0" stroke={1.8} aria-hidden="true" />
+          <span>Rename</span>
+        </DropdownMenuItem>
+        <DropdownMenuItem
+          variant="destructive"
+          onClick={() => {
+            skipCloseFocusRef.current = true
+            onDelete(triggerRef.current)
+          }}
+        >
+          <IconTrash className="size-4 shrink-0" stroke={1.8} aria-hidden="true" />
+          <span>Delete</span>
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
 
 export interface CharacterManagerDialogProps {
   autoFocusCreate?: boolean
@@ -180,20 +262,33 @@ export function CharacterManagerDialog({
     }
   }, [editing, open])
 
-  const handleOpenChange = (nextOpen: boolean) => {
-    if (!nextOpen && isDismissLocked()) {
+  const handleOpenChange: DialogOpenChangeHandler = (nextOpen, eventDetails) => {
+    if (nextOpen) {
+      onOpenChange(true)
       return
     }
-    if (!nextOpen) {
-      pendingRenameReturnFocusIdRef.current = null
-      cancelEditing()
-      dismissFeedback()
-      setNewName('')
-      setNewStatus('active')
-      setLastMove(null)
-      setMoveAnnouncement('')
+    if (eventDetails.reason === 'outside-press' && isToastInteraction(eventDetails.event?.target ?? null)) {
+      eventDetails.cancel()
+      return
     }
-    onOpenChange(nextOpen)
+    if (isDismissLocked()) {
+      eventDetails.cancel()
+      return
+    }
+    if (eventDetails.reason === 'escape-key' && editing) {
+      eventDetails.cancel()
+      pendingRenameReturnFocusIdRef.current = editing.id
+      cancelEditing()
+      return
+    }
+    pendingRenameReturnFocusIdRef.current = null
+    cancelEditing()
+    dismissFeedback()
+    setNewName('')
+    setNewStatus('active')
+    setLastMove(null)
+    setMoveAnnouncement('')
+    onOpenChange(false)
   }
 
   const handleCreateSubmit = async (event: FormEvent<HTMLFormElement>) => {
@@ -211,427 +306,406 @@ export function CharacterManagerDialog({
   return (
     <>
       <Dialog open={open} onOpenChange={handleOpenChange}>
-        <DialogContent
-          variant="sheet"
-          aria-describedby={undefined}
-          className="sm:max-w-xl"
-          onOpenAutoFocus={autoFocusCreate
-            ? (event) => {
-                event.preventDefault()
-                createNameInputRef.current?.focus()
-              }
-            : undefined}
-          onCloseAutoFocus={(event) => {
-            const target = returnFocusRef?.current?.isConnected
-              ? returnFocusRef.current
-              : fallbackReturnFocusRef?.current?.isConnected
-                ? fallbackReturnFocusRef.current
-                : null
-            if (target) {
-              event.preventDefault()
-              target.focus()
-            }
-          }}
-          onEscapeKeyDown={(event) => {
-            if (isDismissLocked()) {
-              event.preventDefault()
-              return
-            }
-            if (editing) {
-              event.preventDefault()
-              pendingRenameReturnFocusIdRef.current = editing.id
-              cancelEditing()
-            }
-          }}
-          onPointerDownOutside={(event) => {
-            if (isDismissLocked()) {
-              event.preventDefault()
-            }
-          }}
-          onInteractOutside={(event) => {
-            if (isDismissLocked()) {
-              event.preventDefault()
-            }
-          }}
-        >
-          <DialogHeader className="pt-[max(1rem,env(safe-area-inset-top))] sm:pt-4">
-            <DialogTitle className="text-base font-semibold text-gray-900 dark:text-gray-100">
-              Manage characters
-            </DialogTitle>
-            <DialogCloseButton disabled={isBusy} />
-          </DialogHeader>
-
-          <div
-            ref={scrollContainerRef}
-            className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
-          >
-            <div className="border-b border-gray-200 px-4 py-3.5 sm:px-5 dark:border-gray-800">
-              <form
-                onSubmit={event => void handleCreateSubmit(event)}
-                className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_8.5rem_auto]"
-              >
-                <div className="min-w-0">
-                  <label htmlFor="manage-character-name" className="sr-only">
-                    New character name
-                  </label>
-                  <input
-                    ref={createNameInputRef}
-                    id="manage-character-name"
-                    type="text"
-                    name="name"
-                    value={newName}
-                    onChange={event => setNewName(event.target.value)}
-                    placeholder="New character name"
-                    disabled={isCreateDisabled}
-                    required
-                    className={`${formControlStyles} min-w-0`}
-                  />
-                </div>
-
-                <div className="min-w-0">
-                  <label htmlFor="manage-character-status" className="sr-only">
-                    New character status
-                  </label>
-                  <Select
-                    value={newStatus}
-                    onValueChange={value => setNewStatus(value as CharacterStatus)}
-                    disabled={isCreateDisabled}
-                    name="status"
-                  >
-                    <SelectTrigger id="manage-character-status" aria-label="New character status" className="min-w-0">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {statusOptions.map(option => (
-                        <SelectItem key={option.value} value={option.value}>
-                          {option.label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={isCreateDisabled || !newName.trim()}
-                  className={`${buttonStyles.primary} min-w-20 shrink-0`}
-                >
-                  {isCreatePending
-                    ? 'Adding…'
-                    : 'Add'}
-                </button>
-              </form>
-            </div>
-
-            <div>
-              {/* Mounted before any move so the first announcement is read; sr-only keeps it out of layout. */}
-              <p role="status" aria-live="polite" className="sr-only">{moveAnnouncement}</p>
-
-              {orderedCharacters.length === 0
-                ? (
-                    <p className="px-5 py-8 text-center text-sm text-gray-500 dark:text-gray-400">
-                      No characters yet. Add one above to get started.
-                    </p>
-                  )
-                : (
-                    <div
-                      role="list"
-                      aria-label="Characters"
-                      className="@container/character-list divide-y divide-gray-200 dark:divide-gray-800"
-                      {...dragContainerProps}
-                    >
-                      {list.map((item, index) => {
-                        if (item.type === 'divider') {
-                          return (
-                            <div
-                              key="divider"
-                              aria-hidden="true"
-                              className="relative px-4 sm:px-5"
-                              {...dragItemAttr(index)}
-                            >
-                              {dropIndicatorIndex === index && (
-                                <DropIndicator offsetClass={index === 0
-                                  ? 'top-0.5'
-                                  : '-top-px'}
-                                />
-                              )}
-                              <SortableDivider archivedCount={archivedCount} />
-                              {index === list.length - 1 && dropIndicatorIndex === list.length && (
-                                <DropIndicator offsetClass="bottom-0.5" />
-                              )}
-                            </div>
-                          )
-                        }
-
-                        const character = item.data
-                        const isActive = dividerIndex === -1
-                          ? true
-                          : index < dividerIndex
-                        const isEditing = editing?.id === character.id
-                        const rowId = `admin-character-manage-${character.id}`
-                        const statusId = `${rowId}-status`
-                        const statusLabel = isActive
-                          ? 'Active'
-                          : 'Archived'
-
-                        return (
-                          <div
-                            key={character.id}
-                            id={rowId}
-                            role="listitem"
-                            aria-label={character.name}
-                            aria-describedby={statusId}
-                            data-character-manage-id={character.id}
-                            data-character-status={isActive
-                              ? 'active'
-                              : 'archived'}
-                            className={draggingIndex === index
-                              ? 'relative opacity-55'
-                              : 'relative'}
-                            {...dragItemAttr(index)}
-                          >
-                            {dropIndicatorIndex === index && (
-                              <DropIndicator offsetClass={index === 0
-                                ? 'top-0.5'
-                                : '-top-px'}
-                              />
-                            )}
-
-                            <div className="flex flex-col gap-1 px-3 py-2 @min-[22rem]/character-list:flex-row @min-[22rem]/character-list:items-center @min-[22rem]/character-list:gap-2 sm:px-5">
-                              <button
-                                type="button"
-                                {...dragHandleProps(index)}
-                                disabled={isRowActionDisabled}
-                                aria-label={`Drag ${character.name}`}
-                                className={`${buttonStyles.icon} size-11 enabled:cursor-grab enabled:active:cursor-grabbing max-sm:hidden`}
-                              >
-                                <IconGripHorizontal className="size-4" stroke={1.8} aria-hidden="true" />
-                              </button>
-
-                              <div className="flex min-w-0 flex-1 items-center gap-2">
-                                {isEditing
-                                  ? (
-                                      <div className="w-full min-w-0 flex-1">
-                                        <input
-                                          type="text"
-                                          aria-label={`Name for ${character.name}`}
-                                          aria-describedby={statusId}
-                                          autoFocus
-                                          value={editing.value}
-                                          disabled={isRowActionDisabled}
-                                          onChange={event => handleRenameChange(event.target.value)}
-                                          onBlur={(event) => {
-                                            if (!event.relatedTarget?.hasAttribute('data-rename-action')) {
-                                              pendingRenameReturnFocusIdRef.current = null
-                                              submitRename()
-                                            }
-                                          }}
-                                          onKeyDown={(event) => {
-                                            if (event.key === 'Enter') {
-                                              event.preventDefault()
-                                              pendingRenameReturnFocusIdRef.current = character.id
-                                              submitRename()
-                                            }
-                                            if (event.key === 'Escape') {
-                                              event.preventDefault()
-                                              event.stopPropagation()
-                                              pendingRenameReturnFocusIdRef.current = character.id
-                                              cancelEditing()
-                                            }
-                                          }}
-                                          className={inlineEditStyles}
-                                        />
-                                      </div>
-                                    )
-                                  : (
-                                      <div className="flex min-w-0 flex-1 items-center gap-2 py-1">
-                                        <span
-                                          className={isActive
-                                            ? 'min-w-0 truncate text-sm font-medium text-gray-800 dark:text-gray-100'
-                                            : 'min-w-0 truncate text-sm font-medium text-gray-500 dark:text-gray-400'}
-                                        >
-                                          {character.name}
-                                        </span>
-                                        {!isActive && (
-                                          <IconArchiveFilled
-                                            data-character-status-icon="true"
-                                            role="img"
-                                            aria-label={statusLabel}
-                                            title={statusLabel}
-                                            stroke={1.8}
-                                            className="size-4 shrink-0 text-gray-500 dark:text-gray-400"
-                                          />
-                                        )}
-                                      </div>
-                                    )}
-                                <span
-                                  id={statusId}
-                                  data-character-status-label="true"
-                                  className="sr-only"
-                                >
-                                  {statusLabel}
-                                </span>
-                              </div>
-
-                              <div className="flex flex-wrap items-center justify-between gap-1 @min-[22rem]/character-list:contents">
-                                <span className="shrink-0 text-right text-caption tabular-nums text-gray-500 dark:text-gray-400">
-                                  {character.commissionCount}
-                                </span>
-
-                                <div className="flex shrink-0 items-center gap-0.5">
-                                  {isEditing
-                                    ? (
-                                        <>
-                                          <button
-                                            type="button"
-                                            data-rename-action="save"
-                                            onPointerDown={event => event.preventDefault()}
-                                            onClick={() => {
-                                              pendingRenameReturnFocusIdRef.current = character.id
-                                              submitRename()
-                                            }}
-                                            disabled={isRowActionDisabled}
-                                            aria-label={`Save name for ${character.name}`}
-                                            className={`${buttonStyles.icon} size-11`}
-                                          >
-                                            <IconDeviceFloppy className="size-4" stroke={1.8} aria-hidden="true" />
-                                          </button>
-
-                                          <button
-                                            type="button"
-                                            data-rename-action="cancel"
-                                            onPointerDown={event => event.preventDefault()}
-                                            onClick={() => {
-                                              pendingRenameReturnFocusIdRef.current = character.id
-                                              cancelEditing()
-                                            }}
-                                            disabled={isDeletePending}
-                                            aria-label={`Cancel renaming ${character.name}`}
-                                            className={`${buttonStyles.icon} size-11`}
-                                          >
-                                            <IconX className="size-4" stroke={1.8} aria-hidden="true" />
-                                          </button>
-                                        </>
-                                      )
-                                    : (
-                                        <>
-                                          <button
-                                            type="button"
-                                            data-move-direction="up"
-                                            disabled={index === 0 || isRowActionDisabled}
-                                            onClick={() => moveCharacter(index, index - 1, character, 'up')}
-                                            aria-label={`Move ${character.name} up`}
-                                            className={`${buttonStyles.icon} size-11`}
-                                          >
-                                            <IconArrowUp className="size-4" stroke={1.8} aria-hidden="true" />
-                                          </button>
-
-                                          <button
-                                            type="button"
-                                            data-move-direction="down"
-                                            disabled={index === list.length - 1 || isRowActionDisabled}
-                                            onClick={() => moveCharacter(index, index + 1, character, 'down')}
-                                            aria-label={`Move ${character.name} down`}
-                                            className={`${buttonStyles.icon} size-11`}
-                                          >
-                                            <IconArrowDown className="size-4" stroke={1.8} aria-hidden="true" />
-                                          </button>
-
-                                          <ActionMenuPopover
-                                            triggerAriaLabel={`More actions for ${character.name}`}
-                                            triggerDisabled={isRowActionDisabled}
-                                            menuLabel={`Actions for ${character.name}`}
-                                            menuMinWidthClass="min-w-40"
-                                            menuZIndexClass="z-80"
-                                            items={[
-                                              {
-                                                label: 'Rename',
-                                                icon: <IconPencil className="size-4 shrink-0" stroke={1.8} aria-hidden="true" />,
-                                                transfersFocus: true,
-                                                onSelect: () => {
-                                                  pendingRenameReturnFocusIdRef.current = null
-                                                  startEditingName(character)
-                                                },
-                                              },
-                                              {
-                                                label: 'Delete',
-                                                tone: 'danger',
-                                                icon: <IconTrash className="size-4 shrink-0" stroke={1.8} aria-hidden="true" />,
-                                                transfersFocus: true,
-                                                onSelect: (trigger) => {
-                                                  deleteReturnFocusRef.current = trigger
-                                                    ?? (document.activeElement instanceof HTMLElement
-                                                      ? document.activeElement
-                                                      : null)
-                                                  handleRequestDelete(character)
-                                                },
-                                              },
-                                            ]}
-                                          />
-                                        </>
-                                      )}
-                                </div>
-                              </div>
-                            </div>
-
-                            {index === list.length - 1 && dropIndicatorIndex === list.length && (
-                              <DropIndicator offsetClass="bottom-0.5" />
-                            )}
-                          </div>
-                        )
-                      })}
-                    </div>
-                  )}
-            </div>
-          </div>
-
-          <DialogNoticeSlot />
-          {isDataStale && (
-            <FloatingNotice tone="warning">
-              <p className="text-inherit">
-                Character list is out of date. Refresh before making changes.
-              </p>
-              {onRetryRefresh && (
-                <button
-                  type="button"
-                  onClick={onRetryRefresh}
-                  className="mt-1 inline-flex items-center rounded-sm font-medium underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2 pointer-coarse:min-h-11"
-                >
-                  Retry refresh
-                </button>
-              )}
-            </FloatingNotice>
-          )}
-          {feedback && (
-            <FloatingNotice
-              placement={feedback.type === 'success'
-                ? 'toast'
-                : 'default'}
-              tone={feedback.type}
-              onDismiss={dismissFeedback}
+        <DialogPortal>
+          <DialogBackdrop variant="default" data-dialog-overlay="sheet" />
+          <DialogViewport variant="default" className="pointer-events-none p-0">
+            <DialogPopup
+              variant="default"
+              aria-describedby={undefined}
+              className="pointer-events-auto h-dvh max-h-dvh w-full max-w-none rounded-none border-0 sm:h-auto sm:max-h-[85dvh] sm:w-[calc(100%-2rem)] sm:max-w-xl sm:rounded-2xl sm:border"
+              initialFocus={autoFocusCreate
+                ? createNameInputRef
+                : undefined}
+              finalFocus={() => {
+                const target = returnFocusRef?.current?.isConnected
+                  ? returnFocusRef.current
+                  : fallbackReturnFocusRef?.current?.isConnected
+                    ? fallbackReturnFocusRef.current
+                    : null
+                return target ?? true
+              }}
             >
-              {feedback.text}
-            </FloatingNotice>
-          )}
+              <FloatingNoticeProvider local>
+                <DialogHeader className="pt-[max(1rem,env(safe-area-inset-top))] sm:pt-4">
+                  <DialogTitle>
+                    Manage characters
+                  </DialogTitle>
+                  <DialogCloseButton disabled={isBusy} />
+                </DialogHeader>
 
-          <footer className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-gray-200 px-5 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:pb-4 dark:border-gray-800">
-            <p className="text-caption tabular-nums text-gray-500 dark:text-gray-400">
-              {activeCount}
-              {' active · '}
-              {archivedCount}
-              {' archived'}
-            </p>
-            <DialogClose asChild>
-              <button
-                type="button"
-                disabled={isBusy}
-                className={`${buttonStyles.secondary} min-w-20 shrink-0`}
-              >
-                Done
-              </button>
-            </DialogClose>
-          </footer>
-        </DialogContent>
+                <div
+                  ref={scrollContainerRef}
+                  className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
+                >
+                  <div className="border-b border-gray-200 px-4 py-3.5 sm:px-5 dark:border-gray-800">
+                    <form
+                      onSubmit={event => void handleCreateSubmit(event)}
+                      className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_8.5rem_auto]"
+                    >
+                      <div className="min-w-0">
+                        <label htmlFor="manage-character-name" className="sr-only">
+                          New character name
+                        </label>
+                        <Input
+                          ref={createNameInputRef}
+                          id="manage-character-name"
+                          type="text"
+                          name="name"
+                          value={newName}
+                          onChange={event => setNewName(event.target.value)}
+                          placeholder="New character name"
+                          disabled={isCreateDisabled}
+                          required
+                          className="min-w-0"
+                        />
+                      </div>
+
+                      <div className="min-w-0">
+                        <label htmlFor="manage-character-status" className="sr-only">
+                          New character status
+                        </label>
+                        <Select
+                          items={statusOptions}
+                          value={newStatus}
+                          onValueChange={(value) => {
+                            if (value) {
+                              setNewStatus(value as CharacterStatus)
+                            }
+                          }}
+                          disabled={isCreateDisabled}
+                          name="status"
+                        >
+                          <SelectTrigger id="manage-character-status" aria-label="New character status" className="min-w-0">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {statusOptions.map(option => (
+                              <SelectItem key={option.value} value={option.value}>
+                                {option.label}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+
+                      <Button
+                        type="submit"
+                        disabled={isCreateDisabled || !newName.trim()}
+                        className="min-w-20 shrink-0"
+                      >
+                        {isCreatePending
+                          ? 'Adding…'
+                          : 'Add'}
+                      </Button>
+                    </form>
+                  </div>
+
+                  <div>
+                    {/* Mounted before any move so the first announcement is read; sr-only keeps it out of layout. */}
+                    <p role="status" aria-live="polite" className="sr-only">{moveAnnouncement}</p>
+
+                    {orderedCharacters.length === 0
+                      ? (
+                          <p className="px-5 py-8 text-center text-sm text-gray-500 dark:text-gray-400">
+                            No characters yet. Add one above to get started.
+                          </p>
+                        )
+                      : (
+                          <div
+                            role="list"
+                            aria-label="Characters"
+                            className="@container/character-list divide-y divide-gray-200 dark:divide-gray-800"
+                            {...dragContainerProps}
+                          >
+                            {list.map((item, index) => {
+                              if (item.type === 'divider') {
+                                return (
+                                  <div
+                                    key="divider"
+                                    aria-hidden="true"
+                                    className="relative px-4 sm:px-5"
+                                    {...dragItemAttr(index)}
+                                  >
+                                    {dropIndicatorIndex === index && (
+                                      <DropIndicator offsetClass={index === 0
+                                        ? 'top-0.5'
+                                        : '-top-px'}
+                                      />
+                                    )}
+                                    <SortableDivider archivedCount={archivedCount} />
+                                    {index === list.length - 1 && dropIndicatorIndex === list.length && (
+                                      <DropIndicator offsetClass="bottom-0.5" />
+                                    )}
+                                  </div>
+                                )
+                              }
+
+                              const character = item.data
+                              const isActive = dividerIndex === -1
+                                ? true
+                                : index < dividerIndex
+                              const isEditing = editing?.id === character.id
+                              const rowId = `admin-character-manage-${character.id}`
+                              const statusId = `${rowId}-status`
+                              const statusLabel = isActive
+                                ? 'Active'
+                                : 'Archived'
+
+                              return (
+                                <div
+                                  key={character.id}
+                                  id={rowId}
+                                  role="listitem"
+                                  aria-label={character.name}
+                                  aria-describedby={statusId}
+                                  data-character-manage-id={character.id}
+                                  data-character-status={isActive
+                                    ? 'active'
+                                    : 'archived'}
+                                  className={draggingIndex === index
+                                    ? 'relative opacity-55'
+                                    : 'relative'}
+                                  {...dragItemAttr(index)}
+                                >
+                                  {dropIndicatorIndex === index && (
+                                    <DropIndicator offsetClass={index === 0
+                                      ? 'top-0.5'
+                                      : '-top-px'}
+                                    />
+                                  )}
+
+                                  <div className="flex flex-col gap-1 px-3 py-2 @min-[22rem]/character-list:flex-row @min-[22rem]/character-list:items-center @min-[22rem]/character-list:gap-2 sm:px-5">
+                                    <Button
+                                      type="button"
+                                      variant="ghost"
+                                      size="icon"
+                                      {...dragHandleProps(index)}
+                                      disabled={isRowActionDisabled}
+                                      aria-label={`Drag ${character.name}`}
+                                      className="enabled:cursor-grab enabled:active:cursor-grabbing max-sm:hidden"
+                                    >
+                                      <IconGripHorizontal className="size-4" stroke={1.8} aria-hidden="true" />
+                                    </Button>
+
+                                    <div className="flex min-w-0 flex-1 items-center gap-2">
+                                      {isEditing
+                                        ? (
+                                            <div className="w-full min-w-0 flex-1">
+                                              <Input
+                                                type="text"
+                                                aria-label={`Name for ${character.name}`}
+                                                aria-describedby={statusId}
+                                                autoFocus
+                                                value={editing.value}
+                                                disabled={isRowActionDisabled}
+                                                onChange={event => handleRenameChange(event.target.value)}
+                                                onBlur={(event) => {
+                                                  if (!event.relatedTarget?.hasAttribute('data-rename-action')) {
+                                                    pendingRenameReturnFocusIdRef.current = null
+                                                    submitRename()
+                                                  }
+                                                }}
+                                                onKeyDown={(event) => {
+                                                  if (event.key === 'Enter') {
+                                                    event.preventDefault()
+                                                    pendingRenameReturnFocusIdRef.current = character.id
+                                                    submitRename()
+                                                  }
+                                                  if (event.key === 'Escape') {
+                                                    event.preventDefault()
+                                                    event.stopPropagation()
+                                                    pendingRenameReturnFocusIdRef.current = character.id
+                                                    cancelEditing()
+                                                  }
+                                                }}
+                                                className="min-w-0 font-medium"
+                                              />
+                                            </div>
+                                          )
+                                        : (
+                                            <div className="flex min-w-0 flex-1 items-center gap-2 py-1">
+                                              <span
+                                                className={isActive
+                                                  ? 'min-w-0 truncate text-sm font-medium text-gray-800 dark:text-gray-100'
+                                                  : 'min-w-0 truncate text-sm font-medium text-gray-500 dark:text-gray-400'}
+                                              >
+                                                {character.name}
+                                              </span>
+                                              {!isActive && (
+                                                <IconArchiveFilled
+                                                  data-character-status-icon="true"
+                                                  role="img"
+                                                  aria-label={statusLabel}
+                                                  title={statusLabel}
+                                                  stroke={1.8}
+                                                  className="size-4 shrink-0 text-gray-500 dark:text-gray-400"
+                                                />
+                                              )}
+                                            </div>
+                                          )}
+                                      <span
+                                        id={statusId}
+                                        data-character-status-label="true"
+                                        className="sr-only"
+                                      >
+                                        {statusLabel}
+                                      </span>
+                                    </div>
+
+                                    <div className="flex flex-wrap items-center justify-between gap-1 @min-[22rem]/character-list:contents">
+                                      <span className="shrink-0 text-right text-caption tabular-nums text-gray-500 dark:text-gray-400">
+                                        {character.commissionCount}
+                                      </span>
+
+                                      <div className="flex shrink-0 items-center gap-0.5">
+                                        {isEditing
+                                          ? (
+                                              <>
+                                                <Button
+                                                  type="button"
+                                                  variant="ghost"
+                                                  size="icon"
+                                                  data-rename-action="save"
+                                                  onPointerDown={event => event.preventDefault()}
+                                                  onClick={() => {
+                                                    pendingRenameReturnFocusIdRef.current = character.id
+                                                    submitRename()
+                                                  }}
+                                                  disabled={isRowActionDisabled}
+                                                  aria-label={`Save name for ${character.name}`}
+                                                >
+                                                  <IconDeviceFloppy className="size-4" stroke={1.8} aria-hidden="true" />
+                                                </Button>
+
+                                                <Button
+                                                  type="button"
+                                                  variant="ghost"
+                                                  size="icon"
+                                                  data-rename-action="cancel"
+                                                  onPointerDown={event => event.preventDefault()}
+                                                  onClick={() => {
+                                                    pendingRenameReturnFocusIdRef.current = character.id
+                                                    cancelEditing()
+                                                  }}
+                                                  disabled={isDeletePending}
+                                                  aria-label={`Cancel renaming ${character.name}`}
+                                                >
+                                                  <IconX className="size-4" stroke={1.8} aria-hidden="true" />
+                                                </Button>
+                                              </>
+                                            )
+                                          : (
+                                              <>
+                                                <Button
+                                                  type="button"
+                                                  variant="ghost"
+                                                  size="icon"
+                                                  data-move-direction="up"
+                                                  disabled={index === 0 || isRowActionDisabled}
+                                                  onClick={() => moveCharacter(index, index - 1, character, 'up')}
+                                                  aria-label={`Move ${character.name} up`}
+                                                >
+                                                  <IconArrowUp className="size-4" stroke={1.8} aria-hidden="true" />
+                                                </Button>
+
+                                                <Button
+                                                  type="button"
+                                                  variant="ghost"
+                                                  size="icon"
+                                                  data-move-direction="down"
+                                                  disabled={index === list.length - 1 || isRowActionDisabled}
+                                                  onClick={() => moveCharacter(index, index + 1, character, 'down')}
+                                                  aria-label={`Move ${character.name} down`}
+                                                >
+                                                  <IconArrowDown className="size-4" stroke={1.8} aria-hidden="true" />
+                                                </Button>
+
+                                                <CharacterRowActionMenu
+                                                  characterName={character.name}
+                                                  disabled={isRowActionDisabled}
+                                                  onRename={() => {
+                                                    pendingRenameReturnFocusIdRef.current = null
+                                                    startEditingName(character)
+                                                  }}
+                                                  onDelete={(trigger) => {
+                                                    deleteReturnFocusRef.current = trigger
+                                                      ?? (document.activeElement instanceof HTMLElement
+                                                        ? document.activeElement
+                                                        : null)
+                                                    handleRequestDelete(character)
+                                                  }}
+                                                />
+                                              </>
+                                            )}
+                                      </div>
+                                    </div>
+                                  </div>
+
+                                  {index === list.length - 1 && dropIndicatorIndex === list.length && (
+                                    <DropIndicator offsetClass="bottom-0.5" />
+                                  )}
+                                </div>
+                              )
+                            })}
+                          </div>
+                        )}
+                  </div>
+                </div>
+
+                <DialogNoticeSlot />
+                {isDataStale && (
+                  <FloatingNotice tone="warning">
+                    <p className="text-inherit">
+                      Character list is out of date. Refresh before making changes.
+                    </p>
+                    {onRetryRefresh && (
+                      <Button
+                        type="button"
+                        variant="link"
+                        onClick={onRetryRefresh}
+                        className="mt-1 text-current pointer-coarse:min-h-11"
+                      >
+                        Retry refresh
+                      </Button>
+                    )}
+                  </FloatingNotice>
+                )}
+                {feedback && (
+                  <FloatingNotice
+                    placement={feedback.type === 'success'
+                      ? 'toast'
+                      : 'default'}
+                    tone={feedback.type}
+                    onDismiss={dismissFeedback}
+                  >
+                    {feedback.text}
+                  </FloatingNotice>
+                )}
+
+                <footer className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-gray-200 px-5 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:pb-4 dark:border-gray-800">
+                  <p className="text-caption tabular-nums text-gray-500 dark:text-gray-400">
+                    {activeCount}
+                    {' active · '}
+                    {archivedCount}
+                    {' archived'}
+                  </p>
+                  <DialogClose
+                    render={(
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        disabled={isBusy}
+                        className="min-w-20 shrink-0"
+                      />
+                    )}
+                  >
+                    Done
+                  </DialogClose>
+                </footer>
+              </FloatingNoticeProvider>
+            </DialogPopup>
+          </DialogViewport>
+        </DialogPortal>
       </Dialog>
 
       <CharacterDeleteDialog

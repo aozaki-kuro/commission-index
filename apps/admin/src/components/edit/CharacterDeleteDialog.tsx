@@ -1,5 +1,5 @@
 import type { RefObject } from 'react'
-import { ConfirmAlertDialog } from '../ui/dialog'
+import { ConfirmAlertDialog } from './ConfirmAlertDialog'
 
 interface CharacterDeleteDialogProps {
   characterName: string
@@ -28,8 +28,8 @@ export function CharacterDeleteDialog({
       title="Delete character?"
       description="This will remove the character and all associated commissions. This action cannot be undone."
       detail={(
-        <p className="text-sm text-gray-700 dark:text-gray-200">
-          <span className="font-semibold">{characterName}</span>
+        <p className="text-sm text-gray-700 [overflow-wrap:anywhere] dark:text-gray-200">
+          <span className="font-semibold [overflow-wrap:anywhere]">{characterName}</span>
           {' '}
           has
           {' '}
