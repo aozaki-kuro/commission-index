@@ -32,8 +32,7 @@ GitHub 仓库设置（Settings → Rules，id 24860148），不随代码版本�
 - 规则：禁删除、禁 non-fast-forward、必须经 PR（所需批准数 0，单人仓库无法自审）、必需检查 `Validate & Build`
   （`strict_required_status_checks_policy: false`，不强制分支基于最新 master）
 - bypass：仓库 admin 角色，`pull_request` 模式——只能在 PR 里强合，**不能直接 push master**
-- 日常合并：`gh pr merge <PR> --auto --squash`；仓库已开 `allow_auto_merge` 与 `delete_branch_on_merge`。
-  auto-merge 等到 `Validate & Build` 通过才合，合并后的 push 才触发 `web` / `admin` 部署
+- 日常合并：创建非草稿 PR（或解决冲突重新推送）后默认自动启用 squash auto-merge（`pull_request_merge` `method: "squash", auto: true` 或 `gh pr merge <PR> --auto --squash`；若 `Validate & Build` 已绿则直接 squash merge），除非用户明确要求暂缓或提草稿；仓库已开 `allow_auto_merge` 与 `delete_branch_on_merge`。auto-merge 等到 `Validate & Build` 通过才合，合并后的 push 才触发 `web` / `admin` 部署
 - 必需检查的 context 必须与 `ci.yml` 中 `build` job 的 `name:` 逐字一致；改名会让 PR 永远停在 "Expected"，
   需同步改 ruleset
 - `Web — Snapshot & Deploy` / `Admin — Deploy` 只在 push master 运行（`if: github.event_name == 'push'`），
