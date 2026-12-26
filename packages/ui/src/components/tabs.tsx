@@ -107,7 +107,9 @@ export const tabsTriggerVariants = cva(
         segmented: [
           'rounded-md text-gray-600 transition-[background-color,color,box-shadow] hover:text-gray-900',
           'data-[active]:bg-white data-[active]:text-gray-950 data-[active]:shadow-xs',
+          'aria-pressed:bg-white aria-pressed:text-gray-950 aria-pressed:shadow-xs',
           'dark:text-gray-400 dark:hover:text-gray-200 dark:data-[active]:bg-gray-900 dark:data-[active]:text-gray-100',
+          'dark:aria-pressed:bg-gray-900 dark:aria-pressed:text-gray-100',
         ],
       },
       size: {
@@ -179,21 +181,6 @@ export function TabsTrigger({
         />
       )}
     </TabsPrimitive.Tab>
-  )
-}
-
-export type TabsIndicatorProps = TabsPrimitive.Indicator.Props
-
-export function TabsIndicator({ className, ...props }: TabsIndicatorProps) {
-  return (
-    <TabsPrimitive.Indicator
-      data-slot="tabs-indicator"
-      className={mergeClassName(
-        'pointer-events-none absolute -bottom-px left-[var(--active-tab-left)] h-px w-[var(--active-tab-width)] origin-left rounded-full bg-gray-900 transition-[left,width,scale,opacity] duration-200 motion-reduce:transition-none dark:bg-gray-100',
-        className,
-      )}
-      {...props}
-    />
   )
 }
 

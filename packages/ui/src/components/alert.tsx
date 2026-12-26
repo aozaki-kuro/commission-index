@@ -16,6 +16,8 @@ export const alertVariants = cva(
           'border-red-300/80 bg-red-50/90 text-red-900 dark:border-red-500/30 dark:bg-red-950/35 dark:text-red-200',
         success:
           'border-emerald-300/80 bg-emerald-50/90 text-emerald-900 dark:border-emerald-500/30 dark:bg-emerald-950/35 dark:text-emerald-200',
+        glass:
+          'menu-glass',
       },
     },
     defaultVariants: {
