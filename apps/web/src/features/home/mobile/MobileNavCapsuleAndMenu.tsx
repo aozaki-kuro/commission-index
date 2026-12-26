@@ -18,11 +18,11 @@ import {
   HAMBURGER_MENU_MOUNTED_CHANGE_EVENT,
   HAMBURGER_MENU_OPEN_CHANGE_EVENT,
 } from '@features/home/events'
+import { preloadHomeLocaleSwitch, switchHomeLocale } from '@features/home/i18n/localeSwitchTrigger'
 import { MENU_TRANSITION_MS, STYLES } from '@features/home/nav/hamburger/constants'
 import { mountFloatingButtonsAutoHide } from '@features/home/nav/hamburger/floatingButtonsAutoHide'
 import { handleHomeNavCharacterLinkClick, handleViewModeToggleClick, trackHomeNavUsed } from '@features/home/nav/homeNavClick'
 import {
-  homeUiStore,
   setAgeGateOpen,
   setHomeViewMode,
   setMobileMenuOpen,
@@ -132,7 +132,14 @@ export function MobileNavCapsuleAndMenu({
   const searchOpen = useHomeUiState(state => state.searchOpen)
   const storeMobileMenuOpen = useHomeUiState(state => state.mobileMenuOpen)
   const archivedVisible = useHomeUiState(state => state.archivedVisible)
+  const storeLocale = useHomeUiState(state => state.locale)
+  const storeMessages = useHomeUiState(state => state.localeMessages)
   const commissionViewMode = toCommissionViewMode(storeViewMode)
+  const activeLocale = storeMessages
+    ? storeLocale
+    : locale
+  const activeControls = storeMessages?.controls ?? controls
+  const activeLocaleSwitcherLabel = storeMessages?.localeSwitcherLabel ?? localeSwitcherLabel
 
   const [mounted, setMounted] = useState(false)
   const [open, setOpen] = useState(false)
@@ -153,7 +160,6 @@ export function MobileNavCapsuleAndMenu({
   const ageGateOpenRef = useRef(false)
   const expandedSectionRef = useRef<CharacterSectionKey | null>('active')
   const closeTimerRef = useRef<number | null>(null)
-  const untrackCloseTimerRef = useRef<(() => void) | null>(null)
   const openRafIdsRef = useRef<number[]>([])
   const lastOpenerRef = useRef<HTMLButtonElement | null>(null)
   const pendingCloseFocusRef = useRef<HTMLElement | null>(null)
@@ -171,7 +177,7 @@ export function MobileNavCapsuleAndMenu({
     ...depsOverrides,
   }), [depsOverrides])
 
-  const resolvedLocale = normalizeWebLocale(locale)
+  const resolvedLocale = normalizeWebLocale(activeLocale)
   const localeBasePath = resolvedLocale === DEFAULT_WEB_LOCALE
     ? '/'
     : `/${resolvedLocale}/`
@@ -179,8 +185,6 @@ export function MobileNavCapsuleAndMenu({
   const languageRow = archivedToggleRow + 1
 
   const clearCloseTimer = useCallback(() => {
-    untrackCloseTimerRef.current?.()
-    untrackCloseTimerRef.current = null
     if (closeTimerRef.current !== null && typeof window !== 'undefined') {
       window.clearTimeout(closeTimerRef.current)
       closeTimerRef.current = null
@@ -207,10 +211,10 @@ export function MobileNavCapsuleAndMenu({
     inlineToggle.setAttribute(
       'aria-label',
       nextOpen
-        ? controls.closeNavigationMenu
-        : controls.openNavigationMenu,
+        ? activeControls.closeNavigationMenu
+        : activeControls.openNavigationMenu,
     )
-  }, [controls.closeNavigationMenu, controls.openNavigationMenu])
+  }, [activeControls.closeNavigationMenu, activeControls.openNavigationMenu])
 
   const commitMounted = useCallback((nextMounted: boolean) => {
     if (mountedRef.current === nextMounted)
@@ -260,7 +264,6 @@ export function MobileNavCapsuleAndMenu({
       sectionFollowers,
       win: window,
       initialExpanded: expandedSectionRef.current,
-      trackAnimation: animation => homeUiStore.trackAnimation(animation),
       onSettled: () => setClosingSection(null),
     })
     flipControllerRef.current = controller
@@ -348,12 +351,9 @@ export function MobileNavCapsuleAndMenu({
     if (mountedRef.current && typeof window !== 'undefined') {
       const timerId = window.setTimeout(() => {
         closeTimerRef.current = null
-        untrackCloseTimerRef.current?.()
-        untrackCloseTimerRef.current = null
         commitMounted(false)
       }, MENU_TRANSITION_MS)
       closeTimerRef.current = timerId
-      untrackCloseTimerRef.current = homeUiStore.trackTimeout(timerId, window)
     }
   }, [
     clearCloseTimer,
@@ -373,6 +373,7 @@ export function MobileNavCapsuleAndMenu({
     clearCloseTimer()
     clearOpenRaf()
     pendingCloseFocusRef.current = null
+    preloadHomeLocaleSwitch()
     commitMounted(true)
 
     // Two frames guarantee `display: block; opacity: 0` is committed before flipping open so CSS stagger/fade runs.
@@ -534,7 +535,7 @@ export function MobileNavCapsuleAndMenu({
   ])
 
   // Main client lifecycle: floating auto-hide, inline masthead trigger + pre-hydration replay,
-  // lg breakpoint auto-close, age-gate DOM event bridge, search/archived link sync, and ClientRouter teardown.
+  // lg breakpoint auto-close, age-gate DOM event bridge, and search/archived link sync.
   useEffect(() => {
     if (!isClient || typeof window === 'undefined' || typeof document === 'undefined')
       return
@@ -615,9 +616,6 @@ export function MobileNavCapsuleAndMenu({
     window.addEventListener(AGE_GATE_STATE_EVENT, onAgeGateStateChanged)
 
     const cleanupAutoHide = mountFloatingButtonsAutoHide({ win: window, doc: document })
-    const unregisterSwap = homeUiStore.registerSwapCleanup(() => {
-      forceCloseImmediateRef.current()
-    })
 
     // Replay pre-hydration taps recorded before client:idle hydrated this island.
     if (inlineToggle?.dataset.pendingOpen === 'true') {
@@ -634,7 +632,6 @@ export function MobileNavCapsuleAndMenu({
     return () => {
       abortController.abort()
       abortControllerRef.current = null
-      unregisterSwap()
       cleanupAutoHide()
       forceCloseImmediateRef.current()
       flipControllerRef.current = null
@@ -749,6 +746,14 @@ export function MobileNavCapsuleAndMenu({
     }
   }, [closeMenu, resolvedDeps, syncLinkAvailability])
 
+  const handleLocaleLinkClick = useCallback((event: ReactMouseEvent<HTMLAnchorElement>, targetLocale: string) => {
+    if (!isUnmodifiedPrimaryClick(event.nativeEvent))
+      return
+    event.preventDefault()
+    void switchHomeLocale(targetLocale)
+    closeMenu({ restoreFocus: true })
+  }, [closeMenu])
+
   const rootOpacityClass = ageGateOpen
     ? 'invisible opacity-0'
     : (isClient
@@ -766,8 +771,8 @@ export function MobileNavCapsuleAndMenu({
       data-mobile-hamburger-open={open
         ? 'true'
         : 'false'}
-      data-mobile-hamburger-open-label={controls.openNavigationMenu}
-      data-mobile-hamburger-close-label={controls.closeNavigationMenu}
+      data-mobile-hamburger-open-label={activeControls.openNavigationMenu}
+      data-mobile-hamburger-close-label={activeControls.closeNavigationMenu}
       data-search-open={searchOpen
         ? 'true'
         : undefined}
@@ -782,7 +787,7 @@ export function MobileNavCapsuleAndMenu({
       <button
         type="button"
         data-mobile-hamburger-backdrop="true"
-        aria-label={controls.closeNavigationMenu}
+        aria-label={activeControls.closeNavigationMenu}
         aria-hidden={!open}
         tabIndex={-1}
         onClick={() => closeMenu({ restoreFocus: true })}
@@ -830,7 +835,7 @@ export function MobileNavCapsuleAndMenu({
               aria-hidden={ageGateOpen
                 ? 'true'
                 : undefined}
-              aria-label={controls.browseKeywordsButton}
+              aria-label={activeControls.browseKeywordsButton}
               onClick={handleKeywordTriggerClick}
               className={STYLES.floatingCapsuleSlot}
             >
@@ -851,12 +856,12 @@ export function MobileNavCapsuleAndMenu({
                 : undefined}
               aria-expanded={open}
               aria-controls="mobile-character-menu"
-              aria-label={controls.openNavigationMenu}
+              aria-label={activeControls.openNavigationMenu}
               onClick={() => toggleMenu(toggleRef.current)}
               className={STYLES.floatingCapsuleSlot}
             >
               <span className="sr-only" data-mobile-hamburger-toggle-label="">
-                {controls.openNavigationMenu}
+                {activeControls.openNavigationMenu}
               </span>
               <IconMenu2 className="size-5" stroke={1.8} aria-hidden="true" />
             </button>
@@ -872,7 +877,7 @@ export function MobileNavCapsuleAndMenu({
               ? 'true'
               : undefined}
             aria-controls="mobile-character-menu"
-            aria-label={controls.closeNavigationMenu}
+            aria-label={activeControls.closeNavigationMenu}
             inert={!open || ageGateOpen}
             onClick={() => closeMenu({ restoreFocus: true })}
             className={cn(
@@ -917,7 +922,7 @@ export function MobileNavCapsuleAndMenu({
               ? 'true'
               : 'false'}
             aria-hidden={!open}
-            aria-label={controls.openNavigationMenu}
+            aria-label={activeControls.openNavigationMenu}
             inert={!open}
             initialFocus={false}
             finalFocus={false}
@@ -956,7 +961,7 @@ export function MobileNavCapsuleAndMenu({
                     'appearance-none border-0 bg-transparent px-0 text-left no-underline',
                   )}
                 >
-                  <span className={UTILITY_ACTION_TEXT_CLASS}>{controls.search}</span>
+                  <span className={UTILITY_ACTION_TEXT_CLASS}>{activeControls.search}</span>
                 </button>
               </li>
 
@@ -976,7 +981,7 @@ export function MobileNavCapsuleAndMenu({
                       : 'text-gray-800 dark:text-gray-100',
                   )}
                 >
-                  <span className={UTILITY_ACTION_TEXT_CLASS}>{controls.byCharacter}</span>
+                  <span className={UTILITY_ACTION_TEXT_CLASS}>{activeControls.byCharacter}</span>
                   <IconArrowBadgeLeftFilled
                     data-mobile-hamburger-view-mode-indicator="true"
                     className={cn(
@@ -1006,7 +1011,7 @@ export function MobileNavCapsuleAndMenu({
                       : 'text-gray-800 dark:text-gray-100',
                   )}
                 >
-                  <span className={UTILITY_ACTION_TEXT_CLASS}>{controls.byDate}</span>
+                  <span className={UTILITY_ACTION_TEXT_CLASS}>{activeControls.byDate}</span>
                   <IconArrowBadgeLeftFilled
                     data-mobile-hamburger-view-mode-indicator="true"
                     className={cn(
@@ -1045,7 +1050,7 @@ export function MobileNavCapsuleAndMenu({
                       aria-controls="mobile-active-characters"
                       className={SECTION_TOGGLE_CLASS}
                     >
-                      <span>{controls.activeCharacters}</span>
+                      <span>{activeControls.activeCharacters}</span>
                       <IconChevronDown
                         data-mobile-character-section-chevron="true"
                         className={cn(
@@ -1095,7 +1100,7 @@ export function MobileNavCapsuleAndMenu({
                             )
                           : (
                               <p className="py-2 text-sm text-gray-500 dark:text-gray-400">
-                                {controls.noActiveCharacters}
+                                {activeControls.noActiveCharacters}
                               </p>
                             )}
                       </div>
@@ -1117,7 +1122,7 @@ export function MobileNavCapsuleAndMenu({
                       aria-controls="mobile-archived-characters"
                       className={SECTION_TOGGLE_CLASS}
                     >
-                      <span>{controls.archivedCharacters}</span>
+                      <span>{activeControls.archivedCharacters}</span>
                       <IconChevronDown
                         data-mobile-character-section-chevron="true"
                         className={cn(
@@ -1162,7 +1167,7 @@ export function MobileNavCapsuleAndMenu({
                             )
                           : (
                               <p className="py-2 text-sm text-gray-500 dark:text-gray-400">
-                                {controls.noArchivedCharacters}
+                                {activeControls.noArchivedCharacters}
                               </p>
                             )}
                       </div>
@@ -1206,11 +1211,11 @@ export function MobileNavCapsuleAndMenu({
 
             {/* Language is used in ~1% of mobile sessions, so it closes the menu in the quiet group-label style. */}
             <div className="mt-(--menu-gap)" data-mobile-hamburger-row="" style={rowStyle(languageRow)}>
-              <p className="mb-1 text-sm text-gray-500 dark:text-gray-400">{localeSwitcherLabel}</p>
+              <p className="mb-1 text-sm text-gray-500 dark:text-gray-400">{activeLocaleSwitcherLabel}</p>
               {/* The current language is marked by ink and weight alone: a trailing mark would shift the row when it moves. */}
               <ul className="flex flex-wrap gap-x-5">
                 {localeOptions.map((option) => {
-                  const isActive = option.locale === locale
+                  const isActive = option.locale === activeLocale
                   return (
                     <li key={option.locale}>
                       <a
@@ -1219,6 +1224,7 @@ export function MobileNavCapsuleAndMenu({
                           ? 'page'
                           : undefined}
                         data-link-style="true"
+                        onClick={event => handleLocaleLinkClick(event, option.locale)}
                         className={cn(
                           'inline-flex min-h-11 items-center text-base no-underline',
                           FOCUS_OUTLINE_CLASS,

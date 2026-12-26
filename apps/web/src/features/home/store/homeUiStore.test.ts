@@ -4,11 +4,10 @@ import {
 } from '@features/home/commission/archivedCharactersState'
 import { replaceCommissionViewModeInAddress } from '@features/home/commission/viewModeState'
 import { HAMBURGER_MENU_OPEN_CHANGE_EVENT } from '@features/home/events'
+import { getHomeLocaleMessages } from '@features/home/i18n/homeLocale'
 import { AGE_GATE_STATE_EVENT } from '@features/home/warning/ageGate'
-import { bindSoftNavMount } from '@lib/astro/softNavMount'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
-  createHomeUiStore,
   getHomeUiState,
   homeUiStore,
   mountHomeUiStoreBridge,
@@ -16,6 +15,7 @@ import {
   setAgeGateOpen,
   setArchivedVisible,
   setFloatingSearchVisible,
+  setHomeLocale,
   setHomeViewMode,
   setMobileMenuOpen,
   setSearchOpen,
@@ -41,7 +41,7 @@ describe('homeUiStore', () => {
     homeUiStore.reset()
   })
 
-  it('exposes locked setters, subscriptions, and view-mode converters with stable snapshots', () => {
+  it('exposes locked setters, subscriptions, locale updates, and view-mode converters with stable snapshots', () => {
     const snapshots: ReturnType<typeof getHomeUiState>[] = []
     const unsubscribe = subscribeHomeUiState(() => {
       snapshots.push(getHomeUiState())
@@ -49,6 +49,8 @@ describe('homeUiStore', () => {
 
     const initial = getHomeUiState()
     expect(initial).toEqual({
+      locale: 'en',
+      localeMessages: null,
       viewMode: 'character',
       archivedVisible: false,
       searchQuery: '',
@@ -63,6 +65,8 @@ describe('homeUiStore', () => {
     expect(getHomeUiState()).toBe(initial)
     expect(snapshots).toHaveLength(0)
 
+    const jaMessages = getHomeLocaleMessages('ja')
+    setHomeLocale('ja', jaMessages)
     setHomeViewMode('date')
     setArchivedVisible(true)
     setSearchQuery('kaede')
@@ -72,6 +76,8 @@ describe('homeUiStore', () => {
     setFloatingSearchVisible(true)
 
     expect(getHomeUiState()).toEqual({
+      locale: 'ja',
+      localeMessages: jaMessages,
       viewMode: 'date',
       archivedVisible: true,
       searchQuery: 'kaede',
@@ -80,10 +86,12 @@ describe('homeUiStore', () => {
       ageGateOpen: true,
       floatingSearchVisible: true,
     })
-    expect(snapshots).toHaveLength(7)
+    expect(snapshots).toHaveLength(8)
 
     resetTransientHomeOverlays()
     expect(getHomeUiState()).toEqual({
+      locale: 'ja',
+      localeMessages: jaMessages,
       viewMode: 'date',
       archivedVisible: true,
       searchQuery: 'kaede',
@@ -101,14 +109,15 @@ describe('homeUiStore', () => {
     unsubscribe()
   })
 
-  it('bridges legacy window events and URL changes into homeUiStore', () => {
-    window.history.replaceState(null, '', '/?view=timeline&q=alice')
+  it('bridges window events and URL changes (including locale pathname) into homeUiStore', () => {
+    window.history.replaceState(null, '', '/zh-tw/?view=timeline&q=alice')
     document.body.innerHTML = '<div data-commission-view-panel="character" data-archived-visibility="visible"></div>'
     document.documentElement.dataset.ageGateOpen = 'true'
 
     const cleanup = mountHomeUiStoreBridge()
 
     expect(getHomeUiState()).toMatchObject({
+      locale: 'zh-tw',
       viewMode: 'date',
       archivedVisible: true,
       searchQuery: 'alice',
@@ -134,132 +143,5 @@ describe('homeUiStore', () => {
     expect(getHomeUiState().ageGateOpen).toBe(false)
 
     cleanup()
-  })
-
-  it('tears down overlays, scroll locks, inert attributes, timers, WAAPI, and rIC on astro:before-swap', () => {
-    const store = createHomeUiStore({
-      searchOpen: true,
-      mobileMenuOpen: true,
-      ageGateOpen: true,
-      archivedVisible: true,
-      viewMode: 'date',
-    })
-
-    document.documentElement.classList.add('overflow-hidden', 'touch-none')
-    document.documentElement.style.overflow = 'hidden'
-    document.body.style.overflow = 'hidden'
-    document.documentElement.dataset.ageGateOpen = 'true'
-    document.documentElement.dataset.ageGateInitial = 'open'
-    document.body.innerHTML = `
-      <main id="app-main" data-base-ui-inert="" inert><button>Click</button></main>
-      <div id="age-gate-marked" data-age-gate-inert="true" inert></div>
-      <div id="mobile-character-menu" inert></div>
-      <div id="unrelated-inert" inert></div>
-    `
-
-    const clearTimeoutSpy = vi.spyOn(window, 'clearTimeout')
-    const cancelIdleCallback = vi.fn()
-    vi.stubGlobal('cancelIdleCallback', cancelIdleCallback)
-
-    const cancelAnimation = vi.fn()
-    const portalCleanup = vi.fn()
-
-    store.trackTimeout(42, window)
-    store.trackIdleCallback(77, window)
-    store.trackAnimation({ cancel: cancelAnimation } as unknown as Animation)
-    store.registerSwapCleanup(portalCleanup)
-
-    const cleanupBridge = mountHomeUiStoreBridge({ store, win: window, doc: document })
-    document.dispatchEvent(new Event('astro:before-swap'))
-
-    expect(store.getSnapshot()).toMatchObject({
-      searchOpen: false,
-      mobileMenuOpen: false,
-      ageGateOpen: false,
-    })
-    expect(portalCleanup).toHaveBeenCalledOnce()
-    expect(clearTimeoutSpy).toHaveBeenCalledWith(42)
-    expect(cancelIdleCallback).toHaveBeenCalledWith(77)
-    expect(cancelAnimation).toHaveBeenCalledOnce()
-    expect(document.documentElement.classList.contains('overflow-hidden')).toBe(false)
-    expect(document.documentElement.classList.contains('touch-none')).toBe(false)
-    expect(document.documentElement.style.overflow).toBe('')
-    expect(document.body.style.overflow).toBe('')
-    expect(document.documentElement.dataset.ageGateOpen).toBeUndefined()
-    expect(document.documentElement.dataset.ageGateInitial).toBeUndefined()
-    expect(document.getElementById('app-main')?.hasAttribute('inert')).toBe(false)
-    expect(document.getElementById('age-gate-marked')?.hasAttribute('inert')).toBe(false)
-    expect(document.getElementById('age-gate-marked')?.hasAttribute('data-age-gate-inert')).toBe(false)
-    expect(document.getElementById('mobile-character-menu')?.hasAttribute('inert')).toBe(false)
-    expect(document.getElementById('unrelated-inert')?.hasAttribute('inert')).toBe(true)
-
-    cleanupBridge()
-  })
-
-  it('runs teardownForSwap on astro:before-swap across multi-cycle A -> B -> A soft navigations via bindSoftNavMount', () => {
-    const store = createHomeUiStore()
-    const cycleACleanup = vi.fn()
-    const cycleBCleanup = vi.fn()
-    const cycleA2Cleanup = vi.fn()
-    const perCycleCleanups = [cycleACleanup, cycleBCleanup, cycleA2Cleanup]
-    let cycleIndex = 0
-
-    const unbind = bindSoftNavMount(() => {
-      const cleanupBridge = mountHomeUiStoreBridge({ store, win: window, doc: document })
-      const cycleCleanup = perCycleCleanups[cycleIndex]
-      cycleIndex += 1
-      if (cycleCleanup)
-        store.registerSwapCleanup(cycleCleanup)
-      return cleanupBridge
-    })
-
-    // Cycle 1 (Page A): bindSoftNavMount registered astro:before-swap before astro:page-load mounts the bridge.
-    document.dispatchEvent(new Event('astro:page-load'))
-    store.patch({
-      searchOpen: true,
-      mobileMenuOpen: true,
-      ageGateOpen: true,
-    })
-    document.documentElement.classList.add('overflow-hidden', 'touch-none')
-    document.body.innerHTML = `
-      <main id="soft-nav-main" data-base-ui-inert="" inert></main>
-      <aside id="unrelated-inert" inert></aside>
-    `
-
-    document.dispatchEvent(new Event('astro:before-swap'))
-
-    expect(cycleACleanup).toHaveBeenCalledOnce()
-    expect(cycleBCleanup).not.toHaveBeenCalled()
-    expect(store.getSnapshot()).toMatchObject({
-      searchOpen: false,
-      mobileMenuOpen: false,
-      ageGateOpen: false,
-    })
-    expect(document.documentElement.classList.contains('overflow-hidden')).toBe(false)
-    expect(document.documentElement.classList.contains('touch-none')).toBe(false)
-    expect(document.getElementById('soft-nav-main')?.hasAttribute('inert')).toBe(false)
-    expect(document.getElementById('unrelated-inert')?.hasAttribute('inert')).toBe(true)
-
-    // Cycle 2 (Page B -> Page A): re-registers fresh cleanups and tears down cleanly without re-running Cycle 1.
-    document.dispatchEvent(new Event('astro:page-load'))
-    store.patch({ searchOpen: true })
-    document.dispatchEvent(new Event('astro:before-swap'))
-
-    expect(cycleACleanup).toHaveBeenCalledOnce()
-    expect(cycleBCleanup).toHaveBeenCalledOnce()
-    expect(cycleA2Cleanup).not.toHaveBeenCalled()
-    expect(store.getSnapshot().searchOpen).toBe(false)
-
-    // Cycle 3 (Back to Page A): re-registers and runs once on swap.
-    document.dispatchEvent(new Event('astro:page-load'))
-    store.patch({ mobileMenuOpen: true })
-    document.dispatchEvent(new Event('astro:before-swap'))
-
-    expect(cycleACleanup).toHaveBeenCalledOnce()
-    expect(cycleBCleanup).toHaveBeenCalledOnce()
-    expect(cycleA2Cleanup).toHaveBeenCalledOnce()
-    expect(store.getSnapshot().mobileMenuOpen).toBe(false)
-
-    unbind()
   })
 })

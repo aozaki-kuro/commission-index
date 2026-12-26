@@ -57,7 +57,7 @@ const commissions = characterData?.Commissions ?? []
   {
     commissions.length === 0
 ? (
-      <p class="my-4">{messages.listing.toBeAnnounced}</p>
+      <p class="my-4" data-i18n="listing.toBeAnnounced">{messages.listing.toBeAnnounced}</p>
     )
 : (
       <CommissionEntries

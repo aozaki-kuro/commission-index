@@ -125,8 +125,8 @@ export function buildSearchUrl(rawQuery: string, href: string = window.location.
   return url.toString()
 }
 
-// Single writer for `?q=`. replaceState (never pushState) keeps one history entry per page, and passing the
-// current state through preserves ClientRouter's {index, scrollX, scrollY}.
+// Single writer for `?q=`. replaceState (never pushState) keeps one history entry per page while preserving
+// any existing history.state.
 export function writeSearchQueryToAddress(rawQuery: string, win: Window = window): void {
   const url = new URL(buildSearchUrl(rawQuery, win.location.href))
   if (url.search === win.location.search)

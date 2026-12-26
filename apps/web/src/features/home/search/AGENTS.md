@@ -40,7 +40,7 @@ React island (`SearchSpotlightIsland.tsx`, wrapped by `CommissionSearchIsland.as
 - Browse popover chip looks and hovers live in the scoped CSS; a color-hover or `transition-colors` utility on these
   buttons overrides it and must stay off.
 - Any suggestion, stale or timeline interaction change needs regression test updates.
-- Lifecycle: ClientRouter soft navigation never fires `pagehide`. `SearchSpotlightIsland.tsx` registers swap cleanup with `homeUiStore.registerSwapCleanup(...)`, cancels every rAF/timer id on teardown, and checks `disposedRef` in index `.then`, recompute, and schedulers so a pass that outlived a soft navigation never filters the next page or `replaceState`s `?q=` onto it.
+- Lifecycle: `SearchSpotlightIsland.tsx` cancels every rAF/timer id on unmount and checks `disposedRef` in index `.then`, recompute, and schedulers so an async pass that outlived unmount never filters or `replaceState`s `?q=`.
 - Recompute: immediate requests collapse to one rAF per frame. A request made while a pass runs (a synchronous
   archived reveal notifies the panel-state subscriber mid-pass) reruns it once in the same frame, which is what keeps
   an archived-only keyword filtered on its first painted frame; do not reintroduce a second scheduling call for it.

@@ -23,7 +23,7 @@ const { byCharacterLabel, byDateLabel } = Astro.props as MobileViewModeTabsProps
   />
 </div>
 {/* Capture taps before client:idle hydrates MobileViewModeTabs so tapping before hydration switches view mode seamlessly. */}
-<script is:inline data-astro-rerun>
+<script is:inline>
 document.querySelector('[data-mobile-view-tabs="true"]')?.addEventListener('click', (event) => {
   if (document.documentElement.dataset.ageGateOpen === 'true')
     return

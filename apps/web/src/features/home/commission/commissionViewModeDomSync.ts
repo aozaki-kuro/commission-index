@@ -160,7 +160,6 @@ export function mountCommissionViewModeDomSync({
     lastStoreViewMode = nextStoreViewMode
     syncPanels(toCommissionViewMode(nextStoreViewMode))
   })
-  const unregisterSwapCleanup = homeUiStore.registerSwapCleanup(cancelPendingTransition)
 
   win.addEventListener('popstate', syncPanelsByMode)
   win.addEventListener(COMMISSION_VIEW_MODE_CHANGE_EVENT, syncPanelsByMode)
@@ -168,7 +167,6 @@ export function mountCommissionViewModeDomSync({
 
   return () => {
     unsubscribeStore()
-    unregisterSwapCleanup()
     win.removeEventListener('popstate', syncPanelsByMode)
     win.removeEventListener(COMMISSION_VIEW_MODE_CHANGE_EVENT, syncPanelsByMode)
     cancelPendingTransition()

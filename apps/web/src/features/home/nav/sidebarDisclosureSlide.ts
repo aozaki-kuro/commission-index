@@ -1,4 +1,3 @@
-import { homeUiStore } from '@features/home/store/homeUiStoreCore'
 import { prefersReducedMotion } from '@lib/utils/prefersReducedMotion'
 
 // Mirrors --ease-enter / --ease-exit in globals.css: the open uses the 240ms enter token, the close a quick exit.
@@ -69,7 +68,6 @@ export function animateSidebarDisclosureSlide({
     content.animate(frames(counterShut, rest), timing),
     ...followers.map(node => node.animate(frames(shut, rest), timing)),
   ]
-  const untrackAnimations = animations.map(animation => homeUiStore.trackAnimation(animation))
 
   let settled = false
   let finishedNotified = false
@@ -78,8 +76,6 @@ export function animateSidebarDisclosureSlide({
     if (settled)
       return
     settled = true
-    for (const untrack of untrackAnimations)
-      untrack()
     for (const animation of animations) {
       try {
         animation.cancel()

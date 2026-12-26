@@ -1,5 +1,4 @@
 import type { NoticeState, NoticeViewSnapshot, NoticeViewStore } from './commissionImageNoticeShared'
-import { homeUiStore } from '@features/home/store/homeUiStoreCore'
 import { createElement } from 'react'
 import { createRoot } from 'react-dom/client'
 import { buildNoticeFromContextMenu } from './commissionImageNoticeShared'
@@ -148,13 +147,6 @@ export function mountCommissionImageNoticeClient(
     closeNotice()
   }
 
-  const unregisterSwapCleanup = homeUiStore.registerSwapCleanup(() => {
-    clearTimers()
-    activeNotice = null
-    isVisible = false
-    noticeStore.setSnapshot({ notice: null, visible: false })
-  })
-
   doc.addEventListener('contextmenu', onContextMenu)
   win.addEventListener('pointerdown', onPointerDown)
   win.addEventListener('wheel', onScrollOrWheel, { passive: true })
@@ -168,7 +160,6 @@ export function mountCommissionImageNoticeClient(
     if (disposed)
       return
     disposed = true
-    unregisterSwapCleanup()
     doc.removeEventListener('contextmenu', onContextMenu)
     win.removeEventListener('pointerdown', onPointerDown)
     win.removeEventListener('wheel', onScrollOrWheel)

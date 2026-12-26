@@ -1,9 +1,9 @@
 <script>
   import { buildNoticeFromContextMenu } from '@features/home/commission/commissionImageNoticeShared'
   import { mountHomePageClient } from '@features/home/homePageClient'
+  import { mountHomeLocalePopstate } from '@features/home/i18n/localeSwitchTrigger'
   import { mountHomeUiStoreBridge } from '@features/home/store/homeUiStoreCore'
   import { mountAgeGatePreHydrationShield } from '@features/home/warning/ageGateMount'
-  import { bindSoftNavMount } from '@lib/astro/softNavMount'
 
   type NoticeClientModule = typeof import('@features/home/commission/commissionImageNoticeClient')
   let cachedNoticeClientModule: NoticeClientModule | null = null
@@ -61,21 +61,39 @@
     }
   }
 
-  // Keep the pre-hydration age-gate shield click handler, shared store swap bridge, and lazy
-  // image-notice trigger in the pure vanilla TS home entry bundle (zero React/Base UI static imports).
-  bindSoftNavMount(() => mountAgeGatePreHydrationShield())
+  // Keep the pre-hydration age-gate shield click handler, shared store bridge, lazy locale popstate
+  // handler, and lazy image-notice trigger in the pure vanilla TS home entry bundle (zero React/Base UI
+  // or full locale dictionary static imports).
+  function bootHomeClient() {
+    const cleanups: Array<() => void> = []
+    const cleanupAgeGateShield = mountAgeGatePreHydrationShield()
+    if (cleanupAgeGateShield)
+      cleanups.push(cleanupAgeGateShield)
 
-  // Only mount on home pages — the shell element only exists there
-  bindSoftNavMount(() => {
-    if (!document.querySelector('[data-home-scroll-restore-shell]'))
-      return null
-    const cleanupStoreBridge = mountHomeUiStoreBridge()
-    const cleanupHome = mountHomePageClient()
-    const cleanupNotice = mountCommissionImageNotice()
-    return () => {
-      cleanupStoreBridge()
-      cleanupNotice()
-      cleanupHome()
+    // Only mount home controllers when the shell element exists.
+    if (document.querySelector('[data-home-scroll-restore-shell]')) {
+      cleanups.push(
+        mountHomeUiStoreBridge(),
+        mountHomeLocalePopstate(),
+        mountHomePageClient(),
+        mountCommissionImageNotice(),
+      )
     }
-  })
+
+    window.addEventListener('pagehide', (event) => {
+      // Preserve live listeners when entering BFCache so back/forward restore remains interactive.
+      if (event.persisted)
+        return
+      while (cleanups.length > 0) {
+        cleanups.pop()?.()
+      }
+    })
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', bootHomeClient, { once: true })
+  }
+  else {
+    bootHomeClient()
+  }
 </script>

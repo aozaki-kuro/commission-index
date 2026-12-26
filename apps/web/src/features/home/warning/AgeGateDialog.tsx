@@ -65,6 +65,8 @@ function publishAgeGateDomState(open: boolean) {
 
 export function AgeGateDialog({ messages }: AgeGateDialogProps) {
   const open = useHomeUiState(state => state.ageGateOpen)
+  const storeMessages = useHomeUiState(state => state.localeMessages)
+  const activeMessages = storeMessages?.warning ?? messages
   const confirmButtonRef = useRef<HTMLButtonElement | null>(null)
   const hasTrackedShownRef = useRef(false)
   const lastPublishedOpenRef = useRef<boolean | null>(null)
@@ -112,12 +114,8 @@ export function AgeGateDialog({ messages }: AgeGateDialogProps) {
 
     window.addEventListener('storage', onStorage)
     window.addEventListener(AGE_CONFIRM_EVENT, onConfirmEvent)
-    const unregisterSwap = homeUiStore.registerSwapCleanup(() => {
-      homeUiStore.setAgeGateOpen(false)
-    })
 
     return () => {
-      unregisterSwap()
       window.removeEventListener('storage', onStorage)
       window.removeEventListener(AGE_CONFIRM_EVENT, onConfirmEvent)
       delete document.documentElement.dataset.ageGateOpen
@@ -207,16 +205,16 @@ export function AgeGateDialog({ messages }: AgeGateDialogProps) {
             id="age-gate-title"
             className="text-center text-lg/6 font-bold text-gray-900 select-none dark:text-gray-100"
           >
-            {messages.title}
+            {activeMessages.title}
           </AlertDialogTitle>
           <AlertDialogDescription
             id="age-gate-description"
             className="text-center text-sm text-gray-500 select-none dark:text-gray-400"
           >
-            <span className="sr-only">{messages.srDescription}</span>
-            {messages.contentLine1}
+            <span className="sr-only">{activeMessages.srDescription}</span>
+            {activeMessages.contentLine1}
             <br />
-            {messages.contentLine2}
+            {activeMessages.contentLine2}
           </AlertDialogDescription>
         </AlertDialogHeader>
 
@@ -229,7 +227,7 @@ export function AgeGateDialog({ messages }: AgeGateDialogProps) {
             data-age-gate-confirm=""
             onClick={handleConfirm}
           >
-            {messages.confirmAge}
+            {activeMessages.confirmAge}
           </Button>
           <Button
             type="button"
@@ -238,7 +236,7 @@ export function AgeGateDialog({ messages }: AgeGateDialogProps) {
             data-age-gate-leave=""
             onClick={handleLeave}
           >
-            {messages.leaveNow}
+            {activeMessages.leaveNow}
           </Button>
         </AlertDialogFooter>
       </AlertDialogContent>

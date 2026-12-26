@@ -15,9 +15,9 @@ import {
   replaceCommissionViewModeInAddress,
 } from '@features/home/commission/viewModeState'
 import { COMMISSION_VIEW_MODE_CHANGE_EVENT, COMMISSION_VIEW_PANEL_SHOWN_EVENT } from '@features/home/events'
+import { preloadHomeLocaleSwitch, switchHomeLocale } from '@features/home/i18n/localeSwitchTrigger'
 import { STYLES } from '@features/home/nav/hamburger/constants'
 import {
-  homeUiStore,
   setArchivedVisible,
   setHomeViewMode,
   toCommissionViewMode,
@@ -310,16 +310,7 @@ function SidebarDisclosure({
   }, [isClosing, open])
 
   useEffect(() => {
-    const unregisterSwap = homeUiStore.registerSwapCleanup(() => {
-      collapseObserverRef.current?.disconnect()
-      collapseObserverRef.current = null
-      pendingCancelAfterCollapseRef.current = null
-      settleRef.current?.()
-      settleRef.current = null
-      closingStore.set(false)
-    })
     return () => {
-      unregisterSwap()
       collapseObserverRef.current?.disconnect()
       collapseObserverRef.current = null
       pendingCancelAfterCollapseRef.current = null
@@ -402,9 +393,17 @@ export function DesktopSidebarNav({
 }: DesktopSidebarNavProps) {
   const viewMode = useHomeUiState(state => state.viewMode)
   const archivedVisible = useHomeUiState(state => state.archivedVisible)
+  const storeLocale = useHomeUiState(state => state.locale)
+  const storeMessages = useHomeUiState(state => state.localeMessages)
   const [localeMenuOpen, setLocaleMenuOpen] = useState(false)
   const [activeTitleId, setActiveTitleId] = useState(() => activeNavItems[0]?.titleId ?? '')
   const [backToTopVisible, setBackToTopVisible] = useState(false)
+
+  const activeLocale = storeMessages
+    ? storeLocale
+    : locale
+  const activeLocaleSwitcherLabel = storeMessages?.localeSwitcherLabel ?? localeSwitcherLabel
+  const activeControls = storeMessages?.controls ?? controls
 
   const navRootRef = useRef<HTMLElement | null>(null)
   const characterPanelRef = useRef<HTMLUListElement | null>(null)
@@ -550,11 +549,6 @@ export function DesktopSidebarNav({
       dotsTask.cancel()
     }
 
-    const unregisterSwap = homeUiStore.registerSwapCleanup(() => {
-      abortController.abort()
-      cancelAllTasks()
-    })
-
     window.addEventListener('scroll', scrollTask.schedule, { passive: true })
     window.addEventListener('resize', dotsTask.schedule)
     desktopMedia?.addEventListener?.('change', onDesktopMediaChange)
@@ -567,7 +561,6 @@ export function DesktopSidebarNav({
     syncAll()
 
     return () => {
-      unregisterSwap()
       abortController.abort()
       abortControllerRef.current = null
       scheduleLinksRef.current = null
@@ -647,6 +640,19 @@ export function DesktopSidebarNav({
     [],
   )
 
+  const handleLocaleMenuOpenChange = useCallback((nextOpen: boolean) => {
+    if (nextOpen)
+      preloadHomeLocaleSwitch()
+    setLocaleMenuOpen(nextOpen)
+  }, [])
+
+  const handleLocaleLinkClick = useCallback((event: ReactMouseEvent<HTMLAnchorElement>, targetLocale: string) => {
+    if (!isUnmodifiedPrimaryClick(event.nativeEvent))
+      return
+    event.preventDefault()
+    void switchHomeLocale(targetLocale)
+  }, [])
+
   const handleBackToTopClick = useCallback((event: ReactMouseEvent<HTMLButtonElement>) => {
     event.preventDefault()
     window.scrollTo({
@@ -676,25 +682,28 @@ export function DesktopSidebarNav({
                 onClick={handleSearchLinkClick}
                 className={`${SIDEBAR_LABEL_CLASS} rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gray-500 dark:focus-visible:outline-gray-400`}
               >
-                {controls.search}
+                {activeControls.search}
               </a>
             </div>
 
             <SidebarDisclosure
               kind="locale"
               open={localeMenuOpen}
-              onOpenChange={setLocaleMenuOpen}
-              label={localeSwitcherLabel}
-              ariaLabel={localeSwitcherLabel}
+              onOpenChange={handleLocaleMenuOpenChange}
+              label={activeLocaleSwitcherLabel}
+              ariaLabel={activeLocaleSwitcherLabel}
             >
               <ul className="space-y-2 *:first:mt-3">
                 {localeOptions.map((option) => {
-                  const isActive = option.locale === locale
+                  const isActive = option.locale === activeLocale
                   return (
                     <li key={option.locale} className="text-gray-700 dark:text-gray-200">
                       <a
                         href={option.href}
                         aria-current={isActive ? 'page' : undefined}
+                        onPointerEnter={preloadHomeLocaleSwitch}
+                        onFocus={preloadHomeLocaleSwitch}
+                        onClick={event => handleLocaleLinkClick(event, option.locale)}
                         className={SIDEBAR_NAV_LINK_CLASS}
                       >
                         <span className={SIDEBAR_LEAD_SLOT_CLASS} aria-hidden="true">
@@ -745,7 +754,7 @@ export function DesktopSidebarNav({
                   />
                 </span>
                 <span className={SIDEBAR_LABEL_CLASS}>
-                  {controls.byCharacter}
+                  {activeControls.byCharacter}
                 </span>
               </button>
 
@@ -778,7 +787,7 @@ export function DesktopSidebarNav({
                   />
                 </span>
                 <span className={SIDEBAR_LABEL_CLASS}>
-                  {controls.byDate}
+                  {activeControls.byDate}
                 </span>
               </button>
             </div>
@@ -810,7 +819,7 @@ export function DesktopSidebarNav({
                     <span className={SIDEBAR_LEAD_SLOT_CLASS} aria-hidden="true">
                       <IconFlare stroke={1.8} className={`${SIDEBAR_ICON_CLASS} text-gray-400`} aria-hidden="true" />
                     </span>
-                    <span className="text-sm/5 font-bold">{controls.activeCharacters}</span>
+                    <span className="text-sm/5 font-bold">{activeControls.activeCharacters}</span>
                   </div>
                 </li>
               )}
@@ -851,7 +860,7 @@ export function DesktopSidebarNav({
                     kind="archived"
                     open={archivedVisible}
                     onOpenChange={handleArchivedOpenChange}
-                    label={controls.archivedCharacters}
+                    label={activeControls.archivedCharacters}
                   >
                     <ul className="space-y-2 *:first:mt-4">
                       {archivedNavItems.map(({ displayName, sectionHash, titleId, sectionId }) => {
@@ -903,7 +912,7 @@ export function DesktopSidebarNav({
                   <span className={SIDEBAR_LEAD_SLOT_CLASS} aria-hidden="true">
                     <IconTimeline stroke={1.8} className="size-4 text-gray-400" aria-hidden="true" />
                   </span>
-                  <span className="text-sm/5 font-bold">{controls.timelineTitle}</span>
+                  <span className="text-sm/5 font-bold">{activeControls.timelineTitle}</span>
                 </div>
               </li>
               {monthNavItems.map(({ displayName, sectionHash, titleId, sectionId }) => {
@@ -944,8 +953,8 @@ export function DesktopSidebarNav({
             <button
               type="button"
               data-sidebar-back-to-top-button="true"
-              aria-label={controls.backToTop}
-              title={controls.backToTop}
+              aria-label={activeControls.backToTop}
+              title={activeControls.backToTop}
               disabled={!backToTopVisible}
               tabIndex={
                 backToTopVisible
@@ -961,7 +970,7 @@ export function DesktopSidebarNav({
               )}
             >
               <IconChevronUp stroke={1.8} className="size-5" aria-hidden="true" />
-              <span className="sr-only">{controls.backToTop}</span>
+              <span className="sr-only">{activeControls.backToTop}</span>
             </button>
           </div>
         </div>

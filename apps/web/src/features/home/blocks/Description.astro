@@ -25,7 +25,7 @@ const introductionTitle = messages.description.introductionTitle
     md:mb-[0.9rem] md:pb-2
   "
   >
-    <h1 class="mb-0 pb-0">{messages.description.heading}</h1>
+    <h1 class="mb-0 pb-0" data-i18n="description.heading">{messages.description.heading}</h1>
     <button
       type="button"
       data-mobile-hamburger-inline-toggle="true"
@@ -45,8 +45,8 @@ const introductionTitle = messages.description.introductionTitle
       <Icon name="tabler:menu-2" class="size-5" aria-hidden="true" />
     </button>
   </div>
-  {/* Capture taps before astro:page-load (window.load) mounts HomePageClient so the first tap on slow networks opens the menu. */}
-  <script is:inline data-astro-rerun>
+  {/* Capture taps before DOMContentLoaded mounts HomePageClient so the first tap on slow networks opens the menu. */}
+  <script is:inline>
 document.querySelector('[data-mobile-hamburger-inline-toggle="true"]')?.addEventListener('click', (event) => {
   if (document.documentElement.dataset.ageGateOpen === 'true')
     return
@@ -57,7 +57,7 @@ document.querySelector('[data-mobile-hamburger-inline-toggle="true"]')?.addEvent
 </script>
   <div id="introduction" class="mb-2 pt-4">
     <h2 class="group relative">
-      {introductionTitle}
+      <span data-i18n="description.introductionTitle">{introductionTitle}</span>
       <a
         href="#introduction"
         class="
@@ -76,25 +76,21 @@ document.querySelector('[data-mobile-hamburger-inline-toggle="true"]')?.addEvent
   </div>
 
   <p class="pt-4">
-    {messages.description.previewTextBeforeRss}
-    <a href="/rss.xml" target="_blank">{messages.description.rssLinkLabel}</a>
-    {messages.description.previewTextAfterRss}
+    <span data-i18n="description.previewTextBeforeRss">{messages.description.previewTextBeforeRss}</span><a href="/rss.xml" target="_blank" data-i18n="description.rssLinkLabel">{messages.description.rssLinkLabel}</a><span data-i18n="description.previewTextAfterRss">{messages.description.previewTextAfterRss}</span>
   </p>
-  <p class="
-    pt-4
-    md:pt-6
-  "
+  <p
+    data-i18n="description.supportIllustratorsText"
+    class="
+      pt-4
+      md:pt-6
+    "
   >{messages.description.supportIllustratorsText}</p>
   <p class="
     pt-4
     md:pt-6
   "
   >
-    {messages.description.contactTextBeforeOdaibako}
-    <a href="https://odaibako.net/u/CrystallizeSub">{messages.description.odaibakoLinkLabel}</a>
-    {messages.description.contactTextBetweenLinks}
-    <a href="mailto:contact@crystallize.cc">{messages.description.emailLinkLabel}</a>
-    {messages.description.contactTextAfterEmail}
+    <span data-i18n="description.contactTextBeforeOdaibako">{messages.description.contactTextBeforeOdaibako}</span><a href="https://odaibako.net/u/CrystallizeSub" data-i18n="description.odaibakoLinkLabel">{messages.description.odaibakoLinkLabel}</a><span data-i18n="description.contactTextBetweenLinks">{messages.description.contactTextBetweenLinks}</span><a href="mailto:contact@crystallize.cc" data-i18n="description.emailLinkLabel">{messages.description.emailLinkLabel}</a><span data-i18n="description.contactTextAfterEmail">{messages.description.contactTextAfterEmail}</span>
   </p>
   <div>
     <Update

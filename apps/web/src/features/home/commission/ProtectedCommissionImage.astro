@@ -15,9 +15,26 @@ interface ProtectedCommissionImageProps {
   sourceImage: ImageMetadata
   priority?: boolean
   eager?: boolean
+  /** Present only when creator is anonymous so in-place locale switch updates `data-commission-alt`. */
+  i18nAnonYear?: string
+  /** Present only when `imageAlt` contains locale-dependent parts (anonymous creator or part label). */
+  i18nAltMeta?: {
+    char: string
+    creator: string
+    date: string
+    part?: number
+  }
 }
 
-const { altText, imageAlt, sourceImage, priority = false, eager = false } = Astro.props as ProtectedCommissionImageProps
+const {
+  altText,
+  imageAlt,
+  sourceImage,
+  priority = false,
+  eager = false,
+  i18nAnonYear,
+  i18nAltMeta,
+} = Astro.props as ProtectedCommissionImageProps
 const loading = priority || eager
   ? 'eager'
   : 'lazy'
@@ -29,6 +46,7 @@ const loading = priority || eager
 <div
   data-commission-image="true"
   data-commission-alt={altText}
+  data-i18n-anon-year={i18nAnonYear}
   data-loaded={priority ? '' : undefined}
   class="relative overflow-hidden bg-gray-100 dark:bg-gray-800"
 >
@@ -43,6 +61,10 @@ const loading = priority || eager
     loading={loading}
     decoding={priority ? 'sync' : 'async'}
     fetchpriority={priority ? 'high' : undefined}
+    data-i18n-alt-char={i18nAltMeta?.char}
+    data-i18n-alt-creator={i18nAltMeta?.creator}
+    data-i18n-alt-date={i18nAltMeta?.date}
+    data-i18n-alt-part={i18nAltMeta?.part}
     style="height:auto"
   />
 </div>
