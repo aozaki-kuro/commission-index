@@ -82,11 +82,12 @@ html[data-search-panel-open='true'] #--------Commissions--------[data-search-act
 
   #search-browse-popover {
     --search-browse-width: min(calc(100vw - 2rem), calc(var(--container-2xl) + 3rem));
+    --search-browse-top: clamp(4.5rem, 16dvh, 14rem);
     position: fixed;
-    inset: clamp(4.5rem, 13dvh, 7.5rem) 0 auto 0;
+    inset: var(--search-browse-top) 0 auto 0;
     z-index: 85;
     width: var(--search-browse-width);
-    max-height: min(74dvh, 36rem);
+    max-height: min(calc(100dvh - var(--search-browse-top) - 2rem), 36rem);
     margin: 0 auto;
     border: 0;
     border-radius: 1rem;
