@@ -17,6 +17,7 @@ const eslintConfig = antfu({
   ignores: [
     '**/.wrangler/**',
     '**/.claude/**',
+    '.agents/**',
     'docs/**',
     '.superpowers/**',
   ],
