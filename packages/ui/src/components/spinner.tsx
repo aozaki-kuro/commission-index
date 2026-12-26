@@ -8,7 +8,7 @@ export function Spinner({ className, ...props }: ComponentProps<typeof IconLoade
       data-slot="spinner"
       stroke={1.8}
       aria-hidden="true"
-      className={cn('size-4 shrink-0 animate-spin text-current', className)}
+      className={cn('size-4 shrink-0 motion-safe:animate-spin text-current', className)}
       {...props}
     />
   )

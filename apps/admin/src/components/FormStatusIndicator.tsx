@@ -1,4 +1,9 @@
 import type { FormStatus } from '../lib/formState'
+import {
+  Collapsible,
+  CollapsiblePanel,
+  CollapsibleTrigger,
+} from '@commission-index/ui/collapsible'
 import { useEffect, useState } from 'react'
 import { useFormStatus } from 'react-dom'
 import { useToast } from '../hooks/useToast'
@@ -50,13 +55,15 @@ function FormNotice({
       tone="error"
       onDismiss={() => setDismissed(true)}
     >
-      <details>
-        <summary className="cursor-pointer rounded-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gray-500 dark:focus-visible:outline-gray-400">
+      <Collapsible>
+        <CollapsibleTrigger className="cursor-pointer rounded-sm text-left font-medium pointer-coarse:min-h-11">
           {errorFallback}
           <span className="ml-1 text-xs underline underline-offset-2">Details</span>
-        </summary>
-        <p className="mt-2 whitespace-pre-wrap text-xs text-inherit">{message ?? errorFallback}</p>
-      </details>
+        </CollapsibleTrigger>
+        <CollapsiblePanel keepMounted>
+          <p className="mt-2 whitespace-pre-wrap text-xs text-inherit">{message ?? errorFallback}</p>
+        </CollapsiblePanel>
+      </Collapsible>
     </FloatingNotice>
   )
 }

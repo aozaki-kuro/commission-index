@@ -1,7 +1,12 @@
 import type { ComponentProps } from 'react'
 import { Dialog as DialogPrimitive } from '@base-ui/react/dialog'
 import { IconX } from '@tabler/icons-react'
+import { useEffect, useLayoutEffect, useState } from 'react'
 import { cn } from '../lib/cn'
+
+const useIsomorphicLayoutEffect = typeof window === 'undefined'
+  ? useEffect
+  : useLayoutEffect
 
 export type DialogVariant = 'default' | 'spotlight' | 'crop' | 'fullscreen-menu'
 
@@ -56,8 +61,34 @@ const popupVariantClasses: Record<DialogVariant, string> = {
 
 export type DialogProps<Payload = unknown> = DialogPrimitive.Root.Props<Payload>
 
-export function Dialog<Payload = unknown>(props: DialogProps<Payload>) {
-  return <DialogPrimitive.Root {...props} />
+export function Dialog<Payload = unknown>({ open, ...props }: DialogProps<Payload>) {
+  // Base UI skips `data-starting-style` when a Dialog mounts already `open={true}` (e.g., lazy modals
+  // gated by `useHasOpened`). Deferring the initial `open` by one synchronous layout tick lets Base UI
+  // run its own `false -> true` starting transition before the first paint so initial open animates cleanly.
+  const [deferInitialOpen, setDeferInitialOpen] = useState(() => open === true)
+
+  useIsomorphicLayoutEffect(() => {
+    if (!deferInitialOpen) {
+      return
+    }
+    let active = true
+    queueMicrotask(() => {
+      if (active) {
+        setDeferInitialOpen(false)
+      }
+    })
+    return () => {
+      active = false
+    }
+  }, [deferInitialOpen])
+
+  const resolvedOpen = open === undefined
+    ? undefined
+    : deferInitialOpen
+      ? false
+      : open
+
+  return <DialogPrimitive.Root open={resolvedOpen} {...props} />
 }
 
 export function DialogTrigger({ className, ...props }: DialogPrimitive.Trigger.Props) {
@@ -248,7 +279,7 @@ export function DialogFooter({ className, ...props }: ComponentProps<'div'>) {
     <div
       data-slot="dialog-footer"
       className={cn(
-        'flex shrink-0 flex-col-reverse gap-2 border-t border-gray-200/80 px-5 py-3.5 sm:flex-row sm:justify-end dark:border-gray-800',
+        'flex shrink-0 flex-col-reverse justify-end gap-2 border-t border-gray-200/80 px-5 pt-3.5 pb-[max(1rem,env(safe-area-inset-bottom))] sm:flex-row sm:items-center sm:pb-3.5 dark:border-gray-800',
         className,
       )}
       {...props}

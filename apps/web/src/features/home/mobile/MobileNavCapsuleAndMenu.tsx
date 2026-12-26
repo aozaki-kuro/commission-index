@@ -4,6 +4,7 @@ import type { CharacterNavItem } from '@lib/characters/nav'
 import type { CSSProperties, MouseEvent as ReactMouseEvent } from 'react'
 import type { CharacterSectionFlipController, CharacterSectionKey } from './mobileMenuSectionFlip'
 import { cn } from '@commission-index/ui/cn'
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from '@commission-index/ui/collapsible'
 import { Dialog, DialogContent } from '@commission-index/ui/dialog'
 import { DEFAULT_WEB_LOCALE, normalizeWebLocale } from '@config/locales'
 import {
@@ -48,7 +49,6 @@ import {
   collectCharacterSections,
   collectSectionFollowers,
   createCharacterSectionFlipController,
-  resolveCharacterSectionKey,
 } from './mobileMenuSectionFlip'
 import './mobileNavCapsuleAndMenu.css'
 
@@ -137,6 +137,8 @@ export function MobileNavCapsuleAndMenu({
   const [mounted, setMounted] = useState(false)
   const [open, setOpen] = useState(false)
   const [panelNode, setPanelNode] = useState<HTMLDivElement | null>(null)
+  const [expandedSection, setExpandedSection] = useState<CharacterSectionKey | null>('active')
+  const [closingSection, setClosingSection] = useState<CharacterSectionKey | null>(null)
 
   const rootRef = useRef<HTMLDivElement | null>(null)
   const toggleRef = useRef<HTMLButtonElement | null>(null)
@@ -149,6 +151,7 @@ export function MobileNavCapsuleAndMenu({
   const openRef = useRef(false)
   const mountedRef = useRef(false)
   const ageGateOpenRef = useRef(false)
+  const expandedSectionRef = useRef<CharacterSectionKey | null>('active')
   const closeTimerRef = useRef<number | null>(null)
   const untrackCloseTimerRef = useRef<(() => void) | null>(null)
   const openRafIdsRef = useRef<number[]>([])
@@ -256,7 +259,9 @@ export function MobileNavCapsuleAndMenu({
       characterSections,
       sectionFollowers,
       win: window,
+      initialExpanded: expandedSectionRef.current,
       trackAnimation: animation => homeUiStore.trackAnimation(animation),
+      onSettled: () => setClosingSection(null),
     })
     flipControllerRef.current = controller
     return controller
@@ -503,11 +508,22 @@ export function MobileNavCapsuleAndMenu({
     }
   }, [open, panelNode, focusFirstPanelControl])
 
-  // Keep link availability and FLIP settle synchronized with view mode / archived visibility / open state.
+  // Settle any in-flight section FLIP slide when view mode or menu open state changes,
+  // without cancelling the slide when tapping Archived flips `archivedVisible` to true.
   useEffect(() => {
     if (!isClient)
       return
     flipControllerRef.current?.settle()
+  }, [
+    isClient,
+    storeViewMode,
+    open,
+  ])
+
+  // Keep link availability synchronized with view mode / archived visibility / open state.
+  useEffect(() => {
+    if (!isClient)
+      return
     syncLinkAvailability()
   }, [
     isClient,
@@ -680,21 +696,24 @@ export function MobileNavCapsuleAndMenu({
     })
   }, [syncLinkAvailability])
 
-  const handleSectionToggleClick = useCallback((event: ReactMouseEvent<HTMLButtonElement>) => {
+  const handleSectionToggle = useCallback((sectionKey: CharacterSectionKey) => {
     if (typeof window === 'undefined' || typeof document === 'undefined')
       return
-    const sectionKey = resolveCharacterSectionKey(
-      event.currentTarget.getAttribute('data-mobile-character-section-key'),
-    )
-    if (!sectionKey)
-      return
     const controller = ensureFlipController()
-    if (!controller)
-      return
-    const nextExpanded: CharacterSectionKey | null = controller.getExpanded() === sectionKey
+    const previousExpanded = controller
+      ? controller.getExpanded()
+      : expandedSectionRef.current
+    const nextExpanded: CharacterSectionKey | null = previousExpanded === sectionKey
       ? null
       : sectionKey
-    controller.slideTo(nextExpanded)
+    expandedSectionRef.current = nextExpanded
+    const didAnimate = controller
+      ? controller.slideTo(nextExpanded)
+      : false
+    setExpandedSection(nextExpanded)
+    setClosingSection(didAnimate && previousExpanded !== null
+      ? previousExpanded
+      : null)
     if (nextExpanded === 'archived' && !isArchivedCharactersVisible(document)) {
       resolvedDeps.requestArchivedVisibility(window, 'visible')
     }
@@ -1011,29 +1030,43 @@ export function MobileNavCapsuleAndMenu({
                     ? undefined
                     : 'hidden'}
                 >
-                  <section data-mobile-character-section="active">
-                    <button
-                      type="button"
+                  <Collapsible
+                    render={<section />}
+                    open={expandedSection === 'active' || closingSection === 'active'}
+                    onOpenChange={() => handleSectionToggle('active')}
+                    data-mobile-character-section="active"
+                  >
+                    <CollapsibleTrigger
                       data-mobile-character-section-toggle="true"
                       data-mobile-character-section-key="active"
                       data-mobile-hamburger-row=""
                       style={rowStyle(3)}
-                      aria-expanded="true"
+                      aria-expanded={expandedSection === 'active'}
                       aria-controls="mobile-active-characters"
-                      onClick={handleSectionToggleClick}
                       className={SECTION_TOGGLE_CLASS}
                     >
                       <span>{controls.activeCharacters}</span>
                       <IconChevronDown
                         data-mobile-character-section-chevron="true"
-                        className="size-4 rotate-180 transition-transform duration-200"
+                        className={cn(
+                          'size-4 transition-transform duration-200',
+                          expandedSection === 'active' && 'rotate-180',
+                        )}
                         stroke={1.8}
                         aria-hidden="true"
                       />
-                    </button>
-                    <div
+                    </CollapsibleTrigger>
+                    <CollapsiblePanel
+                      keepMounted
+                      hidden={false}
+                      inert={expandedSection !== 'active'}
                       id="mobile-active-characters"
                       data-mobile-character-section-panel="active"
+                      data-collapsed={
+                        expandedSection !== 'active' && closingSection !== 'active'
+                          ? ''
+                          : undefined
+                      }
                     >
                       <div className="min-h-0 overflow-hidden">
                         {activeNavItems.length > 0
@@ -1066,33 +1099,46 @@ export function MobileNavCapsuleAndMenu({
                               </p>
                             )}
                       </div>
-                    </div>
-                  </section>
+                    </CollapsiblePanel>
+                  </Collapsible>
 
-                  <section data-mobile-character-section="archived">
-                    <button
-                      type="button"
+                  <Collapsible
+                    render={<section />}
+                    open={expandedSection === 'archived' || closingSection === 'archived'}
+                    onOpenChange={() => handleSectionToggle('archived')}
+                    data-mobile-character-section="archived"
+                  >
+                    <CollapsibleTrigger
                       data-mobile-character-section-toggle="true"
                       data-mobile-character-section-key="archived"
                       data-mobile-hamburger-row=""
                       style={rowStyle(archivedToggleRow)}
-                      aria-expanded="false"
+                      aria-expanded={expandedSection === 'archived'}
                       aria-controls="mobile-archived-characters"
-                      onClick={handleSectionToggleClick}
                       className={SECTION_TOGGLE_CLASS}
                     >
                       <span>{controls.archivedCharacters}</span>
                       <IconChevronDown
                         data-mobile-character-section-chevron="true"
-                        className="size-4 transition-transform duration-200"
+                        className={cn(
+                          'size-4 transition-transform duration-200',
+                          expandedSection === 'archived' && 'rotate-180',
+                        )}
                         stroke={1.8}
                         aria-hidden="true"
                       />
-                    </button>
-                    <div
+                    </CollapsibleTrigger>
+                    <CollapsiblePanel
+                      keepMounted
+                      hidden={false}
+                      inert={expandedSection !== 'archived'}
                       id="mobile-archived-characters"
                       data-mobile-character-section-panel="archived"
-                      data-collapsed=""
+                      data-collapsed={
+                        expandedSection !== 'archived' && closingSection !== 'archived'
+                          ? ''
+                          : undefined
+                      }
                     >
                       <div className="min-h-0 overflow-hidden">
                         {archivedNavItems.length > 0
@@ -1120,8 +1166,8 @@ export function MobileNavCapsuleAndMenu({
                               </p>
                             )}
                       </div>
-                    </div>
-                  </section>
+                    </CollapsiblePanel>
+                  </Collapsible>
                 </div>
 
                 <div

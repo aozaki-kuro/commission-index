@@ -7,13 +7,6 @@ export const SIDEBAR_DISCLOSURE_CLOSE_MS = 120
 export const SIDEBAR_DISCLOSURE_OPEN_EASING = 'cubic-bezier(0.22, 1, 0.36, 1)'
 export const SIDEBAR_DISCLOSURE_CLOSE_EASING = 'ease-in'
 
-const CLIP_SELECTOR = '[data-sidebar-disclosure-clip]'
-
-interface SidebarDisclosureSlide {
-  setOpen: (open: boolean) => void
-  dispose: () => void
-}
-
 interface AnimateDisclosureOptions {
   clip: HTMLElement
   followers: HTMLElement[]
@@ -164,65 +157,4 @@ export function runCollapsibleDisclosureSlide({
       onSettled?.()
     },
   })
-}
-
-/**
- * Slides a sidebar `<details>` open and shut with transform/opacity only: WebKit runs a height or grid-row transition
- * on the main thread and lays out every frame. `open` flips at once (so `toggle`, the chevron and find-in-page see the
- * real state); `data-closing` keeps a closing list rendered until its slide settles.
- */
-export function mountSidebarDisclosureSlide(
-  details: HTMLDetailsElement,
-  { win = window }: { win?: Window } = {},
-): SidebarDisclosureSlide {
-  const summary = details.querySelector<HTMLElement>(':scope > summary')
-  const clip = details.querySelector<HTMLElement>(`:scope > ${CLIP_SELECTOR}`)
-  let settleSlide: (() => void) | null = null
-
-  const canSlide = () => typeof details.animate === 'function'
-    && typeof CSS !== 'undefined'
-    && CSS.supports('selector(::details-content)')
-    && !prefersReducedMotion(win)
-
-  const setOpen = (open: boolean) => {
-    settleSlide?.()
-    if (details.open === open)
-      return
-    if (!clip || !canSlide()) {
-      details.open = open
-      return
-    }
-
-    if (!open)
-      details.setAttribute('data-closing', '')
-    details.open = open
-
-    const settle = animateSidebarDisclosureSlide({
-      clip,
-      followers: collectFollowingSiblings(details),
-      open,
-      win,
-      onSettled: () => {
-        if (settleSlide === settle)
-          settleSlide = null
-        details.removeAttribute('data-closing')
-      },
-    })
-    settleSlide = settle
-  }
-
-  const onSummaryClick = (event: MouseEvent) => {
-    event.preventDefault()
-    setOpen(!details.open)
-  }
-
-  summary?.addEventListener('click', onSummaryClick)
-
-  return {
-    setOpen,
-    dispose: () => {
-      summary?.removeEventListener('click', onSummaryClick)
-      settleSlide?.()
-    },
-  }
 }

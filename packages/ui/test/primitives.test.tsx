@@ -8,6 +8,7 @@ import { Alert, AlertDescription, AlertTitle } from '../src/components/alert'
 import { Badge } from '../src/components/badge'
 import { Button } from '../src/components/button'
 import { Calendar } from '../src/components/calendar'
+import { Dialog, DialogContent, DialogFooter, DialogTitle } from '../src/components/dialog'
 import {
   Field,
   FieldDescription,
@@ -18,6 +19,15 @@ import {
   FieldSet,
 } from '../src/components/field'
 import { Input } from '../src/components/input'
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+  InputGroupTextarea,
+} from '../src/components/input-group'
+import { Spinner } from '../src/components/spinner'
+import { Switch } from '../src/components/switch'
+import { tabsListVariants, tabsTriggerVariants } from '../src/components/tabs'
 import { ToastProvider, useToast } from '../src/components/toast'
 
 function createDomHarness() {
@@ -55,7 +65,7 @@ function createDomHarness() {
 }
 
 function getClassTokens(element: Element) {
-  return element.className.split(/\s+/).filter(Boolean)
+  return (element.getAttribute('class') ?? '').split(/\s+/).filter(Boolean)
 }
 
 describe('core ui primitives', () => {
@@ -63,6 +73,7 @@ describe('core ui primitives', () => {
 
   afterEach(async () => {
     await dom.unmount()
+    vi.unstubAllGlobals()
     vi.useRealTimers()
   })
 
@@ -372,5 +383,226 @@ describe('core ui primitives', () => {
     expect(toastRoot).not.toBeNull()
     expect(toastTitle?.textContent).toBe('Commission saved.')
     expect(toastRoot?.getAttribute('aria-labelledby')).toBe(toastTitle?.id)
+  })
+
+  it('renders spinner with motion-safe spin so reduced-motion is respected by default', async () => {
+    await dom.render(<Spinner className="size-5" />)
+
+    const spinner = dom.container.querySelector('[data-slot="spinner"]')
+    expect(spinner).not.toBeNull()
+    expect(spinner?.getAttribute('aria-hidden')).toBe('true')
+
+    const tokens = getClassTokens(spinner!)
+    expect(tokens).toContain('motion-safe:animate-spin')
+    expect(tokens).not.toContain('animate-spin')
+    expect(tokens).toContain('size-5')
+  })
+
+  it('renders input group with h-9 desktop parity, coarse-pointer height, focus/invalid selectors, and unclipped right icon buttons', async () => {
+    const onClear = vi.fn()
+    await dom.render(
+      <div>
+        <InputGroup>
+          <InputGroupAddon align="inline-start">
+            <span>Q</span>
+          </InputGroupAddon>
+          <InputGroupInput
+            type="search"
+            aria-label="Search commissions"
+            aria-invalid="true"
+            placeholder="Search"
+          />
+          <InputGroupAddon align="inline-end">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              aria-label="Clear search"
+              onClick={onClear}
+            >
+              X
+            </Button>
+          </InputGroupAddon>
+        </InputGroup>
+        <InputGroup>
+          <InputGroupTextarea aria-label="Notes" placeholder="Details" />
+        </InputGroup>
+      </div>,
+    )
+
+    const groups = Array.from(dom.container.querySelectorAll('[data-slot="input-group"]'))
+    expect(groups).toHaveLength(2)
+
+    const [searchGroup] = groups
+    const groupTokens = getClassTokens(searchGroup)
+    expect(groupTokens).toContain('h-9')
+    expect(groupTokens).toContain('pointer-coarse:min-h-11')
+    expect(groupTokens).toContain('has-[[data-slot=input-group-control]:focus-visible]:outline-2')
+    expect(groupTokens).toContain('has-[[data-slot=input-group-control][aria-invalid=true]]:border-red-500')
+    expect(groupTokens).toContain('has-[[data-slot=input-group-control][data-invalid]]:border-red-500')
+    expect(groupTokens).not.toContain('overflow-hidden')
+
+    const input = searchGroup.querySelector<HTMLInputElement>('[data-slot="input-group-control"]')!
+    expect(input.type).toBe('search')
+    expect(input.getAttribute('aria-invalid')).toBe('true')
+    const inputTokens = getClassTokens(input)
+    expect(inputTokens).toContain('border-0')
+    expect(inputTokens).toContain('h-auto')
+    expect(inputTokens).toContain('pointer-coarse:min-h-0')
+    expect(inputTokens).not.toContain('h-9')
+    expect(inputTokens).not.toContain('border')
+    expect(inputTokens).not.toContain('focus-visible:outline-2')
+
+    const [startAddon, endAddon] = Array.from(
+      searchGroup.querySelectorAll<HTMLElement>('[data-slot="input-group-addon"]'),
+    )
+    expect(startAddon.dataset.align).toBe('inline-start')
+    expect(endAddon.dataset.align).toBe('inline-end')
+
+    const clearButton = endAddon.querySelector<HTMLButtonElement>('button')!
+    expect(getClassTokens(clearButton)).toContain('focus-visible:outline-2')
+    expect(getClassTokens(clearButton)).toContain('pointer-coarse:size-11')
+
+    await act(async () => {
+      clearButton.click()
+    })
+    expect(onClear).toHaveBeenCalledOnce()
+
+    const textarea = groups[1].querySelector<HTMLTextAreaElement>('[data-slot="input-group-control"]')!
+    expect(getClassTokens(textarea)).toContain('border-0')
+    expect(getClassTokens(textarea)).toContain('min-h-20')
+  })
+
+  it('renders switch sizes, coarse-pointer target, focus outline, and interactive toggle state', async () => {
+    const onCheckedChange = vi.fn()
+    await dom.render(
+      <div>
+        <Switch
+          aria-label="Hide commission from public list"
+          defaultChecked={false}
+          onCheckedChange={checked => onCheckedChange(checked)}
+        />
+        <Switch
+          size="sm"
+          aria-label="Disabled switch"
+          defaultChecked
+          disabled
+        />
+      </div>,
+    )
+
+    const switches = Array.from(dom.container.querySelectorAll<HTMLElement>('[data-slot="switch"]'))
+    expect(switches).toHaveLength(2)
+
+    const [primarySwitch, disabledSwitch] = switches
+    expect(primarySwitch.getAttribute('role')).toBe('switch')
+    expect(primarySwitch.getAttribute('aria-checked')).toBe('false')
+    expect(getClassTokens(primarySwitch)).toContain('focus-visible:outline-2')
+    expect(getClassTokens(primarySwitch)).toContain('pointer-coarse:min-h-11')
+    expect(getClassTokens(primarySwitch)).toContain('pointer-coarse:min-w-11')
+    expect(getClassTokens(primarySwitch)).not.toContain('outline-none')
+
+    const track = primarySwitch.querySelector('[data-slot="switch-track"]')!
+    const thumb = primarySwitch.querySelector('[data-slot="switch-thumb"]')!
+    expect(getClassTokens(track)).toContain('h-5')
+    expect(getClassTokens(track)).toContain('w-9')
+    expect(getClassTokens(thumb)).toContain('motion-reduce:transition-none')
+
+    const smTrack = disabledSwitch.querySelector('[data-slot="switch-track"]')!
+    expect(getClassTokens(smTrack)).toContain('h-4')
+    expect(getClassTokens(smTrack)).toContain('w-7')
+    expect(disabledSwitch.getAttribute('aria-checked')).toBe('true')
+
+    await act(async () => {
+      primarySwitch.click()
+    })
+    expect(primarySwitch.getAttribute('aria-checked')).toBe('true')
+    expect(onCheckedChange).toHaveBeenCalledExactlyOnceWith(true)
+
+    await act(async () => {
+      disabledSwitch.click()
+    })
+    expect(disabledSwitch.getAttribute('aria-checked')).toBe('true')
+  })
+
+  it('renders dialog footer with mobile safe-area padding and clean justify overrides', async () => {
+    await dom.render(
+      <div>
+        <DialogFooter>
+          <Button variant="secondary">Cancel</Button>
+          <Button>Save</Button>
+        </DialogFooter>
+        <DialogFooter className="flex-row flex-wrap items-center justify-between gap-3">
+          <Button variant="ghost-destructive">Delete</Button>
+          <div>
+            <Button variant="secondary">Cancel</Button>
+            <Button>Save</Button>
+          </div>
+        </DialogFooter>
+        <DialogFooter className="justify-end">
+          <Button>Apply</Button>
+        </DialogFooter>
+      </div>,
+    )
+
+    const footers = Array.from(dom.container.querySelectorAll('[data-slot="dialog-footer"]'))
+    expect(footers).toHaveLength(3)
+
+    const [defaultFooter, splitFooter, endFooter] = footers
+    const defaultTokens = getClassTokens(defaultFooter)
+    expect(defaultTokens).toContain('pb-[max(1rem,env(safe-area-inset-bottom))]')
+    expect(defaultTokens).toContain('sm:pb-3.5')
+    expect(defaultTokens).toContain('justify-end')
+    expect(defaultTokens).not.toContain('sm:justify-end')
+
+    const splitTokens = getClassTokens(splitFooter)
+    expect(splitTokens).toContain('pb-[max(1rem,env(safe-area-inset-bottom))]')
+    expect(splitTokens).toContain('sm:pb-3.5')
+    expect(splitTokens).toContain('justify-between')
+    expect(splitTokens).not.toContain('justify-end')
+    expect(splitTokens).not.toContain('sm:justify-end')
+
+    const endTokens = getClassTokens(endFooter)
+    expect(endTokens).toContain('justify-end')
+    expect(endTokens).not.toContain('sm:justify-end')
+  })
+
+  it('exports segmented tabs list and trigger variants supporting both data-active and aria-pressed', () => {
+    const listClasses = tabsListVariants({ variant: 'segmented' }).split(/\s+/)
+    const triggerClasses = tabsTriggerVariants({ variant: 'segmented', size: 'sm' }).split(/\s+/)
+
+    expect(listClasses).toContain('rounded-lg')
+    expect(triggerClasses).toContain('data-[active]:bg-white')
+    expect(triggerClasses).toContain('aria-pressed:bg-white')
+    expect(triggerClasses).toContain('pointer-coarse:min-h-11')
+    expect(triggerClasses).toContain('focus-visible:outline-2')
+  })
+
+  it('applies data-starting-style when a controlled Dialog mounts already open', async () => {
+    const rafCallbacks: FrameRequestCallback[] = []
+    vi.stubGlobal('requestAnimationFrame', vi.fn((cb: FrameRequestCallback) => {
+      rafCallbacks.push(cb)
+      return rafCallbacks.length
+    }))
+    vi.stubGlobal('cancelAnimationFrame', vi.fn())
+
+    await dom.render(
+      <Dialog open>
+        <DialogContent>
+          <DialogTitle>First open animation</DialogTitle>
+        </DialogContent>
+      </Dialog>,
+    )
+
+    const popup = document.querySelector<HTMLElement>('[data-slot="dialog-content"]')
+    expect(popup).not.toBeNull()
+    expect(popup?.hasAttribute('data-starting-style')).toBe(true)
+
+    await act(async () => {
+      for (const callback of rafCallbacks.splice(0, rafCallbacks.length)) {
+        callback(16)
+      }
+    })
+    expect(popup?.hasAttribute('data-starting-style')).toBe(false)
   })
 })

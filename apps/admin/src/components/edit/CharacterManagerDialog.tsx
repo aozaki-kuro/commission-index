@@ -7,6 +7,7 @@ import {
   DialogBackdrop,
   DialogClose,
   DialogCloseButton,
+  DialogFooter,
   DialogHeader,
   DialogPopup,
   DialogPortal,
@@ -682,7 +683,7 @@ export function CharacterManagerDialog({
                   </FloatingNotice>
                 )}
 
-                <footer className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-gray-200 px-5 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:pb-4 dark:border-gray-800">
+                <DialogFooter className="flex-row flex-wrap items-center justify-between gap-3 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:justify-between sm:pb-4">
                   <p className="text-caption tabular-nums text-gray-500 dark:text-gray-400">
                     {activeCount}
                     {' active · '}
@@ -701,7 +702,7 @@ export function CharacterManagerDialog({
                   >
                     Done
                   </DialogClose>
-                </footer>
+                </DialogFooter>
               </FloatingNoticeProvider>
             </DialogPopup>
           </DialogViewport>

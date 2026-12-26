@@ -1,5 +1,36 @@
-<div class="mx-auto max-w-2xl py-16 text-center text-gray-800 dark:text-gray-300">
-  <h1>404</h1>
-  <p class="pb-6">Page not found.</p>
-  <a href="/">Back to Home</a>
-</div>
+<section
+  aria-labelledby="not-found-title"
+  class="flex min-h-[60dvh] flex-col items-start justify-center py-12 sm:py-16"
+>
+  <p class="font-mono text-caption tracking-[0.08em] text-gray-500 tabular-nums dark:text-gray-400">
+    404
+  </p>
+  <h1
+    id="not-found-title"
+    class="mt-2 mb-0 text-[clamp(2rem,4vw,2.5rem)] leading-[1.12] font-bold tracking-[-0.03em] text-gray-900 dark:text-gray-100"
+  >
+    Page not found
+  </h1>
+  <p class="mt-3 max-w-md text-sm/relaxed text-gray-600 sm:text-base/relaxed dark:text-gray-400">
+    The requested page does not exist or is no longer available.
+  </p>
+  <div class="mt-7">
+    <a
+      href="/"
+      class="
+        inline-flex h-9 shrink-0 items-center justify-center gap-1.5
+        rounded-lg border border-transparent bg-gray-900 px-4 text-sm font-medium
+        whitespace-nowrap text-white no-underline select-none
+        transition-[background-color,border-color,color,opacity,box-shadow]
+        hover:bg-gray-800 hover:opacity-100
+        focus-visible:outline-2 focus-visible:outline-offset-2
+        focus-visible:outline-gray-500
+        pointer-coarse:min-h-11
+        dark:bg-gray-100 dark:text-gray-950
+        dark:hover:bg-gray-200 dark:focus-visible:outline-gray-400
+      "
+    >
+      Back to Home
+    </a>
+  </div>
+</section>

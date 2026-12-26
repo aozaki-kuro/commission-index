@@ -27,8 +27,6 @@ import {
 import { Skeleton } from '@commission-index/ui/skeleton'
 import { IconArchiveFilled, IconDots, IconPlus, IconReplace, IconUserPlus, IconUsers } from '@tabler/icons-react'
 import {
-  lazy,
-  Suspense,
   useCallback,
   useDeferredValue,
   useEffect,
@@ -40,21 +38,32 @@ import { useAdminCommissionSearch } from '../../hooks/useAdminCommissionSearch'
 import { useHasOpened } from '../../hooks/useHasOpened'
 import { compareCommissionsByDate } from '../../lib/commissionPresentation'
 import { notifyDataUpdate } from '../../lib/dataUpdateSignal'
+import { createLazyComponentLoader, useLazyComponent } from '../../lib/lazyComponent'
 import { markPendingRebuild } from '../../lib/pendingRebuildSignal'
 import { FloatingNotice } from '../FloatingNotice'
 import { SearchInput } from '../SearchInput'
+import {
+  commissionEditDrawerCache,
+  loadCommissionEditDrawer,
+  subscribeCommissionEditDrawer,
+} from './commissionEditDrawerLoader'
 import { CommissionThumbnailGrid, CommissionThumbnailGridSkeleton } from './CommissionThumbnailGrid'
 import { SortableDivider } from './SortableDivider'
 
-const loadCharacterManagerDialog = () => import('./CharacterManagerDialog').then(m => ({ default: m.CharacterManagerDialog }))
-const loadCommissionCreateDrawer = () => import('../create/CommissionCreateDrawer').then(m => ({ default: m.CommissionCreateDrawer }))
-const loadCommissionEditDrawer = () => import('./CommissionEditDrawer').then(m => ({ default: m.CommissionEditDrawer }))
-const loadKeywordReplacePopover = () => import('./KeywordReplacePopover').then(m => ({ default: m.KeywordReplacePopover }))
-
-const CharacterManagerDialog = lazy(loadCharacterManagerDialog)
-const CommissionCreateDrawer = lazy(loadCommissionCreateDrawer)
-const CommissionEditDrawer = lazy(loadCommissionEditDrawer)
-const KeywordReplacePopover = lazy(loadKeywordReplacePopover)
+const characterManagerDialogLoader = createLazyComponentLoader(() =>
+  import('./CharacterManagerDialog').then(m => m.CharacterManagerDialog),
+)
+const commissionCreateDrawerLoader = createLazyComponentLoader(() =>
+  import('../create/CommissionCreateDrawer').then(m => m.CommissionCreateDrawer),
+)
+const commissionEditDrawerLoader = {
+  cache: commissionEditDrawerCache,
+  load: loadCommissionEditDrawer,
+  subscribe: subscribeCommissionEditDrawer,
+}
+const keywordReplaceDialogLoader = createLazyComponentLoader(() =>
+  import('./KeywordReplaceDialog').then(m => m.KeywordReplaceDialog),
+)
 
 type CommissionDrawerState
   = | { mode: 'closed' }
@@ -129,6 +138,59 @@ export function CommissionManager({
   const hasOpenedKeywordReplace = useHasOpened(isKeywordReplaceOpen)
   const hasOpenedCreateDrawer = useHasOpened(drawer.mode === 'create')
   const hasOpenedEditDrawer = useHasOpened(drawer.mode === 'edit')
+  const characterManagerLoad = useLazyComponent(characterManagerDialogLoader, isCharacterManagerOpen)
+  const keywordReplaceLoad = useLazyComponent(keywordReplaceDialogLoader, isKeywordReplaceOpen)
+  const createDrawerLoad = useLazyComponent(
+    commissionCreateDrawerLoader,
+    drawer.mode === 'create',
+    drawer.mode === 'create'
+      ? drawer.sessionId
+      : 0,
+  )
+  const editDrawerLoad = useLazyComponent(
+    commissionEditDrawerLoader,
+    drawer.mode === 'edit',
+    drawer.mode === 'edit'
+      ? drawer.commission.id
+      : 0,
+  )
+  const activeDialogLoadError = isCharacterManagerOpen && characterManagerLoad.error
+    ? {
+        label: 'character manager',
+        retry: characterManagerLoad.retry,
+        dismiss: () => {
+          characterManagerLoad.clearError()
+          setIsCharacterManagerOpen(false)
+        },
+      }
+    : isKeywordReplaceOpen && keywordReplaceLoad.error
+      ? {
+          label: 'keyword replacer',
+          retry: keywordReplaceLoad.retry,
+          dismiss: () => {
+            keywordReplaceLoad.clearError()
+            setIsKeywordReplaceOpen(false)
+          },
+        }
+      : drawer.mode === 'create' && createDrawerLoad.error
+        ? {
+            label: 'new commission form',
+            retry: createDrawerLoad.retry,
+            dismiss: () => {
+              createDrawerLoad.clearError()
+              setDrawer({ mode: 'closed' })
+            },
+          }
+        : drawer.mode === 'edit' && editDrawerLoad.error
+          ? {
+              label: 'commission editor',
+              retry: editDrawerLoad.retry,
+              dismiss: () => {
+                editDrawerLoad.clearError()
+                setDrawer({ mode: 'closed' })
+              },
+            }
+          : null
   const toolbarMoreButtonRef = useRef<HTMLButtonElement | null>(null)
   const skipToolbarMenuFocusRef = useRef(false)
   const emptyCreateCharacterButtonRef = useRef<HTMLButtonElement | null>(null)
@@ -344,12 +406,12 @@ export function CommissionManager({
   }, [clearPendingSelection])
 
   const prefetchToolbarDialogs = useCallback(() => {
-    void loadCharacterManagerDialog()
-    void loadKeywordReplacePopover()
+    void characterManagerDialogLoader.load().catch(() => {})
+    void keywordReplaceDialogLoader.load().catch(() => {})
   }, [])
 
   const prefetchEditDrawer = useCallback(() => {
-    void loadCommissionEditDrawer()
+    void commissionEditDrawerLoader.load().catch(() => {})
   }, [])
 
   const openCreateDrawer = useCallback((initialCharacterId: number | null) => {
@@ -420,9 +482,14 @@ export function CommissionManager({
   ])
 
   // Switching records unmounts the open form, so a dirty draft must be confirmed first.
+  const editDrawerError = editDrawerLoad.error
+  const retryEditDrawerLoad = editDrawerLoad.retry
   const requestSelectCommission = useCallback((commission: CommissionRow, forceRefresh = false) => {
     if (!forceRefresh && drawer.mode === 'edit' && drawer.commission.id === commission.id) {
       clearPendingSelection()
+      if (editDrawerError) {
+        retryEditDrawerLoad()
+      }
       return
     }
 
@@ -436,7 +503,13 @@ export function CommissionManager({
       return
     }
     select()
-  }, [clearPendingSelection, drawer, selectCommission])
+  }, [
+    clearPendingSelection,
+    drawer,
+    editDrawerError,
+    retryEditDrawerLoad,
+    selectCommission,
+  ])
 
   const handleSelectCommission = useCallback((commission: CommissionRow) => {
     requestSelectCommission(commission)
@@ -573,8 +646,8 @@ export function CommissionManager({
             type="button"
             variant="ghost"
             size="icon"
-            onMouseEnter={() => void loadCommissionCreateDrawer()}
-            onFocus={() => void loadCommissionCreateDrawer()}
+            onMouseEnter={() => void commissionCreateDrawerLoader.load().catch(() => {})}
+            onFocus={() => void commissionCreateDrawerLoader.load().catch(() => {})}
             onClick={() => requestOpenCreateDrawer(character.id)}
             aria-label={`Add entry for ${character.name}`}
             title="Add entry"
@@ -586,7 +659,9 @@ export function CommissionManager({
         <div onPointerEnter={prefetchEditDrawer} onFocus={prefetchEditDrawer}>
           <CommissionThumbnailGrid
             commissions={visibleCommissions}
-            selectedCommissionId={selectedEditCommission?.id ?? null}
+            selectedCommissionId={selectedEditCommission?.characterId === character.id
+              ? selectedEditCommission.id
+              : null}
             onSelect={handleSelectCommission}
             isExpanded
           />
@@ -599,6 +674,22 @@ export function CommissionManager({
     <section className="space-y-5">
       {pendingCommissionId !== null && !selectionError && (
         <FloatingNotice>Loading commission…</FloatingNotice>
+      )}
+      {activeDialogLoadError && (
+        <FloatingNotice tone="error" onDismiss={activeDialogLoadError.dismiss}>
+          <p className="text-inherit">
+            {`Could not load the ${activeDialogLoadError.label}. Try again.`}
+          </p>
+          <Button
+            type="button"
+            variant="link"
+            size="xs"
+            onClick={activeDialogLoadError.retry}
+            className="mt-2 text-inherit decoration-current/60 pointer-coarse:min-h-11"
+          >
+            Try again
+          </Button>
+        </FloatingNotice>
       )}
       {selectionError && (
         <FloatingNotice tone="error" onDismiss={() => setSelectionError(null)}>
@@ -704,8 +795,8 @@ export function CommissionManager({
 
           <Button
             type="button"
-            onMouseEnter={() => void loadCommissionCreateDrawer()}
-            onFocus={() => void loadCommissionCreateDrawer()}
+            onMouseEnter={() => void commissionCreateDrawerLoader.load().catch(() => {})}
+            onFocus={() => void commissionCreateDrawerLoader.load().catch(() => {})}
             onClick={() => requestOpenCreateDrawer(selectedFilterCharacterId)}
             disabled={isToolbarBusy || orderedCharacters.length === 0}
             className="shrink-0"
@@ -802,8 +893,8 @@ export function CommissionManager({
                   <Button
                     ref={emptyCreateCharacterButtonRef}
                     type="button"
-                    onMouseEnter={() => void loadCharacterManagerDialog()}
-                    onFocus={() => void loadCharacterManagerDialog()}
+                    onMouseEnter={() => void characterManagerDialogLoader.load().catch(() => {})}
+                    onFocus={() => void characterManagerDialogLoader.load().catch(() => {})}
                     onClick={() => openCharacterManager(true, 'empty')}
                   >
                     <IconUserPlus className="size-4" stroke={1.8} aria-hidden="true" />
@@ -836,8 +927,12 @@ export function CommissionManager({
                   </div>
                 )}
 
-      {hasOpenedCharacterManager && (
-        <Suspense fallback={null}>
+      {(() => {
+        const CharacterManagerDialog = characterManagerDialogLoader.cache.Component
+        if (!hasOpenedCharacterManager || !characterManagerLoad.isLoaded || !CharacterManagerDialog) {
+          return null
+        }
+        return (
           <CharacterManagerDialog
             open={isCharacterManagerOpen}
             onOpenChange={setIsCharacterManagerOpen}
@@ -851,23 +946,31 @@ export function CommissionManager({
               : toolbarMoreButtonRef}
             fallbackReturnFocusRef={toolbarMoreButtonRef}
           />
-        </Suspense>
-      )}
+        )
+      })()}
 
-      {hasOpenedKeywordReplace && (
-        <Suspense fallback={null}>
-          <KeywordReplacePopover
+      {(() => {
+        const KeywordReplaceDialog = keywordReplaceDialogLoader.cache.Component
+        if (!hasOpenedKeywordReplace || !keywordReplaceLoad.isLoaded || !KeywordReplaceDialog) {
+          return null
+        }
+        return (
+          <KeywordReplaceDialog
             open={isKeywordReplaceOpen}
             onOpenChange={setIsKeywordReplaceOpen}
             commissionSearchRows={currentSearchRows}
             onComplete={handleKeywordReplaceComplete}
             returnFocusRef={toolbarMoreButtonRef}
           />
-        </Suspense>
-      )}
+        )
+      })()}
 
-      {hasOpenedCreateDrawer && (
-        <Suspense fallback={null}>
+      {(() => {
+        const CommissionCreateDrawer = commissionCreateDrawerLoader.cache.Component
+        if (!hasOpenedCreateDrawer || !createDrawerLoad.isLoaded || !CommissionCreateDrawer) {
+          return null
+        }
+        return (
           <CommissionCreateDrawer
             open={drawer.mode === 'create'}
             bootstrapState={bootstrapState}
@@ -884,11 +987,15 @@ export function CommissionManager({
             onClose={handleCloseDrawer}
             onCreated={handleCommissionCreated}
           />
-        </Suspense>
-      )}
+        )
+      })()}
 
-      {hasOpenedEditDrawer && (
-        <Suspense fallback={null}>
+      {(() => {
+        const CommissionEditDrawer = commissionEditDrawerLoader.cache.Component
+        if (!hasOpenedEditDrawer || !editDrawerLoad.isLoaded || !CommissionEditDrawer) {
+          return null
+        }
+        return (
           <CommissionEditDrawer
             open={drawer.mode === 'edit'}
             commission={selectedEditCommission}
@@ -899,8 +1006,8 @@ export function CommissionManager({
             onDelete={handleDrawerDelete}
             onSaveSuccess={handleDrawerSaveSuccess}
           />
-        </Suspense>
-      )}
+        )
+      })()}
     </section>
   )
 }

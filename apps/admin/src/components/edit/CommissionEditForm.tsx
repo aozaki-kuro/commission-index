@@ -6,6 +6,7 @@ import type {
 import type { ChangeEvent } from 'react'
 import type { FormState } from '../../lib/formState'
 import { Button } from '@commission-index/ui/button'
+import { DialogFooter } from '@commission-index/ui/dialog'
 import { IconPhotoUp, IconTrash } from '@tabler/icons-react'
 import {
   useActionState,
@@ -25,7 +26,6 @@ import {
 import {
   buildCommissionDraftSnapshot,
   preventNativeFormReset,
-  previewActionButtonStyles,
 } from '../../lib/commissionDraft'
 import {
   formatCommissionPublicId,
@@ -350,16 +350,18 @@ export function CommissionEditForm({
             onChange={handleSourceImageChange}
           />
 
-          <button
+          <Button
             type="button"
+            variant="ghost"
+            size="icon"
             onClick={openFilePicker}
             disabled={isDeleting || isUploading || isSaving || isInspectingImage}
             aria-label={`Reupload source image for ${accessibleLabel}`}
             title={`Public ID: ${commission.publicId}`}
-            className={`absolute right-3 bottom-3 ${previewActionButtonStyles}`}
+            className="absolute right-3 bottom-3 rounded-full border-white/20 bg-black/55 text-white hover:bg-black/70 hover:text-white focus-visible:outline-white pointer-coarse:size-11 dark:text-white dark:hover:bg-black/70 dark:hover:text-white dark:focus-visible:outline-white"
           >
             <IconPhotoUp className="size-4" stroke={1.8} aria-hidden="true" />
-          </button>
+          </Button>
         </div>
 
         {pendingCropFile
@@ -422,13 +424,7 @@ export function CommissionEditForm({
           )
         : null}
 
-      <footer className="
-        flex shrink-0 flex-wrap items-center justify-between gap-3 border-t
-        border-gray-200 px-5 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))]
-        dark:border-gray-800
-        sm:pb-4
-      "
-      >
+      <DialogFooter className="flex-row flex-wrap items-center justify-between gap-3 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:justify-between sm:pb-4">
         <Button
           type="button"
           variant="ghost-destructive"
@@ -456,7 +452,7 @@ export function CommissionEditForm({
             : null}
           <SubmitButton disabled={isDeleting || isUploading || isInspectingImage}>Save changes</SubmitButton>
         </div>
-      </footer>
+      </DialogFooter>
 
       <ConfirmAlertDialog
         open={isDeleteDialogOpen}

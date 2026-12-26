@@ -1,4 +1,9 @@
 import { Button } from '@commission-index/ui/button'
+import {
+  Collapsible,
+  CollapsiblePanel,
+  CollapsibleTrigger,
+} from '@commission-index/ui/collapsible'
 import { useState } from 'react'
 import { FloatingNotice } from './FloatingNotice'
 
@@ -25,12 +30,14 @@ function BootstrapError({ errorMessage, isLoading, hasPayload, onRetry }: AdminB
 
   return (
     <FloatingNotice tone="error" onDismiss={() => setDismissed(true)}>
-      <details>
-        <summary className="cursor-pointer rounded-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gray-500 dark:focus-visible:outline-gray-400">
+      <Collapsible>
+        <CollapsibleTrigger className="cursor-pointer rounded-sm text-left font-medium pointer-coarse:min-h-11">
           {hasPayload ? 'Refresh failed. Showing saved data.' : 'Admin data could not be loaded.'}
-        </summary>
-        <p className="mt-2 whitespace-pre-wrap text-xs text-inherit">{errorMessage}</p>
-      </details>
+        </CollapsibleTrigger>
+        <CollapsiblePanel keepMounted>
+          <p className="mt-2 whitespace-pre-wrap text-xs text-inherit">{errorMessage}</p>
+        </CollapsiblePanel>
+      </Collapsible>
       <Button
         type="button"
         variant="link"

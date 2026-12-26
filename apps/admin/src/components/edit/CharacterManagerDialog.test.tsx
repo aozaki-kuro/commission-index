@@ -105,7 +105,7 @@ describe('character manager dialog', () => {
     await dom.unmount()
   })
 
-  const getDialog = () => document.querySelector<HTMLElement>('[role="dialog"]')
+  const getDialog = () => document.querySelector<HTMLElement>('[role="dialog"]:not([data-slot="toast-root"])')
   const clickMenuItem = async (triggerSelector: string, itemLabel: string) => {
     await act(async () => document.querySelector<HTMLButtonElement>(triggerSelector)!.click())
     await act(async () => [
@@ -193,7 +193,7 @@ describe('character manager dialog', () => {
 
     expect(dialog.querySelector('[data-stale-divider="true"]')?.parentElement?.getAttribute('aria-hidden')).toBe('true')
     expect(dialog.querySelector('[data-stale-divider="true"]')?.textContent).toContain('Archived (1)')
-    expect(dialog.querySelector('footer')?.textContent).toContain('2 active · 1 archived')
+    expect(dialog.querySelector('[data-slot="dialog-footer"]')?.textContent).toContain('2 active · 1 archived')
   })
 
   it('reorders across the divider with focus retention and polite announcements', async () => {
@@ -215,7 +215,7 @@ describe('character manager dialog', () => {
     expect(control('Move First down').disabled).toBe(true)
     expect(document.activeElement).toBe(control('Move First up'))
     expect(announcement()).toBe('First moved to position 2 of 2, archived')
-    expect(dialog.querySelector('footer')?.textContent).toContain('1 active · 1 archived')
+    expect(dialog.querySelector('[data-slot="dialog-footer"]')?.textContent).toContain('1 active · 1 archived')
     expect(actions.saveCharacterOrder).toHaveBeenLastCalledWith({
       active: [2],
       archived: [1],
@@ -344,7 +344,7 @@ describe('character manager dialog', () => {
 
     await act(async () => finishDelete({ status: 'success', message: 'First deleted.' }))
     await vi.waitFor(() => expect(dialog.querySelector('#admin-character-manage-1')).toBeNull())
-    expect(dialog.querySelector('footer')?.textContent).toContain('1 active · 1 archived')
+    expect(dialog.querySelector('[data-slot="dialog-footer"]')?.textContent).toContain('1 active · 1 archived')
     expect(document.querySelector('[data-notice-viewport="toast"]')?.textContent).toContain('First deleted.')
     await vi.waitFor(() => {
       expect(dialog.contains(document.activeElement)).toBe(true)
@@ -458,7 +458,7 @@ describe('character manager dialog', () => {
     await dom.render(<DialogHarness characters={[]} />)
     const dialog = getDialog()!
     expect(dialog.textContent).toContain('No characters yet.')
-    expect(dialog.querySelector('footer')?.textContent).toContain('0 active · 0 archived')
+    expect(dialog.querySelector('[data-slot="dialog-footer"]')?.textContent).toContain('0 active · 0 archived')
 
     await act(async () => [
       ...dialog.querySelectorAll<HTMLButtonElement>('button'),

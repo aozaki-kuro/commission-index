@@ -9,6 +9,20 @@ const defaultImportEditDrawer: CommissionEditDrawerLoader = () =>
 
 let editDrawerImporter: CommissionEditDrawerLoader = defaultImportEditDrawer
 let editDrawerModule: Promise<CommissionEditDrawerType> | null = null
+const editDrawerListeners = new Set<() => void>()
+
+function notifyEditDrawerListeners() {
+  for (const listener of editDrawerListeners) {
+    listener()
+  }
+}
+
+export function subscribeCommissionEditDrawer(listener: () => void) {
+  editDrawerListeners.add(listener)
+  return () => {
+    editDrawerListeners.delete(listener)
+  }
+}
 
 // Kept as a module-level property read (not React state or a render-time getter call)
 // so react-hooks/static-components does not treat the loaded component as created during render.
@@ -26,6 +40,7 @@ export function loadCommissionEditDrawer(): Promise<CommissionEditDrawerType> {
       (module) => {
         if (editDrawerModule === pending) {
           commissionEditDrawerCache.Component = module.CommissionEditDrawer
+          notifyEditDrawerListeners()
         }
         return module.CommissionEditDrawer
       },
@@ -47,4 +62,5 @@ export function resetCommissionEditDrawerLoaderForTest(
   editDrawerImporter = importer
   editDrawerModule = null
   commissionEditDrawerCache.Component = null
+  notifyEditDrawerListeners()
 }

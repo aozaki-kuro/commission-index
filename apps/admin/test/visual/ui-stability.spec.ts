@@ -316,7 +316,7 @@ test('legacy /create redirect and create/edit drawers align fields, float notice
   const createSave = createDialog.getByRole('button', { name: 'Save commission', exact: true })
   const createSaveBefore = await relativeBox(createSave)
   await createDialog.getByRole('textbox', { name: 'Creator (optional)', exact: true }).fill('Artist')
-  await expect(createDialog.locator('[data-notice-viewport="dialog"] summary').filter({ hasText: 'possible duplicate' })).toBeVisible()
+  await expect(createDialog.locator('[data-notice-viewport="dialog"] [data-slot="collapsible-trigger"]').filter({ hasText: 'possible duplicate' })).toBeVisible()
   expect(await relativeBox(createSave)).toEqual(createSaveBefore)
   expect(await createDialog.evaluate(element => element.scrollWidth)).toBeLessThanOrEqual(320)
   await createDialog.getByRole('button', { name: 'Cancel', exact: true }).click()
@@ -542,6 +542,7 @@ test('character manager rename cancel, archive reorder roundtrip, menu stacking,
   await lastRowActions.click()
   await expect(page.getByRole('menuitem', { name: 'Rename', exact: true })).toBeVisible()
   await page.keyboard.press('Escape')
+  await expect(page.getByRole('menuitem', { name: 'Rename', exact: true })).toBeHidden()
   await expect(managerDialog).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
 

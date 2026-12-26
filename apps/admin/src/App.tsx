@@ -1,20 +1,18 @@
 import type { ErrorInfo, ReactNode } from 'react'
+import type { AdminSectionKey } from './app/sections'
+import { Alert, AlertDescription, AlertTitle } from '@commission-index/ui/alert'
 import { Button } from '@commission-index/ui/button'
-import { Component, lazy, startTransition, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { loadAliasesPage, loadEditPage, loadOverviewPage, loadSuggestionPage } from './app/routePreload'
+import { Component, startTransition, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { aliasesPageLoader, editPageLoader, overviewPageLoader, suggestionPageLoader } from './app/routePreload'
 import { adminSections, getAdminSectionForPath, normalizeAdminPath } from './app/sections'
 import { AdminInternalLink } from './components/AdminInternalLink'
 import { AdminPageShell, AdminRootLayout } from './components/AdminLayout'
 import { FloatingNotice } from './components/FloatingNotice'
 import { FloatingRebuildButton } from './components/FloatingRebuildButton'
+import { useLazyComponent } from './lib/lazyComponent'
 import { fetchLiveBuildInfo } from './lib/liveBuildInfo'
 import { getWindowScrollTop } from './lib/navigation'
 import { getPublicSiteUrl } from './lib/publicSiteUrl'
-
-const AdminOverviewPage = lazy(loadOverviewPage)
-const AdminEditPage = lazy(loadEditPage)
-const AdminAliasesPage = lazy(loadAliasesPage)
-const AdminSuggestionPage = lazy(loadSuggestionPage)
 
 const LEGACY_CREATE_PATH = '/create'
 const MERGED_EDIT_PATH = '/edit'
@@ -49,6 +47,76 @@ function RouteContentReady({ onReady }: { onReady: () => void }) {
   return null
 }
 
+function ActiveAdminRoute({
+  sectionKey,
+  onReady,
+}: {
+  sectionKey: AdminSectionKey
+  onReady: () => void
+}) {
+  const overviewState = useLazyComponent(overviewPageLoader, sectionKey === 'overview')
+  const editState = useLazyComponent(editPageLoader, sectionKey === 'edit')
+  const aliasesState = useLazyComponent(aliasesPageLoader, sectionKey === 'aliases')
+  const suggestionState = useLazyComponent(suggestionPageLoader, sectionKey === 'suggestion')
+
+  if (sectionKey === 'overview') {
+    if (overviewState.error) {
+      throw overviewState.error
+    }
+    const OverviewPage = overviewPageLoader.cache.Component
+    if (!overviewState.isLoaded || !OverviewPage) {
+      return <RouteLoadingNotice />
+    }
+    return (
+      <>
+        <OverviewPage />
+        <RouteContentReady onReady={onReady} />
+      </>
+    )
+  }
+
+  if (sectionKey === 'edit') {
+    if (editState.error) {
+      throw editState.error
+    }
+    const EditPage = editPageLoader.cache.Component
+    if (!editState.isLoaded || !EditPage) {
+      return <RouteLoadingNotice />
+    }
+    return <EditPage onReady={onReady} />
+  }
+
+  if (sectionKey === 'aliases') {
+    if (aliasesState.error) {
+      throw aliasesState.error
+    }
+    const AliasesPage = aliasesPageLoader.cache.Component
+    if (!aliasesState.isLoaded || !AliasesPage) {
+      return <RouteLoadingNotice />
+    }
+    return (
+      <>
+        <AliasesPage />
+        <RouteContentReady onReady={onReady} />
+      </>
+    )
+  }
+
+  if (suggestionState.error) {
+    throw suggestionState.error
+  }
+  const SuggestionPage = suggestionPageLoader.cache.Component
+  if (!suggestionState.isLoaded || !SuggestionPage) {
+    return <RouteLoadingNotice />
+  }
+  return (
+    <>
+      <SuggestionPage />
+      <RouteContentReady onReady={onReady} />
+    </>
+  )
+}
+
 interface RouteLoadBoundaryProps {
   children: ReactNode
 }
@@ -71,17 +139,17 @@ export class RouteLoadBoundary extends Component<RouteLoadBoundaryProps, RouteLo
   render() {
     if (this.state.error) {
       return (
-        <section
-          role="alert"
-          className="space-y-4 rounded-2xl border border-red-200 bg-card p-6 dark:border-red-900"
+        <Alert
+          variant="destructive"
+          className="flex-col items-start gap-4 rounded-2xl border-red-200 bg-card p-6 text-gray-900 dark:border-red-900 dark:bg-card dark:text-gray-100"
         >
           <div className="space-y-1">
-            <h2 className="text-sm font-semibold text-gray-900 dark:text-gray-100">
+            <AlertTitle role="heading" aria-level={2} className="text-sm font-semibold text-gray-900 dark:text-gray-100">
               This page could not be loaded.
-            </h2>
-            <p className="text-sm text-gray-600 dark:text-gray-300">
+            </AlertTitle>
+            <AlertDescription className="text-sm text-gray-600 opacity-100 dark:text-gray-300">
               Reload the admin app to retry the page module.
-            </p>
+            </AlertDescription>
           </div>
           <Button
             type="button"
@@ -90,7 +158,7 @@ export class RouteLoadBoundary extends Component<RouteLoadBoundaryProps, RouteLo
           >
             Reload admin
           </Button>
-        </section>
+        </Alert>
       )
     }
 
@@ -272,13 +340,6 @@ export function App() {
     )
   }
 
-  const page = {
-    overview: <AdminOverviewPage />,
-    edit: <AdminEditPage onReady={handlePageReady} />,
-    aliases: <AdminAliasesPage />,
-    suggestion: <AdminSuggestionPage />,
-  }[currentSection.key]
-
   return (
     <AdminRootLayout>
       <AdminPageShell
@@ -289,10 +350,7 @@ export function App() {
         publicSiteUrl={publicSiteUrl}
       >
         <RouteLoadBoundary key={currentPath}>
-          <Suspense fallback={<RouteLoadingNotice />}>
-            {page}
-            {currentSection.key !== 'edit' && <RouteContentReady onReady={handlePageReady} />}
-          </Suspense>
+          <ActiveAdminRoute sectionKey={currentSection.key} onReady={handlePageReady} />
         </RouteLoadBoundary>
       </AdminPageShell>
       {currentSection.key !== 'overview' && <FloatingRebuildButton />}

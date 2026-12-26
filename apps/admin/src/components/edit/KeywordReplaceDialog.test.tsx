@@ -3,7 +3,7 @@ import type { AdminCommissionSearchRow } from '@commission-index/domain'
 import { act, useRef, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createDomHarness, setInputValue } from '../../test/domHarness'
-import { KeywordReplacePopover } from './KeywordReplacePopover'
+import { KeywordReplaceDialog } from './KeywordReplaceDialog'
 
 const rows: AdminCommissionSearchRow[] = [1, 2].map(id => ({
   id,
@@ -32,7 +32,7 @@ function KeywordReplaceHarness({ commissionSearchRows, onComplete }: { commissio
   return (
     <>
       <button ref={triggerRef} type="button" aria-label="Replace keywords" onClick={() => setOpen(true)}>Replace keywords</button>
-      <KeywordReplacePopover open={open} onOpenChange={setOpen} commissionSearchRows={commissionSearchRows} onComplete={onComplete} returnFocusRef={triggerRef} />
+      <KeywordReplaceDialog open={open} onOpenChange={setOpen} commissionSearchRows={commissionSearchRows} onComplete={onComplete} returnFocusRef={triggerRef} />
     </>
   )
 }

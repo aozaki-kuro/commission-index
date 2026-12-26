@@ -107,9 +107,10 @@ scripts and their static imports (never lazy `import(...)` / `__vite__mapDeps` c
   scroll. Change the panel padding, section labels or language row and the `18.25rem` in its scoped CSS must follow.
   Language is the last group (~1% of mobile sessions switch it): the current locale is marked by ink and weight only,
   since a trailing mark would shift the row.
-  The Active/Archived lists collapse with `data-collapsed` (grid row 0fr plus `visibility: hidden`), not `hidden`; a
-  test or script must read that attribute. The layout snaps and `MobileNavCapsuleAndMenu.tsx` slides the lists (FLIP via
-  `element.animate`, transform/opacity only; legacy `mobileHamburgerMenu.ts` is retained only for compatibility/tests),
+  The Active/Archived lists use Base UI `Collapsible` (`keepMounted`, `hidden={false}` so `[data-collapsed]`
+  owns collapse as a `0fr` grid row plus `visibility: hidden`, not `hidden`; a test or script must read that
+  attribute). The layout snaps and `MobileNavCapsuleAndMenu.tsx` slides the lists (FLIP via
+  `element.animate`, transform/opacity only via `mobileMenuSectionFlip.ts`),
   so on a close `data-collapsed` lands when the slide settles, not on the
   tap. Never animate a layout property (height, `grid-template-rows`) in this panel: WebKit cannot hand it to Core
   Animation, so on iPhone it lays out and repaints the full-screen panel on the main thread every frame (~60Hz) and
@@ -128,8 +129,7 @@ scripts and their static imports (never lazy `import(...)` / `__vite__mapDeps` c
   to this menu.
 - **Desktop sidebars:** `DesktopSidebarNav.astro` wraps the `client:idle` `DesktopSidebarNavIsland.tsx` island (Base UI
   `Collapsible` + `sidebarDisclosureSlide.ts`). Landmark section ids are `#home-controls` and `#character-list`. Both sidebars are left-aligned, so `#character-list` (and its back-to-top wrapper) keep `pl-[clamp(1rem,calc(50vw-31rem),3rem)]` to preserve the `4rem` (`64px`) optical gap from `<main>` at `>= 1088px` while scaling down to `1rem` at `1024px` without clipping. Every link and toggle is one ink, `gray-700`/`gray-200` (the selected view toggle
-  `gray-900`/white, kept in sync by `DesktopSidebarNavIsland.tsx` via `homeUiStore`; legacy `sidebarNavEnhancer.ts` is
-  retained only for compatibility/tests), hovered only by the site link opacity; same no-color-hover
+  `gray-900`/white, kept in sync by `DesktopSidebarNavIsland.tsx` via `homeUiStore`), hovered only by the site link opacity; same no-color-hover
   rule as the hamburger. The ink sits on each `li` (or wrapper), because the base `p, li` rule beats an inherited
   color; anchors inherit it. The base link rule sets no color of its own (`dark:text-inherit`), so never restate a
   parent's ink on an `<a>`.
@@ -161,16 +161,14 @@ scripts and their static imports (never lazy `import(...)` / `__vite__mapDeps` c
   modal (`>= 48rem`, `#search-browse-popover` inside `SearchSpotlightIsland.tsx`) uses 210ms `--ease-enter` open and 155ms `cubic-bezier(0.32,0.72,0,1)`
   close so the larger modal surface settles cleanly alongside its frosted `::backdrop`. The mobile hamburger panel and rows are excluded: they keep apple.com's curve and stagger. The
   full-screen browse panel below `48rem` is excluded too: it fades like the hamburger panel (220ms ease-out both ways),
-  its close driven by `SearchSpotlightIsland.tsx` (legacy `search/browsePopoverClose.ts` is retained only for
-  compatibility/tests) because WebKit cuts a closing popover.
-  The sidebar disclosures (`Collapsible` in `DesktopSidebarNavIsland.tsx`, plus legacy `<details>` compatibility in
-  `sidebarNavEnhancer.ts`) slide through `nav/sidebarDisclosureSlide.ts`: the trigger click
+  its close driven by `SearchSpotlightIsland.tsx` (via `createSpotlightTransition` in `search/browsePopoverClose.ts`) because WebKit cuts a closing popover.
+  The sidebar disclosures (`Collapsible` in `DesktopSidebarNavIsland.tsx`) slide through `nav/sidebarDisclosureSlide.ts`: the trigger click
   is intercepted, the list in `[data-sidebar-disclosure-clip]` slides by transform/opacity and the following
   siblings ride along. `DesktopSidebarNavIsland.tsx` keeps `<Collapsible open={open || isClosing}>` unhidden throughout
   the 120ms close WAAPI and defers `animation.cancel()` via `onFinish(cancel)` + a one-shot `MutationObserver` on
   `CollapsiblePanel`'s `hidden` attribute (with `useEffect` fallback, zero `flushSync`) alongside
   `[data-sidebar-disclosure-clip][data-closing] { display: block !important }` defense-in-depth against Tailwind
-  Preflight `[hidden]` (plus `::details-content` for `<details>`). Never animate their height or a `grid-template-rows`
+  Preflight `[hidden]`. Never animate their height or a `grid-template-rows`
   row: WebKit lays that out every frame, the hamburger gotcha above. Tailwind 4 `scale-*`/`translate-*` set the
   `scale`/`translate` properties: transition those, not `transform`. Preserve all §3 signature motion contracts in
   `docs/ui-system-plan.md` across island edits.
@@ -230,8 +228,7 @@ JSON / HTML, or the archived toggle / hash navigation contract change.
 - The index is fetched only when needed: on `SearchSpotlightIsland.tsx` mount for a `?q=` load or when there are no
   featured keywords (the keyword row is built from the entry pool), otherwise on the first search interaction
   (input focus/pointerdown/typing, chip click, unified search/tags Spotlight open, `Cmd/Ctrl+K` or `/`) or a `popstate`
-  onto `?q=` (legacy `commissionSearchController.ts` / `commissionSearchIsland.ts` helpers remain only for
-  compatibility/tests). Pre-hydration interactions on `CommissionSearchIsland.astro` queue `data-pending-keyword` and/or
+  onto `?q=`. Pre-hydration interactions on `CommissionSearchIsland.astro` queue `data-pending-keyword` and/or
   `data-pending-open` and replay in sequence on `client:idle` hydration. A query applied while the index is in flight is
   held, not run against the index-less DOM (that would hide every entry and announce no results); a failed load falls
   back to the DOM index and retries on the next interaction.

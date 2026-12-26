@@ -77,12 +77,12 @@ export interface CharacterSectionFlipOptions {
   win: Window
   initialExpanded?: CharacterSectionKey | null
   trackAnimation?: (animation: Animation) => () => void
+  onSettled?: () => void
 }
 
 export interface CharacterSectionFlipController {
   getExpanded: () => CharacterSectionKey | null
-  sync: () => void
-  slideTo: (nextExpanded: CharacterSectionKey | null) => void
+  slideTo: (nextExpanded: CharacterSectionKey | null) => boolean
   settle: () => void
 }
 
@@ -93,25 +93,21 @@ export function createCharacterSectionFlipController({
   win,
   initialExpanded = 'active',
   trackAnimation,
+  onSettled,
 }: CharacterSectionFlipOptions): CharacterSectionFlipController {
   let expanded: CharacterSectionKey | null = initialExpanded
-  let settleSlide: (() => void) | null = null
-
-  const sync = () => {
-    settleSlide?.()
-    syncCharacterSectionNodes(characterSections, expanded)
-  }
+  let settleSlide: ((interrupted?: boolean) => void) | null = null
 
   // FLIP: measure, snap the layout, then slide everything back from where it was. A shutting list stays laid out
   // until its slide ends, so its data-collapsed lands at the end of the close.
-  const slideTo = (nextExpanded: CharacterSectionKey | null) => {
+  const slideTo = (nextExpanded: CharacterSectionKey | null): boolean => {
     const previous = expanded
     expanded = nextExpanded
-    settleSlide?.()
+    settleSlide?.(true)
 
     if (typeof panel.animate !== 'function' || prefersReducedMotion(win)) {
       syncCharacterSectionNodes(characterSections, expanded)
-      return
+      return false
     }
 
     // Tops are in scroll-content coordinates: the snapped layout can be too short for the current scroll position.
@@ -191,7 +187,7 @@ export function createCharacterSectionFlipController({
       ? animations.map(animation => trackAnimation(animation))
       : []
 
-    const settle = () => {
+    const settle = (interrupted = false) => {
       if (settleSlide !== settle)
         return
       settleSlide = null
@@ -205,18 +201,20 @@ export function createCharacterSectionFlipController({
           // Ignore already-cancelled animations in jsdom/browsers.
         }
       })
+      if (!interrupted)
+        onSettled?.()
     }
     settleSlide = settle
     // The finished promises resolve before the frame renders, so the collapse and the cancel paint together.
-    void Promise.all(animations.map(animation => animation.finished)).then(settle, settle)
+    void Promise.all(animations.map(animation => animation.finished)).then(() => settle(false), () => settle(false))
+    return true
   }
 
   return {
     getExpanded: () => expanded,
-    sync,
     slideTo,
     settle: () => {
-      settleSlide?.()
+      settleSlide?.(false)
     },
   }
 }
