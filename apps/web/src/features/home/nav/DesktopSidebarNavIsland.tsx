@@ -358,7 +358,7 @@ function SidebarDisclosure({
       >
         <span className={SIDEBAR_LEAD_SLOT_CLASS} aria-hidden="true">
           <IconChevronRight
-            stroke={2}
+            stroke={1.8}
             className={cn(
               SIDEBAR_ICON_CLASS,
               'text-gray-400 transition-transform duration-200',
@@ -668,7 +668,7 @@ export function DesktopSidebarNav({
           <div className="space-y-4 pb-2">
             <div className="flex min-h-5 items-center gap-2 text-gray-700 dark:text-gray-200">
               <span className={SIDEBAR_LEAD_SLOT_CLASS} aria-hidden="true">
-                <IconSearch stroke={2} className={`${SIDEBAR_ICON_CLASS} text-gray-400`} aria-hidden="true" />
+                <IconSearch stroke={1.8} className={`${SIDEBAR_ICON_CLASS} text-gray-400`} aria-hidden="true" />
               </span>
               <a
                 href="#commission-search"
@@ -808,7 +808,7 @@ export function DesktopSidebarNav({
                 <li>
                   <div className="flex min-h-5 items-center gap-2 pb-1 text-gray-700 dark:text-gray-200">
                     <span className={SIDEBAR_LEAD_SLOT_CLASS} aria-hidden="true">
-                      <IconFlare stroke={2} className={`${SIDEBAR_ICON_CLASS} text-gray-400`} aria-hidden="true" />
+                      <IconFlare stroke={1.8} className={`${SIDEBAR_ICON_CLASS} text-gray-400`} aria-hidden="true" />
                     </span>
                     <span className="text-sm/5 font-bold">{controls.activeCharacters}</span>
                   </div>
@@ -901,7 +901,7 @@ export function DesktopSidebarNav({
               <li>
                 <div className="flex min-h-5 items-center gap-2 pb-1 text-gray-700 dark:text-gray-200">
                   <span className={SIDEBAR_LEAD_SLOT_CLASS} aria-hidden="true">
-                    <IconTimeline stroke={2} className="size-4 text-gray-400" aria-hidden="true" />
+                    <IconTimeline stroke={1.8} className="size-4 text-gray-400" aria-hidden="true" />
                   </span>
                   <span className="text-sm/5 font-bold">{controls.timelineTitle}</span>
                 </div>
@@ -960,7 +960,7 @@ export function DesktopSidebarNav({
                   : 'pointer-events-none translate-y-1 opacity-0',
               )}
             >
-              <IconChevronUp stroke={2} className="size-5" aria-hidden="true" />
+              <IconChevronUp stroke={1.8} className="size-5" aria-hidden="true" />
               <span className="sr-only">{controls.backToTop}</span>
             </button>
           </div>

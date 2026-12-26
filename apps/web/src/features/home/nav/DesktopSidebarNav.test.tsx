@@ -194,17 +194,34 @@ describe('desktopSidebarNav & sidebarDisclosureSlide', () => {
       }))
     })
     expect(archivedTrigger.getAttribute('aria-expanded')).toBe('false')
+
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent(ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT, {
+        detail: { visibility: 'visible' },
+      }))
+    })
+    expect(archivedTrigger.getAttribute('aria-expanded')).toBe('true')
+
+    // Clicking an archived character link while archived sections are hidden requests archived visibility.
+    showSpy.mockClear()
+    const archivedLink = dom.container.querySelector<HTMLAnchorElement>('[data-sidebar-character-status="archived"]')!
+    await act(async () => {
+      archivedLink.click()
+    })
+    expect(showSpy).toHaveBeenCalledOnce()
     window.removeEventListener(ARCHIVED_CHARACTERS_SHOW_REQUEST_EVENT, showSpy)
 
     // Back-to-top activates above scroll threshold
     const backToTop = dom.container.querySelector<HTMLButtonElement>('[data-sidebar-back-to-top-button="true"]')!
     expect(backToTop.disabled).toBe(true)
+    expect(backToTop.tabIndex).toBe(-1)
 
     await act(async () => {
       vi.stubGlobal('scrollY', 500)
       window.dispatchEvent(new Event('scroll'))
     })
     expect(backToTop.disabled).toBe(false)
+    expect(backToTop.tabIndex).toBe(0)
 
     await act(async () => {
       backToTop.click()

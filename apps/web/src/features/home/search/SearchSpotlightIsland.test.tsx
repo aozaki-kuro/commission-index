@@ -1,6 +1,10 @@
 // @vitest-environment jsdom
 import type { ReactNode } from 'react'
-import { ARCHIVED_CHARACTERS_SHOW_REQUEST_EVENT } from '@features/home/commission/archivedCharactersState'
+import {
+  ARCHIVED_CHARACTERS_SHOW_REQUEST_EVENT,
+  ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT,
+} from '@features/home/commission/archivedCharactersState'
+import { COMMISSION_VIEW_MODE_CHANGE_EVENT } from '@features/home/events'
 import {
   getHomeUiState,
   homeUiStore,
@@ -211,11 +215,11 @@ describe('searchSpotlightIsland', () => {
   })
 
   afterEach(async () => {
+    await dom.unmount()
     vi.unstubAllGlobals()
     if (typeof window !== 'undefined') {
       window.removeEventListener(ARCHIVED_CHARACTERS_SHOW_REQUEST_EVENT, showArchivedSpy)
     }
-    await dom.unmount()
     if (typeof document !== 'undefined') {
       document.body.innerHTML = ''
       delete document.documentElement.dataset.ageGateOpen
@@ -782,7 +786,11 @@ describe('searchSpotlightIsland', () => {
     expect(getClassTokens(activePill)).toContain('pointer-coarse:min-h-11')
     expect(getClassTokens(searchClear)).toContain('pointer-coarse:size-11')
     for (const chip of featuredChips) {
-      expect(getClassTokens(chip)).toContain('pointer-coarse:min-h-11')
+      const tokens = getClassTokens(chip)
+      expect(chip.dataset.slot).toBe('badge')
+      expect(tokens).toContain('pointer-coarse:min-h-11')
+      expect(tokens).toContain('dark:bg-white/2')
+      expect(tokens).not.toContain('dark:bg-black/40')
     }
 
     // Active bar ARIA attributes
@@ -904,5 +912,170 @@ describe('searchSpotlightIsland', () => {
       await vi.advanceTimersByTimeAsync(20)
     })
     expect(document.getElementById('c2')?.classList.contains('hidden')).toBe(true)
+  })
+
+  it('auto-expands archived only for complete archived-only queries, toggles data-search-active, and preserves ?q= across timeline switches', async () => {
+    const listing = mountCommissionsListingDom()
+    const timelinePanel = document.createElement('div')
+    timelinePanel.setAttribute('data-commission-view-panel', 'timeline')
+    timelinePanel.setAttribute('data-commission-view-active', 'false')
+    timelinePanel.innerHTML = `
+      <div class="timeline-month-group">
+        <article id="t1" data-commission-entry="true" data-commission-search-key="k1"></article>
+      </div>
+    `
+    listing.appendChild(timelinePanel)
+
+    const scrollToSpy = window.scrollTo as ReturnType<typeof vi.fn>
+    await dom.render(<SearchSpotlightIsland {...DEFAULT_PROPS} />)
+    await flushFrames()
+
+    expect(listing.dataset.searchActive).toBeUndefined()
+
+    // Open Spotlight and type partial archived-only query -> must NOT auto-expand archived or scroll page
+    await act(async () => {
+      document.getElementById('search-browse-trigger')!.click()
+    })
+    await flushFrames()
+    const input = document.getElementById('commission-search-input') as HTMLInputElement
+    await act(async () => {
+      setNativeInputValue(input, 'Rai')
+    })
+    await flushFrames()
+
+    expect(showArchivedSpy).not.toHaveBeenCalled()
+    expect(scrollToSpy).not.toHaveBeenCalled()
+    expect(listing.dataset.searchActive).toBe('true')
+
+    // Complete exact archived-only query reveals archived without scrolling the page
+    await act(async () => {
+      setNativeInputValue(input, 'Rain')
+    })
+    await flushFrames()
+
+    expect(showArchivedSpy).toHaveBeenCalledOnce()
+    expect(scrollToSpy).not.toHaveBeenCalled()
+
+    document.querySelector<HTMLElement>('[data-commission-view-panel="character"]')!.dataset.archivedVisibility = 'visible'
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent(ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT, {
+        detail: { visibility: 'visible' },
+      }))
+    })
+    await flushFrames()
+    expect(scrollToSpy).not.toHaveBeenCalled()
+
+    // Clearing removes data-search-active
+    await act(async () => {
+      document.getElementById('search-panel-clear')!.click()
+    })
+    await flushFrames()
+    expect(listing.dataset.searchActive).toBeUndefined()
+
+    // Fresh mount with initial ?q=Summer auto-jumps once and preserves query across timeline view switch
+    await dom.unmount()
+    scrollToSpy.mockClear()
+    history.replaceState(null, '', '/?q=Summer')
+    await dom.render(<SearchSpotlightIsland {...DEFAULT_PROPS} />)
+    await flushFrames()
+
+    expect(scrollToSpy).toHaveBeenCalledTimes(1)
+    expect(document.getElementById('search-active-query-text')?.textContent).toBe('Summer')
+
+    history.replaceState(null, '', '/?view=timeline&q=Summer')
+    document.querySelector('[data-commission-view-panel="character"]')?.setAttribute('data-commission-view-active', 'false')
+    timelinePanel.setAttribute('data-commission-view-active', 'true')
+    await act(async () => {
+      window.dispatchEvent(new Event(COMMISSION_VIEW_MODE_CHANGE_EVENT))
+    })
+    await flushFrames()
+    expect(document.getElementById('t1')?.classList.contains('hidden')).toBe(false)
+    expect(getHomeUiState().searchQuery).toBe('Summer')
+  })
+
+  it('defers search updates during IME composition and ignores Safari post-compositionend Enter/Escape', async () => {
+    mountCommissionsListingDom()
+    await dom.render(<SearchSpotlightIsland {...DEFAULT_PROPS} />)
+    await flushFrames()
+
+    await act(async () => {
+      document.getElementById('search-browse-trigger')!.click()
+    })
+    await flushFrames()
+
+    const panel = document.getElementById('search-browse-popover')!
+    const input = document.getElementById('commission-search-input') as HTMLInputElement
+
+    // Mid-composition input must not filter entries or sync ?q=
+    await act(async () => {
+      input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+      setNativeInputValue(input, 'Sum\'m')
+    })
+    await flushFrames()
+    expect(document.getElementById('c2')?.classList.contains('hidden')).toBe(false)
+    expect(window.location.search).toBe('')
+
+    // Composing Enter & Escape must not submit or close Spotlight
+    const composingEnter = new KeyboardEvent('keydown', {
+      key: 'Enter',
+      isComposing: true,
+      bubbles: true,
+      cancelable: true,
+    })
+    input.dispatchEvent(composingEnter)
+    expect(composingEnter.defaultPrevented).toBe(false)
+    expect(panel.hidden).toBe(false)
+
+    const composingEscape = new KeyboardEvent('keydown', {
+      key: 'Escape',
+      isComposing: true,
+      bubbles: true,
+      cancelable: true,
+    })
+    input.dispatchEvent(composingEscape)
+    expect(composingEscape.defaultPrevented).toBe(false)
+    expect(panel.hidden).toBe(false)
+
+    // Committing composition updates search immediately
+    await act(async () => {
+      const descriptor = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')
+      descriptor?.set?.call(input, 'Sum')
+      input.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: 'Sum' }))
+    })
+    await flushFrames()
+    expect(document.getElementById('c2')?.classList.contains('hidden')).toBe(true)
+    expect(new URLSearchParams(window.location.search).get('q')).toBe('Sum')
+
+    // Safari keyCode 229 & same-turn Enter right after compositionend must not submit
+    await act(async () => {
+      input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+      input.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: 'Sum' }))
+      const safari229Enter = new KeyboardEvent('keydown', {
+        key: 'Enter',
+        keyCode: 229,
+        isComposing: false,
+        bubbles: true,
+        cancelable: true,
+      })
+      input.dispatchEvent(safari229Enter)
+      expect(safari229Enter.defaultPrevented).toBe(false)
+    })
+    expect(panel.hidden).toBe(false)
+
+    await act(async () => {
+      input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+      input.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: 'Sum' }))
+      const sameTurnEnter = new KeyboardEvent('keydown', {
+        key: 'Enter',
+        keyCode: 13,
+        isComposing: false,
+        bubbles: true,
+        cancelable: true,
+      })
+      input.dispatchEvent(sameTurnEnter)
+      expect(sameTurnEnter.defaultPrevented).toBe(false)
+    })
+    await flushFrames()
+    expect(panel.hidden).toBe(false)
   })
 })

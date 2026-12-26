@@ -9,6 +9,7 @@ import type { KeywordBrowseGroup } from '@lib/home/keywordBrowseGroups'
 import type { OpenCommissionSearchPanelDetail } from '@lib/navigation/jumpToCommissionSearch'
 import type { SuggestionTokenOperator } from '@lib/search/index'
 import type { CompositionEvent, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from 'react'
+import { Badge } from '@commission-index/ui/badge'
 import { Button } from '@commission-index/ui/button'
 import { cn } from '@commission-index/ui/cn'
 import {
@@ -38,7 +39,7 @@ import {
 import { resolveHomeSearchControls } from '@features/home/i18n/homeSearchControls'
 import { STYLES } from '@features/home/nav/hamburger/constants'
 import { createSpotlightTransition } from '@features/home/search/browsePopoverClose'
-import { KEYWORD_CHIP_SURFACE_CLASS, LOAD_ARCHIVED_COMMAND_VALUE } from '@features/home/search/commissionSearchConstants'
+import { LOAD_ARCHIVED_COMMAND_VALUE } from '@features/home/search/commissionSearchConstants'
 import {
   buildPopularKeywordPoolFromEntries,
   buildSearchEntriesFromDom,
@@ -969,8 +970,11 @@ export function SearchSpotlightIsland({
     applySuggestion(option.value, { restoreFocus })
   }, [applySuggestion])
 
-  const handleInputKeyDown = useCallback((event: ReactKeyboardEvent<HTMLInputElement>) => {
+  const handleInputKeyDown = useCallback((
+    event: ReactKeyboardEvent<HTMLInputElement> & { preventBaseUIHandler?: () => void },
+  ) => {
     if (isComposingRef.current || isImeComposingKeyEvent(event.nativeEvent)) {
+      event.preventBaseUIHandler?.()
       if (event.key === 'Escape') {
         event.stopPropagation()
         event.nativeEvent.stopImmediatePropagation?.()
@@ -981,6 +985,7 @@ export function SearchSpotlightIsland({
     if (compositionJustEndedRef.current && (event.key === 'Enter' || event.key === 'Escape')) {
       compositionJustEndedRef.current = false
       clearCompositionEndTimer()
+      event.preventBaseUIHandler?.()
       if (event.key === 'Escape') {
         event.stopPropagation()
         event.nativeEvent.stopImmediatePropagation?.()
@@ -1557,15 +1562,20 @@ export function SearchSpotlightIsland({
                 ? 'shrink-0 hidden lg:block'
                 : 'shrink-0'}
             >
-              <button
-                type="button"
-                data-keyword={keyword}
-                className={`${KEYWORD_CHIP_SURFACE_CLASS} inline-flex h-8 items-center px-3 pointer-coarse:min-h-11`}
-                onPointerDown={prepareSearchInteraction}
-                onClick={() => applyPopularKeyword(keyword, 'row')}
+              <Badge
+                variant="chip"
+                className="h-8 px-3 pointer-coarse:min-h-11"
+                render={(
+                  <button
+                    type="button"
+                    data-keyword={keyword}
+                    onPointerDown={prepareSearchInteraction}
+                    onClick={() => applyPopularKeyword(keyword, 'row')}
+                  />
+                )}
               >
                 {keyword}
-              </button>
+              </Badge>
             </li>
           ))}
         </ul>

@@ -3,7 +3,6 @@ import type { HomeLocaleMessages, HomeLocaleOption } from '@features/home/i18n/h
 import type { CharacterNavItem } from '@lib/characters/nav'
 import type { ReactNode } from 'react'
 import { MENU_TRANSITION_MS } from '@features/home/nav/hamburger/constants'
-import { mountMobileHamburgerMenu } from '@features/home/nav/hamburger/mobileHamburgerMenu'
 import { getHomeUiState, homeUiStore, setAgeGateOpen, setSearchOpen } from '@features/home/store/homeUiStore'
 import { AGE_GATE_STATE_EVENT } from '@features/home/warning/ageGate'
 import { act } from 'react'
@@ -183,9 +182,6 @@ describe('mobileNavCapsuleAndMenu', () => {
       />,
     )
 
-    // Legacy vanilla mount must yield immediately when island owns the root.
-    const legacyCleanup = mountMobileHamburgerMenu()
-
     const root = document.querySelector<HTMLElement>('[data-mobile-hamburger="true"]')!
     const capsule = document.querySelector<HTMLElement>('[data-mobile-floating-capsule="true"]')!
     const toggle = document.querySelector<HTMLButtonElement>('[data-mobile-hamburger-toggle="true"]')!
@@ -257,8 +253,6 @@ describe('mobileNavCapsuleAndMenu', () => {
       vi.advanceTimersByTime(MENU_TRANSITION_MS)
     })
     expect(root.dataset.mobileHamburgerMounted).toBe('false')
-
-    legacyCleanup()
   })
 
   it('replays pre-hydration data-pending-open, dismisses on Escape, focuses jumped sections, and unlocks scroll on lg breakpoint', async () => {
@@ -338,18 +332,32 @@ describe('mobileNavCapsuleAndMenu', () => {
     expect(document.documentElement.classList.contains('overflow-hidden')).toBe(false)
   })
 
-  it('runs GPU WAAPI FLIP for Active/Archived sections, requests archived visibility, and respects prefers-reduced-motion', async () => {
-    const animateMock = vi.fn(() => ({
-      finished: Promise.resolve(),
-      cancel: vi.fn(),
-    }) as unknown as Animation)
+  it('runs GPU WAAPI FLIP on Base UI Collapsible Active/Archived sections, settles data-collapsed on finish, and respects prefers-reduced-motion', async () => {
+    const pendingResolvers: Array<() => void> = []
+    const cancelMocks: Array<ReturnType<typeof vi.fn>> = []
+    const animateMock = vi.fn(() => {
+      let resolveFinished!: () => void
+      const finished = new Promise<void>((resolve) => {
+        resolveFinished = resolve
+      })
+      const cancel = vi.fn()
+      pendingResolvers.push(resolveFinished)
+      cancelMocks.push(cancel)
+      return {
+        finished,
+        cancel,
+      } as unknown as Animation
+    })
     Object.defineProperty(HTMLElement.prototype, 'animate', {
       configurable: true,
       writable: true,
       value: animateMock,
     })
 
-    const requestArchivedVisibility = vi.fn()
+    // Mirror archivedCharactersToggle.ts: requesting archived visibility synchronously updates homeUiStore.
+    const requestArchivedVisibility = vi.fn(() => {
+      homeUiStore.setArchivedVisible(true)
+    })
 
     await dom.render(
       <MobileNavCapsuleAndMenu
@@ -365,6 +373,9 @@ describe('mobileNavCapsuleAndMenu', () => {
     )
 
     const toggle = document.querySelector<HTMLButtonElement>('[data-mobile-hamburger-toggle="true"]')!
+    const activeSection = document.querySelector<HTMLElement>('[data-mobile-character-section="active"]')!
+    const archivedSection = document.querySelector<HTMLElement>('[data-mobile-character-section="archived"]')!
+    const activeToggle = document.querySelector<HTMLButtonElement>('[data-mobile-character-section-key="active"]')!
     const archivedToggle = document.querySelector<HTMLButtonElement>('[data-mobile-character-section-key="archived"]')!
     const activePanel = document.querySelector<HTMLElement>('[data-mobile-character-section-panel="active"]')!
     const archivedPanel = document.querySelector<HTMLElement>('[data-mobile-character-section-panel="archived"]')!
@@ -372,16 +383,72 @@ describe('mobileNavCapsuleAndMenu', () => {
     await act(async () => {
       toggle.click()
     })
+
+    // Base UI Collapsible slots & ARIA contracts stay intact with zero `[hidden]` (CSS 0fr grid owns collapse).
+    expect(activeSection.dataset.slot).toBe('collapsible')
+    expect(archivedSection.dataset.slot).toBe('collapsible')
+    expect(activeToggle.dataset.slot).toBe('collapsible-trigger')
+    expect(archivedToggle.dataset.slot).toBe('collapsible-trigger')
+    expect(activePanel.dataset.slot).toBe('collapsible-panel')
+    expect(archivedPanel.dataset.slot).toBe('collapsible-panel')
+    expect(activeToggle.getAttribute('aria-expanded')).toBe('true')
+    expect(activeToggle.getAttribute('aria-controls')).toBe('mobile-active-characters')
+    expect(archivedToggle.getAttribute('aria-expanded')).toBe('false')
+    expect(archivedToggle.getAttribute('aria-controls')).toBe('mobile-archived-characters')
+    expect(activePanel.hasAttribute('data-collapsed')).toBe(false)
+    expect(archivedPanel.hasAttribute('data-collapsed')).toBe(true)
+    expect(activePanel.hasAttribute('inert')).toBe(false)
+    expect(archivedPanel.hasAttribute('inert')).toBe(true)
+    expect(activePanel.hasAttribute('hidden')).toBe(false)
+    expect(archivedPanel.hasAttribute('hidden')).toBe(false)
+
+    // Clicking Archived starts WAAPI FLIP: `aria-expanded` flips immediately, while `activePanel` stays uncollapsed
+    // (no `data-collapsed`, no `hidden`) until WAAPI animations settle, and turns `inert` immediately so keyboard focus cannot enter it mid-close.
     await act(async () => {
       archivedToggle.click()
     })
 
     expect(animateMock).toHaveBeenCalled()
     expect(requestArchivedVisibility).toHaveBeenCalledWith(window, 'visible')
-    await vi.waitFor(() => {
-      expect(activePanel.hasAttribute('data-collapsed')).toBe(true)
-      expect(archivedPanel.hasAttribute('data-collapsed')).toBe(false)
+    expect(getHomeUiState().archivedVisible).toBe(true)
+    // Flipping `archivedVisible` on first Archived open must NOT cancel the just-started FLIP animations.
+    expect(cancelMocks.length).toBeGreaterThan(0)
+    expect(cancelMocks.every(cancel => cancel.mock.calls.length === 0)).toBe(true)
+    expect(activeToggle.getAttribute('aria-expanded')).toBe('false')
+    expect(archivedToggle.getAttribute('aria-expanded')).toBe('true')
+    expect(activePanel.hasAttribute('data-collapsed')).toBe(false)
+    expect(archivedPanel.hasAttribute('data-collapsed')).toBe(false)
+    expect(activePanel.hasAttribute('inert')).toBe(true)
+    expect(archivedPanel.hasAttribute('inert')).toBe(false)
+    expect(activePanel.hasAttribute('hidden')).toBe(false)
+    expect(archivedPanel.hasAttribute('hidden')).toBe(false)
+
+    // Once WAAPI finishes, `data-collapsed` lands on activePanel while `[hidden]` stays absent.
+    await act(async () => {
+      for (const resolve of pendingResolvers.splice(0, pendingResolvers.length))
+        resolve()
+      await Promise.resolve()
     })
+
+    expect(activePanel.hasAttribute('data-collapsed')).toBe(true)
+    expect(archivedPanel.hasAttribute('data-collapsed')).toBe(false)
+    expect(activePanel.hasAttribute('hidden')).toBe(false)
+    expect(archivedPanel.hasAttribute('hidden')).toBe(false)
+
+    // Rapid toggle mid-slide settles cleanly and expands Active again.
+    await act(async () => {
+      activeToggle.click()
+    })
+    expect(activeToggle.getAttribute('aria-expanded')).toBe('true')
+    expect(archivedToggle.getAttribute('aria-expanded')).toBe('false')
+    expect(archivedPanel.hasAttribute('data-collapsed')).toBe(false)
+    await act(async () => {
+      for (const resolve of pendingResolvers.splice(0, pendingResolvers.length))
+        resolve()
+      await Promise.resolve()
+    })
+    expect(activePanel.hasAttribute('data-collapsed')).toBe(false)
+    expect(archivedPanel.hasAttribute('data-collapsed')).toBe(true)
 
     // Under prefers-reduced-motion, section toggle snaps immediately without calling WAAPI animate().
     animateMock.mockClear()
@@ -392,13 +459,14 @@ describe('mobileNavCapsuleAndMenu', () => {
       removeEventListener: vi.fn(),
     })))
 
-    const activeToggle = document.querySelector<HTMLButtonElement>('[data-mobile-character-section-key="active"]')!
     await act(async () => {
-      activeToggle.click()
+      archivedToggle.click()
     })
     expect(animateMock).not.toHaveBeenCalled()
-    expect(activePanel.hasAttribute('data-collapsed')).toBe(false)
-    expect(archivedPanel.hasAttribute('data-collapsed')).toBe(true)
+    expect(activePanel.hasAttribute('data-collapsed')).toBe(true)
+    expect(archivedPanel.hasAttribute('data-collapsed')).toBe(false)
+    expect(activePanel.hasAttribute('hidden')).toBe(false)
+    expect(archivedPanel.hasAttribute('hidden')).toBe(false)
   })
 
   it('runs search action on click (not pointerdown), bridges keyword trigger, and responds to age gate & swap teardown', async () => {
