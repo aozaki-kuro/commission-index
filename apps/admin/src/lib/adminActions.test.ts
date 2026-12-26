@@ -11,6 +11,7 @@ import {
   clearAdminPreloadsForTest,
   fetchAdminInterest,
   fetchAdminJsonWithRetry,
+  fetchAdminOverviewPayload,
   getAdminApiUrl,
   preloadAdminAnalytics,
   preloadAdminJson,
@@ -154,6 +155,51 @@ describe('commission admin actions and API boundary', () => {
     expect(fetchMock).toHaveBeenCalledTimes(5)
     expect(fetchMock.mock.calls[3]![1]).toMatchObject({ cache: 'no-store' })
     expect(fetchMock.mock.calls[4]![1]).toMatchObject({ cache: 'no-store' })
+  })
+
+  it('waits for bootstrap to settle via onPartial before rejecting when another overview feed fails first', async () => {
+    vi.useFakeTimers()
+    clearAdminPreloadsForTest()
+    let resolveBootstrap!: (response: Response) => void
+    const bootstrapPayload = {
+      characters: [],
+      commissionSearchRows: [],
+      creatorAliases: [],
+    }
+    const fetchMock = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input)
+      if (url.endsWith('/api/admin/health')) {
+        return new Response('Bad gateway', { status: 502 })
+      }
+      if (url.endsWith('/api/admin/bootstrap')) {
+        return new Promise<Response>((resolve) => {
+          resolveBootstrap = resolve
+        })
+      }
+      return new Response(JSON.stringify({}), { status: 200 })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const onPartial = vi.fn()
+    const onBootstrapError = vi.fn()
+    let rejected: unknown = null
+    const overviewPromise = fetchAdminOverviewPayload({
+      onBootstrapError,
+      onPartial,
+    }).catch((error) => {
+      rejected = error
+    })
+
+    // Exhaust health retries while bootstrap is still pending: overview must wait for bootstrap before rejecting.
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(rejected).toBeNull()
+    expect(onBootstrapError).not.toHaveBeenCalled()
+
+    resolveBootstrap(new Response(JSON.stringify(bootstrapPayload), { status: 200 }))
+    await overviewPromise
+    expect(onPartial).toHaveBeenCalledWith({ bootstrap: bootstrapPayload })
+    expect(onBootstrapError).not.toHaveBeenCalled()
+    expect(rejected).toBeInstanceOf(Error)
   })
 
   it('builds source image preview URLs prioritizing tab replacement version over sha256 hash', () => {

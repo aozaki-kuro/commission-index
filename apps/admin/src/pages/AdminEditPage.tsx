@@ -9,6 +9,7 @@ import { normalizeAdminPath } from '../app/sections'
 import { AdminBootstrapStatus } from '../components/AdminBootstrapStatus'
 import { CommissionManager } from '../components/edit/CommissionManager'
 import { FloatingNotice } from '../components/FloatingNotice'
+import { useBootstrapFreshness } from '../hooks/useBootstrapFreshness'
 import { fetchAdminJsonWithRetry, readCachedAdminJson } from '../lib/adminApi'
 import { subscribeToDataUpdates } from '../lib/dataUpdateSignal'
 import { getWindowScrollTop } from '../lib/navigation'
@@ -29,11 +30,6 @@ interface EditState {
   payload: AdminBootstrapData | null
 }
 
-interface DeferredBootstrap {
-  promise: Promise<AdminBootstrapData | null>
-  resolve: (value: AdminBootstrapData | null) => void
-}
-
 interface StoredScrollState {
   timestamp: number
   top: number
@@ -44,14 +40,6 @@ type EditAction
   = | { type: 'loading' }
     | { payload: AdminBootstrapData, type: 'loaded' }
     | { message: string, type: 'failed' }
-
-function createDeferredBootstrap(): DeferredBootstrap {
-  let resolve!: (value: AdminBootstrapData | null) => void
-  const promise = new Promise<AdminBootstrapData | null>((nextResolve) => {
-    resolve = nextResolve
-  })
-  return { promise, resolve }
-}
 
 function createInitialEditState(): EditState {
   const payload = readCachedAdminJson<AdminBootstrapData>(bootstrapCacheKey)
@@ -174,34 +162,20 @@ export function AdminEditPage({ onReady }: { onReady?: () => void }) {
   }, [])
   const [hasRestoredScroll, setHasRestoredScroll] = useState(false)
   const cancelledScrollRestoreRef = useRef(false)
-  const inFlightBootstrapRef = useRef<DeferredBootstrap | null>(null)
-  const isBootstrapStaleRef = useRef(true)
   const [isCharacterDataStale, setIsCharacterDataStale] = useState(false)
-  const requestVersionRef = useRef(0)
 
-  const ensureInFlightBootstrap = useCallback(() => {
-    if (!inFlightBootstrapRef.current) {
-      inFlightBootstrapRef.current = createDeferredBootstrap()
-    }
-    return inFlightBootstrapRef.current
-  }, [])
-
-  const settleInFlightBootstrap = useCallback((value: AdminBootstrapData | null) => {
-    const pending = inFlightBootstrapRef.current
-    if (!pending) {
-      return
-    }
-    inFlightBootstrapRef.current = null
-    pending.resolve(value)
-  }, [])
-
-  const scheduleBootstrapReload = useCallback(() => {
-    requestVersionRef.current += 1
-    isBootstrapStaleRef.current = true
-    const pending = ensureInFlightBootstrap()
+  const triggerReload = useCallback(() => {
     setReloadToken(token => token + 1)
-    return pending.promise
-  }, [ensureInFlightBootstrap])
+  }, [])
+
+  const {
+    beginEffectRequest,
+    ensureFreshBootstrap,
+    isCurrentVersion,
+    markFailed,
+    markFresh,
+    scheduleReload: scheduleBootstrapReload,
+  } = useBootstrapFreshness(triggerReload)
 
   const refreshData = useCallback(() => {
     void scheduleBootstrapReload()
@@ -212,24 +186,8 @@ export function AdminEditPage({ onReady }: { onReady?: () => void }) {
     void scheduleBootstrapReload()
   }, [scheduleBootstrapReload])
 
-  const ensureFreshBootstrap = useCallback((force = false): Promise<AdminBootstrapData | null> | null => {
-    if (inFlightBootstrapRef.current) {
-      return inFlightBootstrapRef.current.promise
-    }
-    if (force || isBootstrapStaleRef.current) {
-      return scheduleBootstrapReload()
-    }
-    return null
-  }, [scheduleBootstrapReload])
-
   const [storageQuotaNotice, setStorageQuotaNotice] = useState(false)
   const handleStorageQuotaExceeded = useCallback(() => setStorageQuotaNotice(true), [])
-
-  useEffect(() => {
-    return () => {
-      settleInFlightBootstrap(null)
-    }
-  }, [settleInFlightBootstrap])
 
   useEffect(() => {
     if (state.payload) {
@@ -262,9 +220,8 @@ export function AdminEditPage({ onReady }: { onReady?: () => void }) {
   useEffect(() => {
     const controller = new AbortController()
     let isDisposed = false
-    const version = requestVersionRef.current
+    const version = beginEffectRequest()
 
-    ensureInFlightBootstrap()
     dispatch({ type: 'loading' })
 
     void fetchAdminJsonWithRetry<AdminBootstrapData>(bootstrapCacheKey, {
@@ -272,7 +229,7 @@ export function AdminEditPage({ onReady }: { onReady?: () => void }) {
       preferPreloaded: reloadToken === 0,
     })
       .then((payload) => {
-        if (isDisposed || requestVersionRef.current !== version) {
+        if (isDisposed || !isCurrentVersion(version)) {
           return
         }
 
@@ -280,12 +237,11 @@ export function AdminEditPage({ onReady }: { onReady?: () => void }) {
           payload,
           type: 'loaded',
         })
-        isBootstrapStaleRef.current = false
         setIsCharacterDataStale(false)
-        settleInFlightBootstrap(payload)
+        markFresh(version, payload)
       })
       .catch((error) => {
-        if (isDisposed || requestVersionRef.current !== version) {
+        if (isDisposed || !isCurrentVersion(version)) {
           return
         }
 
@@ -299,16 +255,21 @@ export function AdminEditPage({ onReady }: { onReady?: () => void }) {
             : 'Failed to load admin data.',
           type: 'failed',
         })
-        isBootstrapStaleRef.current = true
         setIsCharacterDataStale(true)
-        settleInFlightBootstrap(null)
+        markFailed(version)
       })
 
     return () => {
       isDisposed = true
       controller.abort()
     }
-  }, [ensureInFlightBootstrap, reloadToken, settleInFlightBootstrap])
+  }, [
+    beginEffectRequest,
+    isCurrentVersion,
+    markFailed,
+    markFresh,
+    reloadToken,
+  ])
 
   useEffect(() => {
     if (pendingScrollState && !hasRestoredScroll) {

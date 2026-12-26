@@ -1,4 +1,5 @@
 import type { ComponentProps, ComponentType } from 'react'
+import type { LazyComponentLoader } from '../../lib/lazyComponent'
 import type { CommissionEditDrawer as CommissionEditDrawerComponent } from './CommissionEditDrawer'
 
 export type CommissionEditDrawerType = ComponentType<ComponentProps<typeof CommissionEditDrawerComponent>>
@@ -63,4 +64,10 @@ export function resetCommissionEditDrawerLoaderForTest(
   editDrawerModule = null
   commissionEditDrawerCache.Component = null
   notifyEditDrawerListeners()
+}
+
+export const commissionEditDrawerLoader: LazyComponentLoader<ComponentProps<typeof CommissionEditDrawerComponent>> = {
+  cache: commissionEditDrawerCache,
+  load: loadCommissionEditDrawer,
+  subscribe: subscribeCommissionEditDrawer,
 }
