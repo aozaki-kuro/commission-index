@@ -1689,7 +1689,7 @@ export function SearchSpotlightIsland({
                   ? fallback
                   : false
               }}
-              className="pointer-events-auto m-auto max-h-[min(74dvh,36rem)] w-(--search-browse-width) flex-col overflow-hidden p-0 [&:not([hidden])]:flex"
+              className="pointer-events-auto m-auto w-(--search-browse-width) flex-col overflow-hidden p-0 [&:not([hidden])]:flex"
             >
               <Combobox<SpotlightSuggestionOption>
                 id="search-suggestion"
