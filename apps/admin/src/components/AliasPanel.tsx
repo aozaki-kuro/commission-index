@@ -6,13 +6,14 @@ import { Input } from '@commission-index/ui/input'
 import { Skeleton } from '@commission-index/ui/skeleton'
 import { tabsListVariants, tabsTriggerVariants } from '@commission-index/ui/tabs'
 import { IconSparkles } from '@tabler/icons-react'
-import { lazy, Suspense, useActionState, useDeferredValue, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useActionState, useDeferredValue, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useHasOpened } from '../hooks/useHasOpened'
 import { useToast } from '../hooks/useToast'
 import { suggestAdminAliases } from '../lib/adminApi'
 import { cn } from '../lib/cn'
 import { notifyDataUpdate } from '../lib/dataUpdateSignal'
 import { INITIAL_FORM_STATE } from '../lib/formState'
+import { createLazyComponentLoader, useLazyComponent } from '../lib/lazyComponent'
 import { markPendingRebuild } from '../lib/pendingRebuildSignal'
 import { AliasSuggestionPopover } from './AliasSuggestionPopover'
 import { hasNewSuggestedAliases, mergeSuggestedAliases } from './aliasSuggestionUtils'
@@ -21,8 +22,9 @@ import { FormStatusIndicator } from './FormStatusIndicator'
 import { SearchInput } from './SearchInput'
 import { SubmitButton } from './SubmitButton'
 
-const loadAliasSuggestionsDialog = () => import('./AliasSuggestionsDialog').then(m => ({ default: m.AliasSuggestionsDialog }))
-const AliasSuggestionsDialog = lazy(loadAliasSuggestionsDialog)
+const aliasSuggestionsDialogLoader = createLazyComponentLoader(() =>
+  import('./AliasSuggestionsDialog').then(m => m.AliasSuggestionsDialog),
+)
 
 export interface AliasRow {
   key: string
@@ -79,6 +81,7 @@ export function AliasPanel({
     targets: string[]
     currentValues: Record<string, string>
   } | null>(null)
+  const batchDialogLoad = useLazyComponent(aliasSuggestionsDialogLoader, batchDialogOpen, batchSession?.id ?? 0)
   const [suggestError, setSuggestError] = useState<string | null>(null)
 
   const latestRowsRef = useRef(rows)
@@ -390,8 +393,8 @@ export function AliasPanel({
               ref={suggestMissingButtonRef}
               type="button"
               variant="secondary"
-              onMouseEnter={() => void loadAliasSuggestionsDialog()}
-              onFocus={() => void loadAliasSuggestionsDialog()}
+              onMouseEnter={() => void aliasSuggestionsDialogLoader.load().catch(() => {})}
+              onFocus={() => void aliasSuggestionsDialogLoader.load().catch(() => {})}
               onClick={() => {
                 batchSessionIdRef.current += 1
                 setBatchSession({
@@ -505,8 +508,12 @@ export function AliasPanel({
                 )}
       </div>
 
-      {suggestionKind && batchSession && hasOpenedBatchDialog && (
-        <Suspense fallback={null}>
+      {(() => {
+        const AliasSuggestionsDialog = aliasSuggestionsDialogLoader.cache.Component
+        if (!suggestionKind || !batchSession || !hasOpenedBatchDialog || !batchDialogLoad.isLoaded || !AliasSuggestionsDialog) {
+          return null
+        }
+        return (
           <AliasSuggestionsDialog
             open={batchDialogOpen}
             onOpenChange={setBatchDialogOpen}
@@ -515,7 +522,28 @@ export function AliasPanel({
             onApply={handleApplyBatchSuggestions}
             returnFocusRef={suggestMissingButtonRef}
           />
-        </Suspense>
+        )
+      })()}
+
+      {batchDialogOpen && batchDialogLoad.error !== null && (
+        <FloatingNotice
+          tone="error"
+          onDismiss={() => {
+            batchDialogLoad.clearError()
+            setBatchDialogOpen(false)
+          }}
+        >
+          <p className="text-inherit">Could not load the suggestion review dialog. Try again.</p>
+          <Button
+            type="button"
+            variant="link"
+            size="xs"
+            onClick={batchDialogLoad.retry}
+            className="mt-2 text-inherit decoration-current/60 pointer-coarse:min-h-11"
+          >
+            Try again
+          </Button>
+        </FloatingNotice>
       )}
 
       {suggestError && (

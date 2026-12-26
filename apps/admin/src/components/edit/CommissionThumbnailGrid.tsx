@@ -1,6 +1,6 @@
 import type { CommissionRow } from '@commission-index/domain'
 import { Skeleton } from '@commission-index/ui/skeleton'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import {
   formatCommissionPublicId,
   getCommissionAccessibleLabel,
@@ -143,7 +143,7 @@ export function CommissionThumbnail({
   )
 }
 
-function ThumbnailCard({
+const ThumbnailCard = memo(({
   commission,
   isSelected,
   onSelect,
@@ -151,9 +151,9 @@ function ThumbnailCard({
 }: {
   commission: CommissionRow
   isSelected: boolean
-  onSelect: () => void
+  onSelect: (commission: CommissionRow) => void
   isExpanded: boolean
-}) {
+}) => {
   const displayLabel = getCommissionTitle(commission)
   const accessibleLabel = getCommissionAccessibleLabel(commission)
   const hasBeenExpandedRef = useRef(isExpanded)
@@ -171,7 +171,7 @@ function ThumbnailCard({
       data-commission-id={commission.id}
       onClick={() => {
         setActivationCount(count => count + 1)
-        onSelect()
+        onSelect(commission)
       }}
       aria-label={accessibleLabel}
       title={`Public ID: ${commission.publicId}`}
@@ -247,14 +247,14 @@ function ThumbnailCard({
       </div>
     </button>
   )
-}
+})
 
-export function CommissionThumbnailGrid({
+export const CommissionThumbnailGrid = memo(({
   commissions,
   selectedCommissionId,
   onSelect,
   isExpanded,
-}: CommissionThumbnailGridProps) {
+}: CommissionThumbnailGridProps) => {
   if (commissions.length === 0) {
     return (
       <p className="
@@ -274,13 +274,13 @@ export function CommissionThumbnailGrid({
           key={commission.id}
           commission={commission}
           isSelected={selectedCommissionId === commission.id}
-          onSelect={() => onSelect(commission)}
+          onSelect={onSelect}
           isExpanded={isExpanded}
         />
       ))}
     </div>
   )
-}
+})
 
 export function CommissionThumbnailGridSkeleton({ count }: { count: number }) {
   if (count === 0) {

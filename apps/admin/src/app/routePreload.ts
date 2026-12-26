@@ -1,10 +1,24 @@
 import { preloadAdminAnalytics, preloadAdminJson } from '../lib/adminApi'
+import { createLazyComponentLoader } from '../lib/lazyComponent'
 import { getAdminSectionForPath, normalizeAdminPath } from './sections'
 
-export const loadOverviewPage = () => import('../pages/AdminOverviewPage').then(m => ({ default: m.AdminOverviewPage }))
-export const loadEditPage = () => import('../pages/AdminEditPage').then(m => ({ default: m.AdminEditPage }))
-export const loadAliasesPage = () => import('../pages/AdminAliasesPage').then(m => ({ default: m.AdminAliasesPage }))
-export const loadSuggestionPage = () => import('../pages/AdminSuggestionPage').then(m => ({ default: m.AdminSuggestionPage }))
+export const overviewPageLoader = createLazyComponentLoader(() =>
+  import('../pages/AdminOverviewPage').then(m => m.AdminOverviewPage),
+)
+export const editPageLoader = createLazyComponentLoader<{ onReady?: () => void }>(() =>
+  import('../pages/AdminEditPage').then(m => m.AdminEditPage),
+)
+export const aliasesPageLoader = createLazyComponentLoader(() =>
+  import('../pages/AdminAliasesPage').then(m => m.AdminAliasesPage),
+)
+export const suggestionPageLoader = createLazyComponentLoader(() =>
+  import('../pages/AdminSuggestionPage').then(m => m.AdminSuggestionPage),
+)
+
+export const loadOverviewPage = () => overviewPageLoader.load().then(Component => ({ default: Component }))
+export const loadEditPage = () => editPageLoader.load().then(Component => ({ default: Component }))
+export const loadAliasesPage = () => aliasesPageLoader.load().then(Component => ({ default: Component }))
+export const loadSuggestionPage = () => suggestionPageLoader.load().then(Component => ({ default: Component }))
 
 const LEGACY_CREATE_PATH = '/create'
 const MERGED_EDIT_PATH = '/edit'
@@ -20,16 +34,16 @@ export function preloadAdminRouteChunk(pathname: string) {
   const section = getAdminSectionForPath(resolveTargetPath(pathname))
   switch (section?.key) {
     case 'overview':
-      void loadOverviewPage()
+      void overviewPageLoader.load().catch(() => {})
       break
     case 'edit':
-      void loadEditPage()
+      void editPageLoader.load().catch(() => {})
       break
     case 'aliases':
-      void loadAliasesPage()
+      void aliasesPageLoader.load().catch(() => {})
       break
     case 'suggestion':
-      void loadSuggestionPage()
+      void suggestionPageLoader.load().catch(() => {})
       break
   }
 }
