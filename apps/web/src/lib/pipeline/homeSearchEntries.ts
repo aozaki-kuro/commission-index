@@ -1,3 +1,4 @@
+import type { CharacterStatus } from '@commission-index/domain'
 import {
   buildCommissionSearchDomKey,
   buildCommissionSearchMetadata,
@@ -11,36 +12,57 @@ import { getKeywordAliasesMap } from '@data/keywordAliases'
 import { getCharacterSectionId } from '@lib/characters/nav'
 import { contentHash } from '@lib/utils/contentHash'
 
-interface SearchEntry {
+export interface HomeSearchEntry {
   publicId: string
   domKey: string
+  sectionId: string
+  status: CharacterStatus
+  yearKey: string | null
   searchText: string
   searchSuggest: string
 }
 
-interface HomeSearchEntriesArtifact {
-  entries: SearchEntry[]
+export interface HomeSearchEntriesArtifact {
+  entries: HomeSearchEntry[]
   /** Truncated SHA-256 of the serialized entries — names `/search/home-search-entries.<v>.json`. */
   version: string
 }
 
-function buildHomeSearchEntries(): SearchEntry[] {
+const YEAR_KEY_PATTERN = /^\d{4}$/
+
+function extractYearKey(commissionDate: string | null | undefined): string | null {
+  if (!commissionDate)
+    return null
+  const trimmed = commissionDate.trim()
+  if (trimmed.length < 4)
+    return null
+  const yearKey = trimmed.slice(0, 4)
+  return YEAR_KEY_PATTERN.test(yearKey)
+    ? yearKey
+    : null
+}
+
+function buildHomeSearchEntries(): HomeSearchEntry[] {
   const records = getCharacterRecords()
   const commissionMap = getCommissionDataMap()
   const characterAliasesMap = getCharacterAliasesMap()
   const creatorAliasesMap = getCreatorAliasesMap()
   const keywordAliasesMap = getKeywordAliasesMap()
-  const orderedCharacters = [
-    ...records.filter(record => record.status === 'active').map(record => record.name),
-    ...records.filter(record => record.status === 'archived').map(record => record.name),
+  const orderedRecords = [
+    ...records.filter(record => record.status === 'active'),
+    ...records.filter(record => record.status === 'archived'),
   ]
-  const entries: SearchEntry[] = []
+  const entries: HomeSearchEntry[] = []
 
-  for (const characterName of orderedCharacters) {
+  for (const record of orderedRecords) {
+    const characterName = record.name
     const commissions = commissionMap.get(characterName)?.Commissions ?? []
     const sectionId = getCharacterSectionId(characterName)
 
     for (const commission of commissions) {
+      if (commission.Hidden)
+        continue
+
       const metadata = buildCommissionSearchMetadata({
         characterName,
         commissionDate: commission.commissionDate,
@@ -58,6 +80,9 @@ function buildHomeSearchEntries(): SearchEntry[] {
       entries.push({
         publicId: commission.publicId,
         domKey: buildCommissionSearchDomKey(sectionId, commission.publicId),
+        sectionId,
+        status: record.status,
+        yearKey: extractYearKey(commission.commissionDate),
         searchText: metadata.searchText,
         searchSuggest: metadata.searchSuggestionText,
       })

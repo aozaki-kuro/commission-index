@@ -5,7 +5,6 @@ import type {
   Suggestion,
   SuggestionEntryLike,
 } from '@lib/search/index'
-import { ARCHIVED_CONTAINER_SELECTOR } from '@features/home/commission/archivedCharactersState'
 import {
   buildRelatedSuggestionTermsMap,
   collectSuggestions,
@@ -17,55 +16,66 @@ import {
 export { buildRelatedSuggestionTermsMap, computeFeaturedKeywordChips }
 export type { SearchSuggestionAliasGroup }
 
-export type Entry = SearchEntryLike
-  & SuggestionEntryLike & {
-    element?: HTMLElement
-    sectionId?: string
-    domKey?: string
-  }
+export type SearchEntryStatus = 'active' | 'archived'
 
-export interface Section {
-  id: string
-  element: HTMLElement
-  status: 'active' | 'archived' | undefined
-}
+export const TIMELINE_YEAR_SECTION_PREFIX = 'timeline-year-'
 
-export type SearchIndex = SearchIndexLike<Entry> & {
-  entryById: Map<number, Entry>
-  hiddenEntryIds: Set<number>
-  sections: Section[]
-  archivedDivider: HTMLElement | null
-  archivedPlaceholder: HTMLElement | null
-  suggestions: Suggestion[]
-  visibleEntriesCount: number
-  visibleEntryIds: Set<number>
+export function getTimelineYearSectionId(yearKey: string): string {
+  return `${TIMELINE_YEAR_SECTION_PREFIX}${yearKey}`
 }
 
 export interface CommissionSearchEntrySource {
-  id: number
-  publicId?: string
-  domKey: string
-  searchText: string
-  searchSuggest?: string
+  readonly id: number
+  readonly publicId: string
+  readonly domKey?: string
+  readonly sectionId: string
+  readonly status: SearchEntryStatus
+  readonly yearKey: string | null
+  readonly searchText: string
+  readonly searchSuggest?: string
 }
 
-const externalEntryCache = new WeakMap<CommissionSearchEntrySource[], Entry[]>()
-const stableEntryDerivedStateCache = new WeakMap<
-  Entry[],
-  {
-    entryById: Map<number, Entry>
-    suggestions: Suggestion[]
+export type Entry = SearchEntryLike
+  & SuggestionEntryLike & {
+    readonly publicId: string
+    readonly domKey?: string
+    readonly sectionId: string
+    readonly status: SearchEntryStatus
+    readonly yearKey: string | null
   }
->()
 
-function getCachedExternalEntries(externalEntries: CommissionSearchEntrySource[]) {
+export type SearchIndex = SearchIndexLike<Entry> & {
+  readonly entryById: ReadonlyMap<number, Entry>
+  readonly entryByPublicId: ReadonlyMap<string, Entry>
+  readonly activeEntryIds: ReadonlySet<number>
+  readonly archivedEntryIds: ReadonlySet<number>
+  readonly datedEntryIds: ReadonlySet<number>
+  readonly suggestions: Suggestion[]
+}
+
+export interface SearchDisplayProjection {
+  readonly matchedPublicIds: ReadonlySet<string> | null
+  readonly visibleSectionIds: ReadonlySet<string> | null
+  readonly visibleEntriesCount: number
+  readonly visibleMatchedCount: number
+  readonly hiddenArchivedMatchedCount: number
+}
+
+const externalEntryCache = new WeakMap<readonly CommissionSearchEntrySource[], Entry[]>()
+const searchIndexCache = new WeakMap<Entry[], SearchIndex>()
+
+function getCachedEntries(externalEntries: readonly CommissionSearchEntrySource[]): Entry[] {
   const cached = externalEntryCache.get(externalEntries)
   if (cached)
     return cached
 
-  const nextEntries: Entry[] = externalEntries.map(entry => ({
+  const nextEntries: Entry[] = externalEntries.map(entry => Object.freeze({
     id: entry.id,
+    publicId: entry.publicId,
     domKey: entry.domKey,
+    sectionId: entry.sectionId,
+    status: entry.status,
+    yearKey: entry.yearKey,
     searchText: entry.searchText.toLowerCase(),
     suggestionRows: parseSuggestionRows(entry.searchSuggest ?? ''),
   }))
@@ -74,77 +84,151 @@ function getCachedExternalEntries(externalEntries: CommissionSearchEntrySource[]
   return nextEntries
 }
 
-function getStableEntryDerivedState(entries: Entry[]) {
-  const cached = stableEntryDerivedStateCache.get(entries)
-  if (cached)
-    return cached
-
-  const next = {
-    entryById: new Map(entries.map(entry => [entry.id, entry])),
-    suggestions: collectSuggestions(entries),
+export function getEntrySectionIdForMode(
+  entry: Pick<Entry, 'sectionId' | 'yearKey'>,
+  mode: 'character' | 'timeline',
+): string | null {
+  if (mode === 'timeline') {
+    return entry.yearKey
+      ? getTimelineYearSectionId(entry.yearKey)
+      : null
   }
-
-  stableEntryDerivedStateCache.set(entries, next)
-  return next
+  return entry.sectionId || null
 }
 
 export function createEmptySearchIndex(): SearchIndex {
   return {
     entries: [],
     entryById: new Map(),
-    hiddenEntryIds: new Set<number>(),
-    sections: [],
-    archivedDivider: null,
-    archivedPlaceholder: null,
+    entryByPublicId: new Map(),
+    activeEntryIds: new Set<number>(),
+    archivedEntryIds: new Set<number>(),
+    datedEntryIds: new Set<number>(),
     allIds: new Set<number>(),
     suggestions: [],
     fuse: null,
-    visibleEntriesCount: 0,
-    visibleEntryIds: new Set<number>(),
   }
 }
 
-function collectVisibilityMetrics(entries: Entry[], collapsedArchivedContainer: HTMLElement | null) {
-  const visibleEntryIds = new Set<number>()
-  const hiddenEntryIds = new Set<number>()
-  let visibleEntriesCount = 0
+export function buildSearchIndex(externalEntries?: readonly CommissionSearchEntrySource[]): SearchIndex {
+  if (!externalEntries || externalEntries.length === 0)
+    return createEmptySearchIndex()
+
+  const entries = getCachedEntries(externalEntries)
+  const cached = searchIndexCache.get(entries)
+  if (cached)
+    return cached
+
+  const entryById = new Map<number, Entry>()
+  const entryByPublicId = new Map<string, Entry>()
+  const activeEntryIds = new Set<number>()
+  const archivedEntryIds = new Set<number>()
+  const datedEntryIds = new Set<number>()
 
   for (const entry of entries) {
-    // Collapsed archived entries stay in the DOM so search can keep filtering them, but they are not
-    // on screen: they count as hidden matches for the "load archived" notice.
-    if (entry.element && !collapsedArchivedContainer?.contains(entry.element)) {
-      visibleEntryIds.add(entry.id)
-      visibleEntriesCount += 1
+    entryById.set(entry.id, entry)
+    entryByPublicId.set(entry.publicId, entry)
+    if (entry.status === 'archived') {
+      archivedEntryIds.add(entry.id)
+    }
+    else {
+      activeEntryIds.add(entry.id)
+    }
+    if (entry.yearKey !== null) {
+      datedEntryIds.add(entry.id)
+    }
+  }
+
+  const index: SearchIndex = {
+    ...createSearchIndex(entries),
+    entryById,
+    entryByPublicId,
+    activeEntryIds,
+    archivedEntryIds,
+    datedEntryIds,
+    suggestions: collectSuggestions(entries),
+  }
+
+  searchIndexCache.set(entries, index)
+  return index
+}
+
+export function withHydratedSearchFuse(index: SearchIndex, fuse: SearchIndex['fuse']): SearchIndex {
+  if (index.fuse === fuse)
+    return index
+  return {
+    ...index,
+    fuse,
+  }
+}
+
+export function deriveSearchProjection({
+  searchIndex,
+  matchedIds,
+  hasQuery,
+  mode,
+  archivedVisible,
+}: {
+  searchIndex: SearchIndex
+  matchedIds: ReadonlySet<number>
+  hasQuery: boolean
+  mode: 'character' | 'timeline'
+  archivedVisible: boolean
+}): SearchDisplayProjection {
+  const visibleEntriesCount = mode === 'timeline'
+    ? searchIndex.datedEntryIds.size
+    : archivedVisible
+      ? searchIndex.entries.length
+      : searchIndex.activeEntryIds.size
+
+  if (!hasQuery) {
+    return {
+      matchedPublicIds: null,
+      visibleSectionIds: null,
+      visibleEntriesCount,
+      visibleMatchedCount: visibleEntriesCount,
+      hiddenArchivedMatchedCount: 0,
+    }
+  }
+
+  const matchedPublicIds = new Set<string>()
+  const visibleSectionIds = new Set<string>()
+  let visibleMatchedCount = 0
+  let hiddenArchivedMatchedCount = 0
+
+  for (const id of matchedIds) {
+    const entry = searchIndex.entryById.get(id)
+    if (!entry)
+      continue
+
+    if (mode === 'timeline') {
+      if (!entry.yearKey)
+        continue
+      matchedPublicIds.add(entry.publicId)
+      visibleSectionIds.add(getTimelineYearSectionId(entry.yearKey))
+      visibleMatchedCount += 1
       continue
     }
 
-    hiddenEntryIds.add(entry.id)
+    matchedPublicIds.add(entry.publicId)
+    if (entry.sectionId) {
+      visibleSectionIds.add(entry.sectionId)
+    }
+
+    if (entry.status === 'archived' && !archivedVisible) {
+      hiddenArchivedMatchedCount += 1
+    }
+    else {
+      visibleMatchedCount += 1
+    }
   }
 
-  return { hiddenEntryIds, visibleEntriesCount, visibleEntryIds }
-}
-
-function finalizeSearchIndex(entries: Entry[], {
-  sections = [],
-  archivedDivider = null,
-  archivedPlaceholder = null,
-  collapsedArchivedContainer = null,
-}: {
-  sections?: Section[]
-  archivedDivider?: HTMLElement | null
-  archivedPlaceholder?: HTMLElement | null
-  collapsedArchivedContainer?: HTMLElement | null
-} = {}): SearchIndex {
-  const { entryById, suggestions } = getStableEntryDerivedState(entries)
-
   return {
-    ...createSearchIndex(entries),
-    ...collectVisibilityMetrics(entries, collapsedArchivedContainer),
-    entryById,
-    sections,
-    archivedDivider,
-    archivedPlaceholder,
-    suggestions,
+    matchedPublicIds,
+    visibleSectionIds,
+    visibleEntriesCount,
+    visibleMatchedCount,
+    hiddenArchivedMatchedCount,
   }
 }
 
@@ -156,137 +240,26 @@ export function getDisplayMetrics({
   archivedVisible,
 }: {
   searchIndex: SearchIndex
-  matchedIds: Set<number>
+  matchedIds: ReadonlySet<number>
   hasQuery: boolean
   mode: 'character' | 'timeline'
   archivedVisible: boolean
 }) {
-  const { hiddenEntryIds, visibleEntriesCount, visibleEntryIds } = searchIndex
-  if (!hasQuery) {
-    return {
-      visibleEntriesCount,
-      visibleMatchedCount: visibleEntriesCount,
-      hiddenArchivedMatchedCount: 0,
-    }
-  }
-
-  let visibleMatchedCount = 0
-  let hiddenArchivedMatchedCount = 0
-  const canHaveHiddenArchivedMatches = mode === 'character' && !archivedVisible
-
-  for (const id of matchedIds) {
-    if (visibleEntryIds.has(id)) {
-      visibleMatchedCount += 1
-      continue
-    }
-
-    if (canHaveHiddenArchivedMatches && hiddenEntryIds.has(id)) {
-      hiddenArchivedMatchedCount += 1
-    }
-  }
+  const {
+    visibleEntriesCount,
+    visibleMatchedCount,
+    hiddenArchivedMatchedCount,
+  } = deriveSearchProjection({
+    searchIndex,
+    matchedIds,
+    hasQuery,
+    mode,
+    archivedVisible,
+  })
 
   return {
     visibleEntriesCount,
     visibleMatchedCount,
     hiddenArchivedMatchedCount,
   }
-}
-
-function getActiveCommissionViewRoot(viewMode: 'character' | 'timeline'): ParentNode | Document {
-  if (typeof window === 'undefined')
-    return document
-
-  const activeSelector = `[data-commission-view-panel="${viewMode}"][data-commission-view-active="true"]`
-  const panelSelector = `[data-commission-view-panel="${viewMode}"]`
-
-  return (
-    document.querySelector<HTMLElement>(activeSelector)
-    ?? document.querySelector<HTMLElement>(panelSelector)
-    ?? document
-  )
-}
-
-function getDomSearchContext(viewMode: 'character' | 'timeline') {
-  if (typeof window === 'undefined') {
-    return {
-      domEntries: [] as Array<{ element: HTMLElement, sectionId?: string, domKey?: string }>,
-      sections: [] as Section[],
-      archivedDivider: null as HTMLElement | null,
-      archivedPlaceholder: null as HTMLElement | null,
-      collapsedArchivedContainer: null as HTMLElement | null,
-    }
-  }
-
-  const root = getActiveCommissionViewRoot(viewMode)
-  const domEntries = Array.from(root.querySelectorAll<HTMLElement>('[data-commission-entry="true"]'), element => ({
-    element,
-    sectionId: element.dataset.characterSectionId,
-    domKey: element.dataset.commissionSearchKey,
-  }))
-
-  const sections = Array.from(root.querySelectorAll<HTMLElement>('[data-character-section="true"]'), element => ({
-    id: element.id,
-    element,
-    status: element.dataset.characterStatus as 'active' | 'archived' | undefined,
-  }))
-
-  const archivedDivider = root.querySelector<HTMLElement>('[data-archived-divider="true"]')
-  const archivedPlaceholder = root.querySelector<HTMLElement>('[data-archived-sections-placeholder="true"]')
-  const archivedContainer = root.querySelector<HTMLElement>(ARCHIVED_CONTAINER_SELECTOR)
-  const collapsedArchivedContainer = archivedContainer?.classList.contains('hidden')
-    ? archivedContainer
-    : null
-
-  return {
-    domEntries,
-    sections,
-    archivedDivider,
-    archivedPlaceholder,
-    collapsedArchivedContainer,
-  }
-}
-
-export function buildSearchIndex(viewMode: 'character' | 'timeline', externalEntries?: CommissionSearchEntrySource[]): SearchIndex {
-  if (typeof window === 'undefined')
-    return createEmptySearchIndex()
-
-  const { domEntries, sections, archivedDivider, archivedPlaceholder, collapsedArchivedContainer } = getDomSearchContext(viewMode)
-
-  if (externalEntries) {
-    const domEntryByKey = new Map(
-      domEntries
-        .filter(entry => Boolean(entry.domKey))
-        .map(entry => [entry.domKey as string, entry] as const),
-    )
-
-    const entries = getCachedExternalEntries(externalEntries)
-    for (const entry of entries) {
-      const domEntry = domEntryByKey.get(entry.domKey ?? '')
-      entry.element = domEntry?.element
-      entry.sectionId = domEntry?.sectionId
-    }
-
-    return finalizeSearchIndex(entries, {
-      sections,
-      archivedDivider,
-      archivedPlaceholder,
-      collapsedArchivedContainer,
-    })
-  }
-
-  const entries = domEntries.map(({ element, sectionId, domKey }, id) => ({
-    suggestionRows: parseSuggestionRows(element.dataset.searchSuggest ?? ''),
-    id,
-    element,
-    sectionId,
-    domKey,
-    searchText: (element.dataset.searchText ?? '').toLowerCase(),
-  }))
-
-  return finalizeSearchIndex(entries, {
-    sections,
-    archivedDivider,
-    archivedPlaceholder,
-    collapsedArchivedContainer,
-  })
 }

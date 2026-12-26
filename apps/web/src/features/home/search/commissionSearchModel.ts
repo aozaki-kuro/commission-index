@@ -5,11 +5,12 @@ import type {
   SearchIndex,
   SearchSuggestionAliasGroup,
 } from '@features/home/search/commissionSearchIndex'
+import type { SearchIndexStatus } from '@features/home/store/homeUiStoreCore'
 import type { SuggestionSource, SuggestionTokenOperator } from '@lib/search/index'
 import {
   buildSearchIndex,
   createEmptySearchIndex,
-  getDisplayMetrics,
+  deriveSearchProjection,
 } from '@features/home/search/commissionSearchIndex'
 import { ANALYTICS_EVENTS } from '@lib/analytics/events'
 import { trackRybbitEvent } from '@lib/analytics/track'
@@ -26,29 +27,20 @@ import {
 
 // ==================== URL query snapshot ====================
 
-export function getUrlQuerySnapshot() {
+export function getUrlQuerySnapshot(): string {
   if (typeof window === 'undefined')
     return ''
   return new URLSearchParams(window.location.search).get('q') ?? ''
 }
 
-// ==================== DOM snapshot key ====================
-
-function getDomSnapshotKeyForMode({
-  mode,
-  archivedVisible,
-}: {
-  mode: CommissionViewMode
-  archivedVisible: boolean
-}) {
-  return mode === 'character'
-    ? `character:archived-${archivedVisible ? 'visible' : 'hidden'}`
-    : 'timeline'
+export function normalizeAutoShownArchivedQuery(query: string): string {
+  return normalizeQuery(query)
 }
 
-// ==================== Module-level mutable state ====================
+// ==================== Pure memo caches (keyed weakly by immutable inputs) ====================
 
 const MIN_TRACK_QUERY_LENGTH = 2
+const EMPTY_MATCHED_IDS = new Set<number>()
 const EMPTY_RELATED_SUGGESTION_TERMS_MAP = new Map<string, string[]>()
 const suggestionSourceLabelsCache = new WeakMap<SearchControls, Record<SuggestionSource, string>>()
 
@@ -66,60 +58,13 @@ function getSuggestionSourceLabels(controls: SearchControls): Record<SuggestionS
   return next
 }
 
-let cachedIndexKey = ''
-let cachedIndex: SearchIndex | null = null
-let cachedIndexExternalEntries: CommissionSearchEntrySource[] | undefined
-let cachedHydratedIndex: SearchIndex | null = null
-let pendingHydration: { index: SearchIndex, promise: Promise<SearchIndex> } | null = null
-
-let autoShownArchivedQuery: string | null = null
-let hasTrackedSearchUsage = false
-
-// Output memoization — skip full pipeline when inputs are unchanged
-let cachedOutputKey = ''
-let cachedOutput: SearchModelOutput | null = null
-let cachedOutputEntries: SearchIndex['entries'] | undefined
-let cachedOutputExternalEntries: CommissionSearchEntrySource[] | undefined
-let cachedOutputAliasGroups: SearchSuggestionAliasGroup[] | undefined
-let cachedOutputControls: SearchControls | undefined
-
-// Called when Fuse.js hydration completes — allows the controller to schedule a recompute
-// so that CJK and other non-ASCII queries that fall through strict matching can use Fuse results.
-let fuseHydrationCallback: (() => void) | null = null
-
-export function setFuseHydrationCallback(fn: (() => void) | null) {
-  fuseHydrationCallback = fn
-}
-
-/** Mark auto-show archived as done for the given query so it doesn't re-trigger */
-export function markAutoShowArchivedDone(query: string) {
-  autoShownArchivedQuery = normalizeQuery(query)
-}
-
-/** Reset all module-level mutable state. Call in tests or on re-init. */
-export function resetModelState() {
-  cachedIndexKey = ''
-  cachedIndex = null
-  cachedIndexExternalEntries = undefined
-  cachedHydratedIndex = null
-  pendingHydration = null
-  autoShownArchivedQuery = null
-  hasTrackedSearchUsage = false
-  cachedOutputKey = ''
-  cachedOutput = null
-  cachedOutputEntries = undefined
-  cachedOutputExternalEntries = undefined
-  cachedOutputAliasGroups = undefined
-  cachedOutputControls = undefined
-}
-
 // ==================== Input / Output types ====================
 
 export interface PanelLoadedState {
   archivedVisible: boolean
 }
 
-interface SearchControls {
+export interface SearchControls {
   sourceCharacter: string
   sourceCreator: string
   sourceKeyword: string
@@ -130,163 +75,150 @@ interface SearchControls {
   formatHiddenArchivedResultsNotice: (hiddenCount: number) => string
 }
 
-interface SearchModelInput {
+export type SearchQuerySource = 'input' | 'keyword' | 'url_query'
+export type FuseHydrationStatus = 'idle' | 'loading' | 'ready' | 'error'
+
+export interface SearchModelInput {
   query: string
   mode: CommissionViewMode
   panelState: PanelLoadedState
-  externalEntries?: CommissionSearchEntrySource[]
-  isIndexReady: boolean
+  /** Pre-built or Fuse-hydrated search index; takes precedence over `externalEntries`. */
+  searchIndex?: SearchIndex
+  externalEntries?: readonly CommissionSearchEntrySource[]
+  indexStatus: SearchIndexStatus
+  fuseStatus?: FuseHydrationStatus
   shouldWarmFuse: boolean
   isSuggestionPanelDismissed: boolean
+  /** Normalized query for which archived auto-reveal already ran; kept in caller state. */
+  autoShownArchivedQuery?: string | null
   controls: SearchControls
   suggestionAliasGroups: SearchSuggestionAliasGroup[]
-  /** What last set the query; reported once per mount as `search_used.source`. */
+  /** What last set the query; reported once per mount via `createSearchUsageTracker`. */
   querySource: SearchQuerySource
 }
 
-export type SearchQuerySource = 'input' | 'keyword' | 'url_query'
-
-interface SearchModelOutput {
-  resolvedIndex: SearchIndex
-  matchedIds: Set<number>
-  hasQuery: boolean
-  suggestionViewModels: SuggestionViewModel[]
-  suggestionOperator: SuggestionTokenOperator
-  suggestionIsExclusion: boolean
-  shouldShowSuggestionPanel: boolean
-  shouldShowHiddenArchivedNotice: boolean
-  /** True when auto-expand archived should be considered by the caller */
-  shouldAutoShowArchived: boolean
-  visibleStatusMessage: string
-  hiddenArchivedNoticeMessage: string
-  visibleEntriesCount: number
-  visibleMatchedCount: number
-  hiddenArchivedMatchedCount: number
+export interface SearchModelOutput {
+  readonly resolvedIndex: SearchIndex
+  readonly matchedIds: ReadonlySet<number>
+  readonly matchedPublicIds: ReadonlySet<string> | null
+  readonly visibleSectionIds: ReadonlySet<string> | null
+  readonly hasQuery: boolean
+  readonly hasActiveSearch: boolean
+  readonly indexStatus: SearchIndexStatus
+  readonly fuseStatus: FuseHydrationStatus
+  readonly hasIndexError: boolean
+  readonly hasFuseError: boolean
+  readonly canRetryIndex: boolean
+  readonly canRetryFuse: boolean
+  /** True when caller should invoke `startSearchIndexFuseHydration(resolvedIndex, ...)`. */
+  readonly shouldHydrateFuse: boolean
+  /** True when caller should invoke `searchUsageTracker.trackIfEligible(...)`. */
+  readonly shouldTrackSearchUsage: boolean
+  /** True when caller should clear its recorded `autoShownArchivedQuery`. */
+  readonly shouldResetAutoShownArchived: boolean
+  readonly suggestionViewModels: SuggestionViewModel[]
+  readonly suggestionOperator: SuggestionTokenOperator
+  readonly suggestionIsExclusion: boolean
+  readonly shouldShowSuggestionPanel: boolean
+  readonly shouldShowHiddenArchivedNotice: boolean
+  /** True when auto-expand archived should be triggered by the caller. */
+  readonly shouldAutoShowArchived: boolean
+  readonly visibleStatusMessage: string
+  readonly hiddenArchivedNoticeMessage: string
+  readonly visibleEntriesCount: number
+  readonly visibleMatchedCount: number
+  readonly hiddenArchivedMatchedCount: number
 }
 
-// ==================== Core computation ====================
+// ==================== Pure core computation ====================
 
 /**
- * Derives the search output from the controller's state; the controller batches calls via rAF.
- * Side effects: analytics, archived auto-expand bookkeeping.
+ * Pure search projection & suggestion derivation.
+ * Zero DOM queries, zero network/Fuse launches, zero analytics calls, zero mutable module state.
  */
 export function computeSearchModel(input: SearchModelInput): SearchModelOutput {
   const {
     query,
     mode,
     panelState,
+    searchIndex,
     externalEntries,
-    isIndexReady,
+    indexStatus,
+    fuseStatus = 'idle',
     shouldWarmFuse,
     isSuggestionPanelDismissed,
+    autoShownArchivedQuery = null,
     controls,
     suggestionAliasGroups,
     querySource,
   } = input
 
   const { archivedVisible } = panelState
-
   const normalizedQuery = normalizeQuery(query)
-  const hasQuery = !!normalizedQuery
+  const hasQuery = Boolean(normalizedQuery)
 
-  // ---- Index building with memoization ----
-  const domSnapshotKey = getDomSnapshotKeyForMode({ mode, archivedVisible })
-
-  // Build index key from all inputs that affect index construction
-  const indexKey = `${domSnapshotKey}:${mode}:${isIndexReady}`
-
-  let index: SearchIndex
-  if (!isIndexReady) {
-    index = createEmptySearchIndex()
-  }
-  else if (
-    cachedIndexKey === indexKey
-    && cachedIndexExternalEntries === externalEntries
-    && cachedIndex
-  ) {
-    index = cachedIndex
-  }
-  else {
-    index = buildSearchIndex(mode, externalEntries)
-    cachedIndexKey = indexKey
-    cachedIndex = index
-    cachedIndexExternalEntries = externalEntries
-  }
-
-  // ---- Fuse.js hydration (async, cached) ----
-  let resolvedIndex: SearchIndex
-  if (cachedHydratedIndex && cachedHydratedIndex.entries === index.entries) {
-    // Hydrated index matches current entries — merge fuse if index lost it
-    resolvedIndex = index.fuse
-      ? index
-      : { ...index, fuse: cachedHydratedIndex.fuse }
-  }
-  else {
-    resolvedIndex = index
-  }
-
-  const shouldHydrateFuse = shouldWarmFuse || hasQuery
-  if (shouldHydrateFuse && index.entries.length > 0 && !resolvedIndex.fuse) {
-    // Only start hydration if we haven't already started for this index
-    if (!pendingHydration || pendingHydration.index !== index) {
-      const promise = hydrateSearchIndexFuse(index).then((nextIndex) => {
-        // Only apply if still current
-        if (pendingHydration?.index === index) {
-          cachedHydratedIndex = nextIndex
-          pendingHydration = null
-          // Notify the controller so it can schedule a recompute — needed when a search term
-          // was applied (e.g. popular keyword click) before Fuse finished loading.
-          fuseHydrationCallback?.()
-        }
-        return nextIndex
-      })
-      pendingHydration = { index, promise }
-    }
-  }
-
-  // Fast-path after resolving the memoized index/Fuse pair so outputKey tracks actual entry identity and Fuse readiness.
-  const outputKey = `${query}\0${mode}\0${querySource}\0${isIndexReady}\0${shouldWarmFuse}\0${isSuggestionPanelDismissed}\0${archivedVisible}\0${autoShownArchivedQuery === normalizedQuery}\0${externalEntries?.length ?? -1}\0${Boolean(resolvedIndex.fuse)}`
-  if (
-    cachedOutput
-    && cachedOutputKey === outputKey
-    && cachedOutputEntries === resolvedIndex.entries
-    && cachedOutputExternalEntries === externalEntries
-    && cachedOutputAliasGroups === suggestionAliasGroups
-    && cachedOutputControls === controls
-  ) {
-    return cachedOutput
-  }
-
-  const suggestionSourceLabels = getSuggestionSourceLabels(controls)
-
-  // Parse suggestion input state
   const parsed = parseSuggestionInputState(query)
   const suggestionQuery = normalizeQuery(parsed.suggestionQuery)
   const suggestionContextQuery = parsed.suggestionContextQuery
   const suggestionOperator = parsed.suggestionOperator
   const suggestionIsExclusion = parsed.suggestionIsExclusion
 
-  // ---- Matched IDs ----
-  const matchedIds = getMatchedEntryIds(query, resolvedIndex)
-
-  // ---- Display metrics ----
-  const { visibleEntriesCount, visibleMatchedCount, hiddenArchivedMatchedCount }
-    = getDisplayMetrics({
-      searchIndex: resolvedIndex,
-      matchedIds,
+  // When the production search index is not ready (idle / loading / error), NEVER filter against
+  // an empty index or missing DOM `data-search-text` (which would falsely hide every entry as 0 matches).
+  if (indexStatus !== 'ready') {
+    const emptyIndex = createEmptySearchIndex()
+    return {
+      resolvedIndex: emptyIndex,
+      matchedIds: EMPTY_MATCHED_IDS,
+      matchedPublicIds: null,
+      visibleSectionIds: null,
       hasQuery,
-      mode,
-      archivedVisible,
-    })
-
-  // ---- Auto-show archived (performed by the caller, not here) ----
-  // The controller requests the reveal when `shouldAutoShowArchived` is set; this only resets the
-  // once-per-query guard.
-  if (!hasQuery || visibleMatchedCount > 0) {
-    autoShownArchivedQuery = null
+      hasActiveSearch: false,
+      indexStatus,
+      fuseStatus,
+      hasIndexError: indexStatus === 'error',
+      hasFuseError: fuseStatus === 'error',
+      canRetryIndex: indexStatus === 'error',
+      canRetryFuse: fuseStatus === 'error',
+      shouldHydrateFuse: false,
+      shouldTrackSearchUsage: false,
+      shouldResetAutoShownArchived: !hasQuery,
+      suggestionViewModels: [],
+      suggestionOperator,
+      suggestionIsExclusion,
+      shouldShowSuggestionPanel: false,
+      shouldShowHiddenArchivedNotice: false,
+      shouldAutoShowArchived: false,
+      visibleStatusMessage: '',
+      hiddenArchivedNoticeMessage: '',
+      visibleEntriesCount: 0,
+      visibleMatchedCount: 0,
+      hiddenArchivedMatchedCount: 0,
+    }
   }
 
-  // ---- Suggestion filtering and view models ----
+  const resolvedIndex = searchIndex ?? buildSearchIndex(externalEntries)
+  const effectiveFuseStatus: FuseHydrationStatus = resolvedIndex.fuse
+    ? 'ready'
+    : fuseStatus
+
+  const matchedIds = getMatchedEntryIds(query, resolvedIndex)
+  const {
+    matchedPublicIds,
+    visibleSectionIds,
+    visibleEntriesCount,
+    visibleMatchedCount,
+    hiddenArchivedMatchedCount,
+  } = deriveSearchProjection({
+    searchIndex: resolvedIndex,
+    matchedIds,
+    hasQuery,
+    mode,
+    archivedVisible,
+  })
+
+  const shouldResetAutoShownArchived = !hasQuery || visibleMatchedCount > 0
+
   const suggestionContextMatchedIds = resolveSuggestionContextMatchedIds({
     rawQuery: query,
     suggestionQuery,
@@ -305,7 +237,7 @@ export function computeSearchModel(input: SearchModelInput): SearchModelOutput {
     isExclusionSuggestion: suggestionIsExclusion,
   })
 
-  // ---- Auto-show archived: only when query looks "complete" ----
+  // Auto-show archived only when the query looks "complete":
   // - Ends with a space (user finished typing a keyword, clicked a chip, or picked a suggestion)
   // - Came from a shared `?q=` URL
   // - Or exactly matches a suggestion term (including masked character names like "nayuta" -> "n*yuta")
@@ -314,8 +246,12 @@ export function computeSearchModel(input: SearchModelInput): SearchModelOutput {
       || querySource === 'url_query'
       || filteredSuggestions.some(s => isExactSuggestionMatch(s.term, normalizedQuery))
 
+  const normalizedAutoShown = autoShownArchivedQuery
+    ? normalizeQuery(autoShownArchivedQuery)
+    : null
+
   const shouldAutoShowArchived
-    = autoShownArchivedQuery !== normalizedQuery
+    = normalizedAutoShown !== normalizedQuery
       && mode === 'character'
       && !archivedVisible
       && hasQuery
@@ -323,6 +259,7 @@ export function computeSearchModel(input: SearchModelInput): SearchModelOutput {
       && hiddenArchivedMatchedCount > 0
       && queryLooksComplete
 
+  const suggestionSourceLabels = getSuggestionSourceLabels(controls)
   const hasSuggestionResults = filteredSuggestions.length > 0
   const relatedSuggestionTermsMap = hasSuggestionResults
     ? buildRelatedSuggestionTermsMap(resolvedIndex.entries, suggestionAliasGroups)
@@ -335,14 +272,12 @@ export function computeSearchModel(input: SearchModelInput): SearchModelOutput {
     relatedTerms: relatedSuggestionTermsMap.get(suggestion.term.trim().toLowerCase()) ?? [],
   }))
 
-  // ---- Visibility flags ----
   const shouldShowHiddenArchivedNotice = hiddenArchivedMatchedCount > 0
   const shouldShowSuggestionPanel
     = !isSuggestionPanelDismissed
       && hasQuery
       && (suggestionViewModels.length > 0 || shouldShowHiddenArchivedNotice)
 
-  // ---- Status messages ----
   const visibleStatusMessage = hasQuery
     ? controls.formatSearchResultsStatus(visibleMatchedCount, visibleEntriesCount)
     : controls.formatSearchClearedStatus(visibleEntriesCount)
@@ -350,20 +285,36 @@ export function computeSearchModel(input: SearchModelInput): SearchModelOutput {
     hiddenArchivedMatchedCount,
   )
 
-  // ---- Analytics (side effect, dedup) ----
-  if (
-    normalizedQuery.length >= MIN_TRACK_QUERY_LENGTH
-    && !hasTrackedSearchUsage
-    && (resolvedIndex.entries.length === 0 || resolvedIndex.fuse)
-  ) {
-    hasTrackedSearchUsage = true
-    trackRybbitEvent(ANALYTICS_EVENTS.searchUsed, { source: querySource })
-  }
+  const shouldHydrateFuse
+    = (shouldWarmFuse || hasQuery)
+      && resolvedIndex.entries.length > 0
+      && !resolvedIndex.fuse
+      && effectiveFuseStatus === 'idle'
 
-  const output: SearchModelOutput = {
+  const shouldTrackSearchUsage
+    = normalizedQuery.length >= MIN_TRACK_QUERY_LENGTH
+      && (
+        resolvedIndex.entries.length === 0
+        || Boolean(resolvedIndex.fuse)
+        || effectiveFuseStatus === 'error'
+      )
+
+  return {
     resolvedIndex,
     matchedIds,
+    matchedPublicIds,
+    visibleSectionIds,
     hasQuery,
+    hasActiveSearch: hasQuery,
+    indexStatus,
+    fuseStatus: effectiveFuseStatus,
+    hasIndexError: false,
+    hasFuseError: effectiveFuseStatus === 'error',
+    canRetryIndex: false,
+    canRetryFuse: effectiveFuseStatus === 'error',
+    shouldHydrateFuse,
+    shouldTrackSearchUsage,
+    shouldResetAutoShownArchived,
     suggestionViewModels,
     suggestionOperator,
     suggestionIsExclusion,
@@ -376,11 +327,93 @@ export function computeSearchModel(input: SearchModelInput): SearchModelOutput {
     visibleMatchedCount,
     hiddenArchivedMatchedCount,
   }
-  cachedOutputKey = outputKey
-  cachedOutput = output
-  cachedOutputEntries = resolvedIndex.entries
-  cachedOutputExternalEntries = externalEntries
-  cachedOutputAliasGroups = suggestionAliasGroups
-  cachedOutputControls = controls
-  return output
+}
+
+// ==================== Explicit side-effect helpers ====================
+
+export interface FuseHydrationHandle {
+  readonly promise: Promise<SearchIndex | null>
+  cancel: () => void
+}
+
+export interface FuseHydrationCallbacks {
+  onHydrated?: (hydratedIndex: SearchIndex) => void
+  onError?: (error: Error) => void
+}
+
+/**
+ * Starts lazy Fuse.js hydration outside pure `computeSearchModel`.
+ * Catches chunk/network failures cleanly (no unhandled rejections) so callers can transition
+ * `fuseStatus` to `'error'` and offer a retry without breaking strict/word-fuzzy search.
+ */
+export function startSearchIndexFuseHydration(
+  index: SearchIndex,
+  callbacks: FuseHydrationCallbacks = {},
+): FuseHydrationHandle {
+  let cancelled = false
+
+  if (index.fuse || index.entries.length === 0) {
+    return {
+      promise: Promise.resolve(index),
+      cancel: () => {
+        cancelled = true
+      },
+    }
+  }
+
+  const promise = hydrateSearchIndexFuse(index)
+    .then((hydratedIndex) => {
+      if (!cancelled) {
+        callbacks.onHydrated?.(hydratedIndex)
+      }
+      return hydratedIndex
+    })
+    .catch((rawError: unknown) => {
+      const error = rawError instanceof Error
+        ? rawError
+        : new Error(String(rawError))
+      if (!cancelled) {
+        callbacks.onError?.(error)
+      }
+      return null
+    })
+
+  return {
+    promise,
+    cancel: () => {
+      cancelled = true
+    },
+  }
+}
+
+export interface SearchUsageTracker {
+  trackIfEligible: (input: {
+    shouldTrack: boolean
+    querySource: SearchQuerySource
+  }) => boolean
+  hasTracked: () => boolean
+  reset: () => void
+}
+
+/**
+ * Deduplicates `search_used` analytics per island mount outside pure `computeSearchModel`.
+ */
+export function createSearchUsageTracker(
+  trackEvent: typeof trackRybbitEvent = trackRybbitEvent,
+): SearchUsageTracker {
+  let tracked = false
+
+  return {
+    trackIfEligible: ({ shouldTrack, querySource }) => {
+      if (!shouldTrack || tracked)
+        return false
+      tracked = true
+      trackEvent(ANALYTICS_EVENTS.searchUsed, { source: querySource })
+      return true
+    },
+    hasTracked: () => tracked,
+    reset: () => {
+      tracked = false
+    },
+  }
 }

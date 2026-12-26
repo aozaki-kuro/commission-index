@@ -1,13 +1,28 @@
-import type { CommissionSearchEntrySource } from '@features/home/search/commissionSearchIndex'
+import type { CommissionSearchEntrySource, SearchEntryStatus } from '@features/home/search/commissionSearchIndex'
 import {
   buildPopularKeywordPoolFromSuggestTexts,
   CANONICAL_UUID_PATTERN,
 } from '@commission-index/domain'
 
-const COMMISSION_ENTRY_SELECTOR = '[data-commission-entry="true"]'
 const DEFAULT_MAX_POPULAR_KEYWORDS = 36
 const HOME_ROOT_ID = '--------Commissions--------'
 const HOME_SEARCH_VERSION_URL = '/search/home-search-version.json'
+const PUBLIC_ID_PATTERN = CANONICAL_UUID_PATTERN
+const YEAR_KEY_PATTERN = /^\d{4}$/
+
+export interface HomeSearchEntryPayload {
+  publicId: string
+  domKey: string
+  sectionId: string
+  status: SearchEntryStatus
+  yearKey: string | null
+  searchText: string
+  searchSuggest?: string
+}
+
+export type SearchIndexLoadResult
+  = | { readonly status: 'ready', readonly entries: CommissionSearchEntrySource[] }
+    | { readonly status: 'error', readonly error: Error, readonly retryable: true }
 
 function readHomeSearchIndexVersion(doc?: Document): string | null {
   const resolvedDocument = doc ?? (typeof document !== 'undefined'
@@ -31,7 +46,7 @@ async function fetchFreshHomeSearchIndexVersion(): Promise<string | null> {
   }
 }
 
-function buildHomeSearchIndexUrl(version: string | null = readHomeSearchIndexVersion()) {
+function buildHomeSearchIndexUrl(version: string | null = readHomeSearchIndexVersion()): string {
   // No unversioned route exists, so a missing version must fail loudly rather than 404 later.
   if (!version)
     throw new Error('Search index version is unavailable.')
@@ -40,17 +55,17 @@ function buildHomeSearchIndexUrl(version: string | null = readHomeSearchIndexVer
 
 let cachedHomeSearchEntries: CommissionSearchEntrySource[] | null = null
 let homeSearchEntriesPromise: Promise<CommissionSearchEntrySource[]> | null = null
+let lastHomeSearchIndexError: Error | null = null
 
-interface HomeSearchEntryPayload {
-  publicId: string
-  domKey: string
-  searchText: string
-  searchSuggest?: string
+function isValidStatus(value: unknown): value is SearchEntryStatus {
+  return value === 'active' || value === 'archived'
 }
 
-const PUBLIC_ID_PATTERN = CANONICAL_UUID_PATTERN
+function isValidYearKey(value: unknown): value is string | null {
+  return value === null || (typeof value === 'string' && YEAR_KEY_PATTERN.test(value))
+}
 
-function parseHomeSearchEntries(value: unknown): CommissionSearchEntrySource[] {
+export function parseHomeSearchEntries(value: unknown): CommissionSearchEntrySource[] {
   if (!Array.isArray(value)) {
     throw new TypeError('Search index has an invalid entries list.')
   }
@@ -64,7 +79,12 @@ function parseHomeSearchEntries(value: unknown): CommissionSearchEntrySource[] {
       typeof payload.publicId !== 'string'
       || !PUBLIC_ID_PATTERN.test(payload.publicId)
       || Object.hasOwn(payload, 'id')
+      || Object.hasOwn(payload, 'fileName')
       || typeof payload.domKey !== 'string'
+      || typeof payload.sectionId !== 'string'
+      || payload.sectionId.length === 0
+      || !isValidStatus(payload.status)
+      || !isValidYearKey(payload.yearKey)
       || typeof payload.searchText !== 'string'
       || (payload.searchSuggest !== undefined && typeof payload.searchSuggest !== 'string')
     ) {
@@ -75,20 +95,28 @@ function parseHomeSearchEntries(value: unknown): CommissionSearchEntrySource[] {
       id,
       publicId: payload.publicId,
       domKey: payload.domKey,
+      sectionId: payload.sectionId,
+      status: payload.status,
+      yearKey: payload.yearKey,
       searchText: payload.searchText,
       searchSuggest: payload.searchSuggest,
     }
   })
 }
 
-export function getCachedHomeSearchEntries() {
+export function getCachedHomeSearchEntries(): CommissionSearchEntrySource[] | null {
   return cachedHomeSearchEntries
 }
 
-/** Clear cached search entries and in-flight fetch promise (for tests). */
-export function resetHomeSearchEntriesCache() {
+export function getHomeSearchIndexError(): Error | null {
+  return lastHomeSearchIndexError
+}
+
+/** Clear cached search entries, last error, and in-flight fetch promise (for tests). */
+export function resetHomeSearchEntriesCache(): void {
   cachedHomeSearchEntries = null
   homeSearchEntriesPromise = null
+  lastHomeSearchIndexError = null
 }
 
 /**
@@ -116,19 +144,25 @@ async function loadHomeSearchEntries(): Promise<CommissionSearchEntrySource[]> {
   return parseHomeSearchEntries(await retryResponse.json())
 }
 
-export function ensureHomeSearchEntriesPromise() {
+export function ensureHomeSearchEntriesPromise(): Promise<CommissionSearchEntrySource[]> {
   if (cachedHomeSearchEntries) {
     return Promise.resolve(cachedHomeSearchEntries)
   }
 
   if (!homeSearchEntriesPromise) {
+    lastHomeSearchIndexError = null
     homeSearchEntriesPromise = loadHomeSearchEntries()
       .then((entries) => {
         cachedHomeSearchEntries = entries
+        lastHomeSearchIndexError = null
         return entries
       })
-      .catch((error) => {
+      .catch((rawError: unknown) => {
+        const error = rawError instanceof Error
+          ? rawError
+          : new Error(String(rawError))
         homeSearchEntriesPromise = null
+        lastHomeSearchIndexError = error
         throw error
       })
   }
@@ -136,31 +170,36 @@ export function ensureHomeSearchEntriesPromise() {
   return homeSearchEntriesPromise
 }
 
-export function buildSearchEntriesFromDom(): CommissionSearchEntrySource[] {
-  if (typeof document === 'undefined')
-    return []
-
-  const entriesByKey = new Map<string, Omit<CommissionSearchEntrySource, 'id'>>()
-  document.querySelectorAll<HTMLElement>(COMMISSION_ENTRY_SELECTOR).forEach((element) => {
-    const domKey = element.dataset.commissionSearchKey
-    const searchText = element.dataset.searchText
-    if (!domKey || !searchText || entriesByKey.has(domKey))
-      return
-
-    entriesByKey.set(domKey, {
-      domKey,
-      searchText,
-      searchSuggest: element.dataset.searchSuggest,
-    })
-  })
-
-  return Array.from(entriesByKey.values(), (entry, id) => ({
-    id,
-    ...entry,
-  }))
+/**
+ * Loads the production search index without throwing unhandled rejections, returning a clean
+ * recoverable error result when offline or when 404 recovery fails.
+ */
+export async function loadHomeSearchEntriesSafe(): Promise<SearchIndexLoadResult> {
+  try {
+    const entries = await ensureHomeSearchEntriesPromise()
+    return { status: 'ready', entries }
+  }
+  catch (rawError: unknown) {
+    const error = rawError instanceof Error
+      ? rawError
+      : new Error(String(rawError))
+    lastHomeSearchIndexError = error
+    return { status: 'error', error, retryable: true }
+  }
 }
 
-export function buildPopularKeywordPoolFromEntries(entries: CommissionSearchEntrySource[]) {
+/**
+ * Clears any previous load failure and triggers a fresh search-index fetch.
+ */
+export function retryHomeSearchEntries(): Promise<SearchIndexLoadResult> {
+  if (!cachedHomeSearchEntries) {
+    homeSearchEntriesPromise = null
+    lastHomeSearchIndexError = null
+  }
+  return loadHomeSearchEntriesSafe()
+}
+
+export function buildPopularKeywordPoolFromEntries(entries: readonly CommissionSearchEntrySource[]): string[] {
   return buildPopularKeywordPoolFromSuggestTexts(
     entries
       .map(entry => entry.searchSuggest ?? '')
