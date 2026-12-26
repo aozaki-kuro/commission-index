@@ -1,0 +1,720 @@
+import type { CharacterStatus } from '@commission-index/domain'
+import { buildCommissionSearchDomKey } from '@commission-index/domain'
+import { buildCommissionImageAlt } from '@features/home/commission/commissionImageAlt'
+import { selectDisplayLinks } from '@features/home/commission/linkDisplay'
+import { formatCommissionDate } from '@lib/date/format'
+
+export type ListingViewMode = 'character' | 'timeline'
+
+export const HOME_DISPLAY_CATALOG_SCHEMA_VERSION = 1 as const
+
+export interface OptimizedImageDescriptor {
+  readonly src: string
+  readonly srcSet: string
+  readonly sizes: string
+  readonly width: number
+  readonly height: number
+}
+
+export interface CommissionDisplayLink {
+  readonly type: string
+  readonly url: string
+}
+
+export interface CommissionDisplayLinks {
+  readonly mainLinks: readonly CommissionDisplayLink[]
+  readonly designLink: string | null
+  readonly hasPublishedLinks: boolean
+}
+
+export interface CommissionDisplayModel {
+  readonly publicId: string
+  readonly characterName: string
+  readonly characterStatus: CharacterStatus
+  readonly characterSectionId: string
+  /** Canonical short-hash entry anchor (`<characterSectionId>-<shortHash>`). */
+  readonly elementId: string
+  /** Legacy lookup key (`<characterSectionId>::<publicId>`). */
+  readonly searchKey: string
+  /**
+   * Deduplicated legacy date anchor (`<characterSectionId>-YYYYMMDD`), non-null only for the
+   * first commission owning that `(characterSectionId, date)` slot in deterministic date order.
+   */
+  readonly legacyDateAnchorId: string | null
+  /** Raw ISO date (`YYYY-MM-DD`) or `null` for undated commissions. */
+  readonly commissionDate: string | null
+  /** 4-digit year key (`YYYY`) when dated, or `null` for undated commissions. */
+  readonly yearKey: string | null
+  /** Trimmed creator name, or `''` when anonymous. */
+  readonly creatorName: string
+  readonly partNumber: number | null
+  readonly description: string
+  readonly links: CommissionDisplayLinks
+  readonly image: OptimizedImageDescriptor | null
+}
+
+export interface ListingSectionProjection {
+  readonly kind: ListingViewMode
+  readonly sectionId: string
+  readonly titleId: string
+  readonly sectionHash: string
+  readonly titleHash: string
+  readonly displayName: string
+  readonly status?: CharacterStatus
+  readonly yearKey?: string
+  readonly commissionPublicIds: readonly string[]
+  readonly totalCommissions: number
+}
+
+export interface ListingViewImagePriority {
+  readonly priorityPublicId: string | null
+  readonly eagerPublicId: string | null
+}
+
+export interface ListingProjection {
+  readonly activeCharacterSections: readonly ListingSectionProjection[]
+  readonly archivedCharacterSections: readonly ListingSectionProjection[]
+  readonly timelineSections: readonly ListingSectionProjection[]
+  readonly archivedCharacterCount: number
+  readonly archivedCommissionCount: number
+  readonly totalPublicCommissions: number
+  readonly totalDatedCommissions: number
+  readonly imagePriority: Readonly<Record<ListingViewMode, ListingViewImagePriority>>
+}
+
+export interface ListingResult {
+  readonly viewMode: ListingViewMode
+  readonly hasActiveSearch: boolean
+  readonly matchedPublicIds: ReadonlySet<string> | null
+  readonly visibleSectionIds: ReadonlySet<string>
+  readonly matchedSectionIds: ReadonlySet<string>
+  readonly availableNavSectionIds: ReadonlySet<string>
+  readonly visibleActiveSectionCount: number
+  readonly visibleArchivedSectionCount: number
+  readonly visibleMatchedCount: number
+  readonly hiddenArchivedMatchedCount: number
+  readonly totalMatchedCount: number
+  readonly shouldAutoShowArchived: boolean
+  readonly showArchivedPlaceholder: boolean
+  readonly showArchivedDivider: boolean
+}
+
+export interface HomeDisplayCatalog {
+  readonly schemaVersion: typeof HOME_DISPLAY_CATALOG_SCHEMA_VERSION
+  readonly catalogVersion: string
+  readonly commissions: readonly CommissionDisplayModel[]
+  readonly projection: ListingProjection
+}
+
+export interface ListingLocaleStrings {
+  readonly anonymousCreator: string
+  readonly designLink: string
+  readonly sourceImageNotFound: string
+  readonly toBeAnnounced: string
+  readonly wantThis: string
+  readonly wantThisTitle: string
+  readonly wantThisRecorded: string
+  readonly wantThisRecordedTitle: string
+  readonly formatPartLabel: (partNumber: number) => string
+}
+
+export interface DerivedCommissionPresentation {
+  readonly formattedDate: string
+  readonly isoDate: string
+  readonly creatorLabel: string
+  readonly isAnonymousCreator: boolean
+  readonly partLabel: string | null
+  readonly quotedDescription: string | null
+  /** Copyright line shown by `ImageCopyrightNotice` (`data-commission-alt`). */
+  readonly copyrightText: string
+  /** Descriptive alt for the `<img>` (never repeats copyright text). */
+  readonly imageAlt: string
+  readonly entryHash: string
+}
+
+export interface CreateCommissionDisplayModelInput {
+  readonly publicId: string
+  readonly characterName: string
+  readonly characterStatus: CharacterStatus
+  readonly characterSectionId: string
+  readonly elementId: string
+  readonly legacyDateAnchorId?: string | null
+  readonly commissionDate: string | null | undefined
+  readonly creatorName: string | null | undefined
+  readonly partNumber: number | null | undefined
+  readonly description?: string | null
+  readonly links: readonly string[]
+  readonly designLink?: string | null
+  readonly image: OptimizedImageDescriptor | null
+}
+
+export interface DeriveListingResultInput {
+  readonly projection: ListingProjection
+  readonly viewMode: ListingViewMode
+  readonly archivedVisible: boolean
+  readonly hasActiveSearch: boolean
+  readonly matchedPublicIds: ReadonlySet<string> | null
+}
+
+export type ResolvedListingAnchor
+  = | {
+    readonly kind: 'section'
+    readonly sectionId: string
+    readonly elementId: string
+    readonly status?: CharacterStatus
+  }
+  | {
+    readonly kind: 'commission'
+    readonly publicId: string
+    readonly sectionId: string
+    readonly elementId: string
+    readonly legacyDateAnchorId: string | null
+    readonly characterStatus: CharacterStatus
+  }
+
+const LEGACY_COMMISSION_UUID_ANCHOR_PATTERN
+  = /^(.+)-commission-([\da-f]{8}-[\da-f]{4}-[1-8][\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12})$/i
+
+export const getCharacterTitleAnchorId = (sectionId: string): string => `title-${sectionId}`
+
+export const getTimelineYearSectionId = (yearKey: string): string => `timeline-year-${yearKey}`
+
+export const getTimelineYearTitleId = (yearKey: string): string => `title-${getTimelineYearSectionId(yearKey)}`
+
+export function buildLegacyUuidAnchorId(characterSectionId: string, publicId: string): string {
+  return `${characterSectionId}-commission-${publicId}`
+}
+
+export function buildLegacyDateAnchorId(
+  characterSectionId: string,
+  commissionDate: string | null | undefined,
+  elementId?: string,
+): string | null {
+  const trimmedDate = commissionDate?.trim() ?? ''
+  if (!trimmedDate)
+    return null
+
+  const compactDate = trimmedDate.replaceAll('-', '')
+  if (!compactDate)
+    return null
+
+  const candidate = `${characterSectionId}-${compactDate}`
+  if (elementId && candidate === elementId)
+    return null
+
+  return candidate
+}
+
+/**
+ * Deduplicates `<characterSectionId>-YYYYMMDD` legacy date anchors in caller order
+ * so only the first commission for each `(characterSectionId, YYYYMMDD)` owns the anchor.
+ */
+export function dedupeLegacyDateAnchors<
+  T extends {
+    readonly publicId: string
+    readonly characterSectionId: string
+    readonly commissionDate: string | null | undefined
+    readonly elementId: string
+  },
+>(entries: readonly T[]): Map<string, string | null> {
+  const seen = new Set<string>()
+  const anchors = new Map<string, string | null>()
+
+  for (const entry of entries) {
+    const candidate = buildLegacyDateAnchorId(
+      entry.characterSectionId,
+      entry.commissionDate,
+      entry.elementId,
+    )
+    if (candidate && !seen.has(candidate)) {
+      seen.add(candidate)
+      anchors.set(entry.publicId, candidate)
+    }
+    else {
+      anchors.set(entry.publicId, null)
+    }
+  }
+
+  return anchors
+}
+
+export function createCommissionDisplayModel(input: CreateCommissionDisplayModelInput): CommissionDisplayModel {
+  const normalizedDate = input.commissionDate?.trim() || null
+  const yearKey = normalizedDate
+    ? normalizedDate.slice(0, 4)
+    : null
+  const creatorName = input.creatorName?.trim() ?? ''
+  const selectedLinks = selectDisplayLinks({
+    links: [...input.links],
+    designLink: input.designLink,
+  })
+  const legacyDateAnchorId = input.legacyDateAnchorId !== undefined
+    ? input.legacyDateAnchorId
+    : buildLegacyDateAnchorId(input.characterSectionId, normalizedDate, input.elementId)
+
+  return {
+    publicId: input.publicId,
+    characterName: input.characterName,
+    characterStatus: input.characterStatus,
+    characterSectionId: input.characterSectionId,
+    elementId: input.elementId,
+    searchKey: buildCommissionSearchDomKey(input.characterSectionId, input.publicId),
+    legacyDateAnchorId,
+    commissionDate: normalizedDate,
+    yearKey,
+    creatorName,
+    partNumber: input.partNumber ?? null,
+    description: input.description ?? '',
+    links: {
+      mainLinks: selectedLinks.mainLinks,
+      designLink: selectedLinks.designLink,
+      hasPublishedLinks: selectedLinks.mainLinks.length > 0,
+    },
+    image: input.image,
+  }
+}
+
+export function deriveCommissionPresentation(
+  entry: Pick<
+    CommissionDisplayModel,
+    'characterName' | 'commissionDate' | 'yearKey' | 'creatorName' | 'partNumber' | 'description' | 'elementId'
+  >,
+  localeStrings: Pick<ListingLocaleStrings, 'anonymousCreator' | 'formatPartLabel'>,
+): DerivedCommissionPresentation {
+  const formattedDate = formatCommissionDate(entry.commissionDate)
+  // Derived from the validated display date so unparseable raw values never reach <time datetime>.
+  const isoDate = formattedDate.replaceAll('/', '-')
+  const trimmedCreator = entry.creatorName.trim()
+  const isAnonymousCreator = !trimmedCreator
+  const creatorLabel = trimmedCreator || localeStrings.anonymousCreator
+  const partLabel = entry.partNumber == null
+    ? null
+    : localeStrings.formatPartLabel(entry.partNumber)
+  const quotedDescription = entry.description
+    ? `"${entry.description}"`
+    : null
+  const year = entry.yearKey ?? (entry.commissionDate?.slice(0, 4) ?? '')
+  const copyrightText = year
+    ? `© ${year} ${creatorLabel} & Crystallize`
+    : `${creatorLabel} & Crystallize`
+  const imageAlt = buildCommissionImageAlt({
+    characterName: entry.characterName,
+    creatorLabel,
+    dateLabel: formattedDate,
+    partLabel,
+  })
+
+  return {
+    formattedDate,
+    isoDate,
+    creatorLabel,
+    isAnonymousCreator,
+    partLabel,
+    quotedDescription,
+    copyrightText,
+    imageAlt,
+    entryHash: `#${entry.elementId}`,
+  }
+}
+
+/**
+ * Resolves the 1st (`priority`) and 2nd (`eager`) visible commission images across an ordered
+ * list of sections, crossing group boundaries when an earlier section is empty or has only 1 item.
+ */
+export function resolveViewImagePriority(
+  sections: readonly ListingSectionProjection[],
+  hasImage: (publicId: string) => boolean,
+): ListingViewImagePriority {
+  let priorityPublicId: string | null = null
+  let eagerPublicId: string | null = null
+
+  for (const section of sections) {
+    for (const publicId of section.commissionPublicIds) {
+      if (!hasImage(publicId))
+        continue
+
+      if (priorityPublicId === null) {
+        priorityPublicId = publicId
+      }
+      else {
+        eagerPublicId = publicId
+        return { priorityPublicId, eagerPublicId }
+      }
+    }
+  }
+
+  return { priorityPublicId, eagerPublicId }
+}
+
+export function buildListingProjection(input: {
+  readonly activeCharacterSections: readonly ListingSectionProjection[]
+  readonly archivedCharacterSections: readonly ListingSectionProjection[]
+  readonly timelineSections: readonly ListingSectionProjection[]
+  readonly commissionsById: ReadonlyMap<string, Pick<CommissionDisplayModel, 'image'>>
+}): ListingProjection {
+  const hasImage = (publicId: string) => Boolean(input.commissionsById.get(publicId)?.image)
+  const archivedCharacterCount = input.archivedCharacterSections.length
+  const archivedCommissionCount = input.archivedCharacterSections.reduce(
+    (sum, section) => sum + section.totalCommissions,
+    0,
+  )
+  const activeCommissionCount = input.activeCharacterSections.reduce(
+    (sum, section) => sum + section.totalCommissions,
+    0,
+  )
+  const totalDatedCommissions = input.timelineSections.reduce(
+    (sum, section) => sum + section.totalCommissions,
+    0,
+  )
+
+  return {
+    activeCharacterSections: input.activeCharacterSections,
+    archivedCharacterSections: input.archivedCharacterSections,
+    timelineSections: input.timelineSections,
+    archivedCharacterCount,
+    archivedCommissionCount,
+    totalPublicCommissions: activeCommissionCount + archivedCommissionCount,
+    totalDatedCommissions,
+    imagePriority: {
+      // Only active character sections are visible on initial load; archived starts collapsed.
+      character: resolveViewImagePriority(input.activeCharacterSections, hasImage),
+      timeline: resolveViewImagePriority(input.timelineSections, hasImage),
+    },
+  }
+}
+
+export function indexCommissionsByPublicId(
+  commissions: readonly CommissionDisplayModel[],
+): ReadonlyMap<string, CommissionDisplayModel> {
+  return new Map(commissions.map(commission => [commission.publicId, commission] as const))
+}
+
+export function deriveListingResult({
+  projection,
+  viewMode,
+  archivedVisible,
+  hasActiveSearch,
+  matchedPublicIds,
+}: DeriveListingResultInput): ListingResult {
+  const visibleSectionIds = new Set<string>()
+  const matchedSectionIds = new Set<string>()
+  const availableNavSectionIds = new Set<string>()
+  const effectiveSearch = hasActiveSearch && matchedPublicIds !== null
+
+  if (viewMode === 'timeline') {
+    let visibleMatchedCount = 0
+
+    for (const section of projection.timelineSections) {
+      if (!effectiveSearch) {
+        visibleSectionIds.add(section.sectionId)
+        matchedSectionIds.add(section.sectionId)
+        availableNavSectionIds.add(section.sectionId)
+        visibleMatchedCount += section.totalCommissions
+        continue
+      }
+
+      let sectionMatches = 0
+      for (const publicId of section.commissionPublicIds) {
+        if (matchedPublicIds.has(publicId)) {
+          sectionMatches += 1
+        }
+      }
+
+      if (sectionMatches > 0) {
+        visibleSectionIds.add(section.sectionId)
+        matchedSectionIds.add(section.sectionId)
+        availableNavSectionIds.add(section.sectionId)
+        visibleMatchedCount += sectionMatches
+      }
+    }
+
+    return {
+      viewMode,
+      hasActiveSearch: effectiveSearch,
+      matchedPublicIds: effectiveSearch
+        ? matchedPublicIds
+        : null,
+      visibleSectionIds,
+      matchedSectionIds,
+      availableNavSectionIds,
+      visibleActiveSectionCount: visibleSectionIds.size,
+      visibleArchivedSectionCount: 0,
+      visibleMatchedCount,
+      hiddenArchivedMatchedCount: 0,
+      totalMatchedCount: visibleMatchedCount,
+      shouldAutoShowArchived: false,
+      showArchivedPlaceholder: false,
+      showArchivedDivider: false,
+    }
+  }
+
+  let visibleActiveSectionCount = 0
+  let visibleArchivedSectionCount = 0
+  let visibleMatchedCount = 0
+  let hiddenArchivedMatchedCount = 0
+  let totalMatchedCount = 0
+
+  for (const section of projection.activeCharacterSections) {
+    if (!effectiveSearch) {
+      visibleSectionIds.add(section.sectionId)
+      matchedSectionIds.add(section.sectionId)
+      availableNavSectionIds.add(section.sectionId)
+      visibleActiveSectionCount += 1
+      visibleMatchedCount += section.totalCommissions
+      totalMatchedCount += section.totalCommissions
+      continue
+    }
+
+    let sectionMatches = 0
+    for (const publicId of section.commissionPublicIds) {
+      if (matchedPublicIds.has(publicId)) {
+        sectionMatches += 1
+      }
+    }
+
+    if (sectionMatches > 0) {
+      visibleSectionIds.add(section.sectionId)
+      matchedSectionIds.add(section.sectionId)
+      availableNavSectionIds.add(section.sectionId)
+      visibleActiveSectionCount += 1
+      visibleMatchedCount += sectionMatches
+      totalMatchedCount += sectionMatches
+    }
+  }
+
+  for (const section of projection.archivedCharacterSections) {
+    if (!effectiveSearch) {
+      matchedSectionIds.add(section.sectionId)
+      // Clicking an archived character nav link expands archived, so idle links stay available.
+      availableNavSectionIds.add(section.sectionId)
+      totalMatchedCount += section.totalCommissions
+      if (archivedVisible) {
+        visibleSectionIds.add(section.sectionId)
+        visibleArchivedSectionCount += 1
+        visibleMatchedCount += section.totalCommissions
+      }
+      continue
+    }
+
+    let sectionMatches = 0
+    for (const publicId of section.commissionPublicIds) {
+      if (matchedPublicIds.has(publicId)) {
+        sectionMatches += 1
+      }
+    }
+
+    if (sectionMatches > 0) {
+      matchedSectionIds.add(section.sectionId)
+      availableNavSectionIds.add(section.sectionId)
+      totalMatchedCount += sectionMatches
+      if (archivedVisible) {
+        visibleSectionIds.add(section.sectionId)
+        visibleArchivedSectionCount += 1
+        visibleMatchedCount += sectionMatches
+      }
+      else {
+        hiddenArchivedMatchedCount += sectionMatches
+      }
+    }
+  }
+
+  const hasArchived = projection.archivedCharacterCount > 0
+  const shouldAutoShowArchived = effectiveSearch
+    && !archivedVisible
+    && visibleMatchedCount === 0
+    && hiddenArchivedMatchedCount > 0
+  const showArchivedPlaceholder = hasArchived
+    && !archivedVisible
+    && (!effectiveSearch || hiddenArchivedMatchedCount > 0)
+  const showArchivedDivider = hasArchived
+    && archivedVisible
+    && (!effectiveSearch || (visibleActiveSectionCount > 0 && visibleArchivedSectionCount > 0))
+
+  return {
+    viewMode,
+    hasActiveSearch: effectiveSearch,
+    matchedPublicIds: effectiveSearch
+      ? matchedPublicIds
+      : null,
+    visibleSectionIds,
+    matchedSectionIds,
+    availableNavSectionIds,
+    visibleActiveSectionCount,
+    visibleArchivedSectionCount,
+    visibleMatchedCount,
+    hiddenArchivedMatchedCount,
+    totalMatchedCount,
+    shouldAutoShowArchived,
+    showArchivedPlaceholder,
+    showArchivedDivider,
+  }
+}
+
+function decodeAnchorId(rawHashOrId: string): string {
+  const stripped = rawHashOrId.startsWith('#')
+    ? rawHashOrId.slice(1)
+    : rawHashOrId
+  if (!stripped)
+    return ''
+
+  try {
+    return decodeURIComponent(stripped)
+  }
+  catch {
+    return ''
+  }
+}
+
+/**
+ * Resolves any of the 7 supported public anchor formats against the active view's projection:
+ * `#<sectionId>`, `#title-<sectionId>`, `#<sectionId>-<shortHash>`,
+ * `#<sectionId>-commission-<uuid>` (with rename fallback by UUID),
+ * `#<sectionId>-YYYYMMDD`, `#timeline-year-YYYY`, `#title-timeline-year-YYYY`.
+ */
+export function resolveListingAnchor(
+  projection: ListingProjection,
+  commissionsById: ReadonlyMap<string, CommissionDisplayModel>,
+  viewMode: ListingViewMode,
+  rawHashOrId: string,
+): ResolvedListingAnchor | null {
+  const id = decodeAnchorId(rawHashOrId)
+  if (!id)
+    return null
+
+  const activeSections = viewMode === 'timeline'
+    ? projection.timelineSections
+    : [
+        ...projection.activeCharacterSections,
+        ...projection.archivedCharacterSections,
+      ]
+
+  for (const section of activeSections) {
+    if (section.sectionId === id) {
+      return {
+        kind: 'section',
+        sectionId: section.sectionId,
+        elementId: section.sectionId,
+        status: section.status,
+      }
+    }
+    if (section.titleId === id) {
+      return {
+        kind: 'section',
+        sectionId: section.sectionId,
+        elementId: section.titleId,
+        status: section.status,
+      }
+    }
+  }
+
+  const sectionByPublicId = new Map<string, string>()
+  for (const section of activeSections) {
+    for (const publicId of section.commissionPublicIds) {
+      sectionByPublicId.set(publicId, section.sectionId)
+    }
+  }
+
+  const toResolvedCommission = (entry: CommissionDisplayModel): ResolvedListingAnchor | null => {
+    const activeSectionId = sectionByPublicId.get(entry.publicId)
+    if (!activeSectionId)
+      return null
+
+    return {
+      kind: 'commission',
+      publicId: entry.publicId,
+      sectionId: activeSectionId,
+      elementId: entry.elementId,
+      legacyDateAnchorId: entry.legacyDateAnchorId,
+      characterStatus: entry.characterStatus,
+    }
+  }
+
+  // 1. Canonical short-hash anchor (`<sectionId>-<shortHash>`) or deduplicated legacy date anchor (`<sectionId>-YYYYMMDD`).
+  for (const publicId of sectionByPublicId.keys()) {
+    const entry = commissionsById.get(publicId)
+    if (!entry)
+      continue
+
+    if (entry.elementId === id || entry.legacyDateAnchorId === id) {
+      return toResolvedCommission(entry)
+    }
+  }
+
+  // 2. Legacy UUID anchor (`<sectionId>-commission-<uuid>`), preferring exact section+UUID match before rename fallback.
+  const legacyUuidMatch = LEGACY_COMMISSION_UUID_ANCHOR_PATTERN.exec(id)
+  if (legacyUuidMatch) {
+    const [, legacySectionId, rawUuid] = legacyUuidMatch
+    const normalizedUuid = rawUuid.toLowerCase()
+    let fallbackEntry: CommissionDisplayModel | null = null
+
+    for (const publicId of sectionByPublicId.keys()) {
+      const entry = commissionsById.get(publicId)
+      if (!entry || entry.publicId.toLowerCase() !== normalizedUuid)
+        continue
+
+      if (entry.characterSectionId === legacySectionId) {
+        return toResolvedCommission(entry)
+      }
+      fallbackEntry ??= entry
+    }
+
+    if (fallbackEntry) {
+      return toResolvedCommission(fallbackEntry)
+    }
+  }
+
+  return null
+}
+
+export function getHomeDisplayCatalogPath(catalogVersion: string): string {
+  return `/catalog/home-display-catalog.${encodeURIComponent(catalogVersion)}.json`
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null
+}
+
+function isViewPriority(value: unknown): value is ListingViewImagePriority {
+  if (!isRecord(value))
+    return false
+  const validPriority = value.priorityPublicId === null || typeof value.priorityPublicId === 'string'
+  const validEager = value.eagerPublicId === null || typeof value.eagerPublicId === 'string'
+  return validPriority && validEager
+}
+
+export function isValidHomeDisplayCatalog(
+  value: unknown,
+  expectedVersion?: string,
+): value is HomeDisplayCatalog {
+  if (!isRecord(value))
+    return false
+
+  if (value.schemaVersion !== HOME_DISPLAY_CATALOG_SCHEMA_VERSION)
+    return false
+
+  if (typeof value.catalogVersion !== 'string' || value.catalogVersion.length === 0)
+    return false
+
+  if (expectedVersion !== undefined && value.catalogVersion !== expectedVersion)
+    return false
+
+  if (!Array.isArray(value.commissions))
+    return false
+
+  if (!isRecord(value.projection))
+    return false
+
+  const { projection } = value
+  if (
+    !Array.isArray(projection.activeCharacterSections)
+    || !Array.isArray(projection.archivedCharacterSections)
+    || !Array.isArray(projection.timelineSections)
+    || !isRecord(projection.imagePriority)
+    || !isViewPriority(projection.imagePriority.character)
+    || !isViewPriority(projection.imagePriority.timeline)
+  ) {
+    return false
+  }
+
+  return true
+}
