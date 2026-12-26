@@ -77,8 +77,8 @@ vi.mock('./CharacterManagerDialog', () => ({
     : null,
 }))
 
-vi.mock('./KeywordReplacePopover', () => ({
-  KeywordReplacePopover: ({
+vi.mock('./KeywordReplaceDialog', () => ({
+  KeywordReplaceDialog: ({
     open,
     onComplete,
     onOpenChange,

@@ -1,4 +1,9 @@
 import type { DuplicateCommissionHint } from '../../lib/duplicateCommissionHints'
+import {
+  Collapsible,
+  CollapsiblePanel,
+  CollapsibleTrigger,
+} from '@commission-index/ui/collapsible'
 import { useState } from 'react'
 import { FloatingNotice } from '../FloatingNotice'
 
@@ -44,16 +49,18 @@ export function DuplicateCommissionNotice({ hints }: DuplicateCommissionNoticePr
 
   return (
     <FloatingNotice tone="warning" onDismiss={() => setDismissedSignature(signature)}>
-      <details>
-        <summary className="cursor-pointer rounded-sm tabular-nums font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gray-500 dark:focus-visible:outline-gray-400">
+      <Collapsible>
+        <CollapsibleTrigger className="cursor-pointer rounded-sm text-left tabular-nums font-medium pointer-coarse:min-h-11">
           {`${hints.length} possible duplicate ${hints.length === 1
             ? 'entry'
             : 'entries'}`}
           <span className="ml-2 text-xs underline underline-offset-2">Review</span>
-        </summary>
-        <p className="mt-2 text-xs text-inherit">Compare these records before saving.</p>
-        <DuplicateDetails hints={hints} />
-      </details>
+        </CollapsibleTrigger>
+        <CollapsiblePanel keepMounted>
+          <p className="mt-2 text-xs text-inherit">Compare these records before saving.</p>
+          <DuplicateDetails hints={hints} />
+        </CollapsiblePanel>
+      </Collapsible>
     </FloatingNotice>
   )
 }

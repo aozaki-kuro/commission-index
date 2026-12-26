@@ -2,10 +2,16 @@ import type { AdminCommissionSearchRow, CharacterRow, CommissionRow } from '@com
 import type { ReactNode } from 'react'
 import type { DiscardGuard } from '../components/edit/CommissionSheetDrawer'
 import type { AdminOverviewPayload } from '../lib/adminApi'
+import { Alert, AlertDescription } from '@commission-index/ui/alert'
 import { Button } from '@commission-index/ui/button'
+import {
+  Collapsible,
+  CollapsiblePanel,
+  CollapsibleTrigger,
+} from '@commission-index/ui/collapsible'
 import { Spinner } from '@commission-index/ui/spinner'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@commission-index/ui/tabs'
-import { IconPencil } from '@tabler/icons-react'
+import { IconChevronDown, IconPencil } from '@tabler/icons-react'
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { AdminBootstrapStatus } from '../components/AdminBootstrapStatus'
 import { commissionEditDrawerCache, loadCommissionEditDrawer } from '../components/edit/commissionEditDrawerLoader'
@@ -636,36 +642,45 @@ export function AdminOverviewPage() {
         </div>
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-gray-200 pt-4 text-caption dark:border-gray-800">
           <p className={hasPending ? 'text-amber-700 dark:text-amber-300' : 'text-gray-500 dark:text-gray-400'}>{hasPending ? 'Saved changes are waiting to be published.' : 'You can rebuild at any time.'}</p>
-          <details className="group w-full">
-            <summary className={`cursor-pointer rounded text-gray-500 ${focusOutlineClass} dark:text-gray-400`}>Connection details</summary>
-            <dl className="mt-3 space-y-2 break-words text-gray-600 dark:text-gray-300">
-              <div className="flex flex-wrap gap-x-2">
-                <dt>Connection:</dt>
-                <dd>
-                  {state.errorMessage
-                    ? 'Could not refresh data'
-                    : resolvedHealth
-                      ? resolvedHealth.status === 'ok'
-                        ? 'Connected'
-                        : 'Unavailable'
-                      : state.isLoading ? 'Checking…' : 'Unavailable'}
-                </dd>
-              </div>
-              <div className="flex flex-wrap gap-x-2">
-                <dt>API origin:</dt>
-                <dd className="min-w-0 break-all tabular-nums">{getAdminApiBaseUrl() || 'same-origin'}</dd>
-              </div>
-              {resolvedHealth?.message && (
-                <div>
-                  <dt className="sr-only">Health response</dt>
-                  <dd>{resolvedHealth.message}</dd>
+          <Collapsible className="w-full">
+            <CollapsibleTrigger className="group inline-flex items-center gap-1.5 rounded text-gray-500 transition-colors hover:text-gray-700 pointer-coarse:min-h-11 dark:text-gray-400 dark:hover:text-gray-200">
+              <span>Connection details</span>
+              <IconChevronDown
+                className="size-3.5 shrink-0 transition-transform duration-150 group-aria-expanded:rotate-180 motion-reduce:transition-none"
+                stroke={1.8}
+                aria-hidden="true"
+              />
+            </CollapsibleTrigger>
+            <CollapsiblePanel keepMounted>
+              <dl className="mt-3 space-y-2 break-words text-gray-600 dark:text-gray-300">
+                <div className="flex flex-wrap gap-x-2">
+                  <dt>Connection:</dt>
+                  <dd>
+                    {state.errorMessage
+                      ? 'Could not refresh data'
+                      : resolvedHealth
+                        ? resolvedHealth.status === 'ok'
+                          ? 'Connected'
+                          : 'Unavailable'
+                        : state.isLoading ? 'Checking…' : 'Unavailable'}
+                  </dd>
                 </div>
-              )}
-            </dl>
-            <Button type="button" variant="secondary" size="sm" onClick={reloadAll} disabled={state.isLoading} className="mt-3 min-w-28">
-              {state.isLoading ? 'Checking…' : 'Refresh data'}
-            </Button>
-          </details>
+                <div className="flex flex-wrap gap-x-2">
+                  <dt>API origin:</dt>
+                  <dd className="min-w-0 break-all tabular-nums">{getAdminApiBaseUrl() || 'same-origin'}</dd>
+                </div>
+                {resolvedHealth?.message && (
+                  <div>
+                    <dt className="sr-only">Health response</dt>
+                    <dd>{resolvedHealth.message}</dd>
+                  </div>
+                )}
+              </dl>
+              <Button type="button" variant="secondary" size="sm" onClick={reloadAll} disabled={state.isLoading} className="mt-3 min-w-28">
+                {state.isLoading ? 'Checking…' : 'Refresh data'}
+              </Button>
+            </CollapsiblePanel>
+          </Collapsible>
         </div>
       </section>
 
@@ -739,12 +754,17 @@ function AnalyticsPlaceholder({ status, hasOverview, overviewLoading, noun, onRe
   const Noun = noun.charAt(0).toUpperCase() + noun.slice(1)
   if (status === 'error') {
     return (
-      <div role="alert" className={`${placeholderStyles} flex flex-wrap items-center justify-between gap-3`}>
-        <p>{`Could not load visitor ${noun}.`}</p>
+      <Alert
+        variant="destructive"
+        className="flex-wrap items-center justify-between gap-3 px-4 py-6 text-sm"
+      >
+        <AlertDescription className="text-sm leading-relaxed opacity-100">
+          {`Could not load visitor ${noun}.`}
+        </AlertDescription>
         <Button type="button" variant="secondary" size="sm" onClick={onRetry} className="min-w-28">
           Try again
         </Button>
-      </div>
+      </Alert>
     )
   }
   return (

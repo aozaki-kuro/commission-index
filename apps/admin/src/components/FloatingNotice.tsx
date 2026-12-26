@@ -28,7 +28,7 @@ const pageToneClasses: Record<NoticeTone, string> = {
   warning: 'border-amber-300/80 text-amber-900 dark:border-amber-700/70 dark:text-amber-200',
 }
 
-const dialogAlertVariant: Record<NoticeTone, NonNullable<AlertProps['variant']>> = {
+const dialogAlertVariant: Record<NoticeTone, Exclude<NonNullable<AlertProps['variant']>, 'glass'>> = {
   neutral: 'default',
   success: 'success',
   error: 'destructive',
@@ -87,7 +87,8 @@ function PageNoticeCard({
   onDismiss?: () => void
 }) {
   return (
-    <div
+    <Alert
+      variant="glass"
       role={tone === 'error'
         ? 'alert'
         : 'status'}
@@ -96,13 +97,13 @@ function PageNoticeCard({
         : 'polite'}
       aria-atomic="true"
       className={cn(
-        'menu-glass pointer-events-auto flex min-h-0 max-w-full items-start gap-3 overflow-y-auto px-4 py-3 text-sm',
+        'pointer-events-auto min-h-0 max-w-full gap-3 overflow-y-auto px-4 py-3 text-sm',
         pageToneClasses[tone],
       )}
     >
       <div className="min-w-0 flex-1 break-words">{children}</div>
       {onDismiss && <DismissButton onDismiss={onDismiss} />}
-    </div>
+    </Alert>
   )
 }
 

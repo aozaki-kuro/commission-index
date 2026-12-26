@@ -49,12 +49,12 @@ import { SortableDivider } from './SortableDivider'
 const loadCharacterManagerDialog = () => import('./CharacterManagerDialog').then(m => ({ default: m.CharacterManagerDialog }))
 const loadCommissionCreateDrawer = () => import('../create/CommissionCreateDrawer').then(m => ({ default: m.CommissionCreateDrawer }))
 const loadCommissionEditDrawer = () => import('./CommissionEditDrawer').then(m => ({ default: m.CommissionEditDrawer }))
-const loadKeywordReplacePopover = () => import('./KeywordReplacePopover').then(m => ({ default: m.KeywordReplacePopover }))
+const loadKeywordReplaceDialog = () => import('./KeywordReplaceDialog').then(m => ({ default: m.KeywordReplaceDialog }))
 
 const CharacterManagerDialog = lazy(loadCharacterManagerDialog)
 const CommissionCreateDrawer = lazy(loadCommissionCreateDrawer)
 const CommissionEditDrawer = lazy(loadCommissionEditDrawer)
-const KeywordReplacePopover = lazy(loadKeywordReplacePopover)
+const KeywordReplaceDialog = lazy(loadKeywordReplaceDialog)
 
 type CommissionDrawerState
   = | { mode: 'closed' }
@@ -345,7 +345,7 @@ export function CommissionManager({
 
   const prefetchToolbarDialogs = useCallback(() => {
     void loadCharacterManagerDialog()
-    void loadKeywordReplacePopover()
+    void loadKeywordReplaceDialog()
   }, [])
 
   const prefetchEditDrawer = useCallback(() => {
@@ -856,7 +856,7 @@ export function CommissionManager({
 
       {hasOpenedKeywordReplace && (
         <Suspense fallback={null}>
-          <KeywordReplacePopover
+          <KeywordReplaceDialog
             open={isKeywordReplaceOpen}
             onOpenChange={setIsKeywordReplaceOpen}
             commissionSearchRows={currentSearchRows}

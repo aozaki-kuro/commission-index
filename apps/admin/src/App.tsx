@@ -1,4 +1,5 @@
 import type { ErrorInfo, ReactNode } from 'react'
+import { Alert, AlertDescription, AlertTitle } from '@commission-index/ui/alert'
 import { Button } from '@commission-index/ui/button'
 import { Component, lazy, startTransition, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { loadAliasesPage, loadEditPage, loadOverviewPage, loadSuggestionPage } from './app/routePreload'
@@ -71,17 +72,17 @@ export class RouteLoadBoundary extends Component<RouteLoadBoundaryProps, RouteLo
   render() {
     if (this.state.error) {
       return (
-        <section
-          role="alert"
-          className="space-y-4 rounded-2xl border border-red-200 bg-card p-6 dark:border-red-900"
+        <Alert
+          variant="destructive"
+          className="flex-col items-start gap-4 rounded-2xl border-red-200 bg-card p-6 text-gray-900 dark:border-red-900 dark:bg-card dark:text-gray-100"
         >
           <div className="space-y-1">
-            <h2 className="text-sm font-semibold text-gray-900 dark:text-gray-100">
+            <AlertTitle role="heading" aria-level={2} className="text-sm font-semibold text-gray-900 dark:text-gray-100">
               This page could not be loaded.
-            </h2>
-            <p className="text-sm text-gray-600 dark:text-gray-300">
+            </AlertTitle>
+            <AlertDescription className="text-sm text-gray-600 opacity-100 dark:text-gray-300">
               Reload the admin app to retry the page module.
-            </p>
+            </AlertDescription>
           </div>
           <Button
             type="button"
@@ -90,7 +91,7 @@ export class RouteLoadBoundary extends Component<RouteLoadBoundaryProps, RouteLo
           >
             Reload admin
           </Button>
-        </section>
+        </Alert>
       )
     }
 

@@ -7,6 +7,7 @@ import type { ChangeEvent, DragEvent, ReactNode } from 'react'
 import type { FormState } from '../../lib/formState'
 import type { CropEditorState } from '../../lib/imageCrop'
 import { Button } from '@commission-index/ui/button'
+import { DialogFooter } from '@commission-index/ui/dialog'
 import { IconCrop, IconPhotoUp } from '@tabler/icons-react'
 import { useActionState, useEffect, useMemo, useRef, useState } from 'react'
 import { useSourceImagePicker } from '../../hooks/useSourceImagePicker'
@@ -16,7 +17,6 @@ import { addCommissionAction } from '../../lib/adminActions'
 import {
   buildCommissionDraftSnapshot,
   preventNativeFormReset,
-  previewActionButtonStyles,
 } from '../../lib/commissionDraft'
 import {
   buildFileNameSegmentContext,
@@ -55,6 +55,9 @@ interface AddCommissionFormProps {
   onDirtyChange?: (isDirty: boolean) => void
   onCreated?: (characterId: number) => void
 }
+
+const previewOverlayButtonClassName
+  = 'rounded-full border-white/20 bg-black/55 text-white hover:bg-black/70 hover:text-white focus-visible:outline-white pointer-coarse:size-11 dark:text-white dark:hover:bg-black/70 dark:hover:text-white dark:focus-visible:outline-white'
 
 function hasDraggedFiles(event: DragEvent) {
   return event.dataTransfer.types.includes('Files')
@@ -471,28 +474,32 @@ export function AddCommissionForm({
                   <div className="absolute right-3 bottom-3 flex items-center gap-2">
                     {sourceFile
                       ? (
-                          <button
+                          <Button
                             type="button"
+                            variant="ghost"
+                            size="icon"
                             onClick={() => setPendingCropFile(sourceFile)}
                             disabled={pendingCropFile !== null || isInspectingImage || isSaving}
                             aria-label="Edit image"
                             title="Edit image"
-                            className={previewActionButtonStyles}
+                            className={previewOverlayButtonClassName}
                           >
                             <IconCrop className="size-4" stroke={1.8} aria-hidden="true" />
-                          </button>
+                          </Button>
                         )
                       : null}
-                    <button
+                    <Button
                       type="button"
+                      variant="ghost"
+                      size="icon"
                       onClick={openFilePicker}
                       disabled={pendingCropFile !== null || isInspectingImage || isSaving}
                       aria-label="Replace image"
                       title="Replace image"
-                      className={previewActionButtonStyles}
+                      className={previewOverlayButtonClassName}
                     >
                       <IconPhotoUp className="size-4" stroke={1.8} aria-hidden="true" />
-                    </button>
+                    </Button>
                   </div>
                 </SourceImagePreview>
               )
@@ -592,13 +599,7 @@ export function AddCommissionForm({
           )
         : null}
 
-      <footer className="
-        flex shrink-0 flex-wrap items-center justify-end gap-2 sm:gap-3 border-t
-        border-gray-200 px-5 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))]
-        dark:border-gray-800
-        sm:pb-4
-      "
-      >
+      <DialogFooter className="flex-row flex-wrap items-center justify-end gap-2 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:gap-3 sm:pb-4">
         {onCancel
           ? (
               <Button
@@ -612,7 +613,7 @@ export function AddCommissionForm({
             )
           : null}
         <SubmitButton disabled={bootstrapState !== 'ready' || isInspectingImage}>Save commission</SubmitButton>
-      </footer>
+      </DialogFooter>
 
       {pendingCropFile
         ? (

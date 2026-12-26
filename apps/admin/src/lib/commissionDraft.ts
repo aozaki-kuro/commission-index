@@ -29,15 +29,8 @@ export function buildCommissionDraftSnapshot(draft: {
   ])
 }
 
-export const previewActionButtonStyles = `
-  inline-flex size-11 items-center justify-center rounded-full border
-  border-white/20 bg-black/55 text-white transition-colors hover:bg-black/70
-  focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white
-  disabled:cursor-not-allowed disabled:opacity-50
-`
-
-// React 19 calls form.reset() after a form action settles; Radix Select listens to the native
-// `reset` event on its associated form and reverts controlled values back to initialValueRef.
+// React 19 calls form.reset() after a form action settles; Base UI controls and native inputs
+// listening to the form's `reset` event would otherwise revert controlled values on submit.
 export function preventNativeFormReset(form: HTMLFormElement | null) {
   if (!form) {
     return

@@ -3,7 +3,12 @@ import { act, createElement, useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { buildWorkGroupOptions, getDefaultPartNumber } from '../../lib/commissionWorkGroups'
 import { createDomHarness, setInputValue } from '../../test/domHarness'
-import { CommissionCharacterField, CommissionDateField, CommissionWorkGroupField } from './CommissionFormFields'
+import {
+  CommissionCharacterField,
+  CommissionDateField,
+  CommissionHiddenSwitch,
+  CommissionWorkGroupField,
+} from './CommissionFormFields'
 
 function PartingHarness({ initialGroup = '', initialPart = '' }: { initialGroup?: string, initialPart?: string }) {
   const [value, setValue] = useState(initialGroup)
@@ -169,5 +174,32 @@ describe('commission form fields', () => {
     )
     expect(dom.container.querySelector('[role="combobox"]')?.textContent).toBe(trigger.textContent)
     expect(dom.container.querySelector<HTMLButtonElement>('[role="combobox"]')?.disabled).toBe(false)
+  })
+
+  it('exposes Hidden control as an accessible switch and submits FormData hidden=on only when checked', async () => {
+    function HiddenSwitchHarness() {
+      const [isHidden, setIsHidden] = useState(false)
+      return (
+        <form>
+          <CommissionHiddenSwitch isHidden={isHidden} onChange={setIsHidden} />
+        </form>
+      )
+    }
+
+    await dom.render(<HiddenSwitchHarness />)
+    const hiddenSwitch = dom.container.querySelector<HTMLElement>('[role="switch"]')!
+    expect(hiddenSwitch).not.toBeNull()
+    expect(dom.container.querySelector('#commission-hidden')).not.toBeNull()
+    expect(hiddenSwitch.getAttribute('aria-label')).toBe('Hide commission from public list')
+    expect(hiddenSwitch.getAttribute('aria-checked')).toBe('false')
+    expect(new FormData(dom.container.querySelector('form')!).get('hidden')).toBeNull()
+
+    await act(async () => hiddenSwitch.click())
+    expect(hiddenSwitch.getAttribute('aria-checked')).toBe('true')
+    expect(new FormData(dom.container.querySelector('form')!).get('hidden')).toBe('on')
+
+    await act(async () => hiddenSwitch.click())
+    expect(hiddenSwitch.getAttribute('aria-checked')).toBe('false')
+    expect(new FormData(dom.container.querySelector('form')!).get('hidden')).toBeNull()
   })
 })

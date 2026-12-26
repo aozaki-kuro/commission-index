@@ -4,11 +4,13 @@ import { Button } from '@commission-index/ui/button'
 import { FieldLabel } from '@commission-index/ui/field'
 import { Input } from '@commission-index/ui/input'
 import { Skeleton } from '@commission-index/ui/skeleton'
+import { tabsListVariants, tabsTriggerVariants } from '@commission-index/ui/tabs'
 import { IconSparkles } from '@tabler/icons-react'
 import { lazy, Suspense, useActionState, useDeferredValue, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useHasOpened } from '../hooks/useHasOpened'
 import { useToast } from '../hooks/useToast'
 import { suggestAdminAliases } from '../lib/adminApi'
+import { cn } from '../lib/cn'
 import { notifyDataUpdate } from '../lib/dataUpdateSignal'
 import { INITIAL_FORM_STATE } from '../lib/formState'
 import { markPendingRebuild } from '../lib/pendingRebuildSignal'
@@ -45,18 +47,6 @@ interface AliasPanelProps {
 }
 
 const ALIAS_GRID_CLASSES = 'grid grid-cols-1 gap-x-6 @min-[54rem]/aliases:grid-cols-2 @min-[82rem]/aliases:grid-cols-3'
-
-const activeFilterButtonClassName = [
-  'rounded-md bg-white text-gray-950 shadow-xs hover:bg-white hover:text-gray-950',
-  'aria-pressed:bg-white aria-pressed:text-gray-950',
-  'dark:bg-gray-900 dark:text-gray-100 dark:hover:bg-gray-900 dark:hover:text-gray-100',
-  'dark:aria-pressed:bg-gray-900 dark:aria-pressed:text-gray-100',
-].join(' ')
-
-const inactiveFilterButtonClassName = [
-  'rounded-md text-gray-600 hover:bg-transparent hover:text-gray-900',
-  'dark:text-gray-400 dark:hover:bg-transparent dark:hover:text-gray-100',
-].join(' ')
 
 export function AliasPanel({
   rows,
@@ -356,36 +346,34 @@ export function AliasPanel({
           <div
             role="group"
             aria-label="Filter entries"
-            className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-gray-200/90 bg-gray-100/80 p-0.5 dark:border-gray-800 dark:bg-white/6"
+            className={cn(tabsListVariants({ variant: 'segmented' }), 'flex-wrap')}
           >
-            <Button
+            <button
               type="button"
-              variant="ghost"
-              size="sm"
               aria-pressed={!missingOnly}
+              data-active={!missingOnly
+                ? ''
+                : undefined}
               disabled={isLoading || isUnavailable}
               onClick={() => setMissingOnly(false)}
-              className={!missingOnly
-                ? activeFilterButtonClassName
-                : inactiveFilterButtonClassName}
+              className={tabsTriggerVariants({ variant: 'segmented', size: 'sm' })}
             >
               All
-            </Button>
-            <Button
+            </button>
+            <button
               type="button"
-              variant="ghost"
-              size="sm"
               aria-pressed={missingOnly}
+              data-active={missingOnly
+                ? ''
+                : undefined}
               disabled={isLoading || isUnavailable}
               onClick={() => setMissingOnly(true)}
-              className={`tabular-nums ${missingOnly
-                ? activeFilterButtonClassName
-                : inactiveFilterButtonClassName}`}
+              className={cn(tabsTriggerVariants({ variant: 'segmented', size: 'sm' }), 'tabular-nums')}
             >
               {isLoading || isUnavailable
                 ? 'Missing'
                 : `Missing (${missingBaselineCount})`}
-            </Button>
+            </button>
           </div>
           <span className="tabular-nums text-caption text-gray-500 dark:text-gray-400" aria-live="polite">
             {changedRows.length > 0

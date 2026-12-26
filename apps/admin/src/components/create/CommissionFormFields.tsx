@@ -11,6 +11,11 @@ import {
 import { Checkbox } from '@commission-index/ui/checkbox'
 import { Field, FieldDescription, FieldLabel } from '@commission-index/ui/field'
 import { Input } from '@commission-index/ui/input'
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+} from '@commission-index/ui/input-group'
 import { Popover, PopoverContent, PopoverTrigger } from '@commission-index/ui/popover'
 import {
   Select,
@@ -19,6 +24,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@commission-index/ui/select'
+import { Switch } from '@commission-index/ui/switch'
 import { Textarea } from '@commission-index/ui/textarea'
 import { IconCalendar } from '@tabler/icons-react'
 import { useMemo, useRef, useState } from 'react'
@@ -144,8 +150,8 @@ export function CommissionDateField({
       <FieldLabel htmlFor="create-commission-date">
         Delivery date
       </FieldLabel>
-      <div className="flex min-w-0">
-        <Input
+      <InputGroup className="h-9 items-center pointer-coarse:min-h-11">
+        <InputGroupInput
           ref={dateInputRef}
           id="create-commission-date"
           type="text"
@@ -163,17 +169,19 @@ export function CommissionDateField({
               getCommissionDateValidityMessage(event.currentTarget.value),
             )
           }}
-          className="min-w-0 rounded-r-none border-r-0 tabular-nums"
+          className="h-full min-h-0 tabular-nums pointer-coarse:min-h-0"
           aria-describedby="create-commission-date-hint"
         />
-        <CommissionDatePicker
-          value={value}
-          onSelect={(dateValue) => {
-            dateInputRef.current?.setCustomValidity(getCommissionDateValidityMessage(dateValue))
-            onChange(dateValue)
-          }}
-        />
-      </div>
+        <InputGroupAddon align="inline-end" className="h-full self-stretch border-l border-gray-200/90 p-0 dark:border-gray-700/90">
+          <CommissionDatePicker
+            value={value}
+            onSelect={(dateValue) => {
+              dateInputRef.current?.setCustomValidity(getCommissionDateValidityMessage(dateValue))
+              onChange(dateValue)
+            }}
+          />
+        </InputGroupAddon>
+      </InputGroup>
       <FieldDescription id="create-commission-date-hint">
         Use YYYY-MM-DD.
       </FieldDescription>
@@ -210,11 +218,11 @@ function CommissionDatePicker({ value, onSelect }: CommissionDatePickerProps) {
         render={(
           <Button
             type="button"
-            variant="outline"
+            variant="ghost"
             size="icon"
             aria-label="Choose delivery date"
             aria-haspopup="dialog"
-            className="rounded-l-none rounded-r-lg focus-visible:z-10"
+            className="h-full w-9 rounded-l-none rounded-r-[calc(var(--radius-lg)-1px)] text-gray-700 focus-visible:z-10 pointer-coarse:-my-px pointer-coarse:size-11 dark:text-gray-200"
           />
         )}
       >
@@ -498,7 +506,7 @@ export function CommissionHiddenSwitch({
 }: CommissionHiddenSwitchProps) {
   return (
     <label className="flex min-h-9 cursor-pointer items-center gap-2.5 text-sm font-medium text-gray-700 select-none pointer-coarse:min-h-11 dark:text-gray-200">
-      <Checkbox
+      <Switch
         id="commission-hidden"
         name="hidden"
         checked={isHidden}

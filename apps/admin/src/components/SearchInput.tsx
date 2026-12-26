@@ -1,6 +1,11 @@
 import type { InputProps } from '@commission-index/ui/input'
 import { Button } from '@commission-index/ui/button'
 import { Input } from '@commission-index/ui/input'
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+} from '@commission-index/ui/input-group'
 import { IconSearch, IconX } from '@tabler/icons-react'
 import { cn } from '../lib/cn'
 
@@ -34,26 +39,14 @@ export function SearchInput({
   ...inputProps
 }: SearchInputProps) {
   const hasChrome = showIcon || onClear !== undefined || resultCount !== null
+  const hasEndAddon = resultCount !== null || Boolean(onClear && value)
 
-  const input = (
-    <Input
-      {...inputProps}
-      id={id}
-      type="search"
-      value={value}
-      onChange={event => onValueChange(event.target.value)}
-      onKeyDown={(event) => {
-        if (preventEnterSubmit && event.key === 'Enter') {
-          event.preventDefault()
-        }
-        onKeyDown?.(event)
-      }}
-      className={cn(
-        hasChrome && 'pr-16 pl-9 [&::-webkit-search-cancel-button]:hidden',
-        className,
-      )}
-    />
-  )
+  const handleKeyDown: SearchInputProps['onKeyDown'] = (event) => {
+    if (preventEnterSubmit && event.key === 'Enter') {
+      event.preventDefault()
+    }
+    onKeyDown?.(event)
+  }
 
   const srLabel = label && id
     ? (
@@ -67,45 +60,79 @@ export function SearchInput({
     return (
       <>
         {srLabel}
-        {input}
+        <Input
+          {...inputProps}
+          id={id}
+          type="search"
+          value={value}
+          onChange={event => onValueChange(event.target.value)}
+          onKeyDown={handleKeyDown}
+          className={className}
+        />
       </>
     )
   }
 
   return (
-    <div className={wrapperClassName ?? 'relative min-w-0'}>
+    <InputGroup
+      className={cn(
+        'h-9 items-center pointer-coarse:min-h-11',
+        wrapperClassName,
+      )}
+    >
       {srLabel}
       {showIcon && (
-        <IconSearch
-          className="
-            pointer-events-none absolute top-1/2 left-3 size-4
-            -translate-y-1/2 text-gray-400 dark:text-gray-500
-          "
-          stroke={1.8}
-          aria-hidden="true"
-        />
+        <InputGroupAddon
+          align="inline-start"
+          className="pointer-events-none text-gray-400 dark:text-gray-500"
+        >
+          <IconSearch className="size-4" stroke={1.8} aria-hidden="true" />
+        </InputGroupAddon>
       )}
-      {input}
-      {onClear && value
-        ? (
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-xs"
-              onClick={onClear}
-              aria-label={clearLabel}
-              className="absolute top-1/2 right-1 -translate-y-1/2 text-gray-500 pointer-coarse:right-0 pointer-coarse:size-11 dark:text-gray-400"
+      <InputGroupInput
+        {...inputProps}
+        id={id}
+        type="search"
+        value={value}
+        onChange={event => onValueChange(event.target.value)}
+        onKeyDown={handleKeyDown}
+        className={cn(
+          'h-full min-h-0 pointer-coarse:min-h-0 [&::-webkit-search-cancel-button]:hidden',
+          showIcon && 'pl-2',
+          hasEndAddon && 'pr-1.5',
+          className,
+        )}
+      />
+      {hasEndAddon && (
+        <InputGroupAddon
+          align="inline-end"
+          className="gap-1 pr-1 pointer-coarse:pr-0"
+        >
+          {resultCount !== null && (
+            <span
+              aria-live="polite"
+              className="pointer-events-none px-1 text-caption tabular-nums text-gray-500 dark:text-gray-400"
             >
-              <IconX className="size-3.5" stroke={1.8} aria-hidden="true" />
-            </Button>
-          )
-        : null}
-      {resultCount !== null && (
-        <span aria-live="polite" className="pointer-events-none absolute top-1/2 right-9 -translate-y-1/2 text-caption tabular-nums text-gray-500 pointer-coarse:right-11 dark:text-gray-400">
-          {resultCount}
-          <span className="sr-only">{resultCountSrSuffix}</span>
-        </span>
+              {resultCount}
+              <span className="sr-only">{resultCountSrSuffix}</span>
+            </span>
+          )}
+          {onClear && value
+            ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  onClick={onClear}
+                  aria-label={clearLabel}
+                  className="text-gray-500 pointer-coarse:-my-px pointer-coarse:size-11 dark:text-gray-400"
+                >
+                  <IconX className="size-3.5" stroke={1.8} aria-hidden="true" />
+                </Button>
+              )
+            : null}
+        </InputGroupAddon>
       )}
-    </div>
+    </InputGroup>
   )
 }

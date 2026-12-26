@@ -8,6 +8,7 @@ import {
   DialogCloseButton,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from '@commission-index/ui/dialog'
@@ -23,7 +24,7 @@ import {
 import { parseCommissionLinks } from '../../lib/popularCommissions'
 import { DialogNoticeSlot, FloatingNotice, FloatingNoticeProvider } from '../FloatingNotice'
 
-interface KeywordReplacePopoverProps {
+interface KeywordReplaceDialogProps {
   commissionSearchRows: AdminCommissionSearchRow[]
   onComplete: () => void
   onOpenChange: (open: boolean) => void
@@ -84,13 +85,13 @@ function computeReplacement(
   return currentKeyword.replace(regex, () => replacement)
 }
 
-export function KeywordReplacePopover({
+export function KeywordReplaceDialog({
   commissionSearchRows,
   onComplete,
   onOpenChange,
   open,
   returnFocusRef,
-}: KeywordReplacePopoverProps) {
+}: KeywordReplaceDialogProps) {
   const toast = useToast()
   const [findTerm, setFindTerm] = useState('')
   const [replaceTerm, setReplaceTerm] = useState('')
@@ -308,7 +309,7 @@ export function KeywordReplacePopover({
           </div>
           <DialogNoticeSlot />
           {error && <FloatingNotice tone="error" onDismiss={() => setError(null)}>{error}</FloatingNotice>}
-          <footer className="flex shrink-0 items-center justify-end gap-3 border-t border-gray-200 px-5 py-4 dark:border-gray-800">
+          <DialogFooter className="flex-row items-center justify-end gap-3 py-4">
             <DialogClose
               render={(
                 <Button
@@ -331,7 +332,7 @@ export function KeywordReplacePopover({
                 ? `Saving ${progress?.current ?? 0}/${progress?.total ?? matchesWithPreview.length}`
                 : 'Replace all'}
             </Button>
-          </footer>
+          </DialogFooter>
         </FloatingNoticeProvider>
       </DialogContent>
     </Dialog>
