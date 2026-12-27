@@ -5,10 +5,13 @@ import {
   ensureHomeSearchEntriesPromise,
   getCachedHomeSearchEntries,
   getHomeSearchIndexError,
+  isHomeSearchEntriesUnverifiedFallback,
   loadHomeSearchEntriesSafe,
   parseHomeSearchEntries,
   resetHomeSearchEntriesCache,
   retryHomeSearchEntries,
+  revalidateHomeSearchEntries,
+  SearchIndexVersionMismatchError,
 } from './commissionSearchDeferred'
 
 const PUBLIC_ID_1 = '00000000-0000-4000-8000-000000000001'
@@ -196,7 +199,7 @@ describe('commissionSearchDeferred', () => {
     expect(getHomeSearchIndexError()).toBeNull()
 
     const cachedResult = await loadHomeSearchEntriesSafe()
-    expect(cachedResult).toEqual({ status: 'ready', entries: a })
+    expect(cachedResult).toEqual({ status: 'ready', entries: a, isUnverifiedFallback: true })
   })
 
   it('rejects 404 fallback entries whose publicId set does not match the active catalog instead of mixing releases', async () => {
@@ -271,5 +274,148 @@ describe('commissionSearchDeferred', () => {
       expect(recoveredResult.entries[0].publicId).toBe(PUBLIC_ID_1)
     }
     expect(getCachedHomeSearchEntries()).toHaveLength(1)
+    expect(isHomeSearchEntriesUnverifiedFallback()).toBe(false)
+  })
+
+  it('tracks unverified 404 fallback entries loaded before catalog hydration and clears cache on mismatch revalidation', async () => {
+    document.body.innerHTML = '<div id="--------Commissions--------" data-search-index-version="v1"></div>'
+
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url.endsWith('v1.json')) {
+        return { ok: false, status: 404 }
+      }
+      if (url.endsWith('/home-search-version.json')) {
+        return {
+          ok: true,
+          json: async () => ({ v: 'v2' }),
+        }
+      }
+      return {
+        ok: true,
+        json: async () => [
+          {
+            publicId: PUBLIC_ID_1,
+            domKey: `alpha::${PUBLIC_ID_1}`,
+            sectionId: 'alpha',
+            status: 'active',
+            yearKey: '2025',
+            searchText: 'Alpha',
+          },
+          {
+            publicId: PUBLIC_ID_2,
+            domKey: `beta::${PUBLIC_ID_2}`,
+            sectionId: 'beta',
+            status: 'archived',
+            yearKey: '2024',
+            searchText: 'Beta from newer deploy',
+          },
+        ],
+      }
+    }))
+
+    // Loaded via 404 fallback while catalog is still hydrating (expectedPublicIds unavailable).
+    const initialResult = await loadHomeSearchEntriesSafe({ expectedPublicIds: null })
+    expect(initialResult.status).toBe('ready')
+    if (initialResult.status === 'ready') {
+      expect(initialResult.isUnverifiedFallback).toBe(true)
+      expect(initialResult.entries).toHaveLength(2)
+    }
+    expect(isHomeSearchEntriesUnverifiedFallback()).toBe(true)
+
+    // Matching catalog revalidation promotes cache to verified without clearing it.
+    expect(revalidateHomeSearchEntries(new Set([PUBLIC_ID_1, PUBLIC_ID_2]))).toEqual({ ok: true })
+    expect(isHomeSearchEntriesUnverifiedFallback()).toBe(false)
+    expect(getCachedHomeSearchEntries()).toHaveLength(2)
+
+    // Mismatched catalog revalidation clears both cache and fallback flag and surfaces mismatch error.
+    const mismatch = revalidateHomeSearchEntries(new Set([PUBLIC_ID_1]))
+    expect(mismatch.ok).toBe(false)
+    if (!mismatch.ok) {
+      expect(mismatch.error).toBeInstanceOf(SearchIndexVersionMismatchError)
+    }
+    expect(getCachedHomeSearchEntries()).toBeNull()
+    expect(isHomeSearchEntriesUnverifiedFallback()).toBe(false)
+    expect(getHomeSearchIndexError()).toBeInstanceOf(SearchIndexVersionMismatchError)
+  })
+
+  it('clears a non-empty incompatible cache on retryHomeSearchEntries and re-fetches cleanly', async () => {
+    document.body.innerHTML = '<div id="--------Commissions--------" data-search-index-version="v1"></div>'
+
+    let fetchCount = 0
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url.endsWith('v1.json')) {
+        return { ok: false, status: 404 }
+      }
+      if (url.endsWith('/home-search-version.json')) {
+        return {
+          ok: true,
+          json: async () => ({
+            v: fetchCount === 0
+              ? 'v2-skewed'
+              : 'v2-aligned',
+          }),
+        }
+      }
+      fetchCount += 1
+      return {
+        ok: true,
+        json: async () => fetchCount === 1
+          ? [
+              {
+                publicId: PUBLIC_ID_1,
+                domKey: `alpha::${PUBLIC_ID_1}`,
+                sectionId: 'alpha',
+                status: 'active',
+                yearKey: '2025',
+                searchText: 'Alpha',
+              },
+              {
+                publicId: PUBLIC_ID_2,
+                domKey: `beta::${PUBLIC_ID_2}`,
+                sectionId: 'beta',
+                status: 'archived',
+                yearKey: '2024',
+                searchText: 'Beta skewed',
+              },
+            ]
+          : [
+              {
+                publicId: PUBLIC_ID_1,
+                domKey: `alpha::${PUBLIC_ID_1}`,
+                sectionId: 'alpha',
+                status: 'active',
+                yearKey: '2025',
+                searchText: 'Alpha',
+              },
+            ],
+      }
+    }))
+
+    // Populate a non-empty unverified fallback cache first.
+    const first = await loadHomeSearchEntriesSafe()
+    expect(first.status).toBe('ready')
+    expect(getCachedHomeSearchEntries()).toHaveLength(2)
+
+    // Calling retryHomeSearchEntries MUST clear the non-empty cache and re-fetch from network.
+    const retried = await retryHomeSearchEntries({
+      expectedPublicIds: new Set([PUBLIC_ID_1]),
+    })
+    expect(fetchCount).toBe(2)
+    expect(retried.status).toBe('ready')
+    if (retried.status === 'ready') {
+      expect(retried.isUnverifiedFallback).toBe(false)
+      expect(retried.entries).toHaveLength(1)
+      expect(retried.entries[0].publicId).toBe(PUBLIC_ID_1)
+    }
+    expect(getCachedHomeSearchEntries()).toHaveLength(1)
+
+    // Even when a cached entry exists, calling ensureHomeSearchEntriesPromise with a mismatched
+    // expectedPublicIds set clears both cache and in-flight promise immediately.
+    await expect(
+      ensureHomeSearchEntriesPromise({
+        expectedPublicIds: new Set([PUBLIC_ID_2]),
+      }),
+    ).rejects.toBeInstanceOf(SearchIndexVersionMismatchError)
+    expect(getCachedHomeSearchEntries()).toBeNull()
   })
 })

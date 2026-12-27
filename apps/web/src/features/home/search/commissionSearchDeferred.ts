@@ -32,13 +32,21 @@ export interface LoadHomeSearchEntriesOptions {
 }
 
 export type SearchIndexLoadResult
-  = | { readonly status: 'ready', readonly entries: CommissionSearchEntrySource[] }
-    | {
-      readonly status: 'error'
-      readonly error: Error
-      readonly kind: SearchIndexLoadErrorKind
-      readonly retryable: true
-    }
+  = | {
+    readonly status: 'ready'
+    readonly entries: CommissionSearchEntrySource[]
+    readonly isUnverifiedFallback: boolean
+  }
+  | {
+    readonly status: 'error'
+    readonly error: Error
+    readonly kind: SearchIndexLoadErrorKind
+    readonly retryable: true
+  }
+
+export type SearchIndexRevalidationResult
+  = | { readonly ok: true }
+    | { readonly ok: false, readonly error: SearchIndexVersionMismatchError }
 
 export class SearchIndexVersionMismatchError extends Error {
   readonly kind: SearchIndexLoadErrorKind = 'version-mismatch'
@@ -78,13 +86,20 @@ function buildHomeSearchIndexUrl(version: string | null = readHomeSearchIndexVer
   return `/search/home-search-entries.${version}.json`
 }
 
-let cachedHomeSearchEntries: CommissionSearchEntrySource[] | null = null
-let homeSearchEntriesPromise: Promise<LoadedSearchEntries> | null = null
-let lastHomeSearchIndexError: Error | null = null
-
 interface LoadedSearchEntries {
   entries: CommissionSearchEntrySource[]
   fromFallback: boolean
+}
+
+let cachedHomeSearchEntries: CommissionSearchEntrySource[] | null = null
+let cachedFromUnverifiedFallback = false
+let inFlightHomeSearchEntriesPromise: Promise<LoadedSearchEntries> | null = null
+let lastHomeSearchIndexError: Error | null = null
+
+function clearSearchEntriesCacheAndInFlight(): void {
+  cachedHomeSearchEntries = null
+  cachedFromUnverifiedFallback = false
+  inFlightHomeSearchEntriesPromise = null
 }
 
 function isValidStatus(value: unknown): value is SearchEntryStatus {
@@ -154,15 +169,42 @@ export function getCachedHomeSearchEntries(): CommissionSearchEntrySource[] | nu
   return cachedHomeSearchEntries
 }
 
+export function isHomeSearchEntriesUnverifiedFallback(): boolean {
+  return cachedFromUnverifiedFallback
+}
+
 export function getHomeSearchIndexError(): Error | null {
   return lastHomeSearchIndexError
 }
 
-/** Clear cached search entries, last error, and in-flight fetch promise (for tests). */
+/** Clear cached search entries, fallback flag, last error, and in-flight fetch promise (for tests). */
 export function resetHomeSearchEntriesCache(): void {
-  cachedHomeSearchEntries = null
-  homeSearchEntriesPromise = null
+  clearSearchEntriesCacheAndInFlight()
   lastHomeSearchIndexError = null
+}
+
+/**
+ * Revalidates already-cached search entries against the active catalog's `publicId` set once the
+ * catalog finishes hydrating. On mismatch, immediately clears both cache and in-flight promise so
+ * subsequent retries fetch cleanly instead of adopting cross-release entries.
+ */
+export function revalidateHomeSearchEntries(
+  expectedPublicIds: ReadonlySet<string>,
+): SearchIndexRevalidationResult {
+  if (!cachedHomeSearchEntries || expectedPublicIds.size === 0) {
+    return { ok: true }
+  }
+
+  if (entriesMatchExpectedPublicIds(cachedHomeSearchEntries, expectedPublicIds)) {
+    cachedFromUnverifiedFallback = false
+    lastHomeSearchIndexError = null
+    return { ok: true }
+  }
+
+  const error = new SearchIndexVersionMismatchError()
+  clearSearchEntriesCacheAndInFlight()
+  lastHomeSearchIndexError = error
+  return { ok: false, error }
 }
 
 function classifyLoadError(error: Error): SearchIndexLoadErrorKind {
@@ -176,12 +218,13 @@ function classifyLoadError(error: Error): SearchIndexLoadErrorKind {
 function assertExpectedPublicIdsCompatibility(
   entries: readonly CommissionSearchEntrySource[],
   expectedPublicIds?: ReadonlySet<string> | null,
-): void {
+): boolean {
   if (!expectedPublicIds || expectedPublicIds.size === 0)
-    return
+    return false
   if (!entriesMatchExpectedPublicIds(entries, expectedPublicIds)) {
     throw new SearchIndexVersionMismatchError()
   }
+  return true
 }
 
 /**
@@ -222,47 +265,57 @@ export function ensureHomeSearchEntriesPromise(
 
   if (cachedHomeSearchEntries) {
     try {
-      assertExpectedPublicIdsCompatibility(cachedHomeSearchEntries, expectedPublicIds)
-    }
-    catch (rawError: unknown) {
-      const error = rawError instanceof Error
-        ? rawError
-        : new Error(String(rawError))
-      lastHomeSearchIndexError = error
-      return Promise.reject(error)
-    }
-    return Promise.resolve(cachedHomeSearchEntries)
-  }
-
-  if (!homeSearchEntriesPromise) {
-    lastHomeSearchIndexError = null
-    homeSearchEntriesPromise = loadHomeSearchEntries()
-      .catch((rawError: unknown) => {
-        const error = rawError instanceof Error
-          ? rawError
-          : new Error(String(rawError))
-        homeSearchEntriesPromise = null
-        lastHomeSearchIndexError = error
-        throw error
-      })
-  }
-
-  return homeSearchEntriesPromise.then(({ entries, fromFallback }) => {
-    try {
-      if (fromFallback || (expectedPublicIds && expectedPublicIds.size > 0)) {
-        assertExpectedPublicIdsCompatibility(entries, expectedPublicIds)
+      const verified = assertExpectedPublicIdsCompatibility(cachedHomeSearchEntries, expectedPublicIds)
+      if (verified) {
+        cachedFromUnverifiedFallback = false
       }
     }
     catch (rawError: unknown) {
       const error = rawError instanceof Error
         ? rawError
         : new Error(String(rawError))
-      homeSearchEntriesPromise = null
+      clearSearchEntriesCacheAndInFlight()
+      lastHomeSearchIndexError = error
+      return Promise.reject(error)
+    }
+    return Promise.resolve(cachedHomeSearchEntries)
+  }
+
+  if (!inFlightHomeSearchEntriesPromise) {
+    lastHomeSearchIndexError = null
+    const requestPromise = loadHomeSearchEntries()
+      .catch((rawError: unknown) => {
+        const error = rawError instanceof Error
+          ? rawError
+          : new Error(String(rawError))
+        if (inFlightHomeSearchEntriesPromise === requestPromise) {
+          inFlightHomeSearchEntriesPromise = null
+        }
+        lastHomeSearchIndexError = error
+        throw error
+      })
+    inFlightHomeSearchEntriesPromise = requestPromise
+  }
+
+  const activePromise = inFlightHomeSearchEntriesPromise
+  return activePromise.then(({ entries, fromFallback }) => {
+    let verified = false
+    try {
+      if (fromFallback || (expectedPublicIds && expectedPublicIds.size > 0)) {
+        verified = assertExpectedPublicIdsCompatibility(entries, expectedPublicIds)
+      }
+    }
+    catch (rawError: unknown) {
+      const error = rawError instanceof Error
+        ? rawError
+        : new Error(String(rawError))
+      clearSearchEntriesCacheAndInFlight()
       lastHomeSearchIndexError = error
       throw error
     }
 
     cachedHomeSearchEntries = entries
+    cachedFromUnverifiedFallback = fromFallback && !verified
     lastHomeSearchIndexError = null
     return entries
   })
@@ -278,7 +331,11 @@ export async function loadHomeSearchEntriesSafe(
 ): Promise<SearchIndexLoadResult> {
   try {
     const entries = await ensureHomeSearchEntriesPromise(options)
-    return { status: 'ready', entries }
+    return {
+      status: 'ready',
+      entries,
+      isUnverifiedFallback: cachedFromUnverifiedFallback,
+    }
   }
   catch (rawError: unknown) {
     const error = rawError instanceof Error
@@ -295,15 +352,14 @@ export async function loadHomeSearchEntriesSafe(
 }
 
 /**
- * Clears any previous load failure and triggers a fresh search-index fetch.
+ * Always clears both cached entries (even when non-empty) and any in-flight promise, then triggers
+ * a fresh search-index fetch.
  */
 export function retryHomeSearchEntries(
   options?: LoadHomeSearchEntriesOptions,
 ): Promise<SearchIndexLoadResult> {
-  if (!cachedHomeSearchEntries) {
-    homeSearchEntriesPromise = null
-    lastHomeSearchIndexError = null
-  }
+  clearSearchEntriesCacheAndInFlight()
+  lastHomeSearchIndexError = null
   return loadHomeSearchEntriesSafe(options)
 }
 
