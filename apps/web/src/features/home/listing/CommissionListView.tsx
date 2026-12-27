@@ -272,9 +272,11 @@ export function CommissionListView({
 
     if (!didCommitHydrationRef.current) {
       didCommitHydrationRef.current = true
-      const characterPanel = resolvedWindow.document.querySelector<HTMLElement>('[data-commission-view-panel="character"]')
-      if (characterPanel?.dataset.archivedVisibility === 'visible' && !store.getSnapshot().archivedVisible) {
-        store.setArchivedVisible(true)
+      if (!initialArchivedVisible) {
+        const characterPanel = resolvedWindow.document.querySelector<HTMLElement>('[data-commission-view-panel="character"]')
+        if (characterPanel?.dataset.archivedVisibility === 'visible' && !store.getSnapshot().archivedVisible) {
+          store.setArchivedVisible(true)
+        }
       }
       onHydrationCommittedRef.current?.()
     }
@@ -283,7 +285,12 @@ export function CommissionListView({
       resolvedWindow.removeEventListener(ARCHIVED_CHARACTERS_SHOW_REQUEST_EVENT, handleShowRequest)
       resolvedWindow.removeEventListener(ARCHIVED_CHARACTERS_COLLAPSE_REQUEST_EVENT, handleCollapseRequest)
     }
-  }, [hasHydrated, resolvedWindow, store])
+  }, [
+    hasHydrated,
+    initialArchivedVisible,
+    resolvedWindow,
+    store,
+  ])
 
   const prevArchivedVisibleRef = useRef<boolean>(initialArchivedVisible)
 
