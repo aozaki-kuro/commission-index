@@ -15,7 +15,7 @@ import {
 import { homeUiStore, setListHydrationStatus } from '@features/home/store/homeUiStoreCore'
 import { ANALYTICS_EVENTS } from '@lib/analytics/events'
 import { trackRybbitEvent } from '@lib/analytics/track'
-import { getHomeRoutePathname } from '@lib/navigation/homeLocation'
+import { getHomeRoutePathname, parseHomeLocation } from '@lib/navigation/homeLocation'
 import { getHomeNavigationTransaction } from '@lib/navigation/homeNavigationTransaction'
 import { restoreScrollPosition } from '@lib/navigation/restoreScrollPosition'
 
@@ -29,6 +29,7 @@ type IdleWindow = Window & {
 
 const HOME_DEFERRED_MOUNT_TIMEOUT_MS = 1200
 const HOME_DEFERRED_MOUNT_FALLBACK_DELAY_MS = 180
+const HOME_DEFERRED_LOAD_FALLBACK_MS = 2500
 const EARLY_DEFERRED_TRIGGER_SELECTOR = [
   '#home-controls',
   '#character-list',
@@ -147,18 +148,55 @@ const defaultDeps: HomePageClientDeps = {
   },
   scheduleDeferredMount: (task) => {
     const idleWindow = window as IdleWindow
-    if (typeof idleWindow.requestIdleCallback === 'function') {
-      const handle = idleWindow.requestIdleCallback(task, {
-        timeout: HOME_DEFERRED_MOUNT_TIMEOUT_MS,
-      })
+    const scheduleIdle = (): Cleanup => {
+      if (typeof idleWindow.requestIdleCallback === 'function') {
+        const handle = idleWindow.requestIdleCallback(task, {
+          timeout: HOME_DEFERRED_MOUNT_TIMEOUT_MS,
+        })
+        return () => {
+          idleWindow.cancelIdleCallback?.(handle)
+        }
+      }
+
+      const timeoutHandle = window.setTimeout(task, HOME_DEFERRED_MOUNT_FALLBACK_DELAY_MS)
       return () => {
-        idleWindow.cancelIdleCallback?.(handle)
+        window.clearTimeout(timeoutHandle)
       }
     }
 
-    const timeoutHandle = window.setTimeout(task, HOME_DEFERRED_MOUNT_FALLBACK_DELAY_MS)
+    // Wait for window load (with a bounded fallback) before kicking off idle list hydration +
+    // catalog fetch so React/catalog downloads avoid contending with the first-viewport LCP image;
+    // early user interaction or initial ?q= intent still cancels this wait and starts immediately.
+    if (document.readyState === 'complete') {
+      return scheduleIdle()
+    }
+
+    let cancelIdle: Cleanup | null = null
+    let loadFallbackTimer: number | null = null
+    let startedIdle = false
+
+    const startIdleOnce = () => {
+      if (startedIdle)
+        return
+      startedIdle = true
+      window.removeEventListener('load', startIdleOnce)
+      if (loadFallbackTimer !== null) {
+        window.clearTimeout(loadFallbackTimer)
+        loadFallbackTimer = null
+      }
+      cancelIdle = scheduleIdle()
+    }
+
+    window.addEventListener('load', startIdleOnce, { once: true })
+    loadFallbackTimer = window.setTimeout(startIdleOnce, HOME_DEFERRED_LOAD_FALLBACK_MS)
     return () => {
-      window.clearTimeout(timeoutHandle)
+      startedIdle = true
+      window.removeEventListener('load', startIdleOnce)
+      if (loadFallbackTimer !== null) {
+        window.clearTimeout(loadFallbackTimer)
+        loadFallbackTimer = null
+      }
+      cancelIdle?.()
     }
   },
 }
@@ -426,7 +464,10 @@ export function mountHomePageClient({ deps: depsOverrides }: MountHomePageClient
     document.addEventListener('click', onEarlyInlineHamburgerClick, true)
 
     const hasPendingPreHydrationIntent
-      = document.querySelector<HTMLElement>(INLINE_HAMBURGER_TOGGLE_SELECTOR)?.dataset.pendingOpen === 'true'
+      = parseHomeLocation(window.location.href).query.trim().length > 0
+        || Boolean(document.documentElement.dataset.searchPendingKeyword)
+        || Boolean(document.documentElement.dataset.searchPendingOpen)
+        || document.querySelector<HTMLElement>(INLINE_HAMBURGER_TOGGLE_SELECTOR)?.dataset.pendingOpen === 'true'
         || Boolean(document.querySelector('[data-commission-interest-key][data-pending-interest="true"]'))
         || Boolean(document.querySelector('[data-commission-view-panel="character"][data-archived-visibility="visible"]'))
 

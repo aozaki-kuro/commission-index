@@ -462,4 +462,95 @@ describe('mountHomePageClient', () => {
     })
     cleanupSecond()
   })
+
+  it('defers default idle list hydration until window load, cancels pending idle cleanly, and hydrates immediately on initial ?q=', async () => {
+    document.body.innerHTML = `
+      <div id="home-controls"><button id="early-btn" type="button">Nav</button></div>
+      <div id="--------Commissions--------" data-catalog-version="v1"></div>
+    `
+    const { order, deps } = createMockMounts()
+    const readyStateSpy = vi.spyOn(document, 'readyState', 'get').mockReturnValue('interactive')
+    const idleWindow = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number
+      cancelIdleCallback?: (handle: number) => void
+    }
+    const origRequestIdle = idleWindow.requestIdleCallback
+    const origCancelIdle = idleWindow.cancelIdleCallback
+    let pendingIdleCb: (() => void) | null = null
+    const requestIdleMock = vi.fn((cb: () => void) => {
+      pendingIdleCb = cb
+      return 42
+    })
+    const cancelIdleMock = vi.fn(() => {
+      pendingIdleCb = null
+    })
+    idleWindow.requestIdleCallback = requestIdleMock
+    idleWindow.cancelIdleCallback = cancelIdleMock
+
+    try {
+      // 1. Waits for window load, then schedules idle callback without running it synchronously.
+      const cleanup = mountHomePageClient({ deps })
+      expect(requestIdleMock).not.toHaveBeenCalled()
+      expect(deps.loadCommissionListHydration).not.toHaveBeenCalled()
+
+      window.dispatchEvent(new Event('load'))
+      expect(requestIdleMock).toHaveBeenCalledOnce()
+      expect(deps.loadCommissionListHydration).not.toHaveBeenCalled()
+
+      // Cleanup after load but before idle callback cancels handle 42 and never hydrates.
+      cleanup()
+      expect(cancelIdleMock).toHaveBeenCalledWith(42)
+      expect(deps.loadCommissionListHydration).not.toHaveBeenCalled()
+
+      // 2. Cleanup before load removes the load listener so later load never schedules idle.
+      requestIdleMock.mockClear()
+      cancelIdleMock.mockClear()
+      const cleanupBeforeLoad = mountHomePageClient({ deps })
+      cleanupBeforeLoad()
+      window.dispatchEvent(new Event('load'))
+      expect(requestIdleMock).not.toHaveBeenCalled()
+      expect(deps.loadCommissionListHydration).not.toHaveBeenCalled()
+
+      // 3. Early interaction after load cancels pending idle handle 42 and hydrates once.
+      const cleanupEarly = mountHomePageClient({ deps })
+      window.dispatchEvent(new Event('load'))
+      expect(requestIdleMock).toHaveBeenCalledOnce()
+      document.getElementById('early-btn')!.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+      expect(cancelIdleMock).toHaveBeenCalledWith(42)
+      await vi.waitFor(() => {
+        expect(order).toContain('listHydration')
+      })
+      expect(deps.loadCommissionListHydration).toHaveBeenCalledOnce()
+      cleanupEarly()
+
+      // 4. Non-empty initial ?q= bypasses load/idle delay and hydrates immediately.
+      requestIdleMock.mockClear()
+      deps.loadCommissionListHydration.mockClear()
+      window.history.replaceState(null, '', '/?q=Lucia')
+      const cleanupQuery = mountHomePageClient({ deps })
+      expect(requestIdleMock).not.toHaveBeenCalled()
+      await vi.waitFor(() => {
+        expect(deps.loadCommissionListHydration).toHaveBeenCalledOnce()
+      })
+      cleanupQuery()
+      window.history.replaceState(null, '', '/')
+
+      // 5. When document.readyState is already 'complete', idle scheduling starts immediately.
+      requestIdleMock.mockClear()
+      deps.loadCommissionListHydration.mockClear()
+      readyStateSpy.mockReturnValue('complete')
+      const cleanupComplete = mountHomePageClient({ deps })
+      expect(requestIdleMock).toHaveBeenCalledOnce()
+      pendingIdleCb!()
+      await vi.waitFor(() => {
+        expect(deps.loadCommissionListHydration).toHaveBeenCalledOnce()
+      })
+      cleanupComplete()
+    }
+    finally {
+      idleWindow.requestIdleCallback = origRequestIdle
+      idleWindow.cancelIdleCallback = origCancelIdle
+      readyStateSpy.mockRestore()
+    }
+  })
 })

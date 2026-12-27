@@ -1,6 +1,16 @@
-@import 'tailwindcss';
+@import 'tailwindcss' source('../');
 @import '@commission-index/ui/styles/theme.css';
-@source '../../../../packages/ui/src/**/*.{ts,tsx}';
+@source not '../**/*.test.{ts,tsx}';
+/* Scan only the shared @commission-index/ui modules actually imported by apps/web so Admin-only UI
+   components (calendar, toast, select, etc.) never inflate Web's inlined <head> stylesheet. */
+@source '../../../../packages/ui/src/lib/cn.ts';
+@source '../../../../packages/ui/src/components/alert-dialog.tsx';
+@source '../../../../packages/ui/src/components/badge.tsx';
+@source '../../../../packages/ui/src/components/button.tsx';
+@source '../../../../packages/ui/src/components/collapsible.tsx';
+@source '../../../../packages/ui/src/components/combobox.tsx';
+@source '../../../../packages/ui/src/components/dialog.tsx';
+@source '../../../../packages/ui/src/components/tabs.tsx';
 
 @layer base {
   /* Tailwind 4 preflight leaves buttons on the default cursor; keep v3's pointer. */
