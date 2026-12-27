@@ -10,6 +10,7 @@
     "dev": "pnpm run fact-source:sync-images && NODE_ENV=development astro dev",
     "dev:offline": "NODE_ENV=development astro dev",
     "build": "astro build",
+    "verify:dist": "node --import tsx scripts/verifyDistInvariants.ts",
     "preview": "pnpm run fact-source:export && astro build --clean && astro preview",
     "deploy": "wrangler deploy --config wrangler.jsonc",
     "typecheck": "tsc --noEmit -p tsconfig.json",

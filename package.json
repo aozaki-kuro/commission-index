@@ -31,7 +31,8 @@
     "test:visual:update": "playwright test -c config/playwright.config.ts --update-snapshots",
     "test:watch": "vitest -c config/vitest.config.ts",
     "typecheck": "pnpm -r run typecheck && pnpm run typecheck:tools",
-    "typecheck:tools": "tsc --noEmit -p config/tsconfig.tools.json"
+    "typecheck:tools": "tsc --noEmit -p config/tsconfig.tools.json",
+    "verify:dist": "pnpm -C apps/web run verify:dist"
   },
   "devDependencies": {
     "@antfu/eslint-config": "^10.0.0",
