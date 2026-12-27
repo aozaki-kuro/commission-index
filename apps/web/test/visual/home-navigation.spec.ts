@@ -439,7 +439,7 @@ test.describe('mobile navigation and restore', () => {
     const searchRoot = page.locator('#commission-search')
     // Focusing a tab wakes both MobileViewModeTabsIsland and lazy list hydration without navigating.
     await dateTab.focus()
-    await expect(page.locator('astro-island:has([data-mobile-view-tabs="true"])')).not.toHaveAttribute('ssr')
+    await expect(page.locator('[data-mobile-view-tabs="true"] astro-island')).not.toHaveAttribute('ssr')
     await expect(root).toHaveAttribute('data-commission-list-hydrated', 'true')
 
     // 1. Scroll so the inline tabs sit near the upper third of the viewport, then toggle Date <-> Chara.
