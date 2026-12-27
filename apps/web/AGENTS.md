@@ -64,9 +64,9 @@ importing listing string constants only from `listing/listingConstants.ts` so `l
 lazy hydration chunk, avoiding fragmented `<link rel="modulepreload">` requests) into dedicated chunks and sets
 `build.inlineStylesheets: 'always'` to eliminate render-blocking CSS requests. `BaseLayout.astro` emits the per-view LCP `<link rel="preload" as="image" ... fetchpriority="high">`
 (resolved by `resolvePriorityImageFromCatalog` in `@lib/home/homePriorityImage` from `HomeDisplayCatalog` for `character` and `timeline` separately) immediately after
-`<meta name="viewport">`, and disables `<Font preload={false} />` (keeping `@font-face` `font-display: swap` + Astro's
-metric-adjusted fallback faces so Chromium's `FontPreloadManager` never holds first paint behind a blank pause or
-contends with the LCP image). `server/assetsPipelineAstro.ts` (`server/modulePreload.ts`)
+`<meta name="viewport">`, followed by `<Font preload={...} />` for only the 3 first-viewport weights (`IBM Plex Sans`
+`400`/`700` and `Berkeley Mono` `400`, excluding `600`) so first-screen text renders without a visible swap flash while
+keeping `<head>` within TCP IW10. `server/assetsPipelineAstro.ts` (`server/modulePreload.ts`)
 injects `<link rel="modulepreload">` tags at build time (`astro:build:done`) only for external `/_astro/*.js` entry
 scripts and their static imports (never lazy `import(...)` / `__vite__mapDeps` chunks, so `vendor-react`, `vendor-ui`,
 `vendor-search`, full `homeLocale`, and list hydration never enter critical `<link rel="modulepreload">`).
