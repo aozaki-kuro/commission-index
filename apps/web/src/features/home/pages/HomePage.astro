@@ -178,6 +178,10 @@ const timelineRoutePath = getHomeRoutePathname(resolvedLocale, 'timeline')
       animation: home-scroll-restore-failsafe 0s 1.5s forwards;
     }
 
+    html[data-home-view-switch-prepainted='true'] {
+      overflow-anchor: none;
+    }
+
     @keyframes home-scroll-restore-failsafe {
       to {
         opacity: 1;
@@ -335,6 +339,7 @@ catch {
         >
           <Fragment set:html={commissionListHtml} />
         </div>
+        <Footer locale={resolvedLocale} />
         <script is:inline define:vars={{ isCharacterView: resolvedViewMode === 'character' }}>
         (() => {
           const root = document.getElementById('--------Commissions--------')
@@ -636,7 +641,6 @@ catch {
         </script>
         <span id="home-scroll-restore-ready" hidden></span>
         <HomeClientScript />
-        <Footer locale={resolvedLocale} />
       </div>
       {/* Stream fixed-position navigation shells after the listing so #--------Commissions--------
           and the first commission cards arrive ~43 KB earlier in the initial HTML stream. */}
