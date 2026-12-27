@@ -170,10 +170,10 @@ const timelineRoutePath = getHomeRoutePathname(resolvedLocale, 'timeline')
       : null
   }
   <style is:global slot="head">
-    html[data-home-scroll-restoring='true'] [data-home-scroll-restore-shell='true'] {
+    html[data-home-scroll-restoring='true'] body {
       opacity: 0;
       pointer-events: none;
-      /* Failsafe: if the client runtime never clears the attribute, the listing still shows. Clearing it earlier
+      /* Failsafe: if the client runtime never clears the attribute, the page still shows. Clearing it earlier
          unmatches this rule and drops the animation, so the normal restore path is unaffected. */
       animation: home-scroll-restore-failsafe 0s 1.5s forwards;
     }
@@ -272,6 +272,17 @@ try {
       document.documentElement.dataset.homeCvBypass = 'true'
 
       try {
+        const expectLink = document.createElement('link')
+        expectLink.rel = 'expect'
+        expectLink.href = '#home-scroll-restore-ready'
+        expectLink.setAttribute('blocking', 'render')
+        document.head.appendChild(expectLink)
+      }
+      catch {
+        // Fallback CSS rule above handles browsers without rel="expect".
+      }
+
+      try {
         window.history.scrollRestoration = 'manual'
       }
       catch {
@@ -302,34 +313,12 @@ catch {
         keywordBrowseSections={keywordBrowseSections}
         keywordBrowseArtists={keywordBrowseArtists}
       />
-      <MobileHamburgerMenu
-        activeNavItems={activeCharacterNavItems}
-        archivedNavItems={archivedCharacterNavItems}
-        monthNavItems={payload.monthNavItems}
-        controls={messages.controls}
-        locale={resolvedLocale}
-        viewMode={resolvedViewMode}
-        localeOptions={localeOptions}
-        localeSwitcherLabel={messages.localeSwitcherLabel}
-        emptySectionIds={emptySectionIds}
-      />
       <MobileViewModeTabs
         locale={resolvedLocale}
         viewMode={resolvedViewMode}
         byCharacterLabel={messages.controls.byCharacter}
         byDateLabel={messages.controls.byDate}
         knownSectionIds={knownSectionIds}
-      />
-      <DesktopSidebarNav
-        locale={resolvedLocale}
-        viewMode={resolvedViewMode}
-        localeOptions={localeOptions}
-        localeSwitcherLabel={messages.localeSwitcherLabel}
-        controls={messages.controls}
-        activeNavItems={activeCharacterNavItems}
-        archivedNavItems={archivedCharacterNavItems}
-        monthNavItems={payload.monthNavItems}
-        emptySectionIds={emptySectionIds}
       />
       {/* Exclude both the listing and sibling Footer from scroll anchoring: disabling it only on the listing
           lets Chrome anchor to Footer when archived expands or search clears, jumping the viewport to the bottom. */}
@@ -645,9 +634,34 @@ catch {
           })
         })()
         </script>
+        <span id="home-scroll-restore-ready" hidden></span>
         <HomeClientScript />
         <Footer locale={resolvedLocale} />
       </div>
+      {/* Stream fixed-position navigation shells after the listing so #--------Commissions--------
+          and the first commission cards arrive ~43 KB earlier in the initial HTML stream. */}
+      <MobileHamburgerMenu
+        activeNavItems={activeCharacterNavItems}
+        archivedNavItems={archivedCharacterNavItems}
+        monthNavItems={payload.monthNavItems}
+        controls={messages.controls}
+        locale={resolvedLocale}
+        viewMode={resolvedViewMode}
+        localeOptions={localeOptions}
+        localeSwitcherLabel={messages.localeSwitcherLabel}
+        emptySectionIds={emptySectionIds}
+      />
+      <DesktopSidebarNav
+        locale={resolvedLocale}
+        viewMode={resolvedViewMode}
+        localeOptions={localeOptions}
+        localeSwitcherLabel={messages.localeSwitcherLabel}
+        controls={messages.controls}
+        activeNavItems={activeCharacterNavItems}
+        archivedNavItems={archivedCharacterNavItems}
+        monthNavItems={payload.monthNavItems}
+        emptySectionIds={emptySectionIds}
+      />
     </div>
   </div>
 </BaseLayout>
