@@ -13,6 +13,7 @@ const COMMISSION_LIST_ROOT_ID = '--------Commissions--------'
 
 let cachedModule: ClientLocaleSwitchModule | null = null
 let pendingLoad: Promise<ClientLocaleSwitchModule> | null = null
+let localeSwitchGeneration = 0
 
 function loadClientLocaleSwitchModule(): Promise<ClientLocaleSwitchModule> {
   if (cachedModule)
@@ -90,7 +91,14 @@ export async function switchHomeLocale(
   const tx = typeof window !== 'undefined' && win === window
     ? getHomeNavigationTransaction()
     : createHomeNavigationTransaction({ win })
-  const token = tx.beginAsync()
+  localeSwitchGeneration += 1
+  const requestGeneration = localeSwitchGeneration
+  // For `popstate` (`historyMode: 'none'`), capture the already-issued popstate token without
+  // incrementing `tx`'s sequence so scroll restoration bound to `expectedNavSeq` is not aborted.
+  const token = historyMode === 'none'
+    ? tx.captureToken()
+    : tx.beginAsync()
+  const isCurrentRequest = () => token.isCurrent() && requestGeneration === localeSwitchGeneration
 
   if (nextLocale === storeLocale && nextLocale === currentPathnameLocale) {
     return true
@@ -108,7 +116,7 @@ export async function switchHomeLocale(
   try {
     const module = await loadModule()
     // Ignore stale async resolutions if another navigation or popstate superseded this request.
-    if (!token.isCurrent())
+    if (!isCurrentRequest())
       return false
 
     if (!canUseInPlaceLocaleSwitch(doc)) {
@@ -127,7 +135,7 @@ export async function switchHomeLocale(
     return true
   }
   catch {
-    if (token.isCurrent() && historyMode === 'push') {
+    if (isCurrentRequest() && historyMode === 'push') {
       // Graceful fallback when an immutable chunk cannot be fetched (e.g. stale tab after a deploy).
       win.location.assign(buildLocaleUrl(nextLocale, win.location.href))
     }
@@ -139,15 +147,12 @@ export function mountHomeLocalePopstate(
   win: Window = window,
   doc: Document = document,
 ): () => void {
-  const tx = typeof window !== 'undefined' && win === window
-    ? getHomeNavigationTransaction()
-    : createHomeNavigationTransaction({ win })
-
   const onPopState = () => {
     const urlLocale = parseHomeLocation(win.location.href).locale
     if (urlLocale === homeUiStore.getSnapshot().locale) {
-      // Invalidate any in-flight async locale switch so it cannot override a popstate back to this locale.
-      tx.invalidate()
+      // Cancel any in-flight async locale switch without mutating `homeNavigationTransaction`'s
+      // sequence, preserving the just-issued popstate `expectedNavSeq` for scroll restoration.
+      localeSwitchGeneration += 1
       return
     }
     void switchHomeLocale(urlLocale, {

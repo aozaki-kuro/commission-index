@@ -1,8 +1,15 @@
 // @vitest-environment jsdom
 import { homeUiStore } from '@features/home/store/homeUiStoreCore'
-import { resetHomeNavigationTransaction } from '@lib/navigation/homeNavigationTransaction'
+import {
+  getHomeNavigationTransaction,
+  resetHomeNavigationTransaction,
+} from '@lib/navigation/homeNavigationTransaction'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { canUseInPlaceLocaleSwitch, switchHomeLocale } from './localeSwitchTrigger'
+import {
+  canUseInPlaceLocaleSwitch,
+  mountHomeLocalePopstate,
+  switchHomeLocale,
+} from './localeSwitchTrigger'
 
 function createMockWindow(href: string) {
   const assign = vi.fn()
@@ -132,5 +139,54 @@ describe('localeSwitchTrigger hydration-failure fallback', () => {
     expect(switched).toBe(true)
     expect(applySpy).toHaveBeenCalledWith('ja', document)
     expect(assign).not.toHaveBeenCalled()
+  })
+
+  it('preserves homeNavigationTransaction popstate sequence while still cancelling stale async locale loads', async () => {
+    document.body.innerHTML = '<div id="--------Commissions--------"></div>'
+    window.history.replaceState(null, '', '/')
+
+    const tx = getHomeNavigationTransaction()
+    const unmountTx = tx.mount()
+    const seenPopstateSeqs: number[] = []
+    const unsub = tx.subscribe((event) => {
+      if (event.reason === 'popstate') {
+        seenPopstateSeqs.push(event.seq)
+      }
+    })
+    const unmountLocalePopstate = mountHomeLocalePopstate(window, document)
+
+    // Start an in-flight locale switch before popstate fires.
+    const applySpy = vi.fn()
+    let resolveStaleLoad!: () => void
+    const staleSwitch = switchHomeLocale('ja', {
+      historyMode: 'push',
+      win: window,
+      doc: document,
+      loadModule: () => new Promise<{ applyHomeLocaleToDocument: typeof applySpy }>((resolve) => {
+        resolveStaleLoad = () => resolve({ applyHomeLocaleToDocument: applySpy })
+      }),
+    })
+
+    // Same-locale popstate (e.g. Back to `/` with saved scroll snapshot) must NOT bump tx sequence.
+    window.history.replaceState(null, '', '/timeline/')
+    window.dispatchEvent(new PopStateEvent('popstate'))
+    const sameLocalePopSeq = seenPopstateSeqs.at(-1)!
+    expect(tx.getSequence()).toBe(sameLocalePopSeq)
+
+    // Resolving the stale locale switch after popstate must be ignored.
+    resolveStaleLoad()
+    expect(await staleSwitch).toBe(false)
+    expect(applySpy).not.toHaveBeenCalled()
+
+    // Cross-locale popstate must ALSO preserve the popstate sequence for scroll restoration.
+    window.history.replaceState(null, '', '/ja/')
+    window.dispatchEvent(new PopStateEvent('popstate'))
+    const crossLocalePopSeq = seenPopstateSeqs.at(-1)!
+    expect(tx.getSequence()).toBe(crossLocalePopSeq)
+
+    unmountLocalePopstate()
+    unsub()
+    unmountTx()
+    window.history.replaceState(null, '', '/')
   })
 })
