@@ -1,14 +1,17 @@
 import type { ReactNode } from 'react'
 import { Button } from '@commission-index/ui/button'
 import { useFormStatus } from 'react-dom'
+import { cn } from '../lib/cn'
 
 interface SubmitButtonProps {
   children: ReactNode
+  className?: string
   disabled?: boolean
 }
 
 export function SubmitButton({
   children,
+  className,
   disabled = false,
 }: SubmitButtonProps) {
   const { pending } = useFormStatus()
@@ -17,7 +20,7 @@ export function SubmitButton({
     <Button
       type="submit"
       disabled={pending || disabled}
-      className="min-w-[150px] shrink-0 whitespace-nowrap"
+      className={cn('min-w-[150px] shrink-0 whitespace-nowrap', className)}
     >
       {pending ? 'Saving…' : children}
     </Button>
