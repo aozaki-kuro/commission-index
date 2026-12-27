@@ -11,7 +11,7 @@ import {
 } from '@features/home/commission/archivedCharactersState'
 import { getHomeLocaleMessages } from '@features/home/i18n/homeLocale'
 import { homeUiStore } from '@features/home/store/homeUiStoreCore'
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { ArchivedDisclosure } from './ArchivedDisclosure'
 import { CommissionSection } from './CommissionSection'
 import { createUnpublishedInterestStore, UnpublishedInterestContext } from './interestStore'
@@ -24,6 +24,10 @@ import {
   resolveListingAnchor,
   toStoreViewMode,
 } from './listingContracts'
+
+const useIsomorphicLayoutEffect = typeof window !== 'undefined'
+  ? useLayoutEffect
+  : useEffect
 
 function subscribeHydrationNoop(): () => void {
   return () => {}
@@ -246,34 +250,49 @@ export function CommissionListView({
     }
   }, [resolvedWindow, effectiveHasActiveSearch])
 
-  const commitArchivedVisibility = useCallback((visible: boolean) => {
-    const previous = store.getSnapshot().archivedVisible
-    store.setArchivedVisible(visible)
-    onArchivedVisibilityChange?.(visible)
+  const prevArchivedVisibleRef = useRef<boolean>(initialArchivedVisible)
+
+  // Fire archived visibility change events AFTER React commits the DOM update so listeners
+  // (e.g., `revealArchivedHomeNavTarget` calling `scrollIntoView()`) see the unhidden container
+  // in the same frame, and direct `store.setArchivedVisible(...)` calls stay in sync too.
+  useIsomorphicLayoutEffect(() => {
+    if (!hasHydrated)
+      return
+    const previous = prevArchivedVisibleRef.current
+    if (effectiveArchivedVisible === previous)
+      return
+    prevArchivedVisibleRef.current = effectiveArchivedVisible
+
+    onArchivedVisibilityChange?.(effectiveArchivedVisible)
 
     if (resolvedWindow) {
       resolvedWindow.dispatchEvent(
         new CustomEvent(ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT, {
           detail: {
-            visibility: visible
+            visibility: effectiveArchivedVisible
               ? 'visible'
               : 'hidden',
           },
         }),
       )
-      if (!visible && previous) {
+      if (!effectiveArchivedVisible && previous) {
         resolvedWindow.dispatchEvent(new Event(ARCHIVED_CHARACTERS_COLLAPSED_EVENT))
       }
     }
-  }, [store, onArchivedVisibilityChange, resolvedWindow])
+  }, [
+    hasHydrated,
+    effectiveArchivedVisible,
+    resolvedWindow,
+    onArchivedVisibilityChange,
+  ])
 
   // Bridge legacy/nav/hash archived show & collapse request events directly into the store.
   useEffect(() => {
     if (!resolvedWindow)
       return
 
-    const handleShowRequest = () => commitArchivedVisibility(true)
-    const handleCollapseRequest = () => commitArchivedVisibility(false)
+    const handleShowRequest = () => store.setArchivedVisible(true)
+    const handleCollapseRequest = () => store.setArchivedVisible(false)
 
     resolvedWindow.addEventListener(ARCHIVED_CHARACTERS_SHOW_REQUEST_EVENT, handleShowRequest)
     resolvedWindow.addEventListener(ARCHIVED_CHARACTERS_COLLAPSE_REQUEST_EVENT, handleCollapseRequest)
@@ -281,11 +300,11 @@ export function CommissionListView({
       resolvedWindow.removeEventListener(ARCHIVED_CHARACTERS_SHOW_REQUEST_EVENT, handleShowRequest)
       resolvedWindow.removeEventListener(ARCHIVED_CHARACTERS_COLLAPSE_REQUEST_EVENT, handleCollapseRequest)
     }
-  }, [resolvedWindow, commitArchivedVisibility])
+  }, [resolvedWindow, store])
 
   const handleShowArchived = useCallback(() => {
-    commitArchivedVisibility(true)
-  }, [commitArchivedVisibility])
+    store.setArchivedVisible(true)
+  }, [store])
 
   const hiddenHashTarget = useMemo(() => {
     if (!hasHydrated || !effectiveHasActiveSearch || !activeHash)
@@ -350,7 +369,7 @@ export function CommissionListView({
       : false
 
     if (targetIsArchived && !store.getSnapshot().archivedVisible) {
-      commitArchivedVisibility(true)
+      store.setArchivedVisible(true)
     }
 
     if (target && resolvedWindow) {
@@ -364,7 +383,6 @@ export function CommissionListView({
     onClearSearchFilter,
     store,
     resolvedWindow,
-    commitArchivedVisibility,
   ])
 
   const hiddenHashCopy = getHiddenHashNoticeCopy(effectiveLocale)

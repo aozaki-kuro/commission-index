@@ -770,10 +770,21 @@ describe('commissionListView SSR & zero-mismatch hydration', () => {
     expect(container.querySelector('#alice-2222222 [data-commission-image]')?.getAttribute('data-commission-alt'))
       .toBe('© 2025 匿名 & Crystallize')
 
-    // Archived disclosure click & custom event bridge.
-    const stateChanges: string[] = []
+    // Archived disclosure click, custom event bridge, and direct store mutations must fire
+    // ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT only AFTER React commits the DOM visibility change.
+    const stateChanges: Array<{
+      visibility: string
+      containerHidden: boolean
+      panelVisibilityAttr: string | undefined
+    }> = []
     const onStateChange = (event: Event) => {
-      stateChanges.push((event as CustomEvent<{ visibility: string }>).detail.visibility)
+      const archivedContainer = container.querySelector<HTMLElement>('[data-archived-sections-container="true"]')
+      const characterPanel = container.querySelector<HTMLElement>('[data-commission-view-panel="character"]')
+      stateChanges.push({
+        visibility: (event as CustomEvent<{ visibility: string }>).detail.visibility,
+        containerHidden: archivedContainer?.classList.contains('hidden') ?? true,
+        panelVisibilityAttr: characterPanel?.dataset.archivedVisibility,
+      })
     }
     const collapsedSpy = vi.fn()
     window.addEventListener(ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT, onStateChange)
@@ -783,18 +794,54 @@ describe('commissionListView SSR & zero-mismatch hydration', () => {
       container.querySelector<HTMLButtonElement>('[data-load-archived-characters="true"]')?.click()
     })
     expect(store.getSnapshot().archivedVisible).toBe(true)
-    expect(stateChanges).toEqual(['visible'])
+    expect(stateChanges).toEqual([
+      {
+        visibility: 'visible',
+        containerHidden: false,
+        panelVisibilityAttr: 'visible',
+      },
+    ])
 
     await act(async () => {
       window.dispatchEvent(new Event(ARCHIVED_CHARACTERS_COLLAPSE_REQUEST_EVENT))
     })
     expect(store.getSnapshot().archivedVisible).toBe(false)
     expect(collapsedSpy).toHaveBeenCalledTimes(1)
+    expect(stateChanges.at(-1)).toEqual({
+      visibility: 'hidden',
+      containerHidden: true,
+      panelVisibilityAttr: 'hidden',
+    })
+
+    // Direct store update (without custom request event) also fires events post-DOM commit.
+    await act(async () => {
+      store.setArchivedVisible(true)
+    })
+    expect(stateChanges.at(-1)).toEqual({
+      visibility: 'visible',
+      containerHidden: false,
+      panelVisibilityAttr: 'visible',
+    })
+
+    await act(async () => {
+      store.setArchivedVisible(false)
+    })
+    expect(collapsedSpy).toHaveBeenCalledTimes(2)
+    expect(stateChanges.at(-1)).toEqual({
+      visibility: 'hidden',
+      containerHidden: true,
+      panelVisibilityAttr: 'hidden',
+    })
 
     await act(async () => {
       window.dispatchEvent(new Event(ARCHIVED_CHARACTERS_SHOW_REQUEST_EVENT))
     })
     expect(store.getSnapshot().archivedVisible).toBe(true)
+    expect(stateChanges.at(-1)).toEqual({
+      visibility: 'visible',
+      containerHidden: false,
+      panelVisibilityAttr: 'visible',
+    })
 
     window.removeEventListener(ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT, onStateChange)
     window.removeEventListener(ARCHIVED_CHARACTERS_COLLAPSED_EVENT, collapsedSpy)
