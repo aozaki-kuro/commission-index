@@ -301,38 +301,40 @@ function doesCatalogMatchSsrDom(
     commissionsById.set(commission.publicId, commission)
   }
 
-  const expectedEntries: Array<{ publicId: string, elementId: string }> = []
+  let totalExpectedEntries = 0
   for (let i = 0; i < sections.length; i += 1) {
     const section = sections[i]
-    if (domSections[i].id !== section.sectionId)
+    const domSection = domSections[i]
+    if (domSection.id !== section.sectionId)
       return false
-    for (const publicId of section.commissionPublicIds) {
+
+    const sectionDomEntries = domSection.querySelectorAll<HTMLElement>('[data-commission-entry="true"]')
+    if (sectionDomEntries.length !== section.commissionPublicIds.length)
+      return false
+
+    for (let j = 0; j < section.commissionPublicIds.length; j += 1) {
+      const publicId = section.commissionPublicIds[j]
       const commission = commissionsById.get(publicId)
       if (!commission)
         return false
-      expectedEntries.push({ publicId: commission.publicId, elementId: commission.elementId })
+
+      const domEntry = sectionDomEntries[j]
+      const searchKeyPublicId = resolvePublicIdFromSearchKey(domEntry)
+      const entryPublicId = resolvePublicIdFromEntry(domEntry)
+      if (
+        domEntry.id !== commission.elementId
+        || entryPublicId !== commission.publicId
+        || (searchKeyPublicId !== null && searchKeyPublicId !== commission.publicId)
+      ) {
+        return false
+      }
     }
+
+    totalExpectedEntries += section.commissionPublicIds.length
   }
 
-  const domEntries = container.querySelectorAll<HTMLElement>('[data-commission-entry="true"]')
-  if (domEntries.length !== expectedEntries.length)
-    return false
-
-  for (let i = 0; i < expectedEntries.length; i += 1) {
-    const domEntry = domEntries[i]
-    const expected = expectedEntries[i]
-    const searchKeyPublicId = resolvePublicIdFromSearchKey(domEntry)
-    const entryPublicId = resolvePublicIdFromEntry(domEntry)
-    if (
-      domEntry.id !== expected.elementId
-      || entryPublicId !== expected.publicId
-      || (searchKeyPublicId !== null && searchKeyPublicId !== expected.publicId)
-    ) {
-      return false
-    }
-  }
-
-  return true
+  // Ensure no orphan `[data-commission-entry="true"]` nodes exist outside the matched sections.
+  return container.querySelectorAll<HTMLElement>('[data-commission-entry="true"]').length === totalExpectedEntries
 }
 
 function consumeWindowPendingInterestMemory(win: Window | null | undefined): Set<string> {

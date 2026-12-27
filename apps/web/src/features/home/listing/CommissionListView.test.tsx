@@ -1487,4 +1487,64 @@ describe('commissionListView SSR & zero-mismatch hydration', () => {
     expect(onRecoverableError).not.toHaveBeenCalled()
     expect(getActiveCatalogPublicIds(container)).toBeNull()
   })
+
+  it('rejects a catalog that shifts an entry across adjacent sections while preserving global entry order (R3 per-section parity)', async () => {
+    const validCatalog = createTestCatalog()
+
+    // Shift entry #3 from section 1 ('alice': [1,2,3], 'upcoming': []) to section 2 ('alice': [1,2], 'upcoming': [3]).
+    // Global section order and global entry order stay identical, but per-section membership differs!
+    const shiftedCatalog: HomeDisplayCatalog = {
+      ...validCatalog,
+      commissions: validCatalog.commissions.map(entry =>
+        entry.publicId === '33333333-3333-4333-8333-333333333333'
+          ? {
+              ...entry,
+              characterName: 'Upcoming',
+              characterSectionId: 'upcoming',
+            }
+          : entry,
+      ),
+      projection: {
+        ...validCatalog.projection,
+        activeCharacterSections: [
+          {
+            ...validCatalog.projection.activeCharacterSections[0],
+            commissionPublicIds: [
+              '11111111-1111-4111-8111-111111111111',
+              '22222222-2222-4222-8222-222222222222',
+            ],
+            totalCommissions: 2,
+          },
+          {
+            ...validCatalog.projection.activeCharacterSections[1],
+            commissionPublicIds: ['33333333-3333-4333-8333-333333333333'],
+            totalCommissions: 1,
+          },
+        ],
+      },
+    }
+
+    const container = mountSsrContainer({ catalog: validCatalog, locale: 'en', viewMode: 'character' })
+    const initialSsrHtml = container.innerHTML
+    const store = createHomeUiStore()
+    const disposeFadeSpy = vi.fn()
+    const onRecoverableError = vi.fn()
+
+    const result = await mountCommissionListHydration({
+      container,
+      store,
+      fetchImpl: createCatalogFetchMock(shiftedCatalog, 200),
+      disposeImageFadeIn: disposeFadeSpy,
+      onRecoverableError,
+    })
+
+    expect(result.hydrated).toBe(false)
+    expect(result.reason).toBe('catalog-version-mismatch')
+    expect(container.getAttribute(COMMISSION_LIST_HYDRATED_ATTR)).toBe('failed')
+    expect(store.getSnapshot().listHydrationStatus).toBe('failed')
+    expect(container.innerHTML).toBe(initialSsrHtml)
+    expect(disposeFadeSpy).not.toHaveBeenCalled()
+    expect(onRecoverableError).not.toHaveBeenCalled()
+    expect(getActiveCatalogPublicIds(container)).toBeNull()
+  })
 })
