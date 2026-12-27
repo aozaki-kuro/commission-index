@@ -336,13 +336,20 @@ const homeClientDirective: ClientDirective = (load, options, el) => {
       }
     }
 
-    const commitScrollHydration = () => {
+    const scheduleScrollIdleCommit = () => {
+      if (hydrated || scrollCommitScheduled)
+        return
+      clearScrollIdleTimer()
+      scrollIdleTimer = window.setTimeout(commitScrollHydration, SCROLL_IDLE_DEBOUNCE_MS)
+    }
+
+    function commitScrollHydration() {
       if (hydrated || scrollCommitScheduled || isAgeGateCurrentlyOpen())
         return
       scrollCommitScheduled = true
       clearScrollIdleTimer()
       window.removeEventListener('scroll', onScroll)
-      window.removeEventListener('scrollend', commitScrollHydration)
+      window.removeEventListener('scrollend', onScrollEnd)
       window.removeEventListener(AGE_GATE_STATE_EVENT, onGateStateChange)
       scheduleAfterFirstScreen()
     }
@@ -359,8 +366,15 @@ const homeClientDirective: ClientDirective = (load, options, el) => {
       // Prefetch module bytes immediately during scroll with zero DOM work, then defer hydrateRoot
       // until scroll goes idle so active wheel/touch scrolling stays jank-free.
       void preloadOnce()
-      clearScrollIdleTimer()
-      scrollIdleTimer = window.setTimeout(commitScrollHydration, SCROLL_IDLE_DEBOUNCE_MS)
+      scheduleScrollIdleCommit()
+    }
+
+    function onScrollEnd() {
+      if (document.readyState === 'loading' || hydrated || scrollCommitScheduled || isAgeGateCurrentlyOpen())
+        return
+      // Chromium fires `scrollend` between discrete programmatic `window.scrollBy` steps, so reset
+      // the quiet timer instead of committing hydration mid-scroll.
+      scheduleScrollIdleCommit()
     }
 
     function onGateStateChange(event: Event) {
@@ -375,7 +389,7 @@ const homeClientDirective: ClientDirective = (load, options, el) => {
     }
 
     addListener(window, 'scroll', onScroll, { passive: true })
-    addListener(window, 'scrollend', commitScrollHydration, { passive: true })
+    addListener(window, 'scrollend', onScrollEnd, { passive: true })
     addListener(window, AGE_GATE_STATE_EVENT, onGateStateChange)
     cleanups.push(clearScrollIdleTimer)
 

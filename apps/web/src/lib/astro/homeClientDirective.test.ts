@@ -284,10 +284,12 @@ describe('homeClientDirective', () => {
     await new Promise(resolve => setTimeout(resolve, 50))
     expect(scrollHydrate).not.toHaveBeenCalled()
 
-    // Scrolling again resets debounce; scrollend commits hydration right away.
+    // Scrolling again or per-frame `scrollend` resets the 140ms debounce instead of hydrating mid-scroll.
     window.dispatchEvent(new Event('scroll'))
     expect(scrollLoad).toHaveBeenCalledOnce()
     window.dispatchEvent(new Event('scrollend'))
+    await new Promise(resolve => setTimeout(resolve, 60))
+    expect(scrollHydrate).not.toHaveBeenCalled()
     await vi.waitFor(() => expect(scrollHydrate).toHaveBeenCalledOnce(), { timeout: 2000 })
 
     // Direct interaction during debounce cancels the timer and reuses the warm load() promise.

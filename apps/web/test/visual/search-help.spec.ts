@@ -273,11 +273,12 @@ test('featured chips render before the search island hydrates and run on early t
 
   await expect(page.locator('#search-popular-keywords')).not.toHaveClass(/invisible/)
   await expect(page.locator('#search-keyword-list [data-keyword]')).toHaveCount(5)
-  await expect.poll(() => heldController).toBe(true)
+  expect(heldController).toBe(false)
 
   const chip = page.locator('#search-keyword-list [data-keyword]').first()
   const keyword = await chip.getAttribute('data-keyword')
   await chip.click()
+  await expect.poll(() => heldController).toBe(true)
   releaseController()
 
   await expect(page).toHaveURL(/[?&]q=/)

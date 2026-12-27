@@ -275,7 +275,11 @@ test.describe('home mobile floating menus', () => {
     await expect.poll(async () => Math.round((await shell.boundingBox())?.width ?? 0)).toBe(96)
 
     // Browse panel fades [data-browse-surface] in via @starting-style, hands off via visibility: hidden (zero double glass),
-    // and restores the 96px shell on close.
+    // and restores the 96px shell on close. Hydrate SearchSpotlightIsland on intent before sampling the opening frame.
+    await page.evaluate(() => {
+      document.getElementById('search-browse-trigger')?.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+    })
+    await expect(browseSurface).toBeAttached()
     const openingSurfaceOpacity = await page.evaluate(async () => {
       const btn = document.querySelector<HTMLButtonElement>('[data-mobile-keyword-trigger="true"]')!
       const surface = document.querySelector<HTMLElement>('[data-browse-surface="true"]')!
