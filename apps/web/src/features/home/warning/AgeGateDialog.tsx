@@ -12,8 +12,9 @@ import { Button } from '@commission-index/ui/button'
 import { homeUiStore, useHomeUiState } from '@features/home/store/homeUiStore'
 import { ANALYTICS_EVENTS } from '@lib/analytics/events'
 import { trackRybbitEvent } from '@lib/analytics/track'
-import { useCallback, useEffect, useRef } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
 import {
+  AGE_GATE_ADOPTED_ATTR,
   AGE_GATE_SHIELD_HANDOFF_EVENT,
   AGE_GATE_SHOWN_TRACKED_ATTR,
   AGE_GATE_STATE_EVENT,
@@ -23,6 +24,10 @@ import {
   readStoredAgeConfirmation,
   writeStoredAgeConfirmation,
 } from './ageGate'
+
+const useIsomorphicLayoutEffect = typeof window !== 'undefined'
+  ? useLayoutEffect
+  : useEffect
 
 const AGE_CONFIRM_EVENT = 'age-confirm-changed'
 const INITIAL_ATTRIBUTE = 'ageGateInitial'
@@ -69,7 +74,15 @@ export function AgeGateDialog({ messages }: AgeGateDialogProps) {
   const activeMessages = storeMessages?.warning ?? messages
   const confirmButtonRef = useRef<HTMLButtonElement | null>(null)
   const hasTrackedShownRef = useRef(false)
+  const hasDispatchedHandoffRef = useRef(false)
   const lastPublishedOpenRef = useRef<boolean | null>(null)
+
+  const dispatchShieldHandoffOnce = useCallback(() => {
+    if (hasDispatchedHandoffRef.current || typeof window === 'undefined')
+      return
+    hasDispatchedHandoffRef.current = true
+    window.dispatchEvent(new Event(AGE_GATE_SHIELD_HANDOFF_EVENT))
+  }, [])
 
   const publishOpenState = useCallback((nextOpen: boolean) => {
     if (lastPublishedOpenRef.current === nextOpen)
@@ -94,12 +107,13 @@ export function AgeGateDialog({ messages }: AgeGateDialogProps) {
     publishOpenState(shouldBeOpen)
     if (!shouldBeOpen && typeof document !== 'undefined') {
       delete document.documentElement.dataset[INITIAL_ATTRIBUTE]
+      delete document.documentElement.dataset[AGE_GATE_ADOPTED_ATTR]
     }
   }, [publishOpenState])
 
-  // Mount: hand off from pre-hydration shield isolation, adopt frame-0 state, and subscribe to storage / confirm events.
+  // Mount: adopt frame-0 state, release shield isolation when already confirmed, and subscribe to storage / confirm events.
   useEffect(() => {
-    window.dispatchEvent(new Event(AGE_GATE_SHIELD_HANDOFF_EVENT))
+    dispatchShieldHandoffOnce()
     syncOpenState()
 
     const onStorage = (event: StorageEvent) => {
@@ -120,18 +134,28 @@ export function AgeGateDialog({ messages }: AgeGateDialogProps) {
       window.removeEventListener(AGE_CONFIRM_EVENT, onConfirmEvent)
       delete document.documentElement.dataset.ageGateOpen
       delete document.documentElement.dataset[INITIAL_ATTRIBUTE]
+      delete document.documentElement.dataset[AGE_GATE_ADOPTED_ATTR]
       delete document.documentElement.dataset[AGE_GATE_SHOWN_TRACKED_ATTR]
     }
-  }, [syncOpenState])
+  }, [dispatchShieldHandoffOnce, syncOpenState])
 
-  // Once the Base UI AlertDialog portal commits while open, drop the static frame-0 shield
-  // seamlessly on the same paint cycle and keep focus inside the dialog.
-  useEffect(() => {
-    if (!open || typeof document === 'undefined')
+  // Once the Base UI AlertDialog portal commits while open, swap out the static frame-0 shield
+  // atomically before first paint while keeping `data-age-gate-adopted="true"` so Base UI's
+  // initial `data-starting-style` enter transition stays neutralized (zero double-popup), leaving
+  // exit transitions (`data-ending-style`) and later dynamic re-opens intact.
+  useIsomorphicLayoutEffect(() => {
+    if (typeof document === 'undefined')
       return
 
+    if (!open) {
+      delete document.documentElement.dataset[AGE_GATE_ADOPTED_ATTR]
+      return
+    }
+
     if (document.documentElement.dataset[INITIAL_ATTRIBUTE] === 'open') {
+      document.documentElement.dataset[AGE_GATE_ADOPTED_ATTR] = 'true'
       delete document.documentElement.dataset[INITIAL_ATTRIBUTE]
+      dispatchShieldHandoffOnce()
     }
 
     confirmButtonRef.current?.focus()
@@ -147,7 +171,7 @@ export function AgeGateDialog({ messages }: AgeGateDialogProps) {
     return () => {
       document.removeEventListener('keydown', onKeyDown, true)
     }
-  }, [open])
+  }, [dispatchShieldHandoffOnce, open])
 
   const handleOpenChange = useCallback((nextOpen: boolean) => {
     // Only explicit confirmation closes the age gate; block Esc / backdrop dismissal.

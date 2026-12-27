@@ -6,6 +6,7 @@ import { act } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  AGE_GATE_ADOPTED_ATTR,
   AGE_GATE_SHOWN_TRACKED_ATTR,
   AGE_GATE_STATE_EVENT,
   CONFIRMED_AGE_KEY,
@@ -31,6 +32,7 @@ describe('ageGateDialog', () => {
     delete (window as unknown as Record<string, unknown>)[CONFIRMED_IN_MEMORY_FLAG]
     delete document.documentElement.dataset.ageGateOpen
     delete document.documentElement.dataset.ageGateInitial
+    delete document.documentElement.dataset[AGE_GATE_ADOPTED_ATTR]
     delete document.documentElement.dataset[AGE_GATE_SHOWN_TRACKED_ATTR]
     document.documentElement.className = ''
   })
@@ -60,6 +62,7 @@ describe('ageGateDialog', () => {
     expect(dialog?.getAttribute('role')).toBe('alertdialog')
     expect(leaveBtn).not.toBeNull()
     expect(document.documentElement.dataset.ageGateInitial).toBeUndefined()
+    expect(document.documentElement.dataset[AGE_GATE_ADOPTED_ATTR]).toBe('true')
     expect(document.documentElement.dataset.ageGateOpen).toBe('true')
     expect(getHomeUiState().ageGateOpen).toBe(true)
 
@@ -71,17 +74,26 @@ describe('ageGateDialog', () => {
     expect(escapeEvent.defaultPrevented).toBe(true)
     expect(getHomeUiState().ageGateOpen).toBe(true)
 
-    // Clicking Confirm persists timestamp, tracks event, and closes dialog
+    // Clicking Confirm persists timestamp, tracks event, clears adopted flag, and closes dialog
     await act(async () => {
       confirmBtn?.click()
     })
 
     expect(getHomeUiState().ageGateOpen).toBe(false)
     expect(document.documentElement.dataset.ageGateOpen).toBe('false')
+    expect(document.documentElement.dataset[AGE_GATE_ADOPTED_ATTR]).toBeUndefined()
     expect(Number(localStorage.getItem(CONFIRMED_AGE_KEY))).toBeGreaterThan(0)
     expect(trackRybbitEvent).toHaveBeenCalledWith('age_gate', { action: 'shown' })
     expect(trackRybbitEvent).toHaveBeenCalledWith('age_gate', { action: 'confirmed' })
     expect(events).toEqual([true, false])
+
+    // A later cross-tab storage clear re-opens dynamically without setting data-age-gate-adopted
+    localStorage.removeItem(CONFIRMED_AGE_KEY)
+    await act(async () => {
+      window.dispatchEvent(new StorageEvent('storage', { key: CONFIRMED_AGE_KEY, newValue: null }))
+    })
+    expect(getHomeUiState().ageGateOpen).toBe(true)
+    expect(document.documentElement.dataset[AGE_GATE_ADOPTED_ATTR]).toBeUndefined()
 
     window.removeEventListener(AGE_GATE_STATE_EVENT, onStateEvent)
   })
