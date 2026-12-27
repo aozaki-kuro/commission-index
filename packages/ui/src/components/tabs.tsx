@@ -180,7 +180,8 @@ export function TabsContent({ className, ...props }: TabsContentProps) {
   return (
     <TabsPrimitive.Panel
       data-slot="tabs-content"
-      className={mergeClassName(`min-w-0 ${focusOutlineClass}`, className)}
+      // Hide exiting keepMounted panels immediately so the incoming panel never stacks below them for 1 frame.
+      className={mergeClassName(`min-w-0 data-ending-style:hidden ${focusOutlineClass}`, className)}
       {...props}
     />
   )

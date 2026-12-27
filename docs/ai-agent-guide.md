@@ -78,9 +78,10 @@ Work groups: `workGroupId: "new"` creates a fresh group; sending it again on a l
 already-grouped part moves that part to yet another new group, so reuse the existing UUID to keep it.
 
 **Bad bodies and cross-origin writes.** The worker entry (`index.ts`) wraps every `/api/admin/*` call: a
-body that is not valid JSON returns `400` with the JSON envelope, JSON payloads over 1 MiB return `413`
-(`readJsonBody`), and any other uncaught error (for example a non-multipart upload) returns `500` with the
-envelope, both with CORS headers. String and array bounds (names/aliases <= 200, descriptions/keywords
+body that is not valid JSON returns `400` (`Request body is not valid JSON.`), malformed/non-multipart upload
+bodies return `400` (`Request body is not valid multipart/form-data.`), JSON payloads over 1 MiB return `413`
+(`readJsonBody`), and any other uncaught worker fault returns `500` (`Admin worker request failed.`), all
+with the JSON envelope and CORS headers. String and array bounds (names/aliases <= 200, descriptions/keywords
 <= 1000, URLs <= 2048 without whitespace/control characters, links <= 20, batch rows <= 1000, per-row aliases
 <= 100, featured keyword inputs <= 200) return `400`. Both non-GET write checks and CORS headers require
 `ALLOW_LOCAL_ORIGINS=1` (set by `dev`, never in production) to allow `localhost` / `*.localhost` / `127.0.0.1`

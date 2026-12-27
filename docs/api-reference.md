@@ -47,9 +47,10 @@ directly. All JSON responses send `Cache-Control: no-store`, except `200 OK` on
 | `503`  | Missing `DB` / `IMAGES` binding, or missing `GITHUB_DISPATCH_TOKEN` / `RYBBIT_API_KEY`                                                                                                                    |
 
 Mutation wrappers convert every thrown error into `400` with the error message (for example a D1
-`UNIQUE` violation or `D1 write operation failed.`). A body that is not valid JSON also returns `400`
-(`Request body is not valid JSON.`); a fault outside the wrappers, such as a non-multipart body on an upload
-route, returns `500` (`Admin worker request failed.`). Both keep the JSON envelope and CORS headers.
+`UNIQUE` violation or `D1 write operation failed.`). A body that is not valid JSON returns `400`
+(`Request body is not valid JSON.`), and a malformed or non-multipart body on an upload route returns `400`
+(`Request body is not valid multipart/form-data.`); any other uncaught fault outside the wrappers returns
+`500` (`Admin worker request failed.`). All keep the JSON envelope and CORS headers.
 
 **Cross-origin writes (`403`).** Every non-GET `/api/admin/*` request that carries an `Origin` header must come
 from the worker's own origin, otherwise it is rejected with `Cross-origin writes are not allowed.` before any
