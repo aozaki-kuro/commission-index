@@ -277,6 +277,15 @@ export function mountHomePageClient({ deps: depsOverrides }: MountHomePageClient
     const container = document.getElementById(COMMISSION_LIST_ROOT_ID)
     if (!container || !container.dataset.catalogVersion)
       return
+    if (
+      mode === 'retry'
+      && (
+        homeUiStore.getSnapshot().listHydrationStatus === 'ready'
+        || container.dataset.commissionListHydrated === 'true'
+      )
+    ) {
+      return
+    }
 
     listHydrationStarted = true
     hydrationRunId += 1
@@ -309,9 +318,13 @@ export function mountHomePageClient({ deps: depsOverrides }: MountHomePageClient
       if (!handle)
         return
       if (disposed || abortController.signal.aborted || runId !== hydrationRunId) {
-        handle.dispose()
+        if (handle !== activeHydrationHandle) {
+          handle.dispose()
+        }
         return
       }
+      if (handle === activeHydrationHandle)
+        return
       disposeActiveHydrationHandle()
       activeHydrationHandle = handle
     }, (error: unknown) => {

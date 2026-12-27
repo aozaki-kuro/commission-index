@@ -324,6 +324,66 @@ describe('mountHomePageClient', () => {
     expect(retryDispose).toHaveBeenCalledOnce()
   })
 
+  it('ignores COMMISSION_LIST_RETRY_EVENT when list is already hydrated and never disposes the live handle (R3 P2-1)', async () => {
+    document.body.innerHTML = '<div id="--------Commissions--------" data-catalog-version="v1"></div>'
+    const container = document.getElementById('--------Commissions--------')!
+    const { deps } = createMockMounts()
+    const liveDispose = vi.fn()
+    const liveHandle = { dispose: liveDispose }
+    const loadCommissionListHydration = vi.fn(async () => {
+      container.dataset.commissionListHydrated = 'true'
+      homeUiStore.setListHydrationStatus('ready')
+      return liveHandle
+    })
+    const retryCommissionListHydration = vi.fn(async () => liveHandle)
+    let runDeferred: (() => void) | null = null
+
+    const cleanup = mountHomePageClient({
+      deps: {
+        ...deps,
+        loadDeferredMounts: vi.fn(async () => deps.deferredMounts),
+        loadCommissionListHydration,
+        retryCommissionListHydration,
+        scheduleDeferredMount: (task) => {
+          runDeferred = task
+          return () => {}
+        },
+      },
+    })
+
+    runDeferred!()
+    await vi.waitFor(() => {
+      expect(homeUiStore.getSnapshot().listHydrationStatus).toBe('ready')
+    })
+
+    // Dispatching retry while already ready/hydrated must be a strict no-op.
+    window.dispatchEvent(new Event(COMMISSION_LIST_RETRY_EVENT))
+    await Promise.resolve()
+    expect(retryCommissionListHydration).not.toHaveBeenCalled()
+    expect(liveDispose).not.toHaveBeenCalled()
+    expect(homeUiStore.getSnapshot().listHydrationStatus).toBe('ready')
+    expect(container.dataset.commissionListHydrated).toBe('true')
+
+    // Even if only the DOM attribute marks hydrated='true', retry remains a no-op.
+    homeUiStore.setListHydrationStatus('idle')
+    window.dispatchEvent(new Event(COMMISSION_LIST_RETRY_EVENT))
+    await Promise.resolve()
+    expect(retryCommissionListHydration).not.toHaveBeenCalled()
+    expect(liveDispose).not.toHaveBeenCalled()
+
+    // Defense-in-depth: even if retry somehow returns the exact same handle reference, never dispose it.
+    delete container.dataset.commissionListHydrated
+    homeUiStore.setListHydrationStatus('failed')
+    window.dispatchEvent(new Event(COMMISSION_LIST_RETRY_EVENT))
+    await vi.waitFor(() => {
+      expect(retryCommissionListHydration).toHaveBeenCalledOnce()
+    })
+    expect(liveDispose).not.toHaveBeenCalled()
+
+    cleanup()
+    expect(liveDispose).toHaveBeenCalledOnce()
+  })
+
   it('aborts in-flight list hydration on cleanup (P2-3) and marks failed status when dynamic import rejects (P1-5)', async () => {
     document.body.innerHTML = '<div id="--------Commissions--------" data-catalog-version="v1"></div>'
     const container = document.getElementById('--------Commissions--------')!
