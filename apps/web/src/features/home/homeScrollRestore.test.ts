@@ -718,4 +718,98 @@ describe('mountHomeScrollRestore', () => {
     expect(restoreScrollPosition).not.toHaveBeenCalled()
     cancel4()
   })
+
+  it('re-aligns Tier 3 reload with active ?q= once on first hasActiveSearch commit and cancels on user scroll', () => {
+    vi.useFakeTimers({
+      toFake: ['setTimeout', 'clearTimeout'],
+    })
+    history.replaceState(null, '', '/?q=alice')
+    document.body.innerHTML = `
+      <div id="--------Commissions--------" data-commission-list-hydrated="true" data-search-active="false">
+        <div data-commission-view-panel="character" data-commission-view-active="true">
+          <div data-commission-entry="true" data-commission-search-key="alice::pub-q-1"></div>
+        </div>
+      </div>
+    `
+    const entry = document.querySelector<HTMLElement>('[data-commission-entry]')!
+    vi.spyOn(entry, 'getBoundingClientRect').mockReturnValue({
+      top: 1230,
+      bottom: 1530,
+      height: 300,
+    } as DOMRect)
+
+    const reloadSnapshot: HomeScrollSnapshot = {
+      pathname: '/',
+      search: '?q=alice',
+      view: 'character',
+      locale: 'en',
+      query: 'alice',
+      archivedVisible: false,
+      anchorPublicId: 'pub-q-1',
+      anchorOffset: 30,
+      x: 0,
+      y: 1200,
+    }
+    sessionStorage.setItem('home:scroll-state', JSON.stringify(reloadSnapshot))
+
+    const restoreScrollPosition = vi.fn()
+    const cleanup = mountHomeScrollRestore({
+      deps: {
+        readNavigationType: () => 'reload',
+        restoreScrollPosition,
+      },
+    })
+
+    // Initial unfiltered SSR restore lands at 0 + 1230 - 30 = 1200.
+    expect(restoreScrollPosition).toHaveBeenCalledTimes(1)
+    expect(restoreScrollPosition).toHaveBeenLastCalledWith(window, { x: 0, y: 1200 })
+
+    // Non-search commit (initial hydration) must NOT trigger re-alignment.
+    window.dispatchEvent(new CustomEvent('home:commission-list-committed', {
+      detail: { viewMode: 'character', archivedVisible: false, hasActiveSearch: false },
+    }))
+    expect(restoreScrollPosition).toHaveBeenCalledTimes(1)
+
+    // Async search filtering hides entries above pub-q-1, shifting its rect.top to 430 (at scrollY 1200 -> target 1600? Simulate scrollY 1200, rect.top -670 -> 1200 + (-670) - 30 = 500).
+    vi.stubGlobal('scrollY', 1200)
+    vi.spyOn(entry, 'getBoundingClientRect').mockReturnValue({
+      top: -670,
+      bottom: -370,
+      height: 300,
+    } as DOMRect)
+    document.getElementById('--------Commissions--------')!.dataset.searchActive = 'true'
+    window.dispatchEvent(new CustomEvent('home:commission-list-committed', {
+      detail: { viewMode: 'character', archivedVisible: false, hasActiveSearch: true },
+    }))
+
+    expect(restoreScrollPosition).toHaveBeenCalledTimes(2)
+    expect(restoreScrollPosition).toHaveBeenLastCalledWith(window, { x: 0, y: 500 })
+
+    // Strictly one-shot: subsequent hasActiveSearch commits do not re-trigger.
+    window.dispatchEvent(new CustomEvent('home:commission-list-committed', {
+      detail: { viewMode: 'character', archivedVisible: false, hasActiveSearch: true },
+    }))
+    expect(restoreScrollPosition).toHaveBeenCalledTimes(2)
+    cleanup()
+
+    // Case 2: user scrolls before search commit -> cancels re-alignment cleanly.
+    restoreScrollPosition.mockClear()
+    vi.stubGlobal('scrollY', 0)
+    document.getElementById('--------Commissions--------')!.dataset.searchActive = 'false'
+    sessionStorage.setItem('home:scroll-state', JSON.stringify(reloadSnapshot))
+    const cleanup2 = mountHomeScrollRestore({
+      deps: {
+        readNavigationType: () => 'reload',
+        restoreScrollPosition,
+      },
+    })
+    expect(restoreScrollPosition).toHaveBeenCalledTimes(1)
+
+    window.dispatchEvent(new WheelEvent('wheel'))
+    window.dispatchEvent(new CustomEvent('home:commission-list-committed', {
+      detail: { viewMode: 'character', archivedVisible: false, hasActiveSearch: true },
+    }))
+    expect(restoreScrollPosition).toHaveBeenCalledTimes(1)
+    cleanup2()
+  })
 })

@@ -67,6 +67,7 @@ const HOME_SCROLL_PREPAINTED_ATTRIBUTE = 'data-home-scroll-prepainted'
 const HOME_SCROLL_RESTORE_FAILSAFE_MS = 1500
 const PREPAINTED_REFINE_TOLERANCE_PX = 2
 const DEFAULT_COMMIT_FALLBACK_TIMEOUT_MS = 250
+const RELOAD_SEARCH_REALIGN_TIMEOUT_MS = 2500
 const COMMISSION_LIST_COMMITTED_EVENT = 'home:commission-list-committed'
 const COMMISSION_LIST_ROOT_ID = '--------Commissions--------'
 const ACTIVE_VIEW_PANEL_SELECTOR
@@ -794,6 +795,85 @@ export function restoreHistoryScrollSnapshot(
   return cancel
 }
 
+function scheduleReloadSearchRealign({
+  win,
+  doc,
+  snapshot,
+  restoreScrollPosition,
+}: {
+  win: Window
+  doc: Document
+  snapshot: HomeScrollSnapshot
+  restoreScrollPosition: (win: Window, position: { x: number, y: number }) => void
+}): Cleanup {
+  let disposed = false
+  let rafId: number | null = null
+  let timeoutId: ReturnType<typeof setTimeout> | null = null
+  let detachUserCancel: Cleanup | null = null
+
+  const detachAll = () => {
+    if (rafId !== null) {
+      win.cancelAnimationFrame(rafId)
+      rafId = null
+    }
+    if (timeoutId !== null) {
+      clearTimeout(timeoutId)
+      timeoutId = null
+    }
+    win.removeEventListener(COMMISSION_LIST_COMMITTED_EVENT, onCommitted)
+    detachUserCancel?.()
+    detachUserCancel = null
+  }
+
+  const cancel = () => {
+    if (disposed)
+      return
+    disposed = true
+    detachAll()
+  }
+
+  detachUserCancel = attachUserScrollCancellation(win, () => {
+    coordinator.userCancelled = true
+    cancel()
+  })
+
+  function onCommitted(event: Event) {
+    if (disposed || coordinator.userCancelled)
+      return
+    const detail = (event as CustomEvent<CommissionListCommittedDetailLike | undefined>).detail
+    if (detail?.hasActiveSearch !== true)
+      return
+
+    win.removeEventListener(COMMISSION_LIST_COMMITTED_EVENT, onCommitted)
+    if (timeoutId !== null) {
+      clearTimeout(timeoutId)
+      timeoutId = null
+    }
+
+    rafId = win.requestAnimationFrame(() => {
+      rafId = null
+      if (disposed || coordinator.userCancelled) {
+        cancel()
+        return
+      }
+      disposed = true
+      detachAll()
+      if (!matchesLocation(snapshot, win))
+        return
+      const position = resolveSnapshotScrollPosition(snapshot, win, doc)
+      restoreScrollPosition(win, position)
+    })
+  }
+
+  win.addEventListener(COMMISSION_LIST_COMMITTED_EVENT, onCommitted)
+  timeoutId = setTimeout(() => {
+    timeoutId = null
+    cancel()
+  }, RELOAD_SEARCH_REALIGN_TIMEOUT_MS)
+
+  return cancel
+}
+
 /**
  * Mounts the 5-tier scroll restoration controller:
  * 1. Explicit resolvable `#hash` (yields to hash navigation)
@@ -907,6 +987,22 @@ export function mountHomeScrollRestore({
 
     // When the inline body script already pre-painted at the saved position, keep the shell visible
     // immediately and perform at most a single-rAF precision refinement if layout shifted > 2px.
+    let cancelSearchRealign: Cleanup | null = null
+    const maybeScheduleSearchRealign = () => {
+      if (coordinator.userCancelled)
+        return
+      if (savedReloadState.query.trim().length === 0)
+        return
+      if (doc.getElementById(COMMISSION_LIST_ROOT_ID)?.dataset.searchActive === 'true')
+        return
+      cancelSearchRealign = scheduleReloadSearchRealign({
+        win,
+        doc,
+        snapshot: savedReloadState,
+        restoreScrollPosition: deps.restoreScrollPosition,
+      })
+    }
+
     if (wasPrepainted) {
       revealRestoringShell(win)
       const cancelRefine = scheduleManagedRestore({
@@ -918,6 +1014,7 @@ export function mountHomeScrollRestore({
         },
         onComplete: () => {
           coordinator.completed = true
+          maybeScheduleSearchRealign()
         },
         run: () => {
           const position = resolveSnapshotScrollPosition(savedReloadState, win, doc)
@@ -930,6 +1027,7 @@ export function mountHomeScrollRestore({
       })
       return () => {
         cancelRefine()
+        cancelSearchRealign?.()
         detachBaseListeners()
       }
     }
@@ -943,6 +1041,7 @@ export function mountHomeScrollRestore({
       },
       onComplete: () => {
         coordinator.completed = true
+        maybeScheduleSearchRealign()
       },
       run: () => {
         const position = resolveSnapshotScrollPosition(savedReloadState, win, doc)
@@ -951,6 +1050,7 @@ export function mountHomeScrollRestore({
     })
     return () => {
       cancelRestore()
+      cancelSearchRealign?.()
       detachBaseListeners()
     }
   }
