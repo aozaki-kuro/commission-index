@@ -236,13 +236,19 @@ try {
       && parsedState.pathname === window.location.pathname
       && parsedState.search === window.location.search
     ) {
-      document.documentElement.dataset.homeScrollRestoring = 'true'
+      const savedX = Number(parsedState.x) || 0
+      const savedY = Number(parsedState.y) || 0
+      // Only guard first paint when restoring a non-zero scroll offset; reloading at the top
+      // must paint immediately at opacity 1 with zero blank pause.
+      if (savedY > 0 || savedX > 0) {
+        document.documentElement.dataset.homeScrollRestoring = 'true'
 
-      try {
-        window.history.scrollRestoration = 'manual'
-      }
-      catch {
-        // Ignore unsupported browsers.
+        try {
+          window.history.scrollRestoration = 'manual'
+        }
+        catch {
+          // Ignore unsupported browsers.
+        }
       }
     }
   }
@@ -413,6 +419,53 @@ catch {
                   legacyTarget.scrollIntoView()
                 }
               }
+            }
+          }
+
+          // Synchronously restore reload scroll position right after the SSR listing (and any
+          // pre-paint archived expansion) is in the DOM, then immediately reveal the shell so
+          // Frame 0 paints at the restored position with zero blank pause.
+          if (document.documentElement.dataset.homeScrollRestoring === 'true') {
+            try {
+              const rawScrollState = window.sessionStorage.getItem('home:scroll-state')
+              if (rawScrollState) {
+                const parsed = JSON.parse(rawScrollState)
+                if (
+                  parsed
+                  && typeof parsed === 'object'
+                  && parsed.pathname === window.location.pathname
+                  && parsed.search === window.location.search
+                ) {
+                  let targetX = Number(parsed.x)
+                  let targetY = Number(parsed.y)
+                  if (!Number.isFinite(targetX) || targetX < 0)
+                    targetX = 0
+                  if (!Number.isFinite(targetY) || targetY < 0)
+                    targetY = 0
+
+                  if (typeof parsed.anchorPublicId === 'string' && parsed.anchorPublicId) {
+                    const escapedPublicId = parsed.anchorPublicId.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
+                    const anchorEl = root.querySelector(`[data-commission-public-id="${escapedPublicId}"]`)
+                      ?? root.querySelector(`[data-commission-search-key$="::${escapedPublicId}"]`)
+                    if (anchorEl instanceof HTMLElement && !anchorEl.closest('.hidden')) {
+                      const anchorOffset = Number(parsed.anchorOffset)
+                      const rect = anchorEl.getBoundingClientRect()
+                      if (Number.isFinite(anchorOffset) && rect.height > 0) {
+                        targetY = Math.max(0, Math.round(window.scrollY + rect.top - anchorOffset))
+                      }
+                    }
+                  }
+
+                  window.scrollTo(targetX, targetY)
+                  document.documentElement.dataset.homeScrollPrepainted = 'true'
+                }
+              }
+            }
+            catch {
+              // Ignore malformed sessionStorage or scroll errors and reveal immediately.
+            }
+            finally {
+              delete document.documentElement.dataset.homeScrollRestoring
             }
           }
 
