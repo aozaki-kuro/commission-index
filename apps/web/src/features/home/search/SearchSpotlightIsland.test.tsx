@@ -7,6 +7,7 @@ import {
 import { COMMISSION_VIEW_MODE_CHANGE_EVENT } from '@features/home/events'
 import * as homeScrollRestore from '@features/home/homeScrollRestore'
 import { getHomeLocaleMessages } from '@features/home/i18n/homeLocale'
+import { COMMISSION_LIST_RETRY_EVENT } from '@features/home/listing/listingContracts'
 import {
   getHomeUiState,
   homeUiStore,
@@ -1306,13 +1307,181 @@ describe('searchSpotlightIsland', () => {
     // Must NOT immediately re-expand archived on manual collapse!
     expect(showArchivedSpy).not.toHaveBeenCalled()
 
-    // P1-5: When listHydrationStatus === 'failed', suppress fake match count and render degraded retry notice.
+    // P1-5: When listHydrationStatus === 'failed', clear search projection so nav links stay enabled,
+    // keep typed query intact, suppress BOTH bar & panel match counts, dispatch retry event, and
+    // automatically re-run filtering once Retry succeeds (listHydrationStatus -> 'ready').
     await act(async () => {
       setListHydrationStatus('failed')
     })
     await flushFrames()
+    expect(getHomeUiState().hasActiveSearch).toBe(false)
+    expect(getHomeUiState().visibleSectionIds).toBeNull()
+    expect(getHomeUiState().matchedPublicIds).toBeNull()
+    expect(getHomeUiState().searchQuery).toBe('Rain')
+    expect(input.value).toBe('Rain')
     expect(document.querySelector('[data-search-list-hydration-error="true"]')).not.toBeNull()
-    expect(document.querySelector('[data-search-list-hydration-retry="true"]')).not.toBeNull()
     expect(document.getElementById('search-active-count')?.textContent).toBe('')
+    expect(document.getElementById('search-panel-count')?.classList.contains('hidden')).toBe(true)
+
+    const retryEventSpy = vi.fn()
+    window.addEventListener(COMMISSION_LIST_RETRY_EVENT, retryEventSpy)
+    const retryBtn = document.querySelector<HTMLButtonElement>('[data-search-list-hydration-retry="true"]')!
+    expect(retryBtn).not.toBeNull()
+    await act(async () => {
+      retryBtn.click()
+    })
+    expect(retryEventSpy).toHaveBeenCalledOnce()
+    window.removeEventListener(COMMISSION_LIST_RETRY_EVENT, retryEventSpy)
+
+    // Once list hydration succeeds ('ready'), filtering re-runs automatically with the preserved query.
+    charPanel.dataset.archivedVisibility = 'visible'
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent(ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT, {
+        detail: { visibility: 'visible' },
+      }))
+      setListHydrationStatus('ready')
+    })
+    await flushFrames()
+    expect(getHomeUiState().hasActiveSearch).toBe(true)
+    expect(getHomeUiState().matchedPublicIds?.has(PUBLIC_ID_3)).toBe(true)
+    expect(document.getElementById('search-active-count')?.textContent).toBe('1 match')
+  })
+
+  it('unconditionally reverts uncommitted input on cross-view popstate even when target ?q= matches lastAddressQuery (R2 P1-3)', async () => {
+    mountCommissionsListingDom()
+    history.replaceState(null, '', '/?q=Summer')
+    const unmountNavTx = getHomeNavigationTransaction().mount()
+
+    await dom.render(<SearchSpotlightIsland {...DEFAULT_PROPS} />)
+    await flushFrames()
+
+    // Switch view to /timeline/?q=Summer (same ?q=Summer, different route).
+    await act(async () => {
+      getHomeNavigationTransaction().commitViewSwitch('timeline')
+    })
+    await flushFrames()
+    expect(window.location.pathname).toBe('/timeline/')
+    expect(new URLSearchParams(window.location.search).get('q')).toBe('Summer')
+
+    // Open Spotlight and type uncommitted 'Rain' within the 300ms debounce window.
+    await act(async () => {
+      document.getElementById('search-active-edit')!.click()
+    })
+    await flushFrames()
+    const input = document.getElementById('commission-search-input') as HTMLInputElement
+    await act(async () => {
+      setNativeInputValue(input, 'Rain')
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100)
+    })
+    expect(getHomeNavigationTransaction().hasPendingSearchQuery()).toBe(true)
+    expect(input.value).toBe('Rain')
+
+    // Navigate Back to /?q=Summer within 300ms: even though target ?q= ('Summer') equals lastAddressQueryRef,
+    // uncommitted 'Rain' MUST revert cleanly to 'Summer' and cancel the pending search timer.
+    window.history.replaceState(null, '', '/?q=Summer')
+    await act(async () => {
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    })
+    await flushFrames()
+
+    expect(getHomeNavigationTransaction().hasPendingSearchQuery()).toBe(false)
+    expect(input.value).toBe('Summer')
+    expect(document.getElementById('search-active-query-text')?.textContent).toBe('Summer')
+    expect(getHomeUiState().searchQuery).toBe('Summer')
+    expect(new URLSearchParams(window.location.search).get('q')).toBe('Summer')
+
+    unmountNavTx()
+  })
+
+  it('holds unverified 404 fallback while catalog is loading and surfaces mismatch error on listHydrationStatus ready (R2 P1-2)', async () => {
+    const listing = mountCommissionsListingDom()
+    listing.dataset.catalogVersion = 'v1'
+    setListHydrationStatus('loading')
+
+    // Versioned search index v1 returns 404, version pointer advertises v2, and v2 returns entries
+    // whose public IDs do not match the hydrated catalog.
+    const CATALOG_PUBLIC_ID = '00000000-0000-4000-8000-000000000099'
+    let retryReturnsMatchingEntries = false
+    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      const url = typeof input === 'string'
+        ? input
+        : input instanceof URL
+          ? input.href
+          : input.url
+      if (url.includes('home-search-entries.v1.json')) {
+        return { ok: false, status: 404 }
+      }
+      if (url.includes('home-search-version.json')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ v: 'v2' }),
+        }
+      }
+      if (url.includes('home-search-entries.v2.json')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => retryReturnsMatchingEntries
+            ? [
+                {
+                  ...fixtureEntriesPayload[0],
+                  publicId: CATALOG_PUBLIC_ID,
+                },
+              ]
+            : fixtureEntriesPayload,
+        }
+      }
+      return { ok: false, status: 404 }
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const mountMod = await import('@features/home/listing/mountCommissionListHydration')
+    const catalogIdsSpy = vi.spyOn(
+      mountMod,
+      'getActiveCatalogPublicIds',
+    ).mockReturnValue(new Set([CATALOG_PUBLIC_ID]))
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    history.replaceState(null, '', '/?q=Summer')
+    await dom.render(<SearchSpotlightIsland {...DEFAULT_PROPS} />)
+    await flushFrames()
+
+    // While catalog is still loading, unverified 404 fallback MUST NOT be applied.
+    expect(getHomeUiState().searchIndexStatus).toBe('loading')
+    expect(getHomeUiState().hasActiveSearch).toBe(false)
+
+    // Once catalog finishes hydrating ('ready'), revalidation detects mismatch, clears projection, and shows Retry.
+    await act(async () => {
+      setListHydrationStatus('ready')
+    })
+    await flushFrames()
+
+    expect(getHomeUiState().searchIndexStatus).toBe('error')
+    expect(getHomeUiState().hasActiveSearch).toBe(false)
+    expect(getHomeUiState().matchedPublicIds).toBeNull()
+
+    await act(async () => {
+      document.getElementById('search-active-edit')!.click()
+    })
+    await flushFrames()
+    expect(document.querySelector('[data-search-index-error="true"]')).not.toBeNull()
+    const retryBtn = document.querySelector<HTMLButtonElement>('[data-search-index-retry="true"]')
+    expect(retryBtn).not.toBeNull()
+
+    // Clicking Retry clears cache and succeeds once fetched entries match the active catalog public IDs.
+    retryReturnsMatchingEntries = true
+    await act(async () => {
+      retryBtn!.click()
+    })
+    await flushFrames()
+    expect(getHomeUiState().searchIndexStatus).toBe('ready')
+    expect(getHomeUiState().hasActiveSearch).toBe(true)
+    expect(getHomeUiState().matchedPublicIds?.has(CATALOG_PUBLIC_ID)).toBe(true)
+
+    catalogIdsSpy.mockRestore()
+    consoleErrorSpy.mockRestore()
   })
 })

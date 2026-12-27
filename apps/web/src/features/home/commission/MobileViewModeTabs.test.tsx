@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import type { ReactNode } from 'react'
 import { getHomeUiState, homeUiStore, setSearchQuery } from '@features/home/store/homeUiStore'
+import { clearLocationHash } from '@lib/navigation/hashAnchor'
 import { resetHomeNavigationTransaction } from '@lib/navigation/homeNavigationTransaction'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -84,6 +85,12 @@ describe('mobileViewModeTabs', () => {
       setSearchQuery('Summer')
     })
     expect(tabs[1]?.getAttribute('href')).toBe('/timeline/?utm=ref&q=Summer#alpha-1234567')
+
+    // R2 P2-3: clearLocationHash silently strips the work-level hash and notifies nav islands immediately.
+    await act(async () => {
+      clearLocationHash(window)
+    })
+    expect(tabs[1]?.getAttribute('href')).toBe('/timeline/?utm=ref&q=Summer')
 
     // Section hash is dropped when building cross-view href.
     window.history.replaceState(null, '', '/?utm=ref#alpha')

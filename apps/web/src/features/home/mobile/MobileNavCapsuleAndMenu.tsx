@@ -145,6 +145,7 @@ export function MobileNavCapsuleAndMenu({
   const storeSearchQuery = useHomeUiState(state => state.searchQuery)
   const visibleSectionIds = useHomeUiState(state => state.visibleSectionIds)
   const hasActiveSearch = useHomeUiState(state => state.hasActiveSearch)
+  const listHydrationStatus = useHomeUiState(state => state.listHydrationStatus)
 
   const commissionViewMode: CommissionViewMode = isClient
     ? toCommissionViewMode(storeViewMode)
@@ -211,10 +212,17 @@ export function MobileNavCapsuleAndMenu({
   const isSectionDisabled = useCallback((sectionId: string): boolean => {
     if (emptySectionIdSet.has(sectionId))
       return true
+    if (listHydrationStatus === 'failed')
+      return false
     if (hasActiveSearch && visibleSectionIds !== null)
       return !visibleSectionIds.has(sectionId)
     return false
-  }, [emptySectionIdSet, hasActiveSearch, visibleSectionIds])
+  }, [
+    emptySectionIdSet,
+    hasActiveSearch,
+    listHydrationStatus,
+    visibleSectionIds,
+  ])
 
   const resolvedLocale = normalizeWebLocale(activeLocale)
   const timelineBasePath = getHomeRoutePathname(resolvedLocale, 'timeline')

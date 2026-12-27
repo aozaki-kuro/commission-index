@@ -394,6 +394,7 @@ export function DesktopSidebarNav({
   const storeSearchQuery = useHomeUiState(state => state.searchQuery)
   const visibleSectionIds = useHomeUiState(state => state.visibleSectionIds)
   const hasActiveSearch = useHomeUiState(state => state.hasActiveSearch)
+  const listHydrationStatus = useHomeUiState(state => state.listHydrationStatus)
 
   const isHydrated = useIsHydrated()
   const [locationTick, setLocationTick] = useState(0)
@@ -434,10 +435,17 @@ export function DesktopSidebarNav({
   const isSectionDisabled = useCallback((sectionId: string): boolean => {
     if (emptySectionIdSet.has(sectionId))
       return true
+    if (listHydrationStatus === 'failed')
+      return false
     if (hasActiveSearch && visibleSectionIds !== null)
       return !visibleSectionIds.has(sectionId)
     return false
-  }, [emptySectionIdSet, hasActiveSearch, visibleSectionIds])
+  }, [
+    emptySectionIdSet,
+    hasActiveSearch,
+    listHydrationStatus,
+    visibleSectionIds,
+  ])
 
   const win = typeof window !== 'undefined'
     ? window
@@ -624,6 +632,7 @@ export function DesktopSidebarNav({
     commissionViewMode,
     archivedVisible,
     hasActiveSearch,
+    listHydrationStatus,
     visibleSectionIds,
   ])
 

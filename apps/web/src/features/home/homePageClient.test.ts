@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { COMMISSION_LIST_RETRY_EVENT } from '@features/home/listing/listingContracts'
 import { homeUiStore } from '@features/home/store/homeUiStoreCore'
 import { getHomeNavigationTransaction, resetHomeNavigationTransaction } from '@lib/navigation/homeNavigationTransaction'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -30,6 +31,13 @@ function createMockMounts() {
       dispose: () => cleanups.push('listHydration'),
     }
   })
+  const retryCommissionListHydration = vi.fn(async ({ disposeImageFadeIn }: { disposeImageFadeIn: () => void, signal: AbortSignal }) => {
+    order.push('listHydrationRetry')
+    disposeImageFadeIn()
+    return {
+      dispose: () => cleanups.push('listHydrationRetry'),
+    }
+  })
   return {
     order,
     cleanups,
@@ -39,6 +47,7 @@ function createMockMounts() {
       mountImageFadeIn: make('imageFadeIn'),
       restoreHistoryScrollSnapshot,
       loadCommissionListHydration,
+      retryCommissionListHydration,
       ...deferredMounts,
       deferredMounts,
     },
@@ -213,12 +222,106 @@ describe('mountHomePageClient', () => {
     window.dispatchEvent(new PopStateEvent('popstate', { state: historyState }))
     expect(deps.restoreHistoryScrollSnapshot).toHaveBeenCalledWith(
       snapshot,
-      expect.objectContaining({ awaitListCommit: false }),
+      expect.objectContaining({
+        awaitListCommit: false,
+        expectedNavSeq: getHomeNavigationTransaction().getSequence(),
+        expectedState: expect.objectContaining({
+          viewMode: 'character',
+          hasActiveSearch: false,
+          query: '',
+        }),
+      }),
+    )
+
+    // Popstate to a searched archived character snapshot forwards expectedNavSeq and expectedState.
+    deps.restoreHistoryScrollSnapshot.mockClear()
+    const archivedSnapshot = {
+      pathname: '/',
+      search: '?q=Rain',
+      view: 'character' as const,
+      locale: 'en' as const,
+      query: 'Rain',
+      archivedVisible: true,
+      anchorPublicId: 'p-rain',
+      anchorOffset: 48,
+      x: 0,
+      y: 2400,
+    }
+    const archivedState = { __homeNavScroll: archivedSnapshot }
+    window.history.replaceState(archivedState, '', '/?q=Rain')
+    window.dispatchEvent(new PopStateEvent('popstate', { state: archivedState }))
+    expect(deps.restoreHistoryScrollSnapshot).toHaveBeenCalledWith(
+      archivedSnapshot,
+      expect.objectContaining({
+        awaitListCommit: true,
+        expectedNavSeq: getHomeNavigationTransaction().getSequence(),
+        expectedState: {
+          viewMode: 'character',
+          archivedVisible: true,
+          hasActiveSearch: true,
+          query: 'Rain',
+        },
+      }),
     )
     unmountNav()
 
     cleanup()
     vi.restoreAllMocks()
+  })
+
+  it('owns retry hydration lifecycle on COMMISSION_LIST_RETRY_EVENT, aborting stale attempts and disposing on cleanup (R2 P2-1)', async () => {
+    document.body.innerHTML = '<div id="--------Commissions--------" data-catalog-version="v1"></div>'
+    const { deps } = createMockMounts()
+    const firstAttempt = createDeferred<{ dispose: () => void } | null>()
+    const retryAttempt = createDeferred<{ dispose: () => void } | null>()
+    const signals: AbortSignal[] = []
+    const firstDispose = vi.fn()
+    const retryDispose = vi.fn()
+    let runDeferred: (() => void) | null = null
+
+    const cleanup = mountHomePageClient({
+      deps: {
+        ...deps,
+        loadDeferredMounts: vi.fn(async () => deps.deferredMounts),
+        loadCommissionListHydration: vi.fn(({ signal }) => {
+          signals.push(signal)
+          return firstAttempt.promise
+        }),
+        retryCommissionListHydration: vi.fn(({ signal }) => {
+          signals.push(signal)
+          return retryAttempt.promise
+        }),
+        scheduleDeferredMount: (task) => {
+          runDeferred = task
+          return () => {}
+        },
+      },
+    })
+
+    // Initial hydration starts in flight.
+    runDeferred!()
+    expect(signals).toHaveLength(1)
+    expect(signals[0]!.aborted).toBe(false)
+
+    // Retry event aborts the in-flight first attempt and starts a managed retry attempt.
+    window.dispatchEvent(new Event(COMMISSION_LIST_RETRY_EVENT))
+    expect(signals).toHaveLength(2)
+    expect(signals[0]!.aborted).toBe(true)
+    expect(signals[1]!.aborted).toBe(false)
+
+    // Late resolution of the aborted first attempt disposes immediately without becoming active.
+    firstAttempt.resolve({ dispose: firstDispose })
+    await Promise.resolve()
+    expect(firstDispose).toHaveBeenCalledOnce()
+
+    // Active retry resolves and is disposed cleanly when mountHomePageClient tears down.
+    retryAttempt.resolve({ dispose: retryDispose })
+    await Promise.resolve()
+    expect(retryDispose).not.toHaveBeenCalled()
+
+    cleanup()
+    expect(signals[1]!.aborted).toBe(true)
+    expect(retryDispose).toHaveBeenCalledOnce()
   })
 
   it('aborts in-flight list hydration on cleanup (P2-3) and marks failed status when dynamic import rejects (P1-5)', async () => {

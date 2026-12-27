@@ -521,21 +521,51 @@ catch {
             if (interestButton instanceof HTMLButtonElement && !interestButton.disabled) {
               const publicId = interestButton.dataset.commissionInterestKey?.trim()
               if (publicId) {
-                const memKey = '__commissionIndexPendingInterestKeys'
+                const storageKey = `commission-index:unpublished-interest:${publicId}`
+                const memKey = '__homePendingInterestMemory'
                 const pendingSet = window[memKey] instanceof Set
                   ? window[memKey]
                   : (window[memKey] = new Set())
-                if (!pendingSet.has(publicId)) {
+
+                let alreadyRecorded = pendingSet.has(publicId)
+                if (!alreadyRecorded) {
+                  try {
+                    alreadyRecorded = window.localStorage.getItem(storageKey) === '1'
+                  }
+                  catch {
+                    alreadyRecorded = false
+                  }
+                }
+
+                // Update button DOM to recorded state immediately (safe for both prior-session and new votes).
+                interestButton.disabled = true
+                interestButton.setAttribute('aria-pressed', 'true')
+                delete interestButton.dataset.linkStyle
+                const recordedTitle = interestButton.dataset.commissionInterestRecordedTitle
+                if (recordedTitle) {
+                  interestButton.title = recordedTitle
+                }
+                const recordedLabel = interestButton.dataset.commissionInterestRecordedLabel
+                const labelEl = interestButton.querySelector('[data-commission-interest-label]')
+                if (recordedLabel && labelEl) {
+                  labelEl.textContent = recordedLabel
+                }
+                interestButton.querySelector('[data-commission-interest-icon="default"]')?.classList.add('hidden')
+                interestButton.querySelector('[data-commission-interest-icon="recorded"]')?.classList.remove('hidden')
+
+                // Persist and mark pending analytics ONLY for genuinely NEW votes; prior-session votes
+                // already in localStorage stay silently recorded with zero duplicate analytics.
+                if (!alreadyRecorded) {
                   pendingSet.add(publicId)
                   try {
-                    window.localStorage.setItem(`commission-index:unpublished-interest:${publicId}`, '1')
+                    window.localStorage.setItem(storageKey, '1')
                   }
                   catch {
                     // Best-effort persistence when storage is blocked; memory set & data-pending-interest preserve the vote.
                   }
+                  interestButton.dataset.pendingInterest = 'true'
                 }
               }
-              interestButton.dataset.pendingInterest = 'true'
             }
           })
         })()

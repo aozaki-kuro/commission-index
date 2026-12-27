@@ -6,7 +6,14 @@ import {
   ARCHIVED_CHARACTERS_SHOW_REQUEST_EVENT,
   ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT,
 } from '@features/home/commission/archivedCharactersState'
-import { getHomeUiState, homeUiStore, setSearchProjection, setSearchQuery } from '@features/home/store/homeUiStore'
+import {
+  getHomeUiState,
+  homeUiStore,
+  setListHydrationStatus,
+  setSearchProjection,
+  setSearchQuery,
+} from '@features/home/store/homeUiStore'
+import { clearLocationHash } from '@lib/navigation/hashAnchor'
 import { resetHomeNavigationTransaction } from '@lib/navigation/homeNavigationTransaction'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -222,7 +229,14 @@ describe('desktopSidebarNav & sidebarDisclosureSlide', () => {
     })
     expect(alphaLink.getAttribute('aria-disabled')).toBe('true')
     expect(alphaLink.tabIndex).toBe(-1)
+
+    // Defense-in-depth (R2 P1-5): when listHydrationStatus === 'failed', section links stay enabled.
     await act(async () => {
+      setListHydrationStatus('failed')
+    })
+    expect(alphaLink.getAttribute('aria-disabled')).toBeNull()
+    await act(async () => {
+      setListHydrationStatus('ready')
       setSearchProjection({
         matchedPublicIds: null,
         visibleSectionIds: null,
@@ -231,6 +245,21 @@ describe('desktopSidebarNav & sidebarDisclosureSlide', () => {
       })
     })
     expect(alphaLink.getAttribute('aria-disabled')).toBeNull()
+
+    // R2 P2-3: clearing a work-level #hash via clearLocationHash immediately drops it from view & locale hrefs.
+    window.history.replaceState(null, '', '/#alpha-1234567')
+    await act(async () => {
+      window.dispatchEvent(new Event('hashchange'))
+    })
+    expect(dateToggle.getAttribute('href')).toBe('/timeline/#alpha-1234567')
+    const jaLocaleLink = dom.container.querySelector<HTMLAnchorElement>('[data-sidebar-locale-menu] a[href^="/ja/"]')!
+    expect(jaLocaleLink.getAttribute('href')).toBe('/ja/#alpha-1234567')
+
+    await act(async () => {
+      clearLocationHash(window)
+    })
+    expect(dateToggle.getAttribute('href')).toBe('/timeline/')
+    expect(jaLocaleLink.getAttribute('href')).toBe('/ja/')
 
     // Archived Collapsible syncs with archived events & requests show on trigger click
     const showSpy = vi.fn()

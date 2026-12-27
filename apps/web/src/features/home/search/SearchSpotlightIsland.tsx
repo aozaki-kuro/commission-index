@@ -45,14 +45,17 @@ import {
 } from '@features/home/commission/viewModeState'
 import { notifyInitialSearchQueryReady } from '@features/home/homeScrollRestore'
 import { resolveHomeSearchControls } from '@features/home/i18n/homeSearchControls'
+import { COMMISSION_LIST_RETRY_EVENT } from '@features/home/listing/listingContracts'
 import { STYLES } from '@features/home/nav/hamburger/constants'
 import { createSpotlightTransition } from '@features/home/search/browsePopoverClose'
 import { LOAD_ARCHIVED_COMMAND_VALUE } from '@features/home/search/commissionSearchConstants'
 import {
   buildPopularKeywordPoolFromEntries,
   getCachedHomeSearchEntries,
+  isHomeSearchEntriesUnverifiedFallback,
   loadHomeSearchEntriesSafe,
   retryHomeSearchEntries,
+  revalidateHomeSearchEntries,
 } from '@features/home/search/commissionSearchDeferred'
 import {
   buildSearchIndex,
@@ -78,6 +81,7 @@ import {
   toggleBrowseChipInQuery,
 } from '@features/home/search/searchQueryHelpers'
 import {
+  clearSearchProjection,
   getHomeUiState,
   setArchivedVisible,
   setMobileMenuOpen,
@@ -332,7 +336,10 @@ export function SearchSpotlightIsland({
   const autoShownArchivedQueryRef = useRef<string | null>(null)
   const lastAddressQueryRef = useRef('')
   const lastScheduledAddressQueryRef = useRef('')
+  const lastKnownPathAndSearchRef = useRef({ pathname: '', search: '' })
   const hasPendingOwnSearchTimerRef = useRef(false)
+  const hasPendingUnverifiedFallbackRef = useRef(false)
+  const searchIndexRequestSeqRef = useRef(0)
   const lastAnnouncedStatusRef = useRef('')
   const highlightedOptionRef = useRef<SpotlightSuggestionOption | null>(null)
 
@@ -453,11 +460,90 @@ export function SearchSpotlightIsland({
     scheduleRecomputeRef.current({ immediate: true })
   }, [hasFeaturedKeywords, updateIndexStatus])
 
+  const revalidateLoadedSearchEntries = useCallback(async (
+    provisionalEntries?: CommissionSearchEntrySource[],
+  ) => {
+    if (disposedRef.current)
+      return
+    if (getHomeUiState().listHydrationStatus !== 'ready')
+      return
+    const hasEntriesToValidate = Boolean(
+      provisionalEntries
+      || externalEntriesRef.current
+      || hasPendingUnverifiedFallbackRef.current,
+    )
+    if (!hasEntriesToValidate) {
+      scheduleRecomputeRef.current({ immediate: true })
+      return
+    }
+    try {
+      const mod = await import('@features/home/listing/mountCommissionListHydration')
+      if (disposedRef.current)
+        return
+      const expectedPublicIds = mod.getActiveCatalogPublicIds()
+      if (!expectedPublicIds) {
+        if (provisionalEntries) {
+          hasPendingUnverifiedFallbackRef.current = false
+          applyLoadedEntries(provisionalEntries)
+          return
+        }
+        if (hasPendingUnverifiedFallbackRef.current) {
+          hasPendingUnverifiedFallbackRef.current = false
+          const cached = getCachedHomeSearchEntries()
+          if (cached) {
+            applyLoadedEntries(cached)
+            return
+          }
+        }
+        scheduleRecomputeRef.current({ immediate: true })
+        return
+      }
+      const revalidation = revalidateHomeSearchEntries(expectedPublicIds)
+      if (disposedRef.current)
+        return
+      if (revalidation.ok) {
+        if (provisionalEntries) {
+          hasPendingUnverifiedFallbackRef.current = false
+          applyLoadedEntries(provisionalEntries)
+          return
+        }
+        if (hasPendingUnverifiedFallbackRef.current) {
+          hasPendingUnverifiedFallbackRef.current = false
+          const verifiedEntries = getCachedHomeSearchEntries()
+          if (verifiedEntries) {
+            applyLoadedEntries(verifiedEntries)
+            return
+          }
+        }
+        scheduleRecomputeRef.current({ immediate: true })
+        return
+      }
+      console.error(revalidation.error)
+      hasPendingUnverifiedFallbackRef.current = false
+      externalEntriesRef.current = null
+      searchIndexRef.current = null
+      popularKeywordPoolRef.current = null
+      fuseHydrationHandleRef.current?.cancel()
+      fuseHydrationHandleRef.current = null
+      fuseStatusRef.current = 'idle'
+      clearSearchProjection()
+      updateIndexStatus('error')
+      scheduleRecomputeRef.current({ immediate: true })
+    }
+    catch (error) {
+      console.error(error)
+    }
+  }, [applyLoadedEntries, updateIndexStatus])
+
   const requestSearchIndex = useCallback((options?: { retry?: boolean }) => {
     if (disposedRef.current)
       return
     if (!options?.retry && (indexStatusRef.current === 'loading' || indexStatusRef.current === 'ready'))
       return
+    if (options?.retry) {
+      hasPendingUnverifiedFallbackRef.current = false
+    }
+    const requestSeq = ++searchIndexRequestSeqRef.current
     updateIndexStatus('loading')
     const loader = options?.retry
       ? retryHomeSearchEntries
@@ -474,21 +560,44 @@ export function SearchSpotlightIsland({
       }
     }
     void resolveExpectedPublicIds()
-      .then(expectedPublicIds => loader(expectedPublicIds
-        ? { expectedPublicIds }
-        : undefined))
-      .then((result) => {
-        if (disposedRef.current)
+      .then(async (expectedPublicIds) => {
+        const result = await loader(expectedPublicIds
+          ? { expectedPublicIds }
+          : undefined)
+        return { expectedPublicIds, result }
+      })
+      .then(({ expectedPublicIds, result }) => {
+        if (disposedRef.current || requestSeq !== searchIndexRequestSeqRef.current)
           return
-        if (result.status === 'ready') {
-          applyLoadedEntries(result.entries)
+        if (result.status !== 'ready') {
+          hasPendingUnverifiedFallbackRef.current = false
+          console.error(result.error)
+          updateIndexStatus('error')
+          scheduleRecomputeRef.current({ immediate: true })
           return
         }
-        console.error(result.error)
-        updateIndexStatus('error')
-        scheduleRecomputeRef.current({ immediate: true })
+        if (!expectedPublicIds) {
+          const currentListStatus = getHomeUiState().listHydrationStatus
+          if (currentListStatus === 'ready') {
+            hasPendingUnverifiedFallbackRef.current = result.isUnverifiedFallback
+            void revalidateLoadedSearchEntries(result.entries)
+            return
+          }
+          const hasCatalogContainer = typeof document !== 'undefined'
+            && Boolean(document.getElementById('--------Commissions--------')?.dataset.catalogVersion)
+          if (result.isUnverifiedFallback && hasCatalogContainer) {
+            // Do not apply an unverified 404 fallback index while the catalog is still hydrating;
+            // wait until listHydrationStatus === 'ready' so revalidateLoadedSearchEntries verifies it.
+            hasPendingUnverifiedFallbackRef.current = true
+            updateIndexStatus('loading')
+            scheduleRecomputeRef.current({ immediate: true })
+            return
+          }
+        }
+        hasPendingUnverifiedFallbackRef.current = false
+        applyLoadedEntries(result.entries)
       })
-  }, [applyLoadedEntries, updateIndexStatus])
+  }, [applyLoadedEntries, revalidateLoadedSearchEntries, updateIndexStatus])
 
   const retryFuseHydration = useCallback(() => {
     if (disposedRef.current)
@@ -501,30 +610,10 @@ export function SearchSpotlightIsland({
   }, [])
 
   const retryListHydration = useCallback(() => {
-    if (disposedRef.current || typeof document === 'undefined')
+    if (disposedRef.current || typeof window === 'undefined')
       return
-    const container = document.getElementById('--------Commissions--------')
-    if (!container)
-      return
-    void import('@features/home/listing/mountCommissionListHydration')
-      .then(mod => mod.retryCommissionListHydration({
-        container,
-        trackInterestEvent: (properties) => {
-          trackRybbitEvent(ANALYTICS_EVENTS.iWantToSeeIt, {
-            commission: properties.commission,
-          })
-        },
-        onClearSearchFilter: () => {
-          setInputQuery('')
-          setInputText('')
-          getHomeNavigationTransaction().clearSearchQuery()
-          scheduleRecomputeRef.current({ immediate: true })
-        },
-      }))
-      .catch((error: unknown) => {
-        console.error('[home] retry commission list hydration failed', error)
-      })
-  }, [setInputQuery])
+    window.dispatchEvent(new Event(COMMISSION_LIST_RETRY_EVENT))
+  }, [])
 
   const prepareSearchInteraction = useCallback(() => {
     shouldWarmFuseRef.current = true
@@ -616,6 +705,11 @@ export function SearchSpotlightIsland({
 
     scheduleAddressSync(queryRef.current)
 
+    const listFailed = getHomeUiState().listHydrationStatus === 'failed'
+    if (listFailed) {
+      clearSearchProjection()
+    }
+
     const waitingForIndex = indexStatusRef.current === 'loading'
       && !externalEntriesRef.current
       && Boolean(normalizeQuery(queryRef.current))
@@ -677,7 +771,7 @@ export function SearchSpotlightIsland({
       querySource: querySourceRef.current,
     })
 
-    const shouldAutoRevealArchived = model.shouldAutoShowArchived
+    const shouldAutoRevealArchived = !listFailed && model.shouldAutoShowArchived
     if (shouldAutoRevealArchived) {
       autoShownArchivedQueryRef.current = normalizeAutoShownArchivedQuery(queryRef.current)
       setArchivedVisible(true)
@@ -685,20 +779,26 @@ export function SearchSpotlightIsland({
     }
 
     // Publish pure search projection into homeUiStore (React <CommissionListView /> + nav islands consume it directly).
-    setSearchProjection({
-      matchedPublicIds: shouldAutoRevealArchived
-        ? null
-        : model.matchedPublicIds,
-      visibleSectionIds: shouldAutoRevealArchived
-        ? null
-        : model.visibleSectionIds,
-      hasActiveSearch: shouldAutoRevealArchived
-        ? false
-        : model.hasActiveSearch,
-      hiddenArchivedMatchedCount: model.hiddenArchivedMatchedCount,
-    })
+    // When list hydration failed, keep the store projection cleared so desktop/mobile nav links never disable visible SSR sections.
+    if (listFailed) {
+      clearSearchProjection()
+    }
+    else {
+      setSearchProjection({
+        matchedPublicIds: shouldAutoRevealArchived
+          ? null
+          : model.matchedPublicIds,
+        visibleSectionIds: shouldAutoRevealArchived
+          ? null
+          : model.visibleSectionIds,
+        hasActiveSearch: shouldAutoRevealArchived
+          ? false
+          : model.hasActiveSearch,
+        hiddenArchivedMatchedCount: model.hiddenArchivedMatchedCount,
+      })
+    }
 
-    if (!initialSearchNotifiedRef.current && model.indexStatus === 'ready' && model.hasActiveSearch) {
+    if (!listFailed && !initialSearchNotifiedRef.current && model.indexStatus === 'ready' && model.hasActiveSearch) {
       initialSearchNotifiedRef.current = true
       notifyInitialSearchQueryReady({
         query: queryRef.current,
@@ -707,12 +807,14 @@ export function SearchSpotlightIsland({
       })
     }
 
-    if (liveRef.current && model.visibleStatusMessage !== lastAnnouncedStatusRef.current) {
-      lastAnnouncedStatusRef.current = model.visibleStatusMessage
-      liveRef.current.textContent = model.visibleStatusMessage
+    const announcedStatusMessage = listFailed
+      ? ''
+      : model.visibleStatusMessage
+    if (liveRef.current && announcedStatusMessage !== lastAnnouncedStatusRef.current) {
+      lastAnnouncedStatusRef.current = announcedStatusMessage
+      liveRef.current.textContent = announcedStatusMessage
     }
 
-    const listFailed = getHomeUiState().listHydrationStatus === 'failed'
     const nextMatchedCount = model.indexStatus === 'ready' && !model.isDegradedFuseResult && !listFailed
       ? model.visibleMatchedCount
       : undefined
@@ -1394,6 +1496,10 @@ export function SearchSpotlightIsland({
     const initialUrlQuery = getUrlQuerySnapshot()
     lastAddressQueryRef.current = initialUrlQuery
     lastScheduledAddressQueryRef.current = initialUrlQuery
+    lastKnownPathAndSearchRef.current = {
+      pathname: window.location.pathname,
+      search: window.location.search,
+    }
     initialSearchNotifiedRef.current = !normalizeQuery(initialUrlQuery)
     if (initialUrlQuery) {
       queryRef.current = initialUrlQuery
@@ -1405,10 +1511,23 @@ export function SearchSpotlightIsland({
 
     const cached = getCachedHomeSearchEntries()
     if (cached) {
-      externalEntriesRef.current = cached
-      searchIndexRef.current = buildSearchIndex(cached)
-      fuseStatusRef.current = 'idle'
-      updateIndexStatus('ready')
+      const hasCatalogContainer = Boolean(
+        document.getElementById('--------Commissions--------')?.dataset.catalogVersion,
+      )
+      const currentListStatus = getHomeUiState().listHydrationStatus
+      if (isHomeSearchEntriesUnverifiedFallback() && hasCatalogContainer && currentListStatus !== 'ready') {
+        hasPendingUnverifiedFallbackRef.current = true
+        updateIndexStatus('loading')
+      }
+      else {
+        externalEntriesRef.current = cached
+        searchIndexRef.current = buildSearchIndex(cached)
+        fuseStatusRef.current = 'idle'
+        updateIndexStatus('ready')
+        if (currentListStatus === 'ready') {
+          void revalidateLoadedSearchEntries()
+        }
+      }
     }
 
     if (initialUrlQuery || !hasFeaturedKeywords) {
@@ -1432,6 +1551,13 @@ export function SearchSpotlightIsland({
       lastStoreViewMode = state.viewMode
       lastListHydrationStatus = state.listHydrationStatus
       let shouldRecompute = hydrationStatusChanged
+
+      if (hydrationStatusChanged && state.listHydrationStatus === 'failed') {
+        clearSearchProjection()
+      }
+      if (hydrationStatusChanged && state.listHydrationStatus === 'ready') {
+        void revalidateLoadedSearchEntries()
+      }
 
       if (viewModeChanged) {
         const nextMode = toCommissionViewMode(state.viewMode)
@@ -1467,10 +1593,37 @@ export function SearchSpotlightIsland({
       }
     })
 
+    // Unified popstate reconciliation: unconditionally reset uncommitted input when
+    // preserveUncommittedInput is false (even if target ?q= matches lastAddressQueryRef, e.g.
+    // /?q=A -> /timeline/?q=A -> type B -> Back within 300ms), while preserving uncommitted input
+    // on hash-only popstate.
+    let navTxHandledPopState = false
+    const applyPopStateAddressQuery = (addressQuery: string, preserveUncommittedInput: boolean) => {
+      if (preserveUncommittedInput)
+        return
+      if (addressQuery)
+        prepareSearchInteraction()
+      hasPendingOwnSearchTimerRef.current = false
+      getHomeNavigationTransaction().cancelPendingSearchQuery()
+      lastAddressQueryRef.current = addressQuery
+      lastScheduledAddressQueryRef.current = addressQuery
+      inputQueryRef.current = null
+      queryRef.current = addressQuery
+      querySourceRef.current = 'url_query'
+      setInputText(addressQuery)
+      setActiveQuery(addressQuery)
+      setSearchQuery(addressQuery)
+      scheduleRecomputeRef.current({ immediate: true })
+    }
+
     // Unified navigation transaction subscription (popstate, view switch, search input/clear, locale, hash-only).
     const unsubNavTx = getHomeNavigationTransaction().subscribe((navEvent) => {
       if (disposedRef.current)
         return
+      lastKnownPathAndSearchRef.current = {
+        pathname: window.location.pathname,
+        search: window.location.search,
+      }
       if (
         navEvent.reason === 'search-input'
         || navEvent.reason === 'search-clear'
@@ -1486,18 +1639,17 @@ export function SearchSpotlightIsland({
       if (navEvent.viewChanged) {
         modeRef.current = navEvent.location.viewMode
       }
-      if (navEvent.reason === 'popstate' && !navEvent.preserveUncommittedInput) {
-        const addressQuery = navEvent.location.query
-        if (addressQuery)
-          prepareSearchInteraction()
-        if (addressQuery !== lastAddressQueryRef.current) {
-          lastAddressQueryRef.current = addressQuery
-          if (addressQuery !== queryRef.current) {
-            inputQueryRef.current = null
-            querySourceRef.current = 'url_query'
+      if (navEvent.reason === 'popstate' || navEvent.reason === 'hash-only') {
+        navTxHandledPopState = true
+        queueMicrotask(() => {
+          navTxHandledPopState = false
+        })
+        if (navEvent.reason === 'popstate') {
+          applyPopStateAddressQuery(navEvent.location.query, navEvent.preserveUncommittedInput)
+          if (navEvent.preserveUncommittedInput && navEvent.viewChanged) {
+            scheduleRecomputeRef.current({ immediate: true })
           }
         }
-        scheduleRecomputeRef.current({ immediate: true })
       }
       else if (navEvent.viewChanged) {
         scheduleRecomputeRef.current({ immediate: true })
@@ -1567,17 +1719,18 @@ export function SearchSpotlightIsland({
     }
 
     const onPopState = () => {
-      const addressQuery = getUrlQuerySnapshot()
-      if (addressQuery)
-        prepareSearchInteraction()
-      if (addressQuery !== lastAddressQueryRef.current) {
-        lastAddressQueryRef.current = addressQuery
-        if (addressQuery !== queryRef.current) {
-          inputQueryRef.current = null
-          querySourceRef.current = 'url_query'
-        }
+      if (navTxHandledPopState)
+        return
+      const nextPath = window.location.pathname
+      const nextSearch = window.location.search
+      const isHashOnly = nextPath === lastKnownPathAndSearchRef.current.pathname
+        && nextSearch === lastKnownPathAndSearchRef.current.search
+      lastKnownPathAndSearchRef.current = {
+        pathname: nextPath,
+        search: nextSearch,
       }
-      scheduleRecomputeRef.current({ immediate: true })
+      modeRef.current = readCommissionViewMode(window)
+      applyPopStateAddressQuery(getUrlQuerySnapshot(), isHashOnly)
     }
 
     const unsubViewMode = subscribeCommissionViewMode((nextMode) => {
@@ -1686,6 +1839,7 @@ export function SearchSpotlightIsland({
     openPanel,
     prepareSearchInteraction,
     requestSearchIndex,
+    revalidateLoadedSearchEntries,
     setHtmlSearchPanelOpen,
     updateIndexStatus,
   ])
