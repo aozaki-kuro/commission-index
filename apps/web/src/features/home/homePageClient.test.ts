@@ -156,13 +156,23 @@ describe('mountHomePageClient', () => {
     cleanup()
   })
 
-  it('restores target view scrollY on in-place view switch and leaves scroll untouched on locale switch', () => {
+  it('preserves shallow/inline-tabs scroll, lands deep view switches at list entry after matching commit, and leaves scroll untouched on locale switch', () => {
+    document.body.innerHTML = `
+      <div id="commission-search"></div>
+      <div id="--------Commissions--------" data-commission-list-hydrated="true">
+        <div data-commission-view-panel="character" data-commission-view-active="true"></div>
+      </div>
+    `
+    const searchEl = document.getElementById('commission-search')!
+    const listRoot = document.getElementById('--------Commissions--------')!
+    const panel = document.querySelector<HTMLElement>('[data-commission-view-panel]')!
     const restoreScrollSpy = vi.fn()
+    const queuedFrames: FrameRequestCallback[] = []
     vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
-      cb(0)
-      return 1
+      queuedFrames.push(cb)
+      return queuedFrames.length
     })
-    vi.stubGlobal('scrollY', 4000)
+    vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {})
 
     const { deps } = createMockMounts()
     const cleanup = mountHomePageClient({
@@ -173,21 +183,76 @@ describe('mountHomePageClient', () => {
       },
     })
 
-    // Switching from Character (y=4000) to Timeline (no saved scrollY) restores y=0.
-    getHomeNavigationTransaction().commitViewSwitch('timeline')
-    expect(restoreScrollSpy).toHaveBeenCalledWith(window, { x: 0, y: 0 })
+    // 1. Deep scroll in Character (search docY=524, list top < 0) -> Timeline waits for matching viewMode commit.
+    vi.stubGlobal('scrollY', 4000)
+    vi.spyOn(searchEl, 'getBoundingClientRect').mockReturnValue({
+      top: -3476,
+      bottom: -3416,
+      height: 60,
+    } as DOMRect)
+    vi.spyOn(listRoot, 'getBoundingClientRect').mockReturnValue({
+      top: -3350,
+      bottom: 500,
+      height: 3850,
+    } as DOMRect)
 
-    // Switching locale must NOT touch scroll position.
+    getHomeNavigationTransaction().commitViewSwitch('timeline', { source: 'sidebar' })
+    expect(restoreScrollSpy).not.toHaveBeenCalled()
+
+    // Unrelated character commit (e.g. search/archived recompute) must NOT consume the pending timeline scroll.
+    window.dispatchEvent(new CustomEvent('home:commission-list-committed', {
+      detail: { viewMode: 'character', archivedVisible: false, hasActiveSearch: false },
+    }))
+    expect(restoreScrollSpy).not.toHaveBeenCalled()
+
+    // Matching timeline commit applies list-entry scroll (524 - 24 = 500) synchronously before paint.
+    panel.dataset.commissionViewPanel = 'timeline'
+    window.dispatchEvent(new CustomEvent('home:commission-list-committed', {
+      detail: { viewMode: 'timeline', archivedVisible: false, hasActiveSearch: false },
+    }))
+    expect(restoreScrollSpy).toHaveBeenCalledWith(window, { x: 0, y: 500 })
+
+    // 2. Switching locale must NOT touch scroll position.
     restoreScrollSpy.mockClear()
     getHomeNavigationTransaction().commitLocaleSwitch('ja')
     expect(restoreScrollSpy).not.toHaveBeenCalled()
 
-    // Switching back to Character restores saved y=4000.
-    vi.stubGlobal('scrollY', 250)
-    getHomeNavigationTransaction().commitViewSwitch('character')
-    expect(restoreScrollSpy).toHaveBeenCalledWith(window, { x: 0, y: 4000 })
+    // 3. Shallow scroll (list root visible at top >= 0) switching back to Character preserves scroll (zero jump).
+    vi.stubGlobal('scrollY', 480)
+    vi.spyOn(listRoot, 'getBoundingClientRect').mockReturnValue({
+      top: 44,
+      bottom: 2400,
+      height: 2356,
+    } as DOMRect)
+    getHomeNavigationTransaction().commitViewSwitch('character', { source: 'sidebar' })
+    panel.dataset.commissionViewPanel = 'character'
+    window.dispatchEvent(new CustomEvent('home:commission-list-committed', {
+      detail: { viewMode: 'character', archivedVisible: false, hasActiveSearch: false },
+    }))
+    expect(restoreScrollSpy).not.toHaveBeenCalled()
 
-    // Same-state popstate with historyScrollSnapshot passes awaitListCommit: false so it does not stall waiting for React.
+    // 4. Inline tabs switch ALWAYS preserves scroll even if list top is negative.
+    vi.spyOn(listRoot, 'getBoundingClientRect').mockReturnValue({
+      top: -40,
+      bottom: 2400,
+      height: 2440,
+    } as DOMRect)
+    getHomeNavigationTransaction().commitViewSwitch('timeline', { source: 'inline-tabs' })
+    panel.dataset.commissionViewPanel = 'timeline'
+    window.dispatchEvent(new CustomEvent('home:commission-list-committed', {
+      detail: { viewMode: 'timeline', archivedVisible: false, hasActiveSearch: false },
+    }))
+    expect(restoreScrollSpy).not.toHaveBeenCalled()
+
+    // Return to /ja/ (character) so step 5 tests same-state popstate.
+    getHomeNavigationTransaction().commitViewSwitch('character', { source: 'inline-tabs' })
+    panel.dataset.commissionViewPanel = 'character'
+    window.dispatchEvent(new CustomEvent('home:commission-list-committed', {
+      detail: { viewMode: 'character', archivedVisible: false, hasActiveSearch: false },
+    }))
+    expect(restoreScrollSpy).not.toHaveBeenCalled()
+
+    // 5. Same-state popstate with historyScrollSnapshot passes awaitListCommit: false so it does not stall waiting for React.
     const unmountNav = getHomeNavigationTransaction().mount()
     const snapshot = {
       pathname: '/ja/',

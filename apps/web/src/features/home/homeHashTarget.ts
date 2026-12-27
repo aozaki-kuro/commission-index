@@ -91,7 +91,7 @@ export function mountHomeHashTarget({
     return true
   }
 
-  const scrollToTarget = (hash: string, target: HTMLElement) => {
+  const scrollToTarget = (hash: string, target: HTMLElement, options?: { sync?: boolean }) => {
     cancelPendingScroll()
     setHashAnchorState(hash, 'pending', { filteredOut: false })
 
@@ -109,8 +109,7 @@ export function mountHomeHashTarget({
       return
     }
 
-    rafId = win.requestAnimationFrame(() => {
-      rafId = null
+    const resolveNow = () => {
       if (win.location.hash !== hash)
         return
       const latestTarget = getHashTarget(hash, doc)
@@ -131,10 +130,22 @@ export function mountHomeHashTarget({
       setHashAnchorState(hash, scrolled
         ? 'resolved'
         : 'unknown', { filteredOut: false })
+    }
+
+    // When invoked from React's post-commit `useLayoutEffect` (`home:commission-list-committed`),
+    // scroll synchronously before paint to avoid a 1-frame flash at the previous view's scrollY.
+    if (options?.sync) {
+      resolveNow()
+      return
+    }
+
+    rafId = win.requestAnimationFrame(() => {
+      rafId = null
+      resolveNow()
     })
   }
 
-  const syncHashTarget = () => {
+  const syncHashTarget = (options?: { sync?: boolean }) => {
     cancelPendingScroll()
     const hash = win.location.hash
     if (!hash) {
@@ -152,7 +163,7 @@ export function mountHomeHashTarget({
       }
       return
     }
-    scrollToTarget(hash, target)
+    scrollToTarget(hash, target, options)
   }
 
   // Re-clicking a link to the current hash fires no hashchange; resolve and scroll cleanly.
@@ -212,7 +223,7 @@ export function mountHomeHashTarget({
       return
 
     awaitingDomCommit = false
-    syncHashTarget()
+    syncHashTarget({ sync: true })
   }
 
   // Re-evaluate an active hash whenever view mode, archived visibility, or search filtering changes.
@@ -242,7 +253,11 @@ export function mountHomeHashTarget({
     syncHashTarget()
   })
 
-  win.addEventListener('hashchange', syncHashTarget)
+  const onHashChange = () => {
+    syncHashTarget()
+  }
+
+  win.addEventListener('hashchange', onHashChange)
   win.addEventListener('scroll', onWindowScroll, { passive: true })
   win.addEventListener(COMMISSION_LIST_COMMITTED_EVENT, onListDomCommitted)
   win.addEventListener(ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT, onListDomCommitted)
@@ -251,7 +266,7 @@ export function mountHomeHashTarget({
 
   return () => {
     unsubStore()
-    win.removeEventListener('hashchange', syncHashTarget)
+    win.removeEventListener('hashchange', onHashChange)
     win.removeEventListener('scroll', onWindowScroll)
     win.removeEventListener(COMMISSION_LIST_COMMITTED_EVENT, onListDomCommitted)
     win.removeEventListener(ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT, onListDomCommitted)

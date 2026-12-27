@@ -235,6 +235,111 @@ test.describe('desktop deep links and sidebar', () => {
     expect(pageErrors).toEqual([])
     expect(hydrationWarnings).toEqual([])
   })
+
+  test('desktop sidebar view switch preserves shallow scroll (<=1px drift), lands deep switches at search entry, and Back restores deep position', async ({ page }) => {
+    await page.goto('/')
+    await expectFixtureData(page)
+    const root = page.locator('#--------Commissions--------')
+    await expect(root).toHaveAttribute('data-commission-list-hydrated', 'true')
+
+    const dateToggle = page.locator('[data-sidebar-view-mode-toggle="true"][data-view-mode="timeline"]')
+    const charToggle = page.locator('[data-sidebar-view-mode-toggle="true"][data-view-mode="character"]')
+    const searchRoot = page.locator('#commission-search')
+
+    // 1. Shallow scroll (shared chrome + list top still visible): switching Character <-> Date has <= 1px drift.
+    const shallowY = await page.evaluate(() => {
+      const listTop = document.getElementById('--------Commissions--------')!.getBoundingClientRect().top + window.scrollY
+      return Math.max(80, Math.round(listTop - 160))
+    })
+    await page.evaluate(y => window.scrollTo(0, y), shallowY)
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve(undefined))))
+    const searchTopBeforeShallow = (await searchRoot.boundingBox())!.y
+    const scrollBeforeShallow = await page.evaluate(() => window.scrollY)
+
+    await dateToggle.click()
+    await expect(page.locator('[data-commission-view-panel="timeline"]')).toBeVisible()
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve(undefined))))
+    expect(Math.abs((await page.evaluate(() => window.scrollY)) - scrollBeforeShallow)).toBeLessThanOrEqual(1)
+    expect(Math.abs((await searchRoot.boundingBox())!.y - searchTopBeforeShallow)).toBeLessThanOrEqual(1)
+
+    await charToggle.click()
+    await expect(characterPanel(page)).toBeVisible()
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve(undefined))))
+    expect(Math.abs((await page.evaluate(() => window.scrollY)) - scrollBeforeShallow)).toBeLessThanOrEqual(1)
+    expect(Math.abs((await searchRoot.boundingBox())!.y - searchTopBeforeShallow)).toBeLessThanOrEqual(1)
+
+    // 2. Deep scroll (well past list start): switching to Date lands cleanly at #commission-search entry (~24px top gap), NOT y = 0.
+    const deepY = await page.evaluate(() => Math.min(2200, Math.max(1200, Math.round(document.documentElement.scrollHeight * 0.4))))
+    await page.evaluate(y => window.scrollTo(0, y), deepY)
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve(undefined))))
+    const scrollBeforeDeep = await page.evaluate(() => window.scrollY)
+    expect(scrollBeforeDeep).toBeGreaterThan(800)
+
+    await dateToggle.click()
+    await expect(page.locator('[data-commission-view-panel="timeline"]')).toBeVisible()
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve(undefined))))
+    const searchBoxAfterDeep = (await searchRoot.boundingBox())!
+    const scrollAfterDeep = await page.evaluate(() => window.scrollY)
+    expect(scrollAfterDeep).toBeGreaterThan(0)
+    expect(searchBoxAfterDeep.y).toBeGreaterThanOrEqual(16)
+    expect(searchBoxAfterDeep.y).toBeLessThanOrEqual(36)
+
+    // 3. Browser Back restores the deep Character reading position via per-entry history snapshot.
+    await page.goBack()
+    await expect(characterPanel(page)).toBeVisible()
+    await expect.poll(async () => Math.abs((await page.evaluate(() => window.scrollY)) - scrollBeforeDeep)).toBeLessThanOrEqual(40)
+  })
+
+  test('pre-hydration desktop sidebar click (delayed island JS) lands deep switch at search entry and reload ignores stale view-switch intent', async ({ page }) => {
+    // Block DesktopSidebarNavIsland JS on the initial route so the click exercises the SSR inline script.
+    let blockSidebarJs = true
+    await page.route('**/*DesktopSidebarNavIsland*', route =>
+      blockSidebarJs
+        ? route.abort()
+        : route.continue())
+
+    await page.goto('/')
+    await expectFixtureData(page)
+    await expect(page.locator('#home-controls')).not.toHaveAttribute('data-sidebar-nav-ready', 'true')
+
+    const deepY = await page.evaluate(() => Math.min(2200, Math.max(1200, Math.round(document.documentElement.scrollHeight * 0.4))))
+    await page.evaluate(y => window.scrollTo(0, y), deepY)
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve(undefined))))
+
+    blockSidebarJs = false
+    const dateToggle = page.locator('#home-controls a[data-sidebar-view-mode-toggle="true"][data-view-mode="timeline"]')
+    await Promise.all([
+      page.waitForURL(url => url.pathname === '/timeline/'),
+      dateToggle.click(),
+    ])
+    await expect(page.locator('[data-commission-view-panel="timeline"]')).toBeVisible()
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve(undefined))))
+
+    const searchBox = (await page.locator('#commission-search').boundingBox())!
+    expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0)
+    expect(searchBox.y).toBeGreaterThanOrEqual(16)
+    expect(searchBox.y).toBeLessThanOrEqual(36)
+
+    // Inject a stale view-switch intent targeting /timeline/ at y=0, then reload from deep scroll:
+    // Reload Tier 3 must win and clean up the stale intent without jumping to y=0.
+    await page.evaluate(y => window.scrollTo(0, y), deepY)
+    await page.evaluate(() => {
+      window.sessionStorage.setItem('home:view-switch-scroll-intent', JSON.stringify({
+        pathname: window.location.pathname,
+        search: window.location.search,
+        mode: 'preserve',
+        y: 120,
+        createdAt: Date.now(),
+      }))
+    })
+    const scrollBeforeReload = await page.evaluate(() => window.scrollY)
+    expect(scrollBeforeReload).toBeGreaterThan(800)
+
+    await page.reload()
+    await expectFixtureData(page)
+    await expect.poll(async () => Math.abs((await page.evaluate(() => window.scrollY)) - scrollBeforeReload)).toBeLessThanOrEqual(40)
+    expect(await page.evaluate(() => window.sessionStorage.getItem('home:view-switch-scroll-intent'))).toBeNull()
+  })
 })
 
 test.describe('mobile navigation and restore', () => {
@@ -317,5 +422,94 @@ test.describe('mobile navigation and restore', () => {
     expect(headingBox).not.toBeNull()
     expect(headingBox!.y).toBeGreaterThanOrEqual(0)
     expect(headingBox!.y).toBeLessThan(844)
+  })
+
+  test('mobile inline tabs switch Character <-> Date with <=1px viewport drift, and hamburger switch closes menu and lands at search entry when deep', async ({ page }) => {
+    await page.goto('/')
+    await expectFixtureData(page)
+    const root = page.locator('#--------Commissions--------')
+    await expect(root).toHaveAttribute('data-commission-list-hydrated', 'true')
+
+    const tabsWrap = page.locator('[data-mobile-view-tabs="true"]')
+    const dateTab = tabsWrap.locator('[data-view-mode="timeline"]')
+    const charTab = tabsWrap.locator('[data-view-mode="character"]')
+    const searchRoot = page.locator('#commission-search')
+
+    // 1. Scroll so the inline tabs sit near the upper third of the viewport, then toggle Date <-> Chara.
+    const tabsScrollY = await page.evaluate(() => {
+      const tabs = document.querySelector<HTMLElement>('[data-mobile-view-tabs="true"]')!
+      return Math.max(120, Math.round(tabs.getBoundingClientRect().top + window.scrollY - 120))
+    })
+    await page.evaluate(y => window.scrollTo(0, y), tabsScrollY)
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve(undefined))))
+    const tabsTopBefore = (await tabsWrap.boundingBox())!.y
+    const scrollBefore = await page.evaluate(() => window.scrollY)
+    expect(scrollBefore).toBeGreaterThan(100)
+
+    await dateTab.click()
+    await expect(page.locator('[data-commission-view-panel="timeline"]')).toBeVisible()
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve(undefined))))
+    expect(Math.abs((await page.evaluate(() => window.scrollY)) - scrollBefore)).toBeLessThanOrEqual(1)
+    expect(Math.abs((await tabsWrap.boundingBox())!.y - tabsTopBefore)).toBeLessThanOrEqual(1)
+
+    await charTab.click()
+    await expect(characterPanel(page)).toBeVisible()
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve(undefined))))
+    expect(Math.abs((await page.evaluate(() => window.scrollY)) - scrollBefore)).toBeLessThanOrEqual(1)
+    expect(Math.abs((await tabsWrap.boundingBox())!.y - tabsTopBefore)).toBeLessThanOrEqual(1)
+
+    // 2. Deep scroll -> open floating hamburger menu -> tap By Date: menu closes, scroll unlocks, lands cleanly at search entry.
+    await page.evaluate(() => window.scrollTo(0, Math.min(2000, Math.max(1200, Math.round(document.documentElement.scrollHeight * 0.4)))))
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve(undefined))))
+    // Reveal floating capsule via brief upward scroll if auto-hidden.
+    await page.evaluate(() => window.scrollBy(0, -40))
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve(undefined))))
+
+    const hamburgerRoot = page.locator('[data-mobile-hamburger="true"]')
+    const hamburgerToggle = page.locator('[data-mobile-hamburger-toggle="true"]')
+    await hamburgerToggle.click()
+    await expect(hamburgerRoot).toHaveAttribute('data-mobile-hamburger-open', 'true')
+
+    const menuDateLink = page.locator('[data-mobile-hamburger-view-mode-toggle="true"][data-view-mode="timeline"]')
+    await menuDateLink.click()
+
+    await expect(hamburgerRoot).toHaveAttribute('data-mobile-hamburger-open', 'false')
+    await expect(page.locator('[data-commission-view-panel="timeline"]')).toBeVisible()
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve(undefined))))
+    const searchBoxAfterMenuSwitch = (await searchRoot.boundingBox())!
+    expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0)
+    expect(searchBoxAfterMenuSwitch.y).toBeGreaterThanOrEqual(16)
+    expect(searchBoxAfterMenuSwitch.y).toBeLessThanOrEqual(36)
+  })
+
+  test('pre-hydration mobile inline tab click (404 catalog fallback) preserves scroll pre-paint without jumping to top', async ({ page }) => {
+    await page.route('**/catalog/home-display-catalog.*.json', route => route.fulfill({
+      status: 404,
+      body: 'Not Found',
+    }))
+
+    await page.goto('/')
+    await expectFixtureData(page)
+    await expect(page.locator('#--------Commissions--------')).toHaveAttribute('data-commission-list-hydrated', 'failed')
+
+    const tabsWrap = page.locator('[data-mobile-view-tabs="true"]')
+    const dateTab = tabsWrap.locator('[data-view-mode="timeline"]')
+
+    const tabsScrollY = await page.evaluate(() => {
+      const tabs = document.querySelector<HTMLElement>('[data-mobile-view-tabs="true"]')!
+      return Math.max(120, Math.round(tabs.getBoundingClientRect().top + window.scrollY - 120))
+    })
+    await page.evaluate(y => window.scrollTo(0, y), tabsScrollY)
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve(undefined))))
+    const scrollBefore = await page.evaluate(() => window.scrollY)
+    expect(scrollBefore).toBeGreaterThan(100)
+
+    await Promise.all([
+      page.waitForURL(url => url.pathname === '/timeline/'),
+      dateTab.click(),
+    ])
+    await expect(page.locator('[data-commission-view-panel="timeline"]')).toBeVisible()
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve(undefined))))
+    expect(Math.abs((await page.evaluate(() => window.scrollY)) - scrollBefore)).toBeLessThanOrEqual(4)
   })
 })

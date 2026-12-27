@@ -15,7 +15,7 @@ import {
 import { createDomHarness } from '@features/home/testUtils'
 import { AGE_GATE_STATE_EVENT } from '@features/home/warning/ageGate'
 import { clearLocationHash } from '@lib/navigation/hashAnchor'
-import { resetHomeNavigationTransaction } from '@lib/navigation/homeNavigationTransaction'
+import { getHomeNavigationTransaction, resetHomeNavigationTransaction } from '@lib/navigation/homeNavigationTransaction'
 import { act } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -822,5 +822,57 @@ describe('mobileNavCapsuleAndMenu', () => {
     })
     expect(focusSpy).toHaveBeenCalledTimes(1)
     expect(archivedTarget.getAttribute('tabindex')).toBe('-1')
+  })
+
+  it('closes menu and unlocks html scroll synchronously BEFORE committing a view-mode switch', async () => {
+    await dom.render(
+      <MobileNavCapsuleAndMenu
+        activeNavItems={ACTIVE_NAV_ITEMS}
+        archivedNavItems={ARCHIVED_NAV_ITEMS}
+        monthNavItems={MONTH_NAV_ITEMS}
+        controls={TEST_CONTROLS}
+        locale="en"
+        localeOptions={LOCALE_OPTIONS}
+        localeSwitcherLabel="Language"
+      />,
+    )
+
+    const root = document.querySelector<HTMLElement>('[data-mobile-hamburger="true"]')!
+    const toggle = document.querySelector<HTMLButtonElement>('[data-mobile-hamburger-toggle="true"]')!
+    const timelineLink = document.querySelector<HTMLAnchorElement>(
+      '[data-mobile-hamburger-view-mode-toggle="true"][data-view-mode="timeline"]',
+    )!
+
+    await act(async () => {
+      toggle.click()
+    })
+    expect(root.dataset.mobileHamburgerOpen).toBe('true')
+    expect(document.documentElement.classList.contains('overflow-hidden')).toBe(true)
+
+    let overflowHiddenAtCommit: boolean | null = null
+    const unsub = getHomeNavigationTransaction().subscribe((event) => {
+      if (event.reason === 'view') {
+        overflowHiddenAtCommit = document.documentElement.classList.contains('overflow-hidden')
+      }
+    })
+
+    await act(async () => {
+      timelineLink.focus()
+      timelineLink.click()
+    })
+    unsub()
+
+    expect(overflowHiddenAtCommit).toBe(false)
+    expect(root.dataset.mobileHamburgerOpen).toBe('false')
+    expect(root.dataset.mobileHamburgerMounted).toBe('true')
+    expect(document.documentElement.classList.contains('overflow-hidden')).toBe(false)
+    expect(getHomeUiState().viewMode).toBe('date')
+    expect(window.location.pathname).toBe('/timeline/')
+    expect(document.activeElement).toBe(toggle)
+
+    await act(async () => {
+      vi.advanceTimersByTime(MENU_TRANSITION_MS)
+    })
+    expect(root.dataset.mobileHamburgerMounted).toBe('false')
   })
 })

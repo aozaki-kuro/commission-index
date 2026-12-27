@@ -732,20 +732,23 @@ export function MobileNavCapsuleAndMenu({
     const outcome = handleViewModeLinkClick({
       event: event.nativeEvent,
       nextMode,
+      source: 'mobile-menu',
       knownSectionIds: knownSectionIdSet,
       win: window,
       doc: document,
+      beforeSwitch: () => {
+        flipControllerRef.current?.settle()
+        closeMenu({ restoreFocus: true })
+      },
       onSameMode: () => {
         flipControllerRef.current?.settle()
-      },
-      onSwitched: () => {
-        flipControllerRef.current?.settle()
+        closeMenu({ restoreFocus: true })
       },
     })
     if (outcome !== 'native') {
       event.preventDefault()
     }
-  }, [knownSectionIdSet])
+  }, [closeMenu, knownSectionIdSet])
 
   const handleSectionToggle = useCallback((sectionKey: CharacterSectionKey) => {
     if (typeof window === 'undefined' || typeof document === 'undefined')

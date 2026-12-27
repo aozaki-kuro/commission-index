@@ -206,16 +206,16 @@ describe('homeHashTarget', () => {
     expect(getHashAnchorLifecycle()).toMatchObject({ hash: '#n-yuta-a4e82a4', state: 'pending', filteredOut: false })
     expect(scrollToHashWithoutWrite).not.toHaveBeenCalled()
 
-    // React commits expanded archived DOM and dispatches committed event.
+    // React commits expanded archived DOM and dispatches committed event -> resolves synchronously
+    // inside the layout commit with zero extra rAF delay (eliminating 1-frame cross-view flash).
+    const framesBeforeCommit = queuedFrames.length
     const panel = document.querySelector<HTMLElement>('[data-commission-view-panel="character"]')!
     const archivedContainer = document.querySelector<HTMLElement>('[data-archived-sections-container="true"]')!
     panel.dataset.archivedVisibility = 'visible'
     archivedContainer.classList.remove('hidden')
     window.dispatchEvent(new CustomEvent('home:commission-list-committed'))
 
-    // Now the target is visible: frame runs, scrolls, and marks resolved.
-    expect(queuedFrames.length).toBeGreaterThan(0)
-    queuedFrames.pop()!(0)
+    expect(queuedFrames.length).toBe(framesBeforeCommit)
     expect(scrollToHashWithoutWrite).toHaveBeenCalledWith('#n-yuta-a4e82a4', document)
     expect(getHashAnchorLifecycle()).toMatchObject({ hash: '#n-yuta-a4e82a4', state: 'resolved', filteredOut: false })
     expect(cancelSpy).toBeDefined()

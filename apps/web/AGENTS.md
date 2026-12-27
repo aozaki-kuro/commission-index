@@ -73,8 +73,16 @@ scripts and their static imports (never lazy `import(...)` / `__vite__mapDeps` c
   `i18n/clientLocaleSwitch.ts` + `homeLocale.ts` on demand) and update `homeUiStore.setLocale(locale, messages)` for
   all React islands and `CommissionListView`, patching only outer chrome/hero/footer `[data-i18n]` nodes in place.
   Once hydrated (`data-commission-list-hydrated="true"`), view-switch `<a href>` links switch Character ↔ Timeline in
-  place while preserving `?q=`, work-level `#hash` (filtering out section/year hashes across views), and per-view
-  scroll memory. `HomeClientScript.astro` mounts once on DOM ready (preserving listeners across BFCache
+  place while preserving `?q=` and work-level `#hash` (filtering out section/year hashes across views). Active view
+  switches follow one unified scroll contract (`@lib/navigation/viewSwitchScroll.ts`): inline tabs
+  (`MobileViewModeTabs`) and shallow switches where `#--------Commissions--------` top `>= 0` preserve `scrollY`
+  (`0px` drift, clamped only if the new view is shorter); deep switches from the desktop sidebar or mobile hamburger
+  menu (which closes synchronously before commit to unlock `html.overflow-hidden` prior to the 220ms fade-out) land
+  cleanly at `#commission-search` minus `24px` (skipping the Introduction prose) on the matching target-view
+  `home:commission-list-committed` commit; pre-hydration / 404 native `<a href>` fallbacks pass a one-shot
+  `home:view-switch-scroll-intent` via `sessionStorage` consumed synchronously before first paint in `HomePage.astro`;
+  and Browser Back/Forward (`popstate`) + Reload retain per-entry `anchorPublicId + anchorOffset` snapshot restoration.
+  `HomeClientScript.astro` mounts once on DOM ready (preserving listeners across BFCache
   `pagehide.persisted`). Do not reintroduce `<ClientRouter />`.
 - **No colliding `.astro`/`.tsx` basenames:** never place `.astro` and `.tsx` files with the same basename in the same
   directory (use `*Island.tsx` suffixes such as `MobileViewModeTabsIsland.tsx`, `DesktopSidebarNavIsland.tsx`,
@@ -110,8 +118,10 @@ scripts and their static imports (never lazy `import(...)` / `__vite__mapDeps` c
   (`true` | `failed`) signals in-place view switching readiness.
 - **No load or scroll-reveal animations:** the intro block, desktop sidebars and commission entries all render at full opacity and scale with native 1:1 scrolling (hero fade dropped 2026-11-16; entry `.animate-reveal-up` and CSS `animation-timeline: view()` scroll-entry reveals both dropped 2026-12-07 — triggered reveals flashed against fast scrolling and doubled up with image fade-in, while scrubbed `view()` reveals either barely register on compact `2.44:1` strips or leave lower-viewport artwork dimmed when pausing to read). The removed 200ms hero fade never showed on iOS Safari, because WebKit starts a CSS animation's clock when the element is styled during parsing, not at first paint (~190 of 200ms gone by the first frame), while in Chrome it pushed the LCP of the intro paragraph from 1.1 s to 2.0–3.8 s (Chrome counts text fading in from opacity 0 only once the fade ends). Do not reintroduce load-time or scroll-entry animations on the hero or commission entries
 - **Image fade-in:** `commission/imageFadeIn.ts` (mounted in `criticalMounts`) reveals `[data-commission-image] > img` over `340ms var(--ease-enter)` (`opacity: 0 → 1` and `scale(1.015 → 1)` clipped inside `overflow-hidden`, scale disabled under `prefers-reduced-motion`) after `load` + `img.decode()` (so `decoding="async"` bitmaps never pop mid-fade; rejected `decode()` and `error` still mark `data-loaded` so broken images never stay invisible). Fail open: CSS hides images only under `html[data-image-fade=on]`, which the mount sets after marking already-`complete` images `data-loaded`, so no-JS and cached reloads never flash. The LCP image (`priority`) is server-rendered with `data-loaded` and `fetchpriority="high"`: Chrome ignores `opacity: 0` paints for LCP. The second visible entry sets `loading="eager"` (`eager`) without `fetchpriority="high"` so the first scroll past the fold avoids a gray flash. `load`/`error` do not bubble, so the listeners are document-level capture. Dispose removes listeners, guards pending `decode()` callbacks, and leaves `data-image-fade`.
-- **Shared nav clicks:** the sidebar and the hamburger share the view-mode toggle, the character-link click (archived
-  reveal, `aria-disabled`, timeline intercept) and `sidebar_nav_used` tracking through `nav/homeNavClick.ts`; only the
+- **Shared nav clicks:** the sidebar, mobile tabs, and the hamburger share the view-mode toggle (`handleViewModeLinkClick`
+  in `nav/homeNavClick.ts`, with `source` + `beforeSwitch` so the mobile menu closes and unlocks scroll synchronously
+  before commit, and pre-hydration fallbacks persist a one-shot scroll intent), the character-link click (archived
+  reveal, `aria-disabled`, timeline intercept) and `sidebar_nav_used` tracking; only the
   hash-clear frame (sidebar) and `closeMenu()` (hamburger) stay at the call sites.
 - **Generated-data getters:** `data/cachedOutsideDev.ts` is the one "re-read in dev, cache in a build" wrapper; use it
   for a plain getter and keep bespoke caches (per-limit, path/mtime keyed) as they are.

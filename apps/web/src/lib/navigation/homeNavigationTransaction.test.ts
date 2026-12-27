@@ -64,9 +64,27 @@ describe('homeNavigationTransaction', () => {
     tx.dispose()
   })
 
-  it('flushes pending debounced ?q= before pushState on view switch and remembers per-view scrollY', () => {
+  it('flushes pending debounced ?q= before pushState on view switch, preserves shallow/inline-tabs scroll, and lands deep switches at list entry', () => {
+    document.body.innerHTML = `
+      <div id="commission-search"></div>
+      <div id="--------Commissions--------"></div>
+    `
+    const searchEl = document.getElementById('commission-search')!
+    const listRoot = document.getElementById('--------Commissions--------')!
+    // Deep scroll in Character: search is at docY 460 (460 - 1200 = -740), list root top is -620.
+    vi.spyOn(searchEl, 'getBoundingClientRect').mockReturnValue({
+      top: -740,
+      bottom: -680,
+      height: 60,
+    } as DOMRect)
+    vi.spyOn(listRoot, 'getBoundingClientRect').mockReturnValue({
+      top: -620,
+      bottom: 1800,
+      height: 2420,
+    } as DOMRect)
+
     window.history.replaceState(null, '', '/#alice')
-    vi.stubGlobal('scrollY', 640)
+    vi.stubGlobal('scrollY', 1200)
 
     const replaceSpy = vi.spyOn(window.history, 'replaceState')
     const pushSpy = vi.spyOn(window.history, 'pushState')
@@ -76,8 +94,8 @@ describe('homeNavigationTransaction', () => {
     expect(tx.hasPendingSearchQuery()).toBe(true)
     expect(window.location.search).toBe('')
 
-    // Switch view before the 300ms search debounce fires.
-    const toTimeline = tx.commitViewSwitch('timeline')
+    // Deep view switch before the 300ms search debounce fires -> lands at list entry (460 - 24 = 436).
+    const toTimeline = tx.commitViewSwitch('timeline', { source: 'sidebar' })
     expect(tx.hasPendingSearchQuery()).toBe(false)
     // Pending query was flushed onto leaving entry via replaceState BEFORE pushState.
     expect(replaceSpy).toHaveBeenCalledWith(null, '', '/?q=summer#alice')
@@ -86,28 +104,37 @@ describe('homeNavigationTransaction', () => {
     expect(window.location.search).toBe('?q=summer')
     // Character section hash `#alice` was filtered out across views.
     expect(window.location.hash).toBe('')
-    expect(toTimeline.restoreScrollY).toBe(0)
-    expect(tx.getSavedViewScrollY('character', 'summer')).toBe(640)
+    expect(toTimeline.restoreScrollY).toBe(436)
+    expect(tx.getSavedViewScrollY('character', 'summer')).toBe(1200)
 
     // Advancing timers later must NOT trigger any late replaceState on the timeline entry.
     replaceSpy.mockClear()
     vi.advanceTimersByTime(500)
     expect(replaceSpy).not.toHaveBeenCalled()
 
-    // Scroll timeline, then switch back to character with the same query -> restores 640.
-    vi.stubGlobal('scrollY', 910)
-    const backToChar = tx.commitViewSwitch('character')
+    // Shallow scroll (list root still visible at top >= 0): switching back preserves scroll (null -> 0px drift).
+    vi.stubGlobal('scrollY', 450)
+    vi.spyOn(listRoot, 'getBoundingClientRect').mockReturnValue({
+      top: 40,
+      bottom: 2400,
+      height: 2360,
+    } as DOMRect)
+    const backToCharShallow = tx.commitViewSwitch('character', { source: 'sidebar' })
     expect(window.location.pathname).toBe('/')
     expect(window.location.search).toBe('?q=summer')
-    expect(backToChar.restoreScrollY).toBe(640)
-    expect(tx.getSavedViewScrollY('timeline', 'summer')).toBe(910)
+    expect(backToCharShallow.restoreScrollY).toBeNull()
 
-    // Different query does not inherit the old query's scroll offset.
-    tx.clearSearchQuery()
-    const toTimelineFresh = tx.commitViewSwitch('timeline')
-    expect(toTimelineFresh.restoreScrollY).toBe(0)
+    // Inline tabs ALWAYS preserve scroll even if list root top is negative.
+    vi.spyOn(listRoot, 'getBoundingClientRect').mockReturnValue({
+      top: -50,
+      bottom: 2400,
+      height: 2450,
+    } as DOMRect)
+    const toTimelineInline = tx.commitViewSwitch('timeline', { source: 'inline-tabs' })
+    expect(toTimelineInline.restoreScrollY).toBeNull()
 
     tx.dispose()
+    document.body.innerHTML = ''
   })
 
   it('debounces search input via replaceState preserving history.state and cancels immediately on clear', () => {

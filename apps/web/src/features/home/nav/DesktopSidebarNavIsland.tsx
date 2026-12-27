@@ -521,6 +521,7 @@ export function DesktopSidebarNav({
     win,
   })
 
+  const controlsRootRef = useRef<HTMLElement | null>(null)
   const navRootRef = useRef<HTMLElement | null>(null)
   const characterPanelRef = useRef<HTMLUListElement | null>(null)
   const timelinePanelRef = useRef<HTMLUListElement | null>(null)
@@ -533,6 +534,11 @@ export function DesktopSidebarNav({
     const navRoot = navRootRef.current
     if (!navRoot)
       return
+
+    const controlsRoot = controlsRootRef.current
+    if (controlsRoot) {
+      controlsRoot.dataset.sidebarNavReady = 'true'
+    }
 
     // Sync initial URL/DOM state on client mount (snaps without triggering mount-time slide).
     setHomeViewMode(toStoreViewMode(readCommissionViewMode(window)))
@@ -656,6 +662,9 @@ export function DesktopSidebarNav({
     syncAll()
 
     return () => {
+      if (controlsRoot) {
+        delete controlsRoot.dataset.sidebarNavReady
+      }
       abortController.abort()
       abortControllerRef.current = null
       invalidateAndSyncDotsRef.current = null
@@ -694,6 +703,7 @@ export function DesktopSidebarNav({
     const outcome = handleViewModeLinkClick({
       event: event.nativeEvent,
       nextMode,
+      source: 'sidebar',
       knownSectionIds: knownSectionIdSet,
       win: window,
       doc: document,
@@ -791,8 +801,9 @@ export function DesktopSidebarNav({
     <>
       <aside
         id="home-controls"
+        ref={controlsRootRef}
         data-sidebar-react-island="true"
-        className="hidden lg:fixed lg:top-52 lg:right-[calc(50%+22rem)] lg:bottom-0 lg:z-20 lg:block lg:w-[min(calc(50vw-22.5rem),11.125rem)]"
+        className="hidden lg:fixed lg:top-52 lg:right-[calc(50%+22rem)] lg:bottom-0 lg:z-20 lg:block lg:w-[min(calc(50%-22.5rem),11.125rem)]"
       >
         <div className="sticky top-4 space-y-2">
           <div className="space-y-4 pb-2">
@@ -910,7 +921,7 @@ export function DesktopSidebarNav({
         id="character-list"
         ref={navRootRef}
         data-sidebar-react-island="true"
-        className="hidden lg:fixed lg:top-52 lg:left-[calc(50%+22rem)] lg:bottom-0 lg:z-20 lg:block lg:w-[min(calc(50vw-22.5rem),13.625rem)]"
+        className="hidden lg:fixed lg:top-52 lg:left-[calc(50%+22rem)] lg:bottom-0 lg:z-20 lg:block lg:w-[min(calc(50%-22.5rem),13.625rem)]"
       >
         <div className="sticky top-4 space-y-2 pl-[clamp(1rem,calc(50vw-31rem),3rem)]">
           <nav>
@@ -990,7 +1001,7 @@ export function DesktopSidebarNav({
           </nav>
         </div>
 
-        <div className="pointer-events-none fixed bottom-8 left-[calc(50%+22rem)] z-20 hidden w-[min(calc(50vw-22.5rem),13.625rem)] lg:block">
+        <div className="pointer-events-none fixed bottom-8 left-[calc(50%+22rem)] z-20 hidden w-[min(calc(50%-22.5rem),13.625rem)] lg:block">
           <div className="pl-[clamp(1rem,calc(50vw-31rem),3rem)]">
             <button
               type="button"
