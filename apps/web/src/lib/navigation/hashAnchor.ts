@@ -178,6 +178,16 @@ export function isHashTargetHiddenByFilter(target: HTMLElement): boolean {
   const entry = target.closest<HTMLElement>('[data-commission-entry="true"]')
   if (entry?.classList.contains('hidden'))
     return true
+  if (!entry) {
+    const siblingEntry = target.nextElementSibling
+    if (
+      siblingEntry instanceof HTMLElement
+      && siblingEntry.matches('[data-commission-entry="true"]')
+      && siblingEntry.classList.contains('hidden')
+    ) {
+      return true
+    }
+  }
   const section = target.closest<HTMLElement>('[data-character-section="true"]')
   return Boolean(section?.classList.contains('hidden'))
 }

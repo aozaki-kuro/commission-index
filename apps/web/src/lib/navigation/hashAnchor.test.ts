@@ -124,10 +124,12 @@ describe('hashAnchor', () => {
     unsubscribe()
   })
 
-  it('marks filter-hidden hash targets as failed instead of silently stripping the hash', () => {
+  it('marks filter-hidden hash targets (including sibling legacy date anchors) as failed instead of silently stripping the hash', () => {
     document.body.innerHTML = `
       <div id="studio-k" data-character-section="true">
+        <span id="studio-k-20250102" class="sr-only" aria-hidden="true"></span>
         <div id="studio-k-8962418" data-commission-entry="true" class="hidden"></div>
+        <div id="studio-k-1111111" data-commission-entry="true"></div>
       </div>
     `
     const entry = document.getElementById('studio-k-8962418')!
@@ -141,6 +143,24 @@ describe('hashAnchor', () => {
       state: 'failed',
       filteredOut: true,
     })
+
+    // Sibling legacy date anchor `<span class="sr-only">` before a `.hidden` entry in a still-visible section.
+    resetHashAnchorState()
+    const legacyDateSpan = document.getElementById('studio-k-20250102')!
+    expect(isHashTargetHiddenByFilter(legacyDateSpan)).toBe(true)
+
+    history.replaceState(null, '', '/?q=other#studio-k-20250102')
+    expect(clearHashIfTargetOffscreen()).toBe(false)
+    expect(window.location.hash).toBe('#studio-k-20250102')
+    expect(getHashAnchorLifecycle()).toEqual({
+      hash: '#studio-k-20250102',
+      state: 'failed',
+      filteredOut: true,
+    })
+
+    // Visible entry is not marked hidden by filter.
+    const visibleEntry = document.getElementById('studio-k-1111111')!
+    expect(isHashTargetHiddenByFilter(visibleEntry)).toBe(false)
   })
 
   it('resolves legacy #<sectionId>-commission-<uuid> hashes via data-commission-search-key in the active panel only', () => {
