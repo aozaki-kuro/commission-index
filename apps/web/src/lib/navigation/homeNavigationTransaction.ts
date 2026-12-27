@@ -1,0 +1,632 @@
+import type { WebLocale } from '@config/locales'
+import type {
+  CommissionViewMode,
+  FilterHomeHashOptions,
+  HomeScrollSnapshot,
+  ParsedHomeLocation,
+} from './homeLocation'
+import {
+  buildHomeLocaleSwitchUrl,
+  buildHomeSearchUrl,
+  buildHomeViewSwitchUrl,
+  parseHomeLocation,
+} from './homeLocation'
+
+export type HomeHistoryScrollSnapshot = HomeScrollSnapshot
+
+export const HOME_HISTORY_SCROLL_STATE_FIELD = '__homeNavScroll'
+const DEFAULT_SEARCH_DEBOUNCE_MS = 300
+const MAX_VIEW_SCROLL_MEMORY_ENTRIES = 32
+
+export interface NavigationToken {
+  readonly seq: number
+  readonly isCurrent: () => boolean
+}
+
+export type NavigationCommitReason
+  = | 'locale'
+    | 'view'
+    | 'search-input'
+    | 'search-clear'
+    | 'popstate'
+    | 'hash-only'
+    | 'bfcache'
+
+export interface NavigationCommitEvent {
+  readonly seq: number
+  readonly reason: NavigationCommitReason
+  readonly location: ParsedHomeLocation
+  readonly previousLocation: ParsedHomeLocation
+  readonly url: string
+  readonly localeChanged: boolean
+  readonly viewChanged: boolean
+  readonly queryChanged: boolean
+  readonly hashChanged: boolean
+  readonly preserveUncommittedInput: boolean
+  readonly restoreScrollY: number | null
+  readonly historyScrollSnapshot: HomeScrollSnapshot | null
+}
+
+export interface HomeNavigationTransactionOptions {
+  win?: Window
+  doc?: Document
+  searchDebounceMs?: number
+  captureScrollSnapshot?: (win: Window) => HomeScrollSnapshot | null
+}
+
+export interface HomeNavigationTransaction {
+  getSequence: () => number
+  beginAsync: () => NavigationToken
+  captureToken: () => NavigationToken
+  invalidate: () => number
+  commitLocaleSwitch: (
+    nextLocale: WebLocale,
+    options?: FilterHomeHashOptions,
+  ) => NavigationCommitEvent
+  commitViewSwitch: (
+    nextViewMode: CommissionViewMode,
+    options?: FilterHomeHashOptions,
+  ) => NavigationCommitEvent
+  scheduleSearchQuery: (rawQuery: string) => void
+  flushPendingSearchQuery: () => boolean
+  clearSearchQuery: () => NavigationCommitEvent
+  hasPendingSearchQuery: () => boolean
+  saveViewScrollY: (viewMode: CommissionViewMode, y: number, query?: string) => void
+  getSavedViewScrollY: (viewMode: CommissionViewMode, query?: string) => number | undefined
+  subscribe: (listener: (event: NavigationCommitEvent) => void) => () => void
+  mount: () => () => void
+  dispose: () => void
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+export function isValidHomeScrollSnapshot(value: unknown): value is HomeScrollSnapshot {
+  if (!isPlainRecord(value))
+    return false
+
+  return (
+    typeof value.pathname === 'string'
+    && typeof value.search === 'string'
+    && (value.view === 'character' || value.view === 'timeline')
+    && typeof value.locale === 'string'
+    && typeof value.query === 'string'
+    && typeof value.archivedVisible === 'boolean'
+    && (value.anchorPublicId === null || typeof value.anchorPublicId === 'string')
+    && (value.anchorOffset === null || (typeof value.anchorOffset === 'number' && Number.isFinite(value.anchorOffset)))
+    && typeof value.x === 'number'
+    && Number.isFinite(value.x)
+    && typeof value.y === 'number'
+    && Number.isFinite(value.y)
+  )
+}
+
+export function readHomeScrollFromHistoryState(state: unknown): HomeScrollSnapshot | null {
+  if (!isPlainRecord(state))
+    return null
+  const candidate = state[HOME_HISTORY_SCROLL_STATE_FIELD]
+  return isValidHomeScrollSnapshot(candidate)
+    ? candidate
+    : null
+}
+
+export function withHomeScrollInHistoryState(
+  state: unknown,
+  snapshot: HomeScrollSnapshot,
+): Record<string, unknown> {
+  const base = isPlainRecord(state)
+    ? state
+    : {}
+  return {
+    ...base,
+    [HOME_HISTORY_SCROLL_STATE_FIELD]: snapshot,
+  }
+}
+
+function withoutHomeScrollInHistoryState(state: unknown): unknown {
+  if (!isPlainRecord(state) || !(HOME_HISTORY_SCROLL_STATE_FIELD in state))
+    return state
+  const next = { ...state }
+  delete next[HOME_HISTORY_SCROLL_STATE_FIELD]
+  return next
+}
+
+function getRelativeHref(win: Window): string {
+  return `${win.location.pathname}${win.location.search}${win.location.hash}`
+}
+
+function getScrollMemoryKey(viewMode: CommissionViewMode, query = ''): string {
+  return `${viewMode}::${query.trim()}`
+}
+
+function createLocationSnapshot(win: Window): ParsedHomeLocation {
+  return parseHomeLocation(win.location.href)
+}
+
+function safeReplaceState(win: Window, state: unknown, url: string): void {
+  try {
+    win.history.replaceState(state, '', url)
+  }
+  catch {
+    // Ignore restricted history APIs (e.g. opaque origins).
+  }
+}
+
+function safePushState(win: Window, state: unknown, url: string): void {
+  try {
+    win.history.pushState(state, '', url)
+  }
+  catch {
+    // Ignore restricted history APIs.
+  }
+}
+
+export function createHomeNavigationTransaction({
+  win = typeof window !== 'undefined'
+    ? window
+    : undefined,
+  searchDebounceMs = DEFAULT_SEARCH_DEBOUNCE_MS,
+  captureScrollSnapshot,
+}: HomeNavigationTransactionOptions = {}): HomeNavigationTransaction {
+  const resolveWindow = (): Window => {
+    if (win)
+      return win
+    if (typeof window !== 'undefined')
+      return window
+    throw new Error('HomeNavigationTransaction requires a Window instance.')
+  }
+
+  let sequence = 0
+  let lastLocation: ParsedHomeLocation | null = win
+    ? createLocationSnapshot(win)
+    : null
+  let pendingSearchTimer: ReturnType<typeof setTimeout> | null = null
+  let pendingSearchQuery: string | null = null
+  let mounted = false
+  let unmountListeners: (() => void) | null = null
+
+  const listeners = new Set<(event: NavigationCommitEvent) => void>()
+  const viewScrollMemory = new Map<string, number>()
+
+  const getLastLocation = (resolvedWin: Window): ParsedHomeLocation => {
+    if (!lastLocation)
+      lastLocation = createLocationSnapshot(resolvedWin)
+    return lastLocation
+  }
+
+  const notify = (event: NavigationCommitEvent) => {
+    for (const listener of [...listeners]) {
+      listener(event)
+    }
+  }
+
+  const cancelPendingSearchTimer = () => {
+    if (pendingSearchTimer !== null) {
+      clearTimeout(pendingSearchTimer)
+      pendingSearchTimer = null
+    }
+    pendingSearchQuery = null
+  }
+
+  const saveViewScrollY = (viewMode: CommissionViewMode, y: number, query = '') => {
+    const key = getScrollMemoryKey(viewMode, query)
+    const clampedY = Number.isFinite(y)
+      ? Math.max(0, y)
+      : 0
+    if (viewScrollMemory.has(key))
+      viewScrollMemory.delete(key)
+    viewScrollMemory.set(key, clampedY)
+    while (viewScrollMemory.size > MAX_VIEW_SCROLL_MEMORY_ENTRIES) {
+      const oldestKey = viewScrollMemory.keys().next().value
+      if (oldestKey === undefined)
+        break
+      viewScrollMemory.delete(oldestKey)
+    }
+  }
+
+  const getSavedViewScrollY = (viewMode: CommissionViewMode, query = ''): number | undefined => {
+    return viewScrollMemory.get(getScrollMemoryKey(viewMode, query))
+  }
+
+  const stampCurrentHistorySnapshot = (resolvedWin: Window) => {
+    if (!captureScrollSnapshot || resolvedWin.location.hash)
+      return
+    const snapshot = captureScrollSnapshot(resolvedWin)
+    if (!snapshot)
+      return
+    safeReplaceState(
+      resolvedWin,
+      withHomeScrollInHistoryState(resolvedWin.history.state, snapshot),
+      getRelativeHref(resolvedWin),
+    )
+  }
+
+  const buildEvent = ({
+    reason,
+    previousLocation,
+    location,
+    url,
+    preserveUncommittedInput,
+    restoreScrollY,
+    historyScrollSnapshot,
+  }: {
+    reason: NavigationCommitReason
+    previousLocation: ParsedHomeLocation
+    location: ParsedHomeLocation
+    url: string
+    preserveUncommittedInput: boolean
+    restoreScrollY: number | null
+    historyScrollSnapshot: HomeScrollSnapshot | null
+  }): NavigationCommitEvent => Object.freeze({
+    seq: sequence,
+    reason,
+    location,
+    previousLocation,
+    url,
+    localeChanged: location.locale !== previousLocation.locale,
+    viewChanged: location.viewMode !== previousLocation.viewMode,
+    queryChanged: location.query !== previousLocation.query,
+    hashChanged: location.hash !== previousLocation.hash,
+    preserveUncommittedInput,
+    restoreScrollY,
+    historyScrollSnapshot,
+  })
+
+  const commitSearchQueryNow = (
+    resolvedWin: Window,
+    rawQuery: string,
+    reason: 'search-input' | 'search-clear',
+  ): NavigationCommitEvent => {
+    const previousLocation = getLastLocation(resolvedWin)
+    const currentUrl = getRelativeHref(resolvedWin)
+    const nextUrl = buildHomeSearchUrl(resolvedWin.location.href, rawQuery)
+
+    if (nextUrl !== currentUrl) {
+      safeReplaceState(resolvedWin, resolvedWin.history.state, nextUrl)
+    }
+
+    const nextLocation = createLocationSnapshot(resolvedWin)
+    lastLocation = nextLocation
+    const event = buildEvent({
+      reason,
+      previousLocation,
+      location: nextLocation,
+      url: getRelativeHref(resolvedWin),
+      preserveUncommittedInput: false,
+      restoreScrollY: null,
+      historyScrollSnapshot: null,
+    })
+    notify(event)
+    return event
+  }
+
+  const flushPendingSearchQuery = (): boolean => {
+    if (pendingSearchTimer === null && pendingSearchQuery === null)
+      return false
+    const rawQuery = pendingSearchQuery ?? ''
+    cancelPendingSearchTimer()
+    const resolvedWin = resolveWindow()
+    commitSearchQueryNow(resolvedWin, rawQuery, 'search-input')
+    return true
+  }
+
+  const scheduleSearchQuery = (rawQuery: string) => {
+    const resolvedWin = resolveWindow()
+    if (pendingSearchTimer !== null) {
+      clearTimeout(pendingSearchTimer)
+      pendingSearchTimer = null
+    }
+    pendingSearchQuery = rawQuery
+
+    const delay = Math.max(0, searchDebounceMs)
+    if (delay === 0) {
+      pendingSearchQuery = null
+      commitSearchQueryNow(resolvedWin, rawQuery, 'search-input')
+      return
+    }
+
+    pendingSearchTimer = setTimeout(() => {
+      pendingSearchTimer = null
+      const queryToCommit = pendingSearchQuery ?? ''
+      pendingSearchQuery = null
+      commitSearchQueryNow(resolvedWin, queryToCommit, 'search-input')
+    }, delay)
+  }
+
+  const clearSearchQuery = (): NavigationCommitEvent => {
+    cancelPendingSearchTimer()
+    const resolvedWin = resolveWindow()
+    return commitSearchQueryNow(resolvedWin, '', 'search-clear')
+  }
+
+  const commitLocaleSwitch = (
+    nextLocale: WebLocale,
+    options?: FilterHomeHashOptions,
+  ): NavigationCommitEvent => {
+    const resolvedWin = resolveWindow()
+    flushPendingSearchQuery()
+
+    const previousLocation = createLocationSnapshot(resolvedWin)
+    const currentUrl = getRelativeHref(resolvedWin)
+    const nextUrl = buildHomeLocaleSwitchUrl(resolvedWin.location.href, nextLocale, options)
+
+    sequence += 1
+
+    if (nextUrl !== currentUrl) {
+      stampCurrentHistorySnapshot(resolvedWin)
+      safePushState(
+        resolvedWin,
+        withoutHomeScrollInHistoryState(resolvedWin.history.state),
+        nextUrl,
+      )
+    }
+
+    const nextLocation = createLocationSnapshot(resolvedWin)
+    lastLocation = nextLocation
+    const event = buildEvent({
+      reason: 'locale',
+      previousLocation,
+      location: nextLocation,
+      url: getRelativeHref(resolvedWin),
+      preserveUncommittedInput: false,
+      restoreScrollY: null,
+      historyScrollSnapshot: null,
+    })
+    notify(event)
+    return event
+  }
+
+  const commitViewSwitch = (
+    nextViewMode: CommissionViewMode,
+    options?: FilterHomeHashOptions,
+  ): NavigationCommitEvent => {
+    const resolvedWin = resolveWindow()
+    // Flush any pending search debounce onto the leaving history entry before pushing the new view entry.
+    flushPendingSearchQuery()
+
+    const previousLocation = createLocationSnapshot(resolvedWin)
+    saveViewScrollY(previousLocation.viewMode, resolvedWin.scrollY, previousLocation.query)
+
+    const currentUrl = getRelativeHref(resolvedWin)
+    const nextUrl = buildHomeViewSwitchUrl(resolvedWin.location.href, nextViewMode, options)
+
+    sequence += 1
+
+    if (nextUrl !== currentUrl) {
+      stampCurrentHistorySnapshot(resolvedWin)
+      safePushState(
+        resolvedWin,
+        withoutHomeScrollInHistoryState(resolvedWin.history.state),
+        nextUrl,
+      )
+    }
+
+    const nextLocation = createLocationSnapshot(resolvedWin)
+    lastLocation = nextLocation
+    const restoreScrollY = nextLocation.hash
+      ? null
+      : (getSavedViewScrollY(nextLocation.viewMode, nextLocation.query) ?? 0)
+
+    const event = buildEvent({
+      reason: 'view',
+      previousLocation,
+      location: nextLocation,
+      url: getRelativeHref(resolvedWin),
+      preserveUncommittedInput: false,
+      restoreScrollY,
+      historyScrollSnapshot: null,
+    })
+    notify(event)
+    return event
+  }
+
+  const handlePopState = (popEvent: PopStateEvent) => {
+    const resolvedWin = resolveWindow()
+    const previousLocation = getLastLocation(resolvedWin)
+    const nextLocation = createLocationSnapshot(resolvedWin)
+
+    const localeChanged = nextLocation.locale !== previousLocation.locale
+    const viewChanged = nextLocation.viewMode !== previousLocation.viewMode
+    const queryChanged = nextLocation.query !== previousLocation.query
+    const hashChanged = nextLocation.hash !== previousLocation.hash
+    const pathnameChanged = nextLocation.pathname !== previousLocation.pathname
+    const isHashOnly = !localeChanged && !viewChanged && !queryChanged && !pathnameChanged && hashChanged
+
+    if (isHashOnly) {
+      // Hash-only navigation preserves any uncommitted search input in progress.
+      lastLocation = nextLocation
+      notify(buildEvent({
+        reason: 'hash-only',
+        previousLocation,
+        location: nextLocation,
+        url: getRelativeHref(resolvedWin),
+        preserveUncommittedInput: true,
+        restoreScrollY: null,
+        historyScrollSnapshot: null,
+      }))
+      return
+    }
+
+    // URL wins over uncommitted input when popstate changes query/route; never push/replace history on popstate.
+    if (queryChanged || viewChanged || localeChanged) {
+      cancelPendingSearchTimer()
+    }
+
+    sequence += 1
+    const historyScrollSnapshot = readHomeScrollFromHistoryState(
+      popEvent.state ?? resolvedWin.history.state,
+    )
+    const restoreScrollY = nextLocation.hash
+      ? null
+      : (historyScrollSnapshot?.y ?? getSavedViewScrollY(nextLocation.viewMode, nextLocation.query) ?? null)
+
+    lastLocation = nextLocation
+    notify(buildEvent({
+      reason: 'popstate',
+      previousLocation,
+      location: nextLocation,
+      url: getRelativeHref(resolvedWin),
+      preserveUncommittedInput: !queryChanged && !viewChanged && !localeChanged,
+      restoreScrollY,
+      historyScrollSnapshot,
+    }))
+  }
+
+  const handleHashChange = () => {
+    const resolvedWin = resolveWindow()
+    const previousLocation = getLastLocation(resolvedWin)
+    const nextLocation = createLocationSnapshot(resolvedWin)
+    if (
+      nextLocation.hash === previousLocation.hash
+      && nextLocation.pathname === previousLocation.pathname
+      && nextLocation.query === previousLocation.query
+    ) {
+      return
+    }
+
+    const isHashOnly
+      = nextLocation.locale === previousLocation.locale
+        && nextLocation.viewMode === previousLocation.viewMode
+        && nextLocation.query === previousLocation.query
+        && nextLocation.pathname === previousLocation.pathname
+
+    if (!isHashOnly)
+      return
+
+    lastLocation = nextLocation
+    notify(buildEvent({
+      reason: 'hash-only',
+      previousLocation,
+      location: nextLocation,
+      url: getRelativeHref(resolvedWin),
+      preserveUncommittedInput: true,
+      restoreScrollY: null,
+      historyScrollSnapshot: null,
+    }))
+  }
+
+  const handlePageHide = (event: PageTransitionEvent) => {
+    const resolvedWin = resolveWindow()
+    const current = createLocationSnapshot(resolvedWin)
+    saveViewScrollY(current.viewMode, resolvedWin.scrollY, current.query)
+    if (!event.persisted) {
+      // Flush pending search query on full unload so reload snapshots match the typed query.
+      flushPendingSearchQuery()
+    }
+    // Never detach listeners when `event.persisted === true` so BFCache restores keep working without re-mounting.
+  }
+
+  const handlePageShow = (event: PageTransitionEvent) => {
+    if (!event.persisted)
+      return
+    const resolvedWin = resolveWindow()
+    const previousLocation = getLastLocation(resolvedWin)
+    const nextLocation = createLocationSnapshot(resolvedWin)
+    lastLocation = nextLocation
+    // BFCache restore: never overwrite browser scroll or duplicate mounts/analytics.
+    notify(buildEvent({
+      reason: 'bfcache',
+      previousLocation,
+      location: nextLocation,
+      url: getRelativeHref(resolvedWin),
+      preserveUncommittedInput: true,
+      restoreScrollY: null,
+      historyScrollSnapshot: null,
+    }))
+  }
+
+  const mount = () => {
+    const resolvedWin = resolveWindow()
+    if (mounted && unmountListeners) {
+      return unmountListeners
+    }
+    mounted = true
+    lastLocation = createLocationSnapshot(resolvedWin)
+
+    resolvedWin.addEventListener('popstate', handlePopState)
+    resolvedWin.addEventListener('hashchange', handleHashChange)
+    resolvedWin.addEventListener('pagehide', handlePageHide)
+    resolvedWin.addEventListener('pageshow', handlePageShow)
+
+    const cleanup = () => {
+      if (!mounted)
+        return
+      mounted = false
+      cancelPendingSearchTimer()
+      resolvedWin.removeEventListener('popstate', handlePopState)
+      resolvedWin.removeEventListener('hashchange', handleHashChange)
+      resolvedWin.removeEventListener('pagehide', handlePageHide)
+      resolvedWin.removeEventListener('pageshow', handlePageShow)
+      unmountListeners = null
+    }
+    unmountListeners = cleanup
+    return cleanup
+  }
+
+  const dispose = () => {
+    unmountListeners?.()
+    cancelPendingSearchTimer()
+    listeners.clear()
+    viewScrollMemory.clear()
+  }
+
+  const beginAsync = (): NavigationToken => {
+    sequence += 1
+    const seq = sequence
+    return Object.freeze({
+      seq,
+      isCurrent: () => seq === sequence,
+    })
+  }
+
+  const captureToken = (): NavigationToken => {
+    const seq = sequence
+    return Object.freeze({
+      seq,
+      isCurrent: () => seq === sequence,
+    })
+  }
+
+  const invalidate = (): number => {
+    sequence += 1
+    return sequence
+  }
+
+  return {
+    getSequence: () => sequence,
+    beginAsync,
+    captureToken,
+    invalidate,
+    commitLocaleSwitch,
+    commitViewSwitch,
+    scheduleSearchQuery,
+    flushPendingSearchQuery,
+    clearSearchQuery,
+    hasPendingSearchQuery: () => pendingSearchTimer !== null || pendingSearchQuery !== null,
+    saveViewScrollY,
+    getSavedViewScrollY,
+    subscribe: (listener) => {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
+    },
+    mount,
+    dispose,
+  }
+}
+
+let defaultTransaction: HomeNavigationTransaction | null = null
+
+export function getHomeNavigationTransaction(): HomeNavigationTransaction {
+  if (!defaultTransaction) {
+    defaultTransaction = createHomeNavigationTransaction()
+  }
+  return defaultTransaction
+}
+
+export function resetHomeNavigationTransaction(): void {
+  defaultTransaction?.dispose()
+  defaultTransaction = null
+}

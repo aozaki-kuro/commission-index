@@ -1,12 +1,42 @@
+export type HashAnchorState = 'pending' | 'resolved' | 'unknown' | 'failed'
+
+export interface HashAnchorLifecycleSnapshot {
+  readonly hash: string
+  readonly state: HashAnchorState
+  readonly filteredOut: boolean
+}
+
 const INACTIVE_VIEW_PANEL_SELECTOR
   = '[data-commission-view-panel][data-commission-view-active="false"]'
 const ACTIVE_VIEW_PANEL_SELECTOR
   = '[data-commission-view-panel][data-commission-view-active="true"]'
 const BACKSLASH_PATTERN = /\\/g
 const DOUBLE_QUOTE_PATTERN = /"/g
-const LEGACY_COMMISSION_HASH_ID_PATTERN = /^(.+)-commission-([\da-f]{8}-[\da-f]{4}-[1-8][\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12})$/
+const LEGACY_COMMISSION_HASH_ID_PATTERN
+  = /^(.+)-commission-([\da-f]{8}-[\da-f]{4}-[1-8][\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12})$/i
+const LEGACY_DATE_HASH_ID_PATTERN
+  = /^.+-\d{4}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])$/
 // Absorbs subpixel offsets left by the browser's own jump to the target.
 const HASH_TOP_TOLERANCE_PX = 2
+
+type LifecycleListener = (snapshot: HashAnchorLifecycleSnapshot | null) => void
+
+let lifecycleSnapshot: HashAnchorLifecycleSnapshot | null = null
+const lifecycleListeners = new Set<LifecycleListener>()
+
+function notifyLifecycleListeners() {
+  for (const listener of [...lifecycleListeners]) {
+    listener(lifecycleSnapshot)
+  }
+}
+
+function normalizeHash(hash: string): string {
+  if (!hash)
+    return ''
+  return hash.startsWith('#')
+    ? hash
+    : `#${hash}`
+}
 
 function decodeHashId(value: string) {
   try {
@@ -23,23 +53,97 @@ function escapeAttributeSelectorValue(value: string) {
 
 const getExactIdSelector = (id: string) => `[id="${escapeAttributeSelectorValue(id)}"]`
 
-function findLegacyCommissionHashTarget(id: string): HTMLElement | null {
+function isInsideInactivePanel(element: HTMLElement): boolean {
+  return element.closest(INACTIVE_VIEW_PANEL_SELECTOR) !== null
+}
+
+function resolveSearchRoot(doc: Document): ParentNode {
+  return doc.querySelector<HTMLElement>(ACTIVE_VIEW_PANEL_SELECTOR) ?? doc
+}
+
+function findLegacyCommissionHashTarget(id: string, doc: Document): HTMLElement | null {
   const match = LEGACY_COMMISSION_HASH_ID_PATTERN.exec(id)
   if (!match)
     return null
 
-  const [, legacySectionId, publicId] = match
-  const activePanel = document.querySelector<HTMLElement>(ACTIVE_VIEW_PANEL_SELECTOR)
-  const root: ParentNode = activePanel ?? document
-  const exactKeySelector = `[data-commission-search-key="${escapeAttributeSelectorValue(`${legacySectionId}::${publicId}`)}"]`
-  const target = root.querySelector<HTMLElement>(exactKeySelector)
-    ?? root.querySelector<HTMLElement>(`[data-commission-search-key$="::${publicId}"]`)
-  return target && !target.closest(INACTIVE_VIEW_PANEL_SELECTOR)
+  const [, legacySectionId, rawPublicId] = match
+  const publicId = rawPublicId.toLowerCase()
+  const root = resolveSearchRoot(doc)
+  const exactKeySelector
+    = `[data-commission-search-key="${escapeAttributeSelectorValue(`${legacySectionId}::${publicId}`)}"]`
+  const target
+    = root.querySelector<HTMLElement>(exactKeySelector)
+      ?? root.querySelector<HTMLElement>(
+        `[data-commission-search-key$="::${escapeAttributeSelectorValue(publicId)}"]`,
+      )
+      ?? root.querySelector<HTMLElement>(
+        `[data-commission-public-id="${escapeAttributeSelectorValue(publicId)}"]`,
+      )
+
+  return target && !isInsideInactivePanel(target)
     ? target
     : null
 }
 
-export function getHashTarget(hash: string): HTMLElement | null {
+function findLegacyDateFallbackTarget(id: string, doc: Document): HTMLElement | null {
+  if (!LEGACY_DATE_HASH_ID_PATTERN.test(id))
+    return null
+
+  const root = resolveSearchRoot(doc)
+  const target = root.querySelector<HTMLElement>(
+    `[data-legacy-date-anchor="${escapeAttributeSelectorValue(id)}"]`,
+  )
+  return target && !isInsideInactivePanel(target)
+    ? target
+    : null
+}
+
+export function getHashAnchorLifecycle(): HashAnchorLifecycleSnapshot | null {
+  return lifecycleSnapshot
+}
+
+export function setHashAnchorState(
+  hash: string,
+  state: HashAnchorState,
+  options: { filteredOut?: boolean } = {},
+): HashAnchorLifecycleSnapshot {
+  const normalizedHash = normalizeHash(hash)
+  lifecycleSnapshot = Object.freeze({
+    hash: normalizedHash,
+    state,
+    filteredOut: Boolean(options.filteredOut),
+  })
+  notifyLifecycleListeners()
+  return lifecycleSnapshot
+}
+
+export function resetHashAnchorState(): void {
+  if (lifecycleSnapshot === null)
+    return
+  lifecycleSnapshot = null
+  notifyLifecycleListeners()
+}
+
+export function subscribeHashAnchorLifecycle(listener: LifecycleListener): () => void {
+  lifecycleListeners.add(listener)
+  return () => {
+    lifecycleListeners.delete(listener)
+  }
+}
+
+/**
+ * Resolves all 7 supported anchor formats cleanly:
+ * 1. `#<sectionId>`
+ * 2. `#title-<sectionId>`
+ * 3. `#<sectionId>-<shortHash>`
+ * 4. `#<sectionId>-commission-<uuid>` (exact + renamed-section fallback via `publicId`)
+ * 5. `#<sectionId>-YYYYMMDD` (direct `<span id>` or `[data-legacy-date-anchor]` fallback)
+ * 6. `#timeline-year-YYYY`
+ * 7. `#title-timeline-year-YYYY`
+ *
+ * Works natively on single-panel static routes (PR 2+) and preserves active-panel scoping while dual panels exist.
+ */
+export function getHashTarget(hash: string, doc: Document = document): HTMLElement | null {
   if (!hash || !hash.startsWith('#'))
     return null
 
@@ -47,16 +151,35 @@ export function getHashTarget(hash: string): HTMLElement | null {
   if (!id)
     return null
 
-  const directMatch = document.getElementById(id)
-  if (!directMatch)
-    return findLegacyCommissionHashTarget(id)
+  const directMatch = doc.getElementById(id)
+  if (directMatch) {
+    if (!isInsideInactivePanel(directMatch))
+      return directMatch
 
-  if (!directMatch.closest(INACTIVE_VIEW_PANEL_SELECTOR)) {
-    return directMatch
+    // Backward compatibility while dual panels coexist before PR 2 lands.
+    const activePanel = doc.querySelector<HTMLElement>(ACTIVE_VIEW_PANEL_SELECTOR)
+    return activePanel?.querySelector<HTMLElement>(getExactIdSelector(id)) ?? null
   }
 
-  const activePanel = document.querySelector<HTMLElement>(ACTIVE_VIEW_PANEL_SELECTOR)
-  return activePanel?.querySelector<HTMLElement>(getExactIdSelector(id)) ?? null
+  return findLegacyCommissionHashTarget(id, doc) ?? findLegacyDateFallbackTarget(id, doc)
+}
+
+/**
+ * True when an explicit hash target exists in the active view DOM but is currently hidden by search filtering
+ * (as opposed to being inside a collapsed archived container or inactive view panel).
+ */
+export function isHashTargetHiddenByFilter(target: HTMLElement): boolean {
+  if (isInsideInactivePanel(target))
+    return false
+  if (target.closest('[data-archived-sections-container="true"].hidden'))
+    return false
+  if (target.classList.contains('hidden'))
+    return true
+  const entry = target.closest<HTMLElement>('[data-commission-entry="true"]')
+  if (entry?.classList.contains('hidden'))
+    return true
+  const section = target.closest<HTMLElement>('[data-character-section="true"]')
+  return Boolean(section?.classList.contains('hidden'))
 }
 
 function getHashFromHref(rawHref: string | null): string {
@@ -72,12 +195,15 @@ function getHashFromHref(rawHref: string | null): string {
   }
 }
 
-export function scrollToHashTargetFromHrefWithoutHash(rawHref: string | null): boolean {
+export function scrollToHashTargetFromHrefWithoutHash(
+  rawHref: string | null,
+  doc: Document = document,
+): boolean {
   const hash = getHashFromHref(rawHref)
   if (!hash.startsWith('#'))
     return false
 
-  const target = getHashTarget(hash)
+  const target = getHashTarget(hash, doc)
   if (!target)
     return false
 
@@ -97,29 +223,68 @@ export function isUnmodifiedPrimaryClick(event: MouseEvent) {
   )
 }
 
-export function clearLocationHash() {
-  const { pathname, search, hash } = window.location
+export function clearLocationHash(win: Window = window) {
+  const { pathname, search, hash } = win.location
   if (!hash)
     return
 
-  history.replaceState(history.state, '', `${pathname}${search}`)
+  win.history.replaceState(win.history.state, '', `${pathname}${search}`)
+  if (lifecycleSnapshot?.hash === hash) {
+    resetHashAnchorState()
+  }
 }
 
-export function clearHashIfTargetOffscreen() {
-  const hash = window.location.hash
+/**
+ * Enforces the 4-state hash cleanup lifecycle:
+ * - `pending`: NEVER clears (target is still resolving/expanding/scrolling).
+ * - `failed`: NEVER clears (keeps link intact for user retry or "clear filter to view").
+ * - `unknown`: clears immediately.
+ * - `resolved` (or untracked direct call): clears once target's top edge leaves the viewport beyond tolerance
+ *   (or if target no longer exists).
+ */
+export function clearHashIfTargetOffscreen(
+  win: Window = window,
+  doc: Document = document,
+): boolean {
+  const hash = win.location.hash
   if (!hash)
-    return
+    return false
 
-  const element = getHashTarget(hash)
+  const activeLifecycle = lifecycleSnapshot?.hash === hash
+    ? lifecycleSnapshot
+    : null
+
+  if (activeLifecycle?.state === 'pending' || activeLifecycle?.state === 'failed') {
+    return false
+  }
+
+  if (activeLifecycle?.state === 'unknown') {
+    clearLocationHash(win)
+    return true
+  }
+
+  const element = getHashTarget(hash, doc)
   if (!element) {
-    clearLocationHash()
-    return
+    setHashAnchorState(hash, 'unknown')
+    clearLocationHash(win)
+    return true
+  }
+
+  // If the target exists in the active view but is hidden by search filtering, mark failed and preserve the hash.
+  if (isHashTargetHiddenByFilter(element)) {
+    setHashAnchorState(hash, 'failed', { filteredOut: true })
+    return false
   }
 
   // A reload jumps back to the target's top edge, so the hash is stale once that edge leaves the viewport. Character
   // sections span many screens; waiting for the whole target to leave kept the hash for the rest of the section.
   const rect = element.getBoundingClientRect()
-  const isOffscreen = rect.bottom <= 0 || rect.top >= window.innerHeight || rect.top < -HASH_TOP_TOLERANCE_PX
-  if (isOffscreen)
-    clearLocationHash()
+  const isOffscreen
+    = rect.bottom <= 0 || rect.top >= win.innerHeight || rect.top < -HASH_TOP_TOLERANCE_PX
+  if (isOffscreen) {
+    clearLocationHash(win)
+    return true
+  }
+
+  return false
 }

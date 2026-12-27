@@ -2,18 +2,47 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   clearHashIfTargetOffscreen,
+  getHashAnchorLifecycle,
   getHashTarget,
+  isHashTargetHiddenByFilter,
+  resetHashAnchorState,
   scrollToHashTargetFromHrefWithoutHash,
+  setHashAnchorState,
+  subscribeHashAnchorLifecycle,
 } from './hashAnchor'
 
 describe('hashAnchor', () => {
   beforeEach(() => {
     document.body.innerHTML = ''
+    resetHashAnchorState()
     history.replaceState(null, '', '/')
     vi.stubGlobal('innerHeight', 800)
   })
 
-  it('scrolls to the active view panel target when the same id appears in an inactive panel', () => {
+  it('resolves all 7 anchor formats cleanly on single-panel static routes', () => {
+    const uuid = '89624188-2054-4ad7-975a-e025e8baa6b3'
+    document.body.innerHTML = `
+      <div id="studio-k" data-character-section="true">
+        <h2 id="title-studio-k">Studio K</h2>
+        <span id="studio-k-20250102" class="sr-only" aria-hidden="true"></span>
+        <div id="studio-k-8962418ab" data-commission-entry="true" data-commission-search-key="studio-k::${uuid}"></div>
+      </div>
+      <section id="timeline-year-2025" data-character-section="true">
+        <div id="title-timeline-year-2025"><h2>2025</h2></div>
+      </section>
+    `
+
+    expect(getHashTarget('#studio-k')).toBe(document.getElementById('studio-k'))
+    expect(getHashTarget('#title-studio-k')).toBe(document.getElementById('title-studio-k'))
+    expect(getHashTarget('#studio-k-8962418ab')).toBe(document.getElementById('studio-k-8962418ab'))
+    expect(getHashTarget(`#studio-k-commission-${uuid}`)).toBe(document.getElementById('studio-k-8962418ab'))
+    expect(getHashTarget(`#renamed-character-commission-${uuid}`)).toBe(document.getElementById('studio-k-8962418ab'))
+    expect(getHashTarget('#studio-k-20250102')).toBe(document.getElementById('studio-k-20250102'))
+    expect(getHashTarget('#timeline-year-2025')).toBe(document.getElementById('timeline-year-2025'))
+    expect(getHashTarget('#title-timeline-year-2025')).toBe(document.getElementById('title-timeline-year-2025'))
+  })
+
+  it('scrolls to the active view panel target when dual panels still coexist', () => {
     document.body.innerHTML = `
       <div data-commission-view-panel data-commission-view-active="false">
         <article id="comm-1"></article>
@@ -36,7 +65,7 @@ describe('hashAnchor', () => {
 
   it('clears the hash when target is missing or scrolled offscreen beyond tolerance, but keeps it within tolerance', () => {
     history.replaceState(null, '', '/#target')
-    clearHashIfTargetOffscreen()
+    expect(clearHashIfTargetOffscreen()).toBe(true)
     expect(window.location.hash).toBe('')
 
     document.body.innerHTML = `<div id="target"></div>`
@@ -44,12 +73,74 @@ describe('hashAnchor', () => {
 
     history.replaceState(null, '', '/#target')
     vi.spyOn(target, 'getBoundingClientRect').mockReturnValue({ top: -1, bottom: 200 } as DOMRect)
-    clearHashIfTargetOffscreen()
+    expect(clearHashIfTargetOffscreen()).toBe(false)
     expect(window.location.hash).toBe('#target')
 
     vi.spyOn(target, 'getBoundingClientRect').mockReturnValue({ top: -5, bottom: 200 } as DOMRect)
-    clearHashIfTargetOffscreen()
+    expect(clearHashIfTargetOffscreen()).toBe(true)
     expect(window.location.hash).toBe('')
+  })
+
+  it('enforces the 4-state hash lifecycle: NEVER clears pending or failed hashes, clears unknown and offscreen resolved', () => {
+    const snapshots: Array<string | null> = []
+    const unsubscribe = subscribeHashAnchorLifecycle(snap => snapshots.push(snap?.state ?? null))
+
+    // pending: never cleared even if target is not yet in DOM or offscreen.
+    history.replaceState(null, '', '/#archived-item')
+    setHashAnchorState('#archived-item', 'pending')
+    expect(getHashAnchorLifecycle()).toEqual({ hash: '#archived-item', state: 'pending', filteredOut: false })
+    expect(clearHashIfTargetOffscreen()).toBe(false)
+    expect(window.location.hash).toBe('#archived-item')
+
+    // failed: never cleared (keeps link intact for retry or clearing active search filter).
+    setHashAnchorState('#archived-item', 'failed', { filteredOut: true })
+    expect(getHashAnchorLifecycle()).toEqual({ hash: '#archived-item', state: 'failed', filteredOut: true })
+    expect(clearHashIfTargetOffscreen()).toBe(false)
+    expect(window.location.hash).toBe('#archived-item')
+
+    // unknown: cleared immediately.
+    setHashAnchorState('#archived-item', 'unknown')
+    expect(clearHashIfTargetOffscreen()).toBe(true)
+    expect(window.location.hash).toBe('')
+    expect(getHashAnchorLifecycle()).toBeNull()
+
+    // resolved: preserved while onscreen, cleared once top leaves viewport.
+    document.body.innerHTML = '<div id="landed"></div>'
+    const landed = document.getElementById('landed')!
+    history.replaceState(null, '', '/#landed')
+    setHashAnchorState('#landed', 'resolved')
+    vi.spyOn(landed, 'getBoundingClientRect').mockReturnValue({ top: 0, bottom: 300 } as DOMRect)
+    expect(clearHashIfTargetOffscreen()).toBe(false)
+    expect(window.location.hash).toBe('#landed')
+
+    vi.spyOn(landed, 'getBoundingClientRect').mockReturnValue({ top: -12, bottom: 300 } as DOMRect)
+    expect(clearHashIfTargetOffscreen()).toBe(true)
+    expect(window.location.hash).toBe('')
+
+    expect(snapshots).toContain('pending')
+    expect(snapshots).toContain('failed')
+    expect(snapshots).toContain('unknown')
+    expect(snapshots).toContain('resolved')
+    unsubscribe()
+  })
+
+  it('marks filter-hidden hash targets as failed instead of silently stripping the hash', () => {
+    document.body.innerHTML = `
+      <div id="studio-k" data-character-section="true">
+        <div id="studio-k-8962418" data-commission-entry="true" class="hidden"></div>
+      </div>
+    `
+    const entry = document.getElementById('studio-k-8962418')!
+    expect(isHashTargetHiddenByFilter(entry)).toBe(true)
+
+    history.replaceState(null, '', '/?q=other#studio-k-8962418')
+    expect(clearHashIfTargetOffscreen()).toBe(false)
+    expect(window.location.hash).toBe('#studio-k-8962418')
+    expect(getHashAnchorLifecycle()).toEqual({
+      hash: '#studio-k-8962418',
+      state: 'failed',
+      filteredOut: true,
+    })
   })
 
   it('resolves legacy #<sectionId>-commission-<uuid> hashes via data-commission-search-key in the active panel only', () => {

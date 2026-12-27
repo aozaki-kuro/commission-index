@@ -1,16 +1,16 @@
 import type { WebLocale } from '@config/locales'
-import {
-  getWebLocalePathname,
-  normalizeWebLocale,
-  resolveWebLocaleFromPathname,
-} from '@config/locales'
+import { normalizeWebLocale } from '@config/locales'
 import { homeUiStore } from '@features/home/store/homeUiStoreCore'
+import { buildHomeLocaleSwitchUrl, parseHomeLocation } from '@lib/navigation/homeLocation'
+import {
+  createHomeNavigationTransaction,
+  getHomeNavigationTransaction,
+} from '@lib/navigation/homeNavigationTransaction'
 
 type ClientLocaleSwitchModule = typeof import('./clientLocaleSwitch')
 
 let cachedModule: ClientLocaleSwitchModule | null = null
 let pendingLoad: Promise<ClientLocaleSwitchModule> | null = null
-let switchSequence = 0
 
 function loadClientLocaleSwitchModule(): Promise<ClientLocaleSwitchModule> {
   if (cachedModule)
@@ -31,9 +31,7 @@ function loadClientLocaleSwitchModule(): Promise<ClientLocaleSwitchModule> {
 }
 
 export function buildLocaleUrl(locale: WebLocale, currentHref: string): string {
-  const url = new URL(currentHref)
-  url.pathname = getWebLocalePathname(locale)
-  return `${url.pathname}${url.search}${url.hash}`
+  return buildHomeLocaleSwitchUrl(currentHref, locale)
 }
 
 /**
@@ -65,9 +63,12 @@ export async function switchHomeLocale(
   }: SwitchHomeLocaleOptions = {},
 ): Promise<boolean> {
   const nextLocale = normalizeWebLocale(rawLocale)
-  const currentPathnameLocale = resolveWebLocaleFromPathname(win.location.pathname)
+  const currentPathnameLocale = parseHomeLocation(win.location.href).locale
   const storeLocale = homeUiStore.getSnapshot().locale
-  const currentRequest = ++switchSequence
+  const tx = typeof window !== 'undefined' && win === window
+    ? getHomeNavigationTransaction()
+    : createHomeNavigationTransaction({ win })
+  const token = tx.beginAsync()
 
   if (nextLocale === storeLocale && nextLocale === currentPathnameLocale) {
     return true
@@ -75,24 +76,20 @@ export async function switchHomeLocale(
 
   try {
     const module = await loadModule()
-    // Ignore stale async resolutions if the user clicked another locale or returned to the current locale.
-    if (currentRequest !== switchSequence)
+    // Ignore stale async resolutions if another navigation or popstate superseded this request.
+    if (!token.isCurrent())
       return false
 
     module.applyHomeLocaleToDocument(nextLocale, doc)
 
     if (historyMode === 'push') {
-      // Re-read the latest query/hash after async chunk load so edits made in flight are never overwritten.
-      const nextUrl = buildLocaleUrl(nextLocale, win.location.href)
-      const currentUrl = `${win.location.pathname}${win.location.search}${win.location.hash}`
-      if (nextUrl !== currentUrl) {
-        win.history.pushState(win.history.state, '', nextUrl)
-      }
+      // Re-read the latest view/query/hash after async chunk load so edits made in flight are never overwritten.
+      tx.commitLocaleSwitch(nextLocale)
     }
     return true
   }
   catch {
-    if (currentRequest === switchSequence && historyMode === 'push') {
+    if (token.isCurrent() && historyMode === 'push') {
       // Graceful fallback when an immutable chunk cannot be fetched (e.g. stale tab after a deploy).
       win.location.assign(buildLocaleUrl(nextLocale, win.location.href))
     }
@@ -104,11 +101,15 @@ export function mountHomeLocalePopstate(
   win: Window = window,
   doc: Document = document,
 ): () => void {
+  const tx = typeof window !== 'undefined' && win === window
+    ? getHomeNavigationTransaction()
+    : createHomeNavigationTransaction({ win })
+
   const onPopState = () => {
-    const urlLocale = resolveWebLocaleFromPathname(win.location.pathname)
+    const urlLocale = parseHomeLocation(win.location.href).locale
     if (urlLocale === homeUiStore.getSnapshot().locale) {
       // Invalidate any in-flight async locale switch so it cannot override a popstate back to this locale.
-      switchSequence += 1
+      tx.invalidate()
       return
     }
     void switchHomeLocale(urlLocale, {
