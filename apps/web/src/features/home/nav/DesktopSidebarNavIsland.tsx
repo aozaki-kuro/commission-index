@@ -543,7 +543,23 @@ export function DesktopSidebarNav({
 
     // Sync initial URL/DOM state on client mount (snaps without triggering mount-time slide).
     setHomeViewMode(toStoreViewMode(readCommissionViewMode(window)))
-    setArchivedVisible(isArchivedCharactersVisible(document))
+    const initialArchivedVisible = isArchivedCharactersVisible(document)
+    setArchivedVisible(initialArchivedVisible)
+
+    // Replay one-shot disclosure clicks captured by DesktopSidebarNav.astro before hydration.
+    const htmlDataset = document.documentElement.dataset
+    if (htmlDataset.sidebarPendingLocaleOpen === 'true') {
+      delete htmlDataset.sidebarPendingLocaleOpen
+      preloadHomeLocaleSwitch()
+      setLocaleMenuOpen(true)
+    }
+    if (htmlDataset.sidebarPendingArchivedOpen === 'true') {
+      delete htmlDataset.sidebarPendingArchivedOpen
+      if (!initialArchivedVisible) {
+        setArchivedVisible(true)
+        requestArchivedCharactersVisibility(window, 'visible')
+      }
+    }
 
     const abortController = new AbortController()
     abortControllerRef.current = abortController

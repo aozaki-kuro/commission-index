@@ -326,8 +326,9 @@ const homeClientDirective: ClientDirective = (load, options, el) => {
 
   const bindUserScrollWake = () => {
     let scrollIdleTimer: number | null = null
-    let scrollCommitScheduled = false
-    let scrolledWhileGateOpen = false
+    let waitingForIdleCommit = false
+    let pendingScrollAfterAgeGate = false
+    let lastScrollAt = 0
 
     const clearScrollIdleTimer = () => {
       if (scrollIdleTimer !== null) {
@@ -336,31 +337,63 @@ const homeClientDirective: ClientDirective = (load, options, el) => {
       }
     }
 
-    const scheduleScrollIdleCommit = () => {
-      if (hydrated || scrollCommitScheduled)
+    const scheduleScrollIdleCommit = (delayMs: number = SCROLL_IDLE_DEBOUNCE_MS) => {
+      if (hydrated || waitingForIdleCommit)
         return
       clearScrollIdleTimer()
-      scrollIdleTimer = window.setTimeout(commitScrollHydration, SCROLL_IDLE_DEBOUNCE_MS)
+      scrollIdleTimer = window.setTimeout(commitScrollHydration, Math.max(0, delayMs))
     }
 
     function commitScrollHydration() {
-      if (hydrated || scrollCommitScheduled || isAgeGateCurrentlyOpen())
+      if (hydrated || waitingForIdleCommit)
         return
-      scrollCommitScheduled = true
+      if (isAgeGateCurrentlyOpen()) {
+        pendingScrollAfterAgeGate = true
+        return
+      }
+      if (lastScrollAt > 0) {
+        const elapsed = Date.now() - lastScrollAt
+        if (elapsed < SCROLL_IDLE_DEBOUNCE_MS) {
+          scheduleScrollIdleCommit(SCROLL_IDLE_DEBOUNCE_MS - elapsed)
+          return
+        }
+      }
+      waitingForIdleCommit = true
       clearScrollIdleTimer()
-      window.removeEventListener('scroll', onScroll)
-      window.removeEventListener('scrollend', onScrollEnd)
-      window.removeEventListener(AGE_GATE_STATE_EVENT, onGateStateChange)
-      scheduleAfterFirstScreen()
+      // Keep scroll/scrollend listeners attached until hydrateOnce() drains cleanups so resumed
+      // scrolling during the LCP/idle wait updates lastScrollAt and defers hydration cleanly.
+      void waitForFirstScreenReady().then(() => {
+        if (hydrated)
+          return
+        enqueueStaggeredIdle(() => {
+          if (hydrated)
+            return
+          if (isAgeGateCurrentlyOpen()) {
+            waitingForIdleCommit = false
+            pendingScrollAfterAgeGate = true
+            return
+          }
+          if (lastScrollAt > 0) {
+            const quietMs = Date.now() - lastScrollAt
+            if (quietMs < SCROLL_IDLE_DEBOUNCE_MS) {
+              waitingForIdleCommit = false
+              scheduleScrollIdleCommit(SCROLL_IDLE_DEBOUNCE_MS - quietMs)
+              return
+            }
+          }
+          hydrateOnce()
+        })
+      })
     }
 
     function onScroll() {
       // Ignore programmatic scrollTo() fired by inline pre-paint scripts while HTML is still parsing;
       // the post-DOMContentLoaded scrollY check below hydrates deep-scroll restores after LCP paints.
-      if (document.readyState === 'loading' || hydrated || scrollCommitScheduled)
+      if (document.readyState === 'loading' || hydrated)
         return
+      lastScrollAt = Date.now()
       if (isAgeGateCurrentlyOpen()) {
-        scrolledWhileGateOpen = true
+        pendingScrollAfterAgeGate = true
         return
       }
       // Prefetch module bytes immediately during scroll with zero DOM work, then defer hydrateRoot
@@ -370,20 +403,26 @@ const homeClientDirective: ClientDirective = (load, options, el) => {
     }
 
     function onScrollEnd() {
-      if (document.readyState === 'loading' || hydrated || scrollCommitScheduled || isAgeGateCurrentlyOpen())
+      if (document.readyState === 'loading' || hydrated)
         return
+      lastScrollAt = Date.now()
+      if (isAgeGateCurrentlyOpen()) {
+        pendingScrollAfterAgeGate = true
+        return
+      }
       // Chromium fires `scrollend` between discrete programmatic `window.scrollBy` steps, so reset
       // the quiet timer instead of committing hydration mid-scroll.
       scheduleScrollIdleCommit()
     }
 
     function onGateStateChange(event: Event) {
-      if (hydrated || scrollCommitScheduled)
+      if (hydrated || waitingForIdleCommit)
         return
       const detail = (event as CustomEvent<{ open?: boolean } | undefined>).detail
       if (detail?.open === true || isAgeGateCurrentlyOpen())
         return
-      if (scrolledWhileGateOpen || window.scrollY > 0) {
+      if (pendingScrollAfterAgeGate || window.scrollY > 0) {
+        pendingScrollAfterAgeGate = false
         commitScrollHydration()
       }
     }
@@ -394,9 +433,13 @@ const homeClientDirective: ClientDirective = (load, options, el) => {
     cleanups.push(clearScrollIdleTimer)
 
     const checkDeepScroll = () => {
-      if (hydrated || scrollCommitScheduled)
+      if (hydrated || waitingForIdleCommit)
         return
-      if (window.scrollY > 0 && !isAgeGateCurrentlyOpen()) {
+      if (window.scrollY > 0) {
+        if (isAgeGateCurrentlyOpen()) {
+          pendingScrollAfterAgeGate = true
+          return
+        }
         commitScrollHydration()
       }
     }
@@ -454,12 +497,17 @@ const homeClientDirective: ClientDirective = (load, options, el) => {
 
   if (target === 'mobile-tabs') {
     bindMediaGate(MOBILE_MEDIA_QUERY, () => {
+      if (hasInitialSearchIntent()) {
+        hydrateOnce()
+        return
+      }
       addListener(el, 'pointerdown', hydrateOnce, { capture: true, once: true })
       addListener(el, 'touchstart', hydrateOnce, { capture: true, passive: true })
       addListener(el, 'focusin', hydrateOnce, { capture: true, once: true })
       addListener(el, 'click', hydrateOnce, { capture: true, once: true })
       addListener(window, VIEW_MODE_CHANGE_EVENT, hydrateOnce, { once: true })
       addListener(window, LOCALE_SWITCHED_EVENT, hydrateOnce, { once: true })
+      addListener(window, SEARCH_ACTIVE_CHANGE_EVENT, hydrateOnce, { once: true })
       addListener(window, 'popstate', hydrateOnce, { once: true })
     })
     return

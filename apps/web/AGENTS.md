@@ -46,11 +46,15 @@ via `createRoot` on first `contextmenu`). `client:home` gates islands by viewpor
 race-gap invalidation), wakes `AgeGateDialog` on first visit via `pointerover`/`focusin` on `[data-age-gate-panel]`,
 `Tab`, or post-LCP idle so Base UI adopts before Confirm and owns `data-ending-style`, and wakes shell islands strictly
 on intent rather than post-LCP idle at `scrollY === 0` — user `scroll` after HTML parsing (ignored while the age gate
-is open, replayed on close if scrolled or `scrollY > 0`) prefetches `load()` immediately via `preloadOnce()` and
-commits hydration only once scrolling settles (`scrollend` or 140ms quiet timer, cancelled immediately by direct
-pointer/touch/focus/click reusing the warm promise), while deep-scroll restores (`scrollY > 0`) wait for the LCP
-priority image (`img[fetchpriority="high"]`) to load and `decode()` before hydrating in staggered `requestIdleCallback`
-slices. Closed-modal / mobile-only CSS (`searchSpotlight.css`,
+is open, replayed on close if scrolled or `scrollY > 0`) prefetches `load()` immediately via `preloadOnce()`, resets
+the `140ms` quiet debounce timer on both `scroll` and `scrollend` (since Chromium emits `scrollend` between discrete
+programmatic steps), and keeps scroll listeners attached to re-check scroll quietness and age-gate state inside the
+final idle slice before committing hydration (direct pointer/touch/focus/click cancels the timer and reuses the warm
+promise), while deep-scroll restores (`scrollY > 0`) wait for the LCP priority image (`img[fetchpriority="high"]`) to
+load and `decode()` before hydrating in staggered `requestIdleCallback` slices. Pre-hydration desktop sidebar
+disclosure clicks (`sidebarPendingLocaleOpen` / `sidebarPendingArchivedOpen`) replay once on mount, and pre-hydration
+view-switch links in both `MobileViewModeTabs.astro` and `DesktopSidebarNav.astro` preserve `?q=` (with `mobile-tabs`
+waking immediately on `?q=` and `home:search-active-change`). Closed-modal / mobile-only CSS (`searchSpotlight.css`,
 `mobileNavCapsuleAndMenu.css`) is imported via Vite `?inline` and injected synchronously on client hydration via
 `src/lib/dom/injectLazyStyle.ts` (leaving only `searchStrip.css` in SSR `<head>` so `<head>` stays inside TCP IW10),
 and offscreen commission cards (`data-offscreen-cv="true"`, everything after the first two `priority`/`eager` cards)

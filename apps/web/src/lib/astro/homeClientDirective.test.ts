@@ -206,6 +206,23 @@ describe('homeClientDirective', () => {
     media.setMatch('(max-width: 63.999rem)', true)
     el.dispatchEvent(new Event('pointerdown', { bubbles: true }))
     await vi.waitFor(() => expect(mobileTabsHydrate).toHaveBeenCalledOnce())
+
+    // mobile-tabs wakes immediately on initial ?q= and on home:search-active-change.
+    const queryTabsHydrate = vi.fn(async () => {})
+    const queryTabsLoad = vi.fn(async () => queryTabsHydrate)
+    window.history.replaceState(null, '', '/?q=Lucia')
+    directive(queryTabsLoad, { name: 'MobileViewModeTabs', value: 'mobile-tabs' }, el)
+    await vi.waitFor(() => expect(queryTabsHydrate).toHaveBeenCalledOnce())
+    window.history.replaceState(null, '', '/')
+
+    const eventTabsHydrate = vi.fn(async () => {})
+    const eventTabsLoad = vi.fn(async () => eventTabsHydrate)
+    directive(eventTabsLoad, { name: 'MobileViewModeTabs', value: 'mobile-tabs' }, el)
+    expect(eventTabsLoad).not.toHaveBeenCalled()
+    window.dispatchEvent(new CustomEvent('home:search-active-change', {
+      detail: { active: true },
+    }))
+    await vi.waitFor(() => expect(eventTabsHydrate).toHaveBeenCalledOnce())
   })
 
   it('hydrates SearchSpotlightIsland immediately on ?q= or Cmd+K without waiting for LCP', async () => {
@@ -335,6 +352,41 @@ describe('homeClientDirective', () => {
     expect(load).not.toHaveBeenCalled()
 
     resolveDecode()
+    await vi.waitFor(() => expect(hydrate).toHaveBeenCalledOnce(), { timeout: 2000 })
+  })
+
+  it('re-checks scroll quietness inside the idle slice when scrolling resumes during LCP wait', async () => {
+    mockMatchMedia({ '(min-width: 64rem)': true, '(max-width: 63.999rem)': false })
+    Object.defineProperty(window, 'scrollY', { configurable: true, writable: true, value: 420 })
+    const { default: directive } = await import('./homeClientDirective')
+
+    vi.spyOn(document, 'readyState', 'get').mockReturnValue('interactive')
+    let resolveDecode!: () => void
+    const decodePromise = new Promise<void>((resolve) => {
+      resolveDecode = resolve
+    })
+    const img = document.createElement('img')
+    img.setAttribute('fetchpriority', 'high')
+    Object.defineProperty(img, 'complete', { value: true, configurable: true })
+    img.decode = vi.fn(() => decodePromise)
+    document.body.appendChild(img)
+
+    const hydrate = vi.fn(async () => {})
+    const load = vi.fn(async () => hydrate)
+    const el = document.createElement('astro-island')
+    document.body.appendChild(el)
+
+    directive(load, { name: 'DesktopSidebarNav', value: 'desktop-sidebar' }, el)
+    // User resumes scrolling while priority image decode() is still pending.
+    window.dispatchEvent(new Event('scroll'))
+    expect(load).toHaveBeenCalledOnce()
+    resolveDecode()
+
+    // Right after decode() finishes, scroll quiet window (<140ms) has not elapsed yet.
+    await new Promise(resolve => setTimeout(resolve, 40))
+    expect(hydrate).not.toHaveBeenCalled()
+
+    // Once the remaining quiet window finishes, hydration commits cleanly.
     await vi.waitFor(() => expect(hydrate).toHaveBeenCalledOnce(), { timeout: 2000 })
   })
 })

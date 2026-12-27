@@ -552,32 +552,46 @@ export async function mountCommissionListHydration(
   }
 
   try {
+    let syncHydrateError: unknown = null
+    let hasSyncHydrateError = false
     startTransition(() => {
-      root = hydrateRoot(
-        container,
-        createElement(CommissionListView, {
-          catalog: rawCatalog,
-          initialLocale: snapshot.initialLocale,
-          initialViewMode: snapshot.initialViewMode,
-          initialArchivedVisible: snapshot.initialArchivedVisible,
-          initialLocaleMessages,
-          initialLoadedPublicIds: snapshot.initialLoadedPublicIds,
-          initialDomRecordedInterestKeys: snapshot.initialDomRecordedInterestKeys,
-          initialPendingInterestKeys: snapshot.initialPendingInterestKeys,
-          initialMemoryPendingInterestKeys: snapshot.initialMemoryPendingInterestKeys,
-          initialTrackedInterestKeys: snapshot.initialTrackedInterestKeys,
-          store,
-          win,
-          trackInterestEvent,
-          onClearSearchFilter,
-          onArchivedVisibilityChange,
-          onHydrationCommitted: handleHydrationCommitted,
-        }),
-        {
-          onRecoverableError: handleRecoverableError,
-        },
-      )
+      try {
+        root = hydrateRoot(
+          container,
+          createElement(CommissionListView, {
+            catalog: rawCatalog,
+            initialLocale: snapshot.initialLocale,
+            initialViewMode: snapshot.initialViewMode,
+            initialArchivedVisible: snapshot.initialArchivedVisible,
+            initialLocaleMessages,
+            initialLoadedPublicIds: snapshot.initialLoadedPublicIds,
+            initialDomRecordedInterestKeys: snapshot.initialDomRecordedInterestKeys,
+            initialPendingInterestKeys: snapshot.initialPendingInterestKeys,
+            initialMemoryPendingInterestKeys: snapshot.initialMemoryPendingInterestKeys,
+            initialTrackedInterestKeys: snapshot.initialTrackedInterestKeys,
+            store,
+            win,
+            trackInterestEvent,
+            onClearSearchFilter,
+            onArchivedVisibilityChange,
+            onHydrationCommitted: handleHydrationCommitted,
+          }),
+          {
+            onRecoverableError: handleRecoverableError,
+          },
+        )
+      }
+      catch (error) {
+        hasSyncHydrateError = true
+        syncHydrateError = error
+      }
     })
+    if (hasSyncHydrateError) {
+      throw syncHydrateError
+    }
+    if (!root) {
+      throw new Error('hydrateRoot did not return a React root')
+    }
   }
   catch (error) {
     detachExternalAbort()

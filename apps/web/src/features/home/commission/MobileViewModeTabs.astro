@@ -58,6 +58,12 @@ document.querySelector('[data-mobile-view-tabs="true"]')?.addEventListener('clic
     const targetUrl = new URL(link.href, window.location.href)
     if (targetUrl.origin !== window.location.origin || (targetUrl.hash && targetUrl.hash !== '#'))
       return
+    const currentQ = new URLSearchParams(window.location.search).get('q')?.trim()
+    let appendedQ = false
+    if (currentQ && !targetUrl.searchParams.get('q')?.trim()) {
+      targetUrl.searchParams.set('q', currentQ)
+      appendedQ = true
+    }
     const y = Math.max(0, Math.round(window.scrollY || 0))
     const hasSearchQuery = Boolean(targetUrl.searchParams.get('q')?.trim())
     if (y > 0 || hasSearchQuery) {
@@ -68,6 +74,10 @@ document.querySelector('[data-mobile-view-tabs="true"]')?.addEventListener('clic
         y,
         createdAt: Date.now(),
       }))
+    }
+    if (appendedQ) {
+      event.preventDefault()
+      window.location.assign(targetUrl.toString())
     }
   }
   catch {
