@@ -11,6 +11,7 @@ import { useActionState, useCallback, useDeferredValue, useLayoutEffect, useMemo
 import { arrayMove, useNativeDragReorder } from '../hooks/useNativeDragReorder'
 import { saveHomeFeaturedKeywordsAction } from '../lib/adminActions'
 import { writeCachedAdminJson } from '../lib/adminApi'
+import { notifyDataUpdate } from '../lib/dataUpdateSignal'
 import { INITIAL_FORM_STATE } from '../lib/formState'
 import { markPendingRebuild } from '../lib/pendingRebuildSignal'
 import { DropIndicator } from './DropIndicator'
@@ -111,6 +112,7 @@ export function AdminSuggestionDashboard({ featuredKeywords, keywordOptions, isR
         && current.values.every((keyword, index) => keyword === submittedKeywords[index])
         ? { ...current, dirty: false }
         : current)
+      notifyDataUpdate()
       markPendingRebuild()
     }
     return result

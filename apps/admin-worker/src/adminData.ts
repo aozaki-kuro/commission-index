@@ -8,7 +8,7 @@ import type {
   CreatorAliasRow,
   HomeSuggestionAdminData,
   KeywordAliasRow,
-} from '../../../packages/domain/src/index'
+} from '@commission-index/domain'
 import type { D1DatabaseLike } from './adminPersistence'
 import {
   buildCommissionSearchMetadata,
@@ -24,7 +24,7 @@ import {
   normalizeKeywordAliasKey,
   parseCommissionLinksJson,
   splitKeywordTerms,
-} from '../../../packages/domain/src/index'
+} from '@commission-index/domain'
 import { queryBatch, queryRows, resolveD1Database } from './adminPersistence'
 import { getSourceImageMimeType } from './adminSourceImages'
 

@@ -2,6 +2,7 @@ import type { AdminSectionKey } from '../app/sections'
 import { IconArrowUpRight, IconHome, IconListDetails, IconSearch, IconTags } from '@tabler/icons-react'
 import { useSyncExternalStore } from 'react'
 import { adminSections } from '../app/sections'
+import { focusOutlineClass } from '../lib/cn'
 import { getLiveBuildInfo, getServerLiveBuildInfo, subscribeToLiveBuildInfo } from '../lib/liveBuildInfo'
 import { AdminInternalLink } from './AdminInternalLink'
 
@@ -11,9 +12,6 @@ const icons = {
   aliases: IconTags,
   suggestion: IconSearch,
 }
-
-const focusOutlineClass
-  = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gray-500 dark:focus-visible:outline-gray-400'
 
 function LiveBuildVersion() {
   const info = useSyncExternalStore(subscribeToLiveBuildInfo, getLiveBuildInfo, getServerLiveBuildInfo)

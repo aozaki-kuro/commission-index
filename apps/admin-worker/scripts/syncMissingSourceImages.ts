@@ -72,7 +72,7 @@ export async function syncSourceImages({ generatedRoot, bucketName }: { generate
   // ==================== 读取 manifest ====================
   const manifestPath = path.resolve(generatedRoot, 'fact-source/source-images-manifest.json')
   if (!existsSync(manifestPath)) {
-    throw new Error(`Manifest not found at ${manifestPath}\nRun \`pnpm run fact-source:export\` first to generate it.`)
+    throw new Error(`Manifest not found at ${manifestPath}\nRun \`pnpm run web:fact-source:export\` first to generate it.`)
   }
 
   let manifest: GeneratedSourceImageManifest
@@ -135,7 +135,7 @@ export async function syncSourceImages({ generatedRoot, bucketName }: { generate
 async function main() {
   const { failed } = await syncSourceImages({ generatedRoot: defaultGeneratedRoot, bucketName: defaultBucketName })
   if (failed > 0) {
-    console.error(`${failed} image(s) failed. Run \`pnpm run fact-source:export\` to retry.`)
+    console.error(`${failed} image(s) failed. Run \`pnpm run web:fact-source:export\` to retry.`)
     process.exit(1)
   }
 }

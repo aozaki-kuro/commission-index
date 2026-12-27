@@ -3,33 +3,17 @@ import type { AdminSectionKey } from './app/sections'
 import { Alert, AlertDescription, AlertTitle } from '@commission-index/ui/alert'
 import { Button } from '@commission-index/ui/button'
 import { Component, startTransition, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { aliasesPageLoader, editPageLoader, overviewPageLoader, suggestionPageLoader } from './app/routePreload'
-import { adminSections, getAdminSectionForPath, normalizeAdminPath } from './app/sections'
+import { pageLoadersBySection } from './app/routePreload'
+import { adminSections, getAdminSectionForPath, resolveAdminRoutePath } from './app/sections'
 import { AdminInternalLink } from './components/AdminInternalLink'
 import { AdminPageShell, AdminRootLayout } from './components/AdminLayout'
 import { FloatingNotice } from './components/FloatingNotice'
 import { FloatingRebuildButton } from './components/FloatingRebuildButton'
+import { focusOutlineClass } from './lib/cn'
 import { useLazyComponent } from './lib/lazyComponent'
 import { fetchLiveBuildInfo } from './lib/liveBuildInfo'
 import { getWindowScrollTop } from './lib/navigation'
 import { getPublicSiteUrl } from './lib/publicSiteUrl'
-
-const LEGACY_CREATE_PATH = '/create'
-const MERGED_EDIT_PATH = '/edit'
-
-const focusOutlineClass
-  = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gray-500 dark:focus-visible:outline-gray-400'
-
-function resolveAdminRoutePath(pathname: string, syncHistory = false) {
-  const normalized = normalizeAdminPath(pathname)
-  if (normalized === LEGACY_CREATE_PATH) {
-    if (syncHistory) {
-      window.history.replaceState(null, '', MERGED_EDIT_PATH)
-    }
-    return MERGED_EDIT_PATH
-  }
-  return normalized
-}
 
 function RouteLoadingNotice() {
   const [visible, setVisible] = useState(false)
@@ -54,64 +38,25 @@ function ActiveAdminRoute({
   sectionKey: AdminSectionKey
   onReady: () => void
 }) {
-  const overviewState = useLazyComponent(overviewPageLoader, sectionKey === 'overview')
-  const editState = useLazyComponent(editPageLoader, sectionKey === 'edit')
-  const aliasesState = useLazyComponent(aliasesPageLoader, sectionKey === 'aliases')
-  const suggestionState = useLazyComponent(suggestionPageLoader, sectionKey === 'suggestion')
+  const loader = pageLoadersBySection[sectionKey]
+  const routeState = useLazyComponent(loader, true)
 
-  if (sectionKey === 'overview') {
-    if (overviewState.error) {
-      throw overviewState.error
-    }
-    const OverviewPage = overviewPageLoader.cache.Component
-    if (!overviewState.isLoaded || !OverviewPage) {
-      return <RouteLoadingNotice />
-    }
-    return (
-      <>
-        <OverviewPage />
-        <RouteContentReady onReady={onReady} />
-      </>
-    )
+  if (routeState.error) {
+    throw routeState.error
+  }
+
+  const PageComponent = loader.cache.Component
+  if (!routeState.isLoaded || !PageComponent) {
+    return <RouteLoadingNotice />
   }
 
   if (sectionKey === 'edit') {
-    if (editState.error) {
-      throw editState.error
-    }
-    const EditPage = editPageLoader.cache.Component
-    if (!editState.isLoaded || !EditPage) {
-      return <RouteLoadingNotice />
-    }
-    return <EditPage onReady={onReady} />
+    return <PageComponent onReady={onReady} />
   }
 
-  if (sectionKey === 'aliases') {
-    if (aliasesState.error) {
-      throw aliasesState.error
-    }
-    const AliasesPage = aliasesPageLoader.cache.Component
-    if (!aliasesState.isLoaded || !AliasesPage) {
-      return <RouteLoadingNotice />
-    }
-    return (
-      <>
-        <AliasesPage />
-        <RouteContentReady onReady={onReady} />
-      </>
-    )
-  }
-
-  if (suggestionState.error) {
-    throw suggestionState.error
-  }
-  const SuggestionPage = suggestionPageLoader.cache.Component
-  if (!suggestionState.isLoaded || !SuggestionPage) {
-    return <RouteLoadingNotice />
-  }
   return (
     <>
-      <SuggestionPage />
+      <PageComponent />
       <RouteContentReady onReady={onReady} />
     </>
   )

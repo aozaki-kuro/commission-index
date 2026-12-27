@@ -551,6 +551,48 @@ describe('commission manager flattened gallery, filter, search, and refresh safe
       creatorAliases: [],
     }))
     expect(dom.container.querySelector('[role="dialog"][aria-label="Edit commission"]')).toBeNull()
+
+    // Monotonic sequence guard: clicking A (refresh #1) -> B -> A (refresh #2) ignores stale refresh #1.
+    await act(async () => [
+      ...document.querySelectorAll('button'),
+    ].find(b => b.textContent === 'Close characters')!.click())
+    await search('')
+    let resolveFirst!: (value: AdminBootstrapData | null) => void
+    let resolveSecond!: (value: AdminBootstrapData | null) => void
+    ensureFreshBootstrap
+      .mockReset()
+      .mockImplementationOnce(() => new Promise((resolve) => {
+        resolveFirst = resolve
+      }))
+      .mockImplementationOnce(() => new Promise((resolve) => {
+        resolveSecond = resolve
+      }))
+      .mockImplementationOnce(() => new Promise((resolve) => {
+        resolveSecond = resolve
+      }))
+    await act(async () => dom.container.querySelector<HTMLButtonElement>('[data-commission-id="1"]')!.click())
+    await act(async () => dom.container.querySelector<HTMLButtonElement>('[data-commission-id="2"]')!.click())
+    await act(async () => dom.container.querySelector<HTMLButtonElement>('[data-commission-id="1"]')!.click())
+    await act(async () => resolveFirst({
+      characters,
+      commissionSearchRows: [
+        { ...rows[0]!, keyword: 'Stale refresh 1' },
+        rows[1]!,
+        rows[2]!,
+      ],
+      creatorAliases: [],
+    }))
+    expect(dom.container.querySelector('[role="dialog"][aria-label="Edit commission"]')).toBeNull()
+    await act(async () => resolveSecond({
+      characters,
+      commissionSearchRows: [
+        { ...rows[0]!, keyword: 'Fresh refresh 2' },
+        rows[1]!,
+        rows[2]!,
+      ],
+      creatorAliases: [],
+    }))
+    expect(dom.container.querySelector('[role="dialog"][aria-label="Edit commission"]')?.getAttribute('data-keyword')).toBe('Fresh refresh 2')
   })
 
   it('passes stale character state to CharacterManagerDialog, triggers recovery refresh on open, and forwards explicit retry', async () => {

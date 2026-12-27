@@ -66,10 +66,8 @@ export default defineConfig({
       '@commission-index/ui > @base-ui/react/button',
       '@commission-index/ui > @base-ui/react/checkbox',
       '@commission-index/ui > @base-ui/react/collapsible',
-      '@commission-index/ui > @base-ui/react/combobox',
       '@commission-index/ui > @base-ui/react/dialog',
       '@commission-index/ui > @base-ui/react/field',
-      '@commission-index/ui > @base-ui/react/fieldset',
       '@commission-index/ui > @base-ui/react/input',
       '@commission-index/ui > @base-ui/react/menu',
       '@commission-index/ui > @base-ui/react/merge-props',
@@ -94,13 +92,20 @@ export default defineConfig({
   ],
   build: {
     rolldownOptions: {
+      onwarn(warning, defaultHandler) {
+        if (
+          warning.code === 'MODULE_LEVEL_DIRECTIVE'
+          && warning.message.includes('"use client"')
+          && warning.id?.includes('@base-ui/')
+        ) {
+          return
+        }
+        defaultHandler(warning)
+      },
       output: {
         manualChunks(id) {
           if (id.includes('node_modules/react-dom') || id.includes('node_modules/react/') || id.includes('node_modules/scheduler')) {
             return 'react-vendor'
-          }
-          if (id.includes('node_modules/@base-ui/') || id.includes('node_modules/@floating-ui/')) {
-            return 'ui-vendor'
           }
           return undefined
         },

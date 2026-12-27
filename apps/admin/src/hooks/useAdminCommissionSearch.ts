@@ -87,10 +87,14 @@ export function useAdminCommissionSearch({
       return
     }
     let cancelled = false
-    hydrateSearchIndexFuse(baseSearchIndex).then((hydrated) => {
-      if (!cancelled)
-        setHydratedIndex({ base: baseSearchIndex, index: hydrated })
-    })
+    hydrateSearchIndexFuse(baseSearchIndex)
+      .then((hydrated) => {
+        if (!cancelled)
+          setHydratedIndex({ base: baseSearchIndex, index: hydrated })
+      })
+      .catch(() => {
+        // Keep the synchronous strict/word-fuzzy index if dynamic fuse.js loading fails.
+      })
     return () => {
       cancelled = true
     }
@@ -103,12 +107,6 @@ export function useAdminCommissionSearch({
       ? getMatchedEntryIds(query, searchIndex)
       : new Set<number>(),
     [searchIndex, query, hasAppliedSearchQuery],
-  )
-  const matchedSearchRows = useMemo(
-    () => hasAppliedSearchQuery
-      ? currentSearchRows.filter(row => matchedCommissionIds.has(row.id))
-      : [],
-    [currentSearchRows, matchedCommissionIds, hasAppliedSearchQuery],
   )
 
   const updateSearchRow = useCallback((id: number, row: CommissionRow | null) => {
@@ -126,7 +124,6 @@ export function useAdminCommissionSearch({
     currentSearchRows,
     hasAppliedSearchQuery,
     matchedCommissionIds,
-    matchedSearchRows,
     updateSearchRow,
   }
 }

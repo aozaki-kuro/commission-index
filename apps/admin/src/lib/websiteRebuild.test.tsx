@@ -49,7 +49,8 @@ const staleBuild = {
   builtAt: '2026-10-09T10:01:00.000Z',
 }
 const confirmedBuild = { ...staleBuild, dataRevision: 'new', dataExportedAt: '2026-10-09T10:00:01.000Z' }
-const secondPollMs = 5000
+const firstPollMs = 5000
+const secondPollMs = 10000
 
 describe('shared website rebuild lifecycle', () => {
   const dom = createDomHarness()
@@ -112,7 +113,8 @@ describe('shared website rebuild lifecycle', () => {
 
     markPendingRebuild()
     expect(getPendingRebuildRevision()).toBe(initialRev + 1)
-    await vi.advanceTimersByTimeAsync(secondPollMs)
+    expect(api.fetchBuildInfo).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(firstPollMs + secondPollMs)
     await first
     await vi.waitFor(() => expect(getWebsiteRebuildState().status).toBe('success'))
     expect(isPendingRebuild()).toBe(true)
@@ -146,6 +148,7 @@ describe('shared website rebuild lifecycle', () => {
     expect(dom.container.querySelector<HTMLButtonElement>('button')!.disabled).toBe(true)
     await act(async () => {
       finish()
+      await vi.advanceTimersByTimeAsync(firstPollMs)
       await vi.waitFor(() => expect(dom.container.textContent).toContain('Website updated and confirmed live.'))
     })
 
@@ -187,7 +190,9 @@ describe('shared website rebuild lifecycle', () => {
     expect(getWebsiteRebuildState()).toEqual({ status: 'error', message: 'Offline' })
     expect(isPendingRebuild()).toBe(true)
 
-    await queueWebsiteRebuild()
+    const retryReq = queueWebsiteRebuild()
+    await vi.advanceTimersByTimeAsync(firstPollMs)
+    await retryReq
     await vi.waitFor(() => expect(getWebsiteRebuildState().status).toBe('success'))
     expect(isPendingRebuild()).toBe(false)
 

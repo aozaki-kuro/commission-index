@@ -14,7 +14,7 @@ import {
 } from '@commission-index/ui/dialog'
 import { Spinner } from '@commission-index/ui/spinner'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
-import { useToast } from '../hooks/useToast'
+import { isToastInteraction, useToast } from '../hooks/useToast'
 import { suggestAdminAliases } from '../lib/adminApi'
 import {
   hasNewSuggestedAliases,
@@ -50,12 +50,9 @@ export function AliasSuggestionsDialog({
     <Dialog
       open={open}
       onOpenChange={(nextOpen, eventDetails) => {
-        if (!nextOpen && eventDetails.reason === 'outside-press') {
-          const target = eventDetails.event?.target
-          if (target instanceof Element && target.closest('[data-notice-viewport="toast"]') !== null) {
-            eventDetails.cancel()
-            return
-          }
+        if (!nextOpen && eventDetails.reason === 'outside-press' && isToastInteraction(eventDetails.event?.target ?? null)) {
+          eventDetails.cancel()
+          return
         }
         onOpenChange(nextOpen)
       }}

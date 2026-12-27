@@ -28,12 +28,12 @@ import { IconArchiveFilled, IconDots, IconPlus, IconReplace, IconUserPlus, IconU
 import {
   useCallback,
   useDeferredValue,
-  useEffect,
   useMemo,
   useRef,
   useState,
 } from 'react'
 import { useAdminCommissionSearch } from '../../hooks/useAdminCommissionSearch'
+import { useFreshCommissionOpen } from '../../hooks/useFreshCommissionOpen'
 import { useHasOpened } from '../../hooks/useHasOpened'
 import { compareCommissionsByDate, toCommissionRow } from '../../lib/commissionPresentation'
 import { notifyDataUpdate } from '../../lib/dataUpdateSignal'
@@ -105,8 +105,11 @@ export function CommissionManager({
   const isInitialError = bootstrapState === 'unavailable'
   const [drawer, setDrawer] = useState<CommissionDrawerState>({ mode: 'closed' })
   const createSessionRef = useRef(0)
-  const [pendingCommissionId, setPendingCommissionId] = useState<number | null>(null)
-  const pendingCommissionIdRef = useRef<number | null>(null)
+  const {
+    cancelPendingOpen: clearPendingSelection,
+    openFreshCommission,
+    pendingCommissionId,
+  } = useFreshCommissionOpen()
   const [selectionError, setSelectionError] = useState<SelectionErrorState | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
   const [isSearchActive, setIsSearchActive] = useState(false)
@@ -341,17 +344,6 @@ export function CommissionManager({
     [visibleSections],
   )
 
-  const clearPendingSelection = useCallback(() => {
-    pendingCommissionIdRef.current = null
-    setPendingCommissionId(null)
-  }, [])
-
-  useEffect(() => {
-    return () => {
-      pendingCommissionIdRef.current = null
-    }
-  }, [])
-
   const handleSearchChange = (value: string) => {
     setSearchQuery(value)
     clearPendingSelection()
@@ -393,6 +385,10 @@ export function CommissionManager({
     void keywordReplaceDialogLoader.load().catch(() => {})
   }, [])
 
+  const prefetchCreateDrawer = useCallback(() => {
+    void commissionCreateDrawerLoader.load().catch(() => {})
+  }, [])
+
   const prefetchEditDrawer = useCallback(() => {
     void commissionEditDrawerLoader.load().catch(() => {})
   }, [])
@@ -419,49 +415,27 @@ export function CommissionManager({
 
   const selectCommission = useCallback((commission: CommissionRow, forceRefresh = false) => {
     setSelectionError(null)
-    const refreshPromise = ensureFreshBootstrap?.(forceRefresh) ?? null
-
-    if (!refreshPromise && !isRefreshing && !forceRefresh) {
-      clearPendingSelection()
-      setDrawer({ mode: 'edit', commission })
-      return
-    }
-
-    if (!refreshPromise) {
-      clearPendingSelection()
-      setSelectionError({ commission, reason: 'refresh-failed' })
-      return
-    }
-
-    pendingCommissionIdRef.current = commission.id
-    setPendingCommissionId(commission.id)
-
-    void refreshPromise.then((freshBootstrap) => {
-      if (pendingCommissionIdRef.current !== commission.id) {
-        return
-      }
-      clearPendingSelection()
-
-      if (!freshBootstrap) {
-        setSelectionError({ commission, reason: 'refresh-failed' })
-        return
-      }
-
-      const freshRow = freshBootstrap.commissionSearchRows.find(row => row.id === commission.id)
-      if (!freshRow) {
-        setSelectionError({ commission, reason: 'missing' })
-        return
-      }
-
-      setDrawer({
-        mode: 'edit',
-        commission: toCommissionRow(freshRow),
-      })
+    openFreshCommission({
+      target: commission,
+      commissionId: commission.id,
+      forceRefresh,
+      isRefreshing,
+      ensureFreshBootstrap,
+      onReady: (target, freshRow) => {
+        setDrawer({
+          mode: 'edit',
+          commission: freshRow
+            ? toCommissionRow(freshRow)
+            : target,
+        })
+      },
+      onMissing: target => setSelectionError({ commission: target, reason: 'missing' }),
+      onRefreshFailed: target => setSelectionError({ commission: target, reason: 'refresh-failed' }),
     })
   }, [
-    clearPendingSelection,
     ensureFreshBootstrap,
     isRefreshing,
+    openFreshCommission,
   ])
 
   // Switching records unmounts the open form, so a dirty draft must be confirmed first.
@@ -629,8 +603,8 @@ export function CommissionManager({
             type="button"
             variant="ghost"
             size="icon"
-            onMouseEnter={() => void commissionCreateDrawerLoader.load().catch(() => {})}
-            onFocus={() => void commissionCreateDrawerLoader.load().catch(() => {})}
+            onMouseEnter={prefetchCreateDrawer}
+            onFocus={prefetchCreateDrawer}
             onClick={() => requestOpenCreateDrawer(character.id)}
             aria-label={`Add entry for ${character.name}`}
             title="Add entry"
@@ -646,7 +620,6 @@ export function CommissionManager({
               ? selectedEditCommission.id
               : null}
             onSelect={handleSelectCommission}
-            isExpanded
           />
         </div>
       </section>
@@ -778,8 +751,8 @@ export function CommissionManager({
 
           <Button
             type="button"
-            onMouseEnter={() => void commissionCreateDrawerLoader.load().catch(() => {})}
-            onFocus={() => void commissionCreateDrawerLoader.load().catch(() => {})}
+            onMouseEnter={prefetchCreateDrawer}
+            onFocus={prefetchCreateDrawer}
             onClick={() => requestOpenCreateDrawer(selectedFilterCharacterId)}
             disabled={isToolbarBusy || orderedCharacters.length === 0}
             className="shrink-0"

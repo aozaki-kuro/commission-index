@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { isSupportedSourceImage, tryDirectPassthroughSourceImage } from '../lib/imageCrop'
+import { isSupportedSourceImage, tryDirectPassthroughSourceImage } from '../lib/sourceImagePassthrough'
 
 interface UseSourceImagePickerOptions {
   isActive?: boolean

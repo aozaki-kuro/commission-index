@@ -1,12 +1,9 @@
 import { getAdminApiUrl } from './adminApi'
 
-// A replaced source image keeps its URL, so previews in this tab bust the cache with the replacement time.
-const previewImageVersionEvent = 'admin-preview-image-version'
+type PreviewVersionListener = (version: number) => void
 
-interface PreviewImageVersionDetail {
-  commissionId: number
-  version: number
-}
+// Per-commission listener map keeps updates O(1) without attaching one window listener per thumbnail card.
+const listenersByCommissionId = new Map<number, Set<PreviewVersionListener>>()
 
 function getPreviewImageVersionStorageKey(commissionId: number) {
   return `admin-preview-image-version:${commissionId}`
@@ -32,10 +29,15 @@ export function readPreviewImageVersion(commissionId: number) {
     return 0
   }
 
-  const parsed = Number(window.sessionStorage.getItem(getPreviewImageVersionStorageKey(commissionId)))
-  return Number.isFinite(parsed) && parsed > 0
-    ? parsed
-    : 0
+  try {
+    const parsed = Number(window.sessionStorage.getItem(getPreviewImageVersionStorageKey(commissionId)))
+    return Number.isFinite(parsed) && parsed > 0
+      ? parsed
+      : 0
+  }
+  catch {
+    return 0
+  }
 }
 
 export function publishPreviewImageVersion(commissionId: number, version: number) {
@@ -43,20 +45,32 @@ export function publishPreviewImageVersion(commissionId: number, version: number
     return
   }
 
-  window.sessionStorage.setItem(getPreviewImageVersionStorageKey(commissionId), String(version))
-  window.dispatchEvent(new CustomEvent<PreviewImageVersionDetail>(previewImageVersionEvent, {
-    detail: { commissionId, version },
-  }))
+  try {
+    window.sessionStorage.setItem(getPreviewImageVersionStorageKey(commissionId), String(version))
+  }
+  catch {}
+
+  const listeners = listenersByCommissionId.get(commissionId)
+  if (!listeners) {
+    return
+  }
+  for (const listener of listeners) {
+    listener(version)
+  }
 }
 
-export function subscribePreviewImageVersion(commissionId: number, onVersion: (version: number) => void) {
-  const handlePreviewVersion = (event: Event) => {
-    const detail = (event as CustomEvent<PreviewImageVersionDetail>).detail
-    if (detail?.commissionId === commissionId) {
-      onVersion(detail.version)
+export function subscribePreviewImageVersion(commissionId: number, onVersion: PreviewVersionListener) {
+  let listeners = listenersByCommissionId.get(commissionId)
+  if (!listeners) {
+    listeners = new Set()
+    listenersByCommissionId.set(commissionId, listeners)
+  }
+  listeners.add(onVersion)
+
+  return () => {
+    listeners.delete(onVersion)
+    if (listeners.size === 0) {
+      listenersByCommissionId.delete(commissionId)
     }
   }
-
-  window.addEventListener(previewImageVersionEvent, handlePreviewVersion)
-  return () => window.removeEventListener(previewImageVersionEvent, handlePreviewVersion)
 }

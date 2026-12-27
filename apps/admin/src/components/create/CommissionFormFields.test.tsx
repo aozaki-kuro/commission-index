@@ -28,8 +28,9 @@ function PartingHarness({ initialGroup = '', initialPart = '' }: { initialGroup?
   )
 }
 
-function DateFieldHarness({ initialValue = '2026-04-01' }: { initialValue?: string }) {
+function DateFieldHarness({ initialValue = '2026-04-01', onExposeSetValue }: { initialValue?: string, onExposeSetValue?: (setter: (value: string) => void) => void }) {
   const [value, setValue] = useState(initialValue)
+  onExposeSetValue?.(setValue)
   return createElement('form', null, createElement(CommissionDateField, { value, onChange: setValue }))
 }
 
@@ -46,7 +47,11 @@ describe('commission form fields', () => {
       toFake: ['Date'],
     })
     vi.setSystemTime(new Date('2026-04-15T12:00:00Z'))
-    await dom.render(createElement(DateFieldHarness, { initialValue: '2026-04-01' }))
+    let setDateProgrammatically!: (value: string) => void
+    await dom.render(createElement(DateFieldHarness, {
+      initialValue: '2026-04-01',
+      onExposeSetValue: (setter) => { setDateProgrammatically = setter },
+    }))
 
     const openCalendar = async () => {
       await act(async () => dom.container.querySelector<HTMLButtonElement>('button[aria-label="Choose delivery date"]')?.click())
@@ -71,12 +76,12 @@ describe('commission form fields', () => {
     expect(input.value).toBe('2026-04-27')
     expect(document.querySelector('[role="dialog"][aria-label="Choose delivery date"]')).toBeNull()
 
-    // Future date custom validity check (UTC+14)
+    // Future date custom validity check (UTC+14), including programmatic value updates (e.g. filename auto-fill)
     vi.setSystemTime(new Date('2026-10-09T12:00:00Z'))
     await setInputValue(input, '2999-12-31')
     expect(input.validity.customError).toBe(true)
     expect(input.validationMessage).toBe('Commission date cannot be in the future.')
-    await setInputValue(input, '2026-10-10')
+    await act(async () => setDateProgrammatically('2026-10-10'))
     expect(input.validity.customError).toBe(false)
   })
 

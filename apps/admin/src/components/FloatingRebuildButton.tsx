@@ -25,7 +25,7 @@ export function FloatingRebuildButton() {
       : 'border-amber-400 text-amber-700 hover:border-amber-500 hover:text-amber-800 dark:border-amber-500 dark:text-amber-300 dark:hover:border-amber-400 dark:hover:text-amber-200'
 
   return (
-    <FloatingNotice tone={status === 'error'
+    <FloatingNotice tone={status === 'error' || status === 'unconfirmed'
       ? 'error'
       : status === 'success'
         ? 'success'

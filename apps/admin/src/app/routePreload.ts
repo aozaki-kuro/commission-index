@@ -1,55 +1,42 @@
+import type { LazyComponentLoader } from '../lib/lazyComponent'
+import type { AdminSectionKey } from './sections'
 import { preloadAdminAnalytics, preloadAdminJson } from '../lib/adminApi'
 import { createLazyComponentLoader } from '../lib/lazyComponent'
-import { getAdminSectionForPath, normalizeAdminPath } from './sections'
+import { getAdminSectionForPath, resolveAdminRoutePath } from './sections'
 
-export const overviewPageLoader = createLazyComponentLoader(() =>
+export interface AdminPageProps {
+  onReady?: () => void
+}
+
+export const overviewPageLoader = createLazyComponentLoader<AdminPageProps>(() =>
   import('../pages/AdminOverviewPage').then(m => m.AdminOverviewPage),
 )
-export const editPageLoader = createLazyComponentLoader<{ onReady?: () => void }>(() =>
+export const editPageLoader = createLazyComponentLoader<AdminPageProps>(() =>
   import('../pages/AdminEditPage').then(m => m.AdminEditPage),
 )
-export const aliasesPageLoader = createLazyComponentLoader(() =>
+export const aliasesPageLoader = createLazyComponentLoader<AdminPageProps>(() =>
   import('../pages/AdminAliasesPage').then(m => m.AdminAliasesPage),
 )
-export const suggestionPageLoader = createLazyComponentLoader(() =>
+export const suggestionPageLoader = createLazyComponentLoader<AdminPageProps>(() =>
   import('../pages/AdminSuggestionPage').then(m => m.AdminSuggestionPage),
 )
 
-export const loadOverviewPage = () => overviewPageLoader.load().then(Component => ({ default: Component }))
-export const loadEditPage = () => editPageLoader.load().then(Component => ({ default: Component }))
-export const loadAliasesPage = () => aliasesPageLoader.load().then(Component => ({ default: Component }))
-export const loadSuggestionPage = () => suggestionPageLoader.load().then(Component => ({ default: Component }))
-
-const LEGACY_CREATE_PATH = '/create'
-const MERGED_EDIT_PATH = '/edit'
-
-function resolveTargetPath(pathname: string) {
-  const normalized = normalizeAdminPath(pathname)
-  return normalized === LEGACY_CREATE_PATH
-    ? MERGED_EDIT_PATH
-    : normalized
+export const pageLoadersBySection: Record<AdminSectionKey, LazyComponentLoader<AdminPageProps>> = {
+  overview: overviewPageLoader,
+  edit: editPageLoader,
+  aliases: aliasesPageLoader,
+  suggestion: suggestionPageLoader,
 }
 
 export function preloadAdminRouteChunk(pathname: string) {
-  const section = getAdminSectionForPath(resolveTargetPath(pathname))
-  switch (section?.key) {
-    case 'overview':
-      void overviewPageLoader.load().catch(() => {})
-      break
-    case 'edit':
-      void editPageLoader.load().catch(() => {})
-      break
-    case 'aliases':
-      void aliasesPageLoader.load().catch(() => {})
-      break
-    case 'suggestion':
-      void suggestionPageLoader.load().catch(() => {})
-      break
+  const section = getAdminSectionForPath(resolveAdminRoutePath(pathname))
+  if (section) {
+    void pageLoadersBySection[section.key].load().catch(() => {})
   }
 }
 
 export function preloadAdminRoute(pathname: string) {
-  const section = getAdminSectionForPath(resolveTargetPath(pathname))
+  const section = getAdminSectionForPath(resolveAdminRoutePath(pathname))
   preloadAdminRouteChunk(pathname)
   switch (section?.key) {
     case 'overview':

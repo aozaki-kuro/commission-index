@@ -215,6 +215,8 @@ export function clearAdminPreloadsForTest() {
   preloadedPromises.clear()
 }
 
+class NonRetryableHttpError extends Error {}
+
 export async function fetchAdminJsonWithRetry<TPayload>(
   pathname: string,
   options: FetchAdminJsonOptions = {},
@@ -246,7 +248,11 @@ export async function fetchAdminJsonWithRetry<TPayload>(
       })
 
       if (!response.ok) {
-        throw new Error(`Failed to load ${pathname}: ${response.status}`)
+        const message = `Failed to load ${pathname}: ${response.status}`
+        if (response.status >= 400 && response.status < 500 && response.status !== 429) {
+          throw new NonRetryableHttpError(message)
+        }
+        throw new Error(message)
       }
 
       const payload = (await response.json()) as TPayload
@@ -255,7 +261,7 @@ export async function fetchAdminJsonWithRetry<TPayload>(
       return payload
     }
     catch (error) {
-      if (signal?.aborted) {
+      if (signal?.aborted || error instanceof NonRetryableHttpError) {
         throw error
       }
 

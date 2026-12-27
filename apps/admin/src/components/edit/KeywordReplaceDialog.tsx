@@ -15,8 +15,8 @@ import {
 import { Field, FieldLabel } from '@commission-index/ui/field'
 import { Input } from '@commission-index/ui/input'
 import { useCallback, useMemo, useState, useTransition } from 'react'
-import { useToast } from '../../hooks/useToast'
-import { getAdminApiUrl } from '../../lib/adminApi'
+import { isToastInteraction, useToast } from '../../hooks/useToast'
+import { patchCommissionMetadata } from '../../lib/adminActions'
 import {
   getCommissionAccessibleLabel,
   getCommissionDisplayLabel,
@@ -38,10 +38,6 @@ type MatchedCommission = AdminCommissionSearchRow & {
   displayLabel: string
   currentKeyword: string
   newKeyword: string
-}
-
-function isToastInteraction(target: EventTarget | null) {
-  return target instanceof Element && target.closest('[data-notice-viewport="toast"]') !== null
 }
 
 function findMatches(
@@ -140,41 +136,26 @@ export function KeywordReplaceDialog({
         const match = matchesWithPreview[i]
         setProgress({ current: i + 1, total: matchesWithPreview.length })
 
-        try {
-          const response = await fetch(
-            getAdminApiUrl(`/api/admin/commissions/${match.id}`),
-            {
-              method: 'PATCH',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                characterId: match.characterId,
-                commissionDate: match.commissionDate,
-                creatorName: match.creatorName,
-                workGroupId: match.workGroupId,
-                partNumber: match.partNumber,
-                // Search rows carry the raw D1 JSON string; the PATCH contract is one URL per line.
-                links: parseCommissionLinks(match.links).join('\n'),
-                design: match.design ?? '',
-                description: match.description ?? '',
-                keyword: match.newKeyword,
-                hidden: match.hidden,
-              }),
-            },
-          )
+        const result = await patchCommissionMetadata(match.id, {
+          characterId: match.characterId,
+          commissionDate: match.commissionDate,
+          creatorName: match.creatorName,
+          workGroupId: match.workGroupId,
+          partNumber: match.partNumber,
+          // Search rows carry the raw D1 JSON string; the PATCH contract is one URL per line.
+          links: parseCommissionLinks(match.links).join('\n'),
+          design: match.design ?? '',
+          description: match.description ?? '',
+          keyword: match.newKeyword,
+          hidden: match.hidden,
+        })
 
-          if (!response.ok) {
-            const body = await response.json().catch(() => ({}))
-            setError(`Failed on "${match.displayLabel}" (${match.publicId}): ${(body as { message?: string }).message ?? response.statusText}`)
-            finishPartial()
-            return
-          }
-          savedIds.push(match.id)
-        }
-        catch {
-          setError(`Network error on "${match.displayLabel}" (${match.publicId})`)
+        if (result.status !== 'success') {
+          setError(`Failed on "${match.displayLabel}" (${match.publicId}): ${result.message ?? 'Unable to update commission.'}`)
           finishPartial()
           return
         }
+        savedIds.push(match.id)
       }
 
       // 全部成功后关闭；部分成功时保留预览与重试进度。

@@ -49,7 +49,6 @@ async function mockApi(page: Page, firstCharacterCount = 1) {
   let capture!: MockAdminApiCapture
   const control = {
     bootstrapGate: Promise.resolve(),
-    characterGate: Promise.resolve(),
     suggestionGate: Promise.resolve(),
     aliasesGate: Promise.resolve(),
     rebuildGate: Promise.resolve(),
@@ -112,8 +111,6 @@ async function mockApi(page: Page, firstCharacterCount = 1) {
     },
     bootstrapGate: () => control.bootstrapGate,
     buildInfoNow: true,
-    characterGate: () => control.characterGate,
-    commissions: rows,
     rebuildGate: () => control.rebuildGate,
     suggestion: {
       featuredKeywords: ['Summer', 'Winter'],
@@ -553,6 +550,7 @@ test('character manager rename cancel, archive reorder roundtrip, menu stacking,
 })
 
 test('overview keeps publish card stable at 390px and 320px and queues publishing once', async ({ page }) => {
+  await page.clock.install()
   const control = await mockApi(page)
   for (const width of [390, 320]) {
     const gate = deferred()
@@ -571,6 +569,7 @@ test('overview keeps publish card stable at 390px and 320px and queues publishin
 
   const publishing = deferred()
   control.rebuildGate = publishing.promise
+  const rebuildResponse = page.waitForResponse(response => response.url().endsWith('/api/admin/rebuild'))
   await page.getByRole('button', { name: 'Rebuild website', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Queueing…' })).toBeDisabled()
   await page.getByRole('navigation', { name: 'Admin sections' }).getByRole('link', { name: 'Create & Edit', exact: true }).click()
@@ -579,7 +578,11 @@ test('overview keeps publish card stable at 390px and 320px and queues publishin
   await expect(page.getByRole('button', { name: 'Queueing…' })).toBeDisabled()
   expect(control.rebuildRequests).toBe(1)
   publishing.resolve()
-  await expect(page.getByRole('region', { name: 'Publish website' }).getByRole('status')).toHaveText('Website updated and confirmed live.')
+  await rebuildResponse
+  const status = page.getByRole('region', { name: 'Publish website' }).getByRole('status')
+  await expect(status).toHaveText('Waiting for the public site to confirm the update.')
+  await page.clock.fastForward(5000)
+  await expect(status).toHaveText('Website updated and confirmed live.')
 })
 
 test('suggestion preserves editor geometry, reorder, and manual additions', async ({ page }) => {

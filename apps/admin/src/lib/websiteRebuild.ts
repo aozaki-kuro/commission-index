@@ -76,13 +76,14 @@ export function queueWebsiteRebuild(): Promise<void> {
     .then(async (dispatch) => {
       const deadline = Date.now() + websiteRebuildPollTimeoutMs
       let lastPollError: unknown
-      let delay = 0
+      // Wait before the first poll: GitHub Actions cannot finish in 0 ms, and skipping t=0 avoids
+      // a wasted fetch and false confirmation within the 30 s clock-skew window.
+      let delay = firstPollDelayMs
       while (true) {
         const remaining = deadline - Date.now()
         if (remaining <= 0)
           break
-        if (delay > 0)
-          await new Promise(resolve => setTimeout(resolve, Math.min(delay, remaining)))
+        await new Promise(resolve => setTimeout(resolve, Math.min(delay, remaining)))
         if (Date.now() >= deadline)
           break
         try {
@@ -96,9 +97,7 @@ export function queueWebsiteRebuild(): Promise<void> {
         catch (error) {
           lastPollError = error
         }
-        delay = delay === 0
-          ? firstPollDelayMs
-          : Math.min(delay * 2, maxPollDelayMs)
+        delay = Math.min(delay * 2, maxPollDelayMs)
       }
       const detail = lastPollError instanceof Error
         ? ` Last check failed: ${lastPollError.message}`

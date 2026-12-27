@@ -237,7 +237,6 @@ async function mockInlineOverviewApi(page: Page) {
       })),
       creatorAliases: [],
     }),
-    commissions: () => liveCommissions,
     onRoute: async (route, pathname, method) => {
       if (method === 'GET' && /\/characters\/\d+\/commissions$/.test(pathname)) {
         counts.characterCommissionRequests += 1
@@ -288,7 +287,7 @@ async function mockInlineOverviewApi(page: Page) {
   return counts
 }
 
-test('an overview card edits inline without navigating away, updates lists, and flags pending rebuild', async ({ page }) => {
+test('an overview card edits and deletes inline without navigating away, updates lists, flags pending rebuild, and restores focus', async ({ page }) => {
   const counts = await mockInlineOverviewApi(page)
 
   await page.goto('/')
@@ -315,8 +314,8 @@ test('an overview card edits inline without navigating away, updates lists, and 
 
   await expect(page.locator('#overview-panel-wanted')).toHaveAttribute('aria-busy', 'false')
   await expect(page.locator('#overview-panel-popular')).toHaveAttribute('aria-busy', 'false')
-  const interestBeforeSave = counts.interestRequests
-  const linkClicksBeforeSave = counts.linkClickRequests
+  const interestBeforeMutations = counts.interestRequests
+  const linkClicksBeforeMutations = counts.linkClickRequests
 
   // Editing inline updates Overview lists without re-querying analytics, flags pending rebuild, and falls back focus to the active tab.
   await wantedCard.click()
@@ -334,31 +333,12 @@ test('an overview card edits inline without navigating away, updates lists, and 
   await expect(page.getByRole('tab', { name: 'Most wanted', exact: true })).toHaveAttribute('aria-selected', 'true')
   await expect(mostWanted).toContainText('No votes yet.')
   await expect(page.getByRole('tab', { name: 'Most wanted', exact: true })).toBeFocused()
-  expect(counts.characterCommissionRequests).toBe(0)
-  expect(counts.interestRequests).toBe(interestBeforeSave)
-  expect(counts.linkClickRequests).toBe(linkClicksBeforeSave)
 
+  // Deleting inline from Latest removes the card, refreshes the list without analytics refetch, and restores focus to the active tab.
   const latest = await openList(page, 'Latest')
-  await expect(latest.getByRole('button', { name: /^Edit 2026-08-15 · Updated Artist/ })).toBeVisible()
-})
-
-test('an overview card deletes inline, refreshes the list, flags pending rebuild, and restores focus to the active tab', async ({ page }) => {
-  const counts = await mockInlineOverviewApi(page)
-
-  await page.goto('/')
-  await page.getByRole('heading', { level: 1, name: 'Admin Overview' }).waitFor()
-
-  const latest = page.getByRole('tabpanel', { name: 'Latest', exact: true })
-  const targetCard = latest.getByRole('button', { name: /^Edit 2026-08-15 · Nanashi/ })
-  await targetCard.waitFor()
-
-  await expect(page.locator('#overview-panel-wanted')).toHaveAttribute('aria-busy', 'false')
-  await expect(page.locator('#overview-panel-popular')).toHaveAttribute('aria-busy', 'false')
-  const interestBeforeDelete = counts.interestRequests
-  const linkClicksBeforeDelete = counts.linkClickRequests
-
-  await targetCard.click()
-  const dialog = page.locator('[role="dialog"]:not([data-slot="toast-root"])')
+  const updatedCard = latest.getByRole('button', { name: /^Edit 2026-08-15 · Updated Artist/ })
+  await expect(updatedCard).toBeVisible()
+  await updatedCard.click()
   await expect(dialog).toBeVisible()
 
   await dialog.getByRole('button', { name: 'Delete', exact: true }).click()
@@ -369,11 +349,11 @@ test('an overview card deletes inline, refreshes the list, flags pending rebuild
   await expect(confirmDialog).toBeHidden()
   await expect(dialog).toBeHidden()
   await expect(page).toHaveURL(/\/$/)
-  await expect(latest.getByRole('button', { name: /^Edit 2026-08-15 · Nanashi/ })).toHaveCount(0)
+  await expect(latest.getByRole('button', { name: /^Edit 2026-08-15 · Updated Artist/ })).toHaveCount(0)
   await expect(latest.getByRole('button', { name: /^Edit 2026-09-29 · Nanashi/ })).toBeVisible()
   await expect(page.getByText('Saved changes are waiting to be published.')).toBeVisible()
   await expect(page.getByRole('tab', { name: 'Latest', exact: true })).toBeFocused()
   expect(counts.characterCommissionRequests).toBe(0)
-  expect(counts.interestRequests).toBe(interestBeforeDelete)
-  expect(counts.linkClickRequests).toBe(linkClicksBeforeDelete)
+  expect(counts.interestRequests).toBe(interestBeforeMutations)
+  expect(counts.linkClickRequests).toBe(linkClicksBeforeMutations)
 })

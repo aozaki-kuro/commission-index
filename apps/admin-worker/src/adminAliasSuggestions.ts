@@ -3,7 +3,7 @@ import type {
   AliasSuggestionKind,
   AliasSuggestionResponse,
   AliasSuggestionSource,
-} from '../../../packages/domain/src/index'
+} from '@commission-index/domain'
 import type { D1DatabaseLike } from './adminPersistence'
 import {
   buildDeterministicCreatorSuggestion,
@@ -16,7 +16,7 @@ import {
   parseCharacterAliasesJson,
   parseCommissionLinksJson,
   parseKeywordAliasesJson,
-} from '../../../packages/domain/src/index'
+} from '@commission-index/domain'
 import { queryBatch } from './adminPersistence'
 
 const DEFAULT_ALIAS_LLM_BASE_URL = 'https://api.moleapi.com/v1'

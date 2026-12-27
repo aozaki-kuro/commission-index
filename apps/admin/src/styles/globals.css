@@ -45,11 +45,8 @@
     --crop-shade: rgb(0 0 0 / 0.28);
     --crop-workspace: #d1d1d6;
     color-scheme: light dark;
-    --admin-canvas: var(--background);
-    --admin-surface: var(--card);
     --admin-nav: #ffffff;
     --admin-nav-glass: rgb(255 255 255 / 0.84);
-    --admin-overlay-glass: rgb(255 255 255 / 0.86);
     background-color: var(--background);
   }
 
@@ -58,11 +55,8 @@
       --crop-frame-shadow: rgb(0 0 0 / 0.58);
       --crop-shade: rgb(0 0 0 / 0.38);
       --crop-workspace: #2c2c2e;
-      --admin-canvas: var(--background);
-      --admin-surface: var(--card);
       --admin-nav: #171717;
       --admin-nav-glass: rgb(23 23 23 / 0.82);
-      --admin-overlay-glass: rgb(23 23 23 / 0.86);
     }
   }
 
@@ -107,25 +101,14 @@
   .admin-workspace {
     background: var(--background);
   }
-  .admin-surface,
-  .admin-input {
-    background: var(--card);
-  }
   .admin-navigation {
     background: var(--admin-nav);
   }
-  .admin-glass {
-    background: var(--card);
-  }
 
-  /* Frosted navigation and sticky save bars; content and artwork stay opaque. */
+  /* Frosted navigation; content and artwork stay opaque. */
   @supports (backdrop-filter: blur(1px)) {
     .admin-navigation {
       background: var(--admin-nav-glass);
-      backdrop-filter: blur(16px);
-    }
-    .admin-glass {
-      background: var(--admin-overlay-glass);
       backdrop-filter: blur(16px);
     }
   }
@@ -133,10 +116,6 @@
   @media (prefers-reduced-transparency: reduce) {
     .admin-navigation {
       background: var(--admin-nav);
-      backdrop-filter: none;
-    }
-    .admin-glass {
-      background: var(--card);
       backdrop-filter: none;
     }
   }
