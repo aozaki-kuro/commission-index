@@ -99,9 +99,13 @@ describe('shared website rebuild lifecycle', () => {
       codeSha: null,
       builtAt: '2026-10-09T10:03:00.000Z',
     }
+    // Without a trusted pre-dispatch baseline, require strict `exportedAt >= dispatched`.
     expect(isBuildConfirmed({ ...validInfo, dataExportedAt: dispatchedAt }, dispatchedAt)).toBe(true)
-    expect(isBuildConfirmed({ ...validInfo, dataExportedAt: '2026-10-09T09:59:30.000Z' }, dispatchedAt)).toBe(true)
-    expect(isBuildConfirmed({ ...validInfo, dataExportedAt: '2026-10-09T09:59:29.999Z' }, dispatchedAt)).toBe(false)
+    expect(isBuildConfirmed({ ...validInfo, dataExportedAt: '2026-10-09T09:59:59.999Z' }, dispatchedAt)).toBe(false)
+    expect(isBuildConfirmed(recentPreDispatchBuild, dispatchedAt, null)).toBe(false)
+    // With a pre-dispatch baseline, allow 30s runner↔worker skew for genuinely new snapshots.
+    expect(isBuildConfirmed({ ...validInfo, dataExportedAt: '2026-10-09T09:59:30.000Z' }, dispatchedAt, staleBuild)).toBe(true)
+    expect(isBuildConfirmed({ ...validInfo, dataExportedAt: '2026-10-09T09:59:29.999Z' }, dispatchedAt, staleBuild)).toBe(false)
     expect(isBuildConfirmed({ ...validInfo, dataExportedAt: 'not-a-date' }, dispatchedAt)).toBe(false)
     expect(isBuildConfirmed(validInfo, 'not-a-date')).toBe(false)
     // Same pre-dispatch snapshot is excluded even within the 30s clock-skew tolerance.
@@ -187,6 +191,26 @@ describe('shared website rebuild lifecycle', () => {
 
     await vi.advanceTimersByTimeAsync(secondPollMs)
     await slowBaselineRebuild
+    await vi.waitFor(() => expect(getWebsiteRebuildState().status).toBe('success'))
+    expect(isPendingRebuild()).toBe(false)
+  })
+
+  it('requires exportedAt >= dispatchedAt when pre-dispatch baseline fails and cache is empty', async () => {
+    api.getLiveBuildInfo.mockReturnValue(null)
+    api.fetchBuildInfo
+      .mockReset()
+      .mockRejectedValueOnce(new Error('Baseline unavailable')) // pre-dispatch baseline fails
+      .mockResolvedValueOnce(recentPreDispatchBuild) // first poll: 10s before dispatch -> must NOT confirm
+      .mockResolvedValueOnce(confirmedBuild) // second poll: exportedAt >= dispatchedAt -> confirms
+    markPendingRebuild()
+
+    const rebuild = queueWebsiteRebuild()
+    await vi.advanceTimersByTimeAsync(firstPollMs)
+    expect(getWebsiteRebuildState().status).toBe('pending')
+    expect(isPendingRebuild()).toBe(true)
+
+    await vi.advanceTimersByTimeAsync(secondPollMs)
+    await rebuild
     await vi.waitFor(() => expect(getWebsiteRebuildState().status).toBe('success'))
     expect(isPendingRebuild()).toBe(false)
   })
