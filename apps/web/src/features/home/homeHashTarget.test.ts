@@ -148,6 +148,132 @@ describe('homeHashTarget', () => {
     cleanup()
   })
 
+  it('waits for post-commit DOM on hydrated cross-view /timeline/#archived -> / switch and expands archived before resolving', () => {
+    document.body.innerHTML = `
+      <div id="--------Commissions--------" data-commission-list-hydrated="true">
+        <div data-commission-view-panel="timeline" data-commission-view-active="true">
+          <section id="timeline-year-2025">
+            <article id="n-yuta-a4e82a4" data-commission-entry="true"></article>
+          </section>
+        </div>
+      </div>
+    `
+    history.replaceState(null, '', '/timeline/#n-yuta-a4e82a4')
+    homeUiStore.setViewMode('date')
+
+    const queuedFrames: FrameRequestCallback[] = []
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      queuedFrames.push(cb)
+      return queuedFrames.length
+    })
+    const cancelSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {})
+    const scrollToHashWithoutWrite = vi.fn(() => true)
+    const showSpy = vi.fn()
+    window.addEventListener(ARCHIVED_CHARACTERS_SHOW_REQUEST_EVENT, showSpy)
+
+    const cleanup = mountHomeHashTarget({
+      deps: { scrollToHashWithoutWrite },
+    })
+
+    // Initial mount on timeline resolves normally once its frame runs.
+    queuedFrames.shift()!(0)
+    expect(scrollToHashWithoutWrite).toHaveBeenCalledTimes(1)
+    expect(getHashAnchorLifecycle()).toMatchObject({ hash: '#n-yuta-a4e82a4', state: 'resolved' })
+    scrollToHashWithoutWrite.mockClear()
+
+    // Switch view from /timeline/#n-yuta-a4e82a4 -> /#n-yuta-a4e82a4 BEFORE React commits character DOM.
+    history.replaceState(null, '', '/#n-yuta-a4e82a4')
+    homeUiStore.setViewMode('character')
+
+    // Must stay pending and NOT scroll stale timeline DOM before React commits.
+    expect(getHashAnchorLifecycle()).toMatchObject({ hash: '#n-yuta-a4e82a4', state: 'pending', filteredOut: false })
+    expect(scrollToHashWithoutWrite).not.toHaveBeenCalled()
+    expect(showSpy).not.toHaveBeenCalled()
+
+    // React commits Character DOM with #n-yuta-a4e82a4 inside collapsed archived container.
+    document.getElementById('--------Commissions--------')!.innerHTML = `
+      <div data-commission-view-panel="character" data-archived-visibility="hidden" data-commission-view-active="true">
+        <div data-archived-sections-container="true" class="hidden">
+          <article id="n-yuta-a4e82a4" data-commission-entry="true"></article>
+        </div>
+      </div>
+    `
+    window.dispatchEvent(new CustomEvent('home:commission-list-committed'))
+
+    // Must request archived expansion, keep state pending, and NOT scroll while archived is still hidden.
+    expect(showSpy).toHaveBeenCalledOnce()
+    expect(homeUiStore.getSnapshot().archivedVisible).toBe(true)
+    expect(getHashAnchorLifecycle()).toMatchObject({ hash: '#n-yuta-a4e82a4', state: 'pending', filteredOut: false })
+    expect(scrollToHashWithoutWrite).not.toHaveBeenCalled()
+
+    // React commits expanded archived DOM and dispatches committed event.
+    const panel = document.querySelector<HTMLElement>('[data-commission-view-panel="character"]')!
+    const archivedContainer = document.querySelector<HTMLElement>('[data-archived-sections-container="true"]')!
+    panel.dataset.archivedVisibility = 'visible'
+    archivedContainer.classList.remove('hidden')
+    window.dispatchEvent(new CustomEvent('home:commission-list-committed'))
+
+    // Now the target is visible: frame runs, scrolls, and marks resolved.
+    expect(queuedFrames.length).toBeGreaterThan(0)
+    queuedFrames.pop()!(0)
+    expect(scrollToHashWithoutWrite).toHaveBeenCalledWith('#n-yuta-a4e82a4', document)
+    expect(getHashAnchorLifecycle()).toMatchObject({ hash: '#n-yuta-a4e82a4', state: 'resolved', filteredOut: false })
+    expect(cancelSpy).toBeDefined()
+
+    window.removeEventListener(ARCHIVED_CHARACTERS_SHOW_REQUEST_EVENT, showSpy)
+    cleanup()
+  })
+
+  it('waits for post-commit DOM when clearing a search filter that hid an explicit hash target', () => {
+    document.body.innerHTML = `
+      <div id="--------Commissions--------" data-commission-list-hydrated="true">
+        <div data-commission-view-panel="character" data-commission-view-active="true">
+          <section id="alpha" data-character-section="true">
+            <article id="alpha-1234567" data-commission-entry="true" class="hidden"></article>
+          </section>
+        </div>
+      </div>
+    `
+    history.replaceState(null, '', '/?q=other#alpha-1234567')
+    setSearchProjection({
+      matchedPublicIds: new Set(['other-id']),
+      visibleSectionIds: new Set(['alpha']),
+      hasActiveSearch: true,
+      hiddenArchivedMatchedCount: 0,
+    })
+
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      cb(0)
+      return 1
+    })
+    const scrollToHashWithoutWrite = vi.fn(() => true)
+
+    const cleanup = mountHomeHashTarget({
+      deps: { scrollToHashWithoutWrite },
+    })
+    expect(getHashAnchorLifecycle()).toMatchObject({ hash: '#alpha-1234567', state: 'failed', filteredOut: true })
+    expect(scrollToHashWithoutWrite).not.toHaveBeenCalled()
+
+    // Store clears filter BEFORE React removes `.hidden` from the card.
+    setSearchProjection({
+      matchedPublicIds: null,
+      visibleSectionIds: null,
+      hasActiveSearch: false,
+      hiddenArchivedMatchedCount: 0,
+    })
+    // Must stay pending instead of prematurely reading still-hidden DOM and getting stuck in `failed`.
+    expect(getHashAnchorLifecycle()).toMatchObject({ hash: '#alpha-1234567', state: 'pending', filteredOut: false })
+    expect(scrollToHashWithoutWrite).not.toHaveBeenCalled()
+
+    // React commits unhidden card and fires `home:commission-list-committed`.
+    document.getElementById('alpha-1234567')!.classList.remove('hidden')
+    window.dispatchEvent(new CustomEvent('home:commission-list-committed'))
+
+    expect(scrollToHashWithoutWrite).toHaveBeenCalledWith('#alpha-1234567', document)
+    expect(getHashAnchorLifecycle()).toMatchObject({ hash: '#alpha-1234567', state: 'resolved', filteredOut: false })
+    cleanup()
+  })
+
   it('cancels a pending animation frame on cleanup', () => {
     document.body.innerHTML = '<div id="item-1"></div>'
     history.replaceState(null, '', '/#item-1')

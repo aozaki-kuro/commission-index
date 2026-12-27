@@ -9,6 +9,8 @@ import {
 
 type ClientLocaleSwitchModule = typeof import('./clientLocaleSwitch')
 
+const COMMISSION_LIST_ROOT_ID = '--------Commissions--------'
+
 let cachedModule: ClientLocaleSwitchModule | null = null
 let pendingLoad: Promise<ClientLocaleSwitchModule> | null = null
 
@@ -32,6 +34,20 @@ function loadClientLocaleSwitchModule(): Promise<ClientLocaleSwitchModule> {
 
 export function buildLocaleUrl(locale: WebLocale, currentHref: string): string {
   return buildHomeLocaleSwitchUrl(currentHref, locale)
+}
+
+/**
+ * Returns `false` when commission list hydration has failed, so locale links fall back to native
+ * static document navigation instead of patching only shell chrome into a mixed-language page.
+ */
+export function canUseInPlaceLocaleSwitch(doc: Document = document): boolean {
+  const storeState = homeUiStore.getSnapshot() as { listHydrationStatus?: string }
+  if (storeState.listHydrationStatus === 'failed')
+    return false
+  const listRoot = doc.getElementById(COMMISSION_LIST_ROOT_ID)
+  if (listRoot?.dataset.commissionListHydrated === 'failed')
+    return false
+  return true
 }
 
 /**
@@ -74,11 +90,27 @@ export async function switchHomeLocale(
     return true
   }
 
+  // When list hydration failed, bail out of in-place switching so the browser navigates natively
+  // to the localized static route instead of creating chrome-only locale drift.
+  if (!canUseInPlaceLocaleSwitch(doc)) {
+    if (historyMode === 'push') {
+      win.location.assign(buildLocaleUrl(nextLocale, win.location.href))
+    }
+    return false
+  }
+
   try {
     const module = await loadModule()
     // Ignore stale async resolutions if another navigation or popstate superseded this request.
     if (!token.isCurrent())
       return false
+
+    if (!canUseInPlaceLocaleSwitch(doc)) {
+      if (historyMode === 'push') {
+        win.location.assign(buildLocaleUrl(nextLocale, win.location.href))
+      }
+      return false
+    }
 
     module.applyHomeLocaleToDocument(nextLocale, doc)
 

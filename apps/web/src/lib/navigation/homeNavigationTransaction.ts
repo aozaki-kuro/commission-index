@@ -17,6 +17,13 @@ export type HomeHistoryScrollSnapshot = HomeScrollSnapshot
 export const HOME_HISTORY_SCROLL_STATE_FIELD = '__homeNavScroll'
 const DEFAULT_SEARCH_DEBOUNCE_MS = 300
 const MAX_VIEW_SCROLL_MEMORY_ENTRIES = 32
+const ACTIVE_VIEW_PANEL_SELECTOR
+  = '[data-commission-view-panel][data-commission-view-active="true"]'
+const INACTIVE_VIEW_PANEL_SELECTOR
+  = '[data-commission-view-panel][data-commission-view-active="false"]'
+const CHARACTER_PANEL_SELECTOR = '[data-commission-view-panel="character"]'
+const COMMISSION_ENTRY_SELECTOR = '[data-commission-entry="true"]'
+const ARCHIVED_COLLAPSED_SELECTOR = '[data-archived-sections-container="true"].hidden'
 
 export interface NavigationToken {
   readonly seq: number
@@ -82,6 +89,81 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
+function extractEntryPublicId(entry: HTMLElement): string | null {
+  const direct = entry.dataset.commissionPublicId?.trim()
+  if (direct)
+    return direct
+
+  const searchKey = entry.dataset.commissionSearchKey
+  if (!searchKey)
+    return null
+  const sepIndex = searchKey.indexOf('::')
+  if (sepIndex === -1)
+    return null
+  const publicId = searchKey.slice(sepIndex + 2).trim()
+  return publicId || null
+}
+
+function isEntryVisibleForAnchoring(entry: HTMLElement): boolean {
+  if (entry.classList.contains('hidden'))
+    return false
+  if (entry.closest(INACTIVE_VIEW_PANEL_SELECTOR))
+    return false
+  if (entry.closest(ARCHIVED_COLLAPSED_SELECTOR))
+    return false
+  if (entry.closest('[data-character-section="true"].hidden'))
+    return false
+  return true
+}
+
+function findViewportAnchor(doc: Document): { anchorPublicId: string | null, anchorOffset: number | null } {
+  const root: ParentNode = doc.querySelector<HTMLElement>(ACTIVE_VIEW_PANEL_SELECTOR) ?? doc
+  const entries = root.querySelectorAll<HTMLElement>(COMMISSION_ENTRY_SELECTOR)
+
+  for (const entry of entries) {
+    if (!isEntryVisibleForAnchoring(entry))
+      continue
+    const rect = entry.getBoundingClientRect()
+    if (rect.height <= 0 || rect.bottom <= 0)
+      continue
+    const publicId = extractEntryPublicId(entry)
+    if (publicId) {
+      return {
+        anchorPublicId: publicId,
+        anchorOffset: Math.round(rect.top),
+      }
+    }
+  }
+
+  return { anchorPublicId: null, anchorOffset: null }
+}
+
+/**
+ * Captures the current scroll snapshot (route, query, archived visibility, nearest visible artwork anchor
+ * + viewport offset, and absolute `x`/`y`) for reload and per-entry Back/Forward history restoration.
+ */
+export function captureHomeScrollSnapshot(
+  win: Window = window,
+  doc: Document = win.document,
+): HomeScrollSnapshot {
+  const parsed = parseHomeLocation(win.location.href)
+  const characterPanel = doc.querySelector<HTMLElement>(CHARACTER_PANEL_SELECTOR)
+  const archivedVisible = characterPanel?.dataset.archivedVisibility === 'visible'
+  const { anchorPublicId, anchorOffset } = findViewportAnchor(doc)
+  return {
+    pathname: win.location.pathname,
+    search: win.location.search,
+    view: parsed.viewMode,
+    locale: parsed.locale,
+    query: parsed.query,
+    archivedVisible,
+    anchorPublicId,
+    anchorOffset,
+    x: win.scrollX,
+    y: win.scrollY,
+  }
+}
+
 export function isValidHomeScrollSnapshot(value: unknown): value is HomeScrollSnapshot {
   if (!isPlainRecord(value))
     return false
@@ -129,7 +211,9 @@ function withoutHomeScrollInHistoryState(state: unknown): unknown {
     return state
   const next = { ...state }
   delete next[HOME_HISTORY_SCROLL_STATE_FIELD]
-  return next
+  return Object.keys(next).length === 0
+    ? null
+    : next
 }
 
 function getRelativeHref(win: Window): string {
@@ -166,6 +250,7 @@ export function createHomeNavigationTransaction({
   win = typeof window !== 'undefined'
     ? window
     : undefined,
+  doc,
   searchDebounceMs = DEFAULT_SEARCH_DEBOUNCE_MS,
   captureScrollSnapshot,
 }: HomeNavigationTransactionOptions = {}): HomeNavigationTransaction {
@@ -175,6 +260,12 @@ export function createHomeNavigationTransaction({
     if (typeof window !== 'undefined')
       return window
     throw new Error('HomeNavigationTransaction requires a Window instance.')
+  }
+
+  const resolveSnapshotCapture = (resolvedWin: Window): HomeScrollSnapshot | null => {
+    if (captureScrollSnapshot)
+      return captureScrollSnapshot(resolvedWin)
+    return captureHomeScrollSnapshot(resolvedWin, doc ?? resolvedWin.document)
   }
 
   let sequence = 0
@@ -230,9 +321,9 @@ export function createHomeNavigationTransaction({
   }
 
   const stampCurrentHistorySnapshot = (resolvedWin: Window) => {
-    if (!captureScrollSnapshot || resolvedWin.location.hash)
+    if (resolvedWin.location.hash)
       return
-    const snapshot = captureScrollSnapshot(resolvedWin)
+    const snapshot = resolveSnapshotCapture(resolvedWin)
     if (!snapshot)
       return
     safeReplaceState(

@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   createHomeNavigationTransaction,
+  getHomeNavigationTransaction,
   HOME_HISTORY_SCROLL_STATE_FIELD,
   readHomeScrollFromHistoryState,
   resetHomeNavigationTransaction,
@@ -249,5 +250,96 @@ describe('homeNavigationTransaction', () => {
 
     unmount1()
     tx.dispose()
+  })
+
+  it('stamps distinct per-entry scroll snapshots in default transaction so 3 sequential switches + 3 backs restore [333, 222, 111]', () => {
+    // Track a simulated browser history stack mirroring pushState / replaceState.
+    const stack: Array<{ url: string, state: unknown }> = [
+      { url: '/', state: null },
+    ]
+    let index = 0
+    const realReplace = window.history.replaceState.bind(window.history)
+    const realPush = window.history.pushState.bind(window.history)
+
+    vi.spyOn(window.history, 'replaceState').mockImplementation((state, unused, url) => {
+      stack[index] = {
+        url: String(url ?? stack[index]!.url),
+        state,
+      }
+      realReplace(state, unused, url)
+    })
+    vi.spyOn(window.history, 'pushState').mockImplementation((state, unused, url) => {
+      stack.splice(index + 1)
+      stack.push({
+        url: String(url ?? '/'),
+        state,
+      })
+      index = stack.length - 1
+      realPush(state, unused, url)
+    })
+
+    document.body.innerHTML = `
+      <div data-commission-view-panel="character" data-archived-visibility="visible" data-commission-view-active="true">
+        <div data-commission-entry="true" data-commission-search-key="alice::pub-a"></div>
+      </div>
+    `
+    const entry = document.querySelector<HTMLElement>('[data-commission-entry]')!
+    vi.spyOn(entry, 'getBoundingClientRect').mockReturnValue({
+      top: 18,
+      bottom: 318,
+      height: 300,
+    } as DOMRect)
+
+    // Default singleton must wire captureHomeScrollSnapshot automatically.
+    const tx = getHomeNavigationTransaction()
+    const unmount = tx.mount()
+
+    // Entry 0: `/` scrolled to y=111 (archivedVisible: true, anchor pub-a @ +18) -> switch to `/timeline/`
+    vi.stubGlobal('scrollX', 5)
+    vi.stubGlobal('scrollY', 111)
+    tx.commitViewSwitch('timeline')
+
+    // Entry 1: `/timeline/` scrolled to y=222 -> switch to `/`
+    vi.stubGlobal('scrollX', 0)
+    vi.stubGlobal('scrollY', 222)
+    tx.commitViewSwitch('character')
+
+    // Entry 2: `/` scrolled to y=333 -> switch to `/timeline/`
+    vi.stubGlobal('scrollX', 0)
+    vi.stubGlobal('scrollY', 333)
+    tx.commitViewSwitch('timeline')
+
+    expect(stack).toHaveLength(4)
+
+    const poppedYs: Array<number | null> = []
+    const poppedSnapshots: Array<ReturnType<typeof readHomeScrollFromHistoryState>> = []
+    tx.subscribe((event) => {
+      if (event.reason === 'popstate') {
+        poppedYs.push(event.restoreScrollY)
+        poppedSnapshots.push(event.historyScrollSnapshot)
+      }
+    })
+
+    // Simulate 3 sequential browser Back navigations.
+    for (let step = 0; step < 3; step += 1) {
+      index -= 1
+      const target = stack[index]!
+      realReplace(target.state, '', target.url)
+      window.dispatchEvent(new PopStateEvent('popstate', { state: target.state }))
+    }
+
+    expect(poppedYs).toEqual([333, 222, 111])
+    expect(poppedSnapshots.map(snap => snap?.y)).toEqual([333, 222, 111])
+    expect(poppedSnapshots[2]).toMatchObject({
+      pathname: '/',
+      view: 'character',
+      archivedVisible: true,
+      anchorPublicId: 'pub-a',
+      anchorOffset: 18,
+      x: 5,
+      y: 111,
+    })
+
+    unmount()
   })
 })

@@ -8,8 +8,12 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   captureHomeScrollSnapshot,
+  getHomeScrollRestoreState,
   mountHomeScrollRestore,
+  notifyInitialSearchQueryReady,
   readHistoryScrollSnapshot,
+  resetHomeScrollRestoreCoordinator,
+  restoreHistoryScrollSnapshot,
 } from './homeScrollRestore'
 
 describe('mountHomeScrollRestore', () => {
@@ -18,6 +22,7 @@ describe('mountHomeScrollRestore', () => {
     sessionStorage.clear()
     resetHashAnchorState()
     resetHomeNavigationTransaction()
+    resetHomeScrollRestoreCoordinator()
     history.replaceState(null, '', '/?view=timeline')
     document.documentElement.setAttribute('data-home-scroll-restoring', 'true')
     vi.stubGlobal('scrollX', 0)
@@ -31,6 +36,7 @@ describe('mountHomeScrollRestore', () => {
   afterEach(() => {
     resetHashAnchorState()
     resetHomeNavigationTransaction()
+    resetHomeScrollRestoreCoordinator()
     vi.useRealTimers()
     vi.restoreAllMocks()
   })
@@ -213,8 +219,9 @@ describe('mountHomeScrollRestore', () => {
     cleanup()
   })
 
-  it('enforces Tier 4 (initial ?q= search focus) and Tier 5 (saved view scroll memory)', () => {
-    // Tier 4: fresh navigation with ?q=
+  it('enforces Tier 4 (coordinated initial ?q= search focus after list commit) and Tier 5 (saved view scroll memory)', () => {
+    // Tier 4: fresh navigation with ?q= waits for notifyInitialSearchQueryReady + list commit.
+    document.body.innerHTML = '<div id="--------Commissions--------" data-commission-list-hydrated="true"></div>'
     history.replaceState(null, '', '/ja/?q=alice')
     const focusInitialSearch = vi.fn()
     const restoreScrollPosition = vi.fn()
@@ -230,11 +237,63 @@ describe('mountHomeScrollRestore', () => {
       },
     })
     expect(onTier).toHaveBeenCalledWith('search-query')
-    expect(focusInitialSearch).toHaveBeenCalledOnce()
+    expect(getHomeScrollRestoreState()).toMatchObject({
+      tier: 'search-query',
+      initialSearchEligible: true,
+      userCancelled: false,
+      completed: false,
+    })
+    // Must not jump prematurely before search filtering & list commit complete.
+    expect(focusInitialSearch).not.toHaveBeenCalled()
     expect(restoreScrollPosition).not.toHaveBeenCalled()
+
+    expect(notifyInitialSearchQueryReady({ query: 'alice' })).toBe(true)
+    // Still waits for `home:commission-list-committed` on a hydrated list.
+    expect(focusInitialSearch).not.toHaveBeenCalled()
+
+    window.dispatchEvent(new CustomEvent('home:commission-list-committed'))
+    expect(focusInitialSearch).toHaveBeenCalledOnce()
+    expect(getHomeScrollRestoreState().completed).toBe(true)
+    // Calling again is a no-op.
+    expect(notifyInitialSearchQueryReady({ query: 'alice' })).toBe(false)
     cleanup4()
 
+    // Tier 4 never runs when Tiers 1-3 claimed restoration (e.g. explicit #hash + ?q=).
+    focusInitialSearch.mockClear()
+    history.replaceState(null, '', '/ja/?q=alice#alice-8962418')
+    const cleanupHash = mountHomeScrollRestore({
+      deps: {
+        readNavigationType: () => 'navigate',
+        focusInitialSearch,
+      },
+    })
+    expect(getHomeScrollRestoreState().tier).toBe('hash')
+    expect(notifyInitialSearchQueryReady({ query: 'alice' })).toBe(false)
+    expect(focusInitialSearch).not.toHaveBeenCalled()
+    cleanupHash()
+
+    // Tier 4 cancels immediately if user scrolls before notifyInitialSearchQueryReady runs.
+    focusInitialSearch.mockClear()
+    history.replaceState(null, '', '/ja/?q=alice')
+    const cleanupCancel = mountHomeScrollRestore({
+      deps: {
+        readNavigationType: () => 'navigate',
+        focusInitialSearch,
+      },
+    })
+    window.dispatchEvent(new WheelEvent('wheel'))
+    expect(getHomeScrollRestoreState()).toMatchObject({
+      tier: 'search-query',
+      initialSearchEligible: false,
+      userCancelled: true,
+      completed: true,
+    })
+    expect(notifyInitialSearchQueryReady({ query: 'alice' })).toBe(false)
+    expect(focusInitialSearch).not.toHaveBeenCalled()
+    cleanupCancel()
+
     // Tier 5: no hash, no history/reload snapshot, no ?q=, saved view scrollY > 0
+    document.body.innerHTML = ''
     history.replaceState(null, '', '/timeline/')
     onTier.mockClear()
     const cleanup5 = mountHomeScrollRestore({
@@ -252,6 +311,57 @@ describe('mountHomeScrollRestore', () => {
     expect(onTier).toHaveBeenCalledWith('view-memory')
     expect(restoreScrollPosition).toHaveBeenCalledWith(window, { x: 0, y: 540 })
     cleanup5()
+  })
+
+  it('restores in-place popstate history snapshots after archived expansion + list commit and cancels on user input', () => {
+    document.body.innerHTML = `
+      <div id="--------Commissions--------" data-commission-list-hydrated="true">
+        <div data-commission-view-panel="character" data-archived-visibility="hidden" data-commission-view-active="true">
+          <div data-archived-sections-container="true" class="hidden">
+            <div data-commission-entry="true" data-commission-search-key="alice::pub-arch"></div>
+          </div>
+        </div>
+      </div>
+    `
+    const entry = document.querySelector<HTMLElement>('[data-commission-entry]')!
+    vi.spyOn(entry, 'getBoundingClientRect').mockReturnValue({
+      top: 940,
+      bottom: 1240,
+      height: 300,
+    } as DOMRect)
+
+    const snapshot: HomeScrollSnapshot = {
+      pathname: '/',
+      search: '',
+      view: 'character',
+      locale: 'en',
+      query: '',
+      archivedVisible: true,
+      anchorPublicId: 'pub-arch',
+      anchorOffset: 40,
+      x: 0,
+      y: 800,
+    }
+    const requestArchivedVisible = vi.fn()
+    const restoreScrollPosition = vi.fn()
+
+    const cancel = restoreHistoryScrollSnapshot(snapshot, {
+      requestArchivedVisible,
+      restoreScrollPosition,
+    })
+    expect(requestArchivedVisible).toHaveBeenCalledWith(window)
+    expect(restoreScrollPosition).not.toHaveBeenCalled()
+
+    // First commit while archived is still hidden waits for archived expansion commit.
+    window.dispatchEvent(new CustomEvent('home:commission-list-committed'))
+    expect(restoreScrollPosition).not.toHaveBeenCalled()
+
+    // Once archived container is unhidden and committed, anchor offset (0 + 940 - 40 = 900) applies.
+    document.querySelector('[data-archived-sections-container]')!.classList.remove('hidden')
+    document.querySelector<HTMLElement>('[data-commission-view-panel]')!.dataset.archivedVisibility = 'visible'
+    window.dispatchEvent(new CustomEvent('home:commission-list-committed'))
+    expect(restoreScrollPosition).toHaveBeenCalledWith(window, { x: 0, y: 900 })
+    cancel()
   })
 
   it('cancels late auto-restore on user wheel, touch, or non-modifier keydown and reveals shell', () => {

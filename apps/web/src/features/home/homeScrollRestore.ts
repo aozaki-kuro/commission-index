@@ -1,11 +1,14 @@
 import type { CommissionViewMode, HomeScrollSnapshot } from '@lib/navigation/homeLocation'
 import {
+  ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT,
+  ARCHIVED_CONTAINER_SELECTOR,
   isArchivedCharactersVisible,
   requestArchivedCharactersVisibility,
 } from '@features/home/commission/archivedCharactersState'
 import { getHashAnchorLifecycle } from '@lib/navigation/hashAnchor'
 import { parseHomeLocation } from '@lib/navigation/homeLocation'
 import {
+  captureHomeScrollSnapshot,
   getHomeNavigationTransaction,
   isValidHomeScrollSnapshot,
   readHomeScrollFromHistoryState,
@@ -14,6 +17,7 @@ import {
 import { jumpToCommissionSearch } from '@lib/navigation/jumpToCommissionSearch'
 import { restoreScrollPosition as restoreWindowScrollPosition } from '@lib/navigation/restoreScrollPosition'
 
+export { captureHomeScrollSnapshot }
 export type { HomeScrollSnapshot }
 
 export type HomeScrollRestoreTier
@@ -24,14 +28,37 @@ export type HomeScrollRestoreTier
     | 'view-memory'
     | 'none'
 
+export interface HomeScrollRestoreState {
+  readonly tier: HomeScrollRestoreTier
+  readonly initialSearchEligible: boolean
+  readonly userCancelled: boolean
+  readonly completed: boolean
+}
+
+export interface NotifyInitialSearchQueryReadyOptions {
+  query?: string
+  win?: Window
+  doc?: Document
+  awaitListCommit?: boolean
+}
+
+export interface RestoreHistoryScrollSnapshotOptions {
+  win?: Window
+  doc?: Document
+  awaitListCommit?: boolean
+  restoreScrollPosition?: (win: Window, position: { x: number, y: number }) => void
+  requestArchivedVisible?: (win: Window) => void
+}
+
 const HOME_SCROLL_STATE_STORAGE_KEY = 'home:scroll-state'
 const HOME_SCROLL_RESTORING_ATTRIBUTE = 'data-home-scroll-restoring'
 const HOME_SCROLL_RESTORE_FAILSAFE_MS = 1500
+const COMMISSION_LIST_COMMITTED_EVENT = 'home:commission-list-committed'
+const COMMISSION_LIST_ROOT_ID = '--------Commissions--------'
 const ACTIVE_VIEW_PANEL_SELECTOR
   = '[data-commission-view-panel][data-commission-view-active="true"]'
 const INACTIVE_VIEW_PANEL_SELECTOR
   = '[data-commission-view-panel][data-commission-view-active="false"]'
-const COMMISSION_ENTRY_SELECTOR = '[data-commission-entry="true"]'
 const ARCHIVED_COLLAPSED_SELECTOR = '[data-archived-sections-container="true"].hidden'
 const MODIFIER_ONLY_KEYS = new Set(['Shift', 'Control', 'Alt', 'Meta'])
 const BACKSLASH_PATTERN = /\\/g
@@ -60,19 +87,8 @@ function escapeAttributeValue(value: string): string {
   return value.replace(BACKSLASH_PATTERN, '\\\\').replace(DOUBLE_QUOTE_PATTERN, '\\"')
 }
 
-function extractEntryPublicId(entry: HTMLElement): string | null {
-  const direct = entry.dataset.commissionPublicId?.trim()
-  if (direct)
-    return direct
-
-  const searchKey = entry.dataset.commissionSearchKey
-  if (!searchKey)
-    return null
-  const sepIndex = searchKey.indexOf('::')
-  if (sepIndex === -1)
-    return null
-  const publicId = searchKey.slice(sepIndex + 2).trim()
-  return publicId || null
+function isCommissionListHydrated(doc: Document): boolean {
+  return doc.getElementById(COMMISSION_LIST_ROOT_ID)?.dataset.commissionListHydrated === 'true'
 }
 
 function isEntryVisibleForAnchoring(entry: HTMLElement): boolean {
@@ -85,28 +101,6 @@ function isEntryVisibleForAnchoring(entry: HTMLElement): boolean {
   if (entry.closest('[data-character-section="true"].hidden'))
     return false
   return true
-}
-
-function findViewportAnchor(doc: Document): { anchorPublicId: string | null, anchorOffset: number | null } {
-  const root: ParentNode = doc.querySelector<HTMLElement>(ACTIVE_VIEW_PANEL_SELECTOR) ?? doc
-  const entries = root.querySelectorAll<HTMLElement>(COMMISSION_ENTRY_SELECTOR)
-
-  for (const entry of entries) {
-    if (!isEntryVisibleForAnchoring(entry))
-      continue
-    const rect = entry.getBoundingClientRect()
-    if (rect.height <= 0 || rect.bottom <= 0)
-      continue
-    const publicId = extractEntryPublicId(entry)
-    if (publicId) {
-      return {
-        anchorPublicId: publicId,
-        anchorOffset: Math.round(rect.top),
-      }
-    }
-  }
-
-  return { anchorPublicId: null, anchorOffset: null }
 }
 
 function findEntryByPublicId(publicId: string, doc: Document): HTMLElement | null {
@@ -137,26 +131,6 @@ function resolveSnapshotScrollPosition(
   }
 
   return { x: snapshot.x, y: snapshot.y }
-}
-
-export function captureHomeScrollSnapshot(
-  win: Window = window,
-  doc: Document = win.document,
-): HomeScrollSnapshot {
-  const parsed = parseHomeLocation(win.location.href)
-  const { anchorPublicId, anchorOffset } = findViewportAnchor(doc)
-  return {
-    pathname: win.location.pathname,
-    search: win.location.search,
-    view: parsed.viewMode,
-    locale: parsed.locale,
-    query: parsed.query,
-    archivedVisible: isArchivedCharactersVisible(doc),
-    anchorPublicId,
-    anchorOffset,
-    x: win.scrollX,
-    y: win.scrollY,
-  }
 }
 
 export function readHistoryScrollSnapshot(win: Window = window): HomeScrollSnapshot | null {
@@ -361,10 +335,14 @@ function scheduleManagedRestore({
   win,
   revealAfter,
   run,
+  onCancelled,
+  onComplete,
 }: {
   win: Window
   revealAfter: boolean
   run: () => void
+  onCancelled?: () => void
+  onComplete?: () => void
 }): Cleanup {
   let disposed = false
   let rafId: number | null = null
@@ -390,6 +368,7 @@ function scheduleManagedRestore({
     disposed = true
     finishCleanup()
     revealRestoringShell(win)
+    onCancelled?.()
   }
 
   detachUserCancel = attachUserScrollCancellation(win, cancel)
@@ -416,13 +395,258 @@ function scheduleManagedRestore({
         queue(() => {
           finishCleanup()
           revealRestoringShell(win)
+          onComplete?.()
         })
       }
       else {
         finishCleanup()
+        onComplete?.()
       }
     })
   })
+
+  return cancel
+}
+
+interface ScrollRestoreCoordinator {
+  tier: HomeScrollRestoreTier
+  initialSearchEligible: boolean
+  userCancelled: boolean
+  completed: boolean
+  pendingQuery: string | null
+  win: Window | null
+  doc: Document | null
+  focusInitialSearch: ((win: Window, doc: Document) => void) | null
+  cleanupPendingSearch: Cleanup | null
+}
+
+const coordinator: ScrollRestoreCoordinator = {
+  tier: 'none',
+  initialSearchEligible: false,
+  userCancelled: false,
+  completed: false,
+  pendingQuery: null,
+  win: null,
+  doc: null,
+  focusInitialSearch: null,
+  cleanupPendingSearch: null,
+}
+
+function clearCoordinatorSearchWait() {
+  const cleanup = coordinator.cleanupPendingSearch
+  coordinator.cleanupPendingSearch = null
+  cleanup?.()
+}
+
+export function resetHomeScrollRestoreCoordinator(): void {
+  clearCoordinatorSearchWait()
+  coordinator.tier = 'none'
+  coordinator.initialSearchEligible = false
+  coordinator.userCancelled = false
+  coordinator.completed = false
+  coordinator.pendingQuery = null
+  coordinator.win = null
+  coordinator.doc = null
+  coordinator.focusInitialSearch = null
+}
+
+export function getHomeScrollRestoreState(): HomeScrollRestoreState {
+  return Object.freeze({
+    tier: coordinator.tier,
+    initialSearchEligible: coordinator.initialSearchEligible,
+    userCancelled: coordinator.userCancelled,
+    completed: coordinator.completed,
+  })
+}
+
+/**
+ * Coordinates Tier 4 initial `?q=` search focus through the single 5-tier scroll-restore authority.
+ * - No-ops when Tiers 1–3 (`hash`, `history`, `reload`) claimed restoration, when the user already
+ *   scrolled/interacted, or when Tier 4 already completed.
+ * - Waits for `home:commission-list-committed` (when hydrated) and cancels immediately on user input.
+ */
+export function notifyInitialSearchQueryReady({
+  query,
+  win,
+  doc,
+  awaitListCommit,
+}: NotifyInitialSearchQueryReadyOptions = {}): boolean {
+  if (
+    coordinator.tier !== 'search-query'
+    || !coordinator.initialSearchEligible
+    || coordinator.userCancelled
+    || coordinator.completed
+  ) {
+    return false
+  }
+
+  if (
+    query !== undefined
+    && coordinator.pendingQuery !== null
+    && query.trim() !== coordinator.pendingQuery
+  ) {
+    return false
+  }
+
+  const maybeWin = win ?? coordinator.win ?? (typeof window !== 'undefined'
+    ? window
+    : null)
+  if (!maybeWin)
+    return false
+  const targetWin: Window = maybeWin
+  const targetDoc = doc ?? coordinator.doc ?? targetWin.document
+  const runFocus = coordinator.focusInitialSearch ?? defaultDeps.focusInitialSearch
+
+  coordinator.initialSearchEligible = false
+  clearCoordinatorSearchWait()
+
+  const shouldWaitForCommit = awaitListCommit ?? isCommissionListHydrated(targetDoc)
+  let disposed = false
+  let rafId: number | null = null
+  let detachUserCancel: Cleanup | null = null
+
+  const detachAll = () => {
+    if (rafId !== null) {
+      targetWin.cancelAnimationFrame(rafId)
+      rafId = null
+    }
+    targetWin.removeEventListener(COMMISSION_LIST_COMMITTED_EVENT, onCommitted)
+    detachUserCancel?.()
+    detachUserCancel = null
+  }
+
+  const cancel = () => {
+    if (disposed)
+      return
+    disposed = true
+    coordinator.userCancelled = true
+    coordinator.completed = true
+    detachAll()
+  }
+
+  detachUserCancel = attachUserScrollCancellation(targetWin, cancel)
+
+  const scheduleFocusFrame = () => {
+    if (disposed)
+      return
+    rafId = targetWin.requestAnimationFrame(() => {
+      rafId = null
+      if (disposed)
+        return
+      disposed = true
+      coordinator.completed = true
+      detachAll()
+      runFocus(targetWin, targetDoc)
+    })
+  }
+
+  function onCommitted() {
+    targetWin.removeEventListener(COMMISSION_LIST_COMMITTED_EVENT, onCommitted)
+    scheduleFocusFrame()
+  }
+
+  coordinator.cleanupPendingSearch = () => {
+    disposed = true
+    detachAll()
+  }
+
+  if (shouldWaitForCommit) {
+    targetWin.addEventListener(COMMISSION_LIST_COMMITTED_EVENT, onCommitted, { once: true })
+  }
+  else {
+    scheduleFocusFrame()
+  }
+
+  return true
+}
+
+/**
+ * Restores a Back/Forward `HomeScrollSnapshot` on in-place `popstate`:
+ * expands archived if `snapshot.archivedVisible`, waits for `home:commission-list-committed` (when hydrated),
+ * restores `anchorPublicId` + `anchorOffset` with `x`/`y` fallback, and cancels on user wheel/touch/keydown.
+ */
+export function restoreHistoryScrollSnapshot(
+  snapshot: HomeScrollSnapshot,
+  {
+    win = window,
+    doc = win.document,
+    awaitListCommit,
+    restoreScrollPosition = defaultDeps.restoreScrollPosition,
+    requestArchivedVisible = defaultDeps.requestArchivedVisible,
+  }: RestoreHistoryScrollSnapshotOptions = {},
+): Cleanup {
+  const needsArchivedExpand = snapshot.archivedVisible
+    && snapshot.view === 'character'
+    && !isArchivedCharactersVisible(doc)
+  if (needsArchivedExpand) {
+    requestArchivedVisible(win)
+  }
+
+  const shouldWaitForCommit = awaitListCommit ?? isCommissionListHydrated(doc)
+  let disposed = false
+  let rafId: number | null = null
+  let detachUserCancel: Cleanup | null = null
+
+  const detachAll = () => {
+    if (rafId !== null) {
+      win.cancelAnimationFrame(rafId)
+      rafId = null
+    }
+    win.removeEventListener(COMMISSION_LIST_COMMITTED_EVENT, onDomCommitted)
+    win.removeEventListener(ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT, onDomCommitted)
+    detachUserCancel?.()
+    detachUserCancel = null
+  }
+
+  const cancel = () => {
+    if (disposed)
+      return
+    disposed = true
+    detachAll()
+  }
+
+  detachUserCancel = attachUserScrollCancellation(win, cancel)
+
+  const scheduleApply = () => {
+    if (disposed)
+      return
+    if (rafId !== null) {
+      win.cancelAnimationFrame(rafId)
+    }
+    rafId = win.requestAnimationFrame(() => {
+      rafId = null
+      if (disposed)
+        return
+      disposed = true
+      detachAll()
+      const position = resolveSnapshotScrollPosition(snapshot, win, doc)
+      restoreScrollPosition(win, position)
+    })
+  }
+
+  function onDomCommitted() {
+    if (disposed)
+      return
+    if (snapshot.archivedVisible && snapshot.view === 'character') {
+      const archivedContainer = doc.querySelector<HTMLElement>(ARCHIVED_CONTAINER_SELECTOR)
+      if (archivedContainer?.classList.contains('hidden')) {
+        // View switched to character first; request archived expansion and wait for the follow-up commit.
+        requestArchivedVisible(win)
+        return
+      }
+    }
+    win.removeEventListener(COMMISSION_LIST_COMMITTED_EVENT, onDomCommitted)
+    win.removeEventListener(ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT, onDomCommitted)
+    scheduleApply()
+  }
+
+  if (shouldWaitForCommit) {
+    win.addEventListener(COMMISSION_LIST_COMMITTED_EVENT, onDomCommitted)
+    win.addEventListener(ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT, onDomCommitted)
+  }
+  else {
+    scheduleApply()
+  }
 
   return cancel
 }
@@ -432,7 +656,7 @@ function scheduleManagedRestore({
  * 1. Explicit resolvable `#hash` (yields to hash navigation)
  * 2. Back/Forward history entry snapshot (`history.state`)
  * 3. Same `pathname` + `search` reload snapshot (`sessionStorage`, with archived & anchor offset support)
- * 4. Initial `?q=` search bar focus
+ * 4. Initial `?q=` search bar focus (coordinated via `notifyInitialSearchQueryReady` after filtered list commits)
  * 5. Target view's last saved scroll position or top
  *
  * Any user wheel/touch/keydown input cancels pending auto-restoration immediately and reveals the shell.
@@ -442,10 +666,16 @@ export function mountHomeScrollRestore({
   doc = win.document,
   deps: depsOverrides,
 }: MountHomeScrollRestoreOptions = {}): Cleanup {
+  resetHomeScrollRestoreCoordinator()
+
   const deps: HomeScrollRestoreDeps = {
     ...defaultDeps,
     ...depsOverrides,
   }
+  coordinator.win = win
+  coordinator.doc = doc
+  coordinator.focusInitialSearch = deps.focusInitialSearch
+
   const persistNow = () => {
     persistScrollState(win, doc)
   }
@@ -470,11 +700,13 @@ export function mountHomeScrollRestore({
   const navigationType = deps.readNavigationType(win)
   const currentLocation = parseHomeLocation(win.location.href)
 
-  // Tier 1: Explicit resolvable `#hash` always wins over saved scroll snapshots.
+  // Tier 1: Explicit resolvable `#hash` always wins over saved scroll snapshots and initial `?q=`.
   if (win.location.hash && deps.isExplicitHashResolvable(win, doc)) {
     if (savedReloadState) {
       clearSavedState(win)
     }
+    coordinator.tier = 'hash'
+    coordinator.completed = true
     revealRestoringShell(win)
     deps.onRestoreTierSelected?.('hash')
     return detachBaseListeners
@@ -485,6 +717,7 @@ export function mountHomeScrollRestore({
     ? deps.readHistoryScrollSnapshot(win)
     : null
   if (matchesLocation(historySnapshot, win)) {
+    coordinator.tier = 'history'
     if (historySnapshot.archivedVisible && historySnapshot.view === 'character' && !isArchivedCharactersVisible(doc)) {
       deps.requestArchivedVisible(win)
     }
@@ -492,6 +725,13 @@ export function mountHomeScrollRestore({
     const cancelRestore = scheduleManagedRestore({
       win,
       revealAfter: true,
+      onCancelled: () => {
+        coordinator.userCancelled = true
+        coordinator.completed = true
+      },
+      onComplete: () => {
+        coordinator.completed = true
+      },
       run: () => {
         const position = resolveSnapshotScrollPosition(historySnapshot, win, doc)
         deps.restoreScrollPosition(win, position)
@@ -505,6 +745,7 @@ export function mountHomeScrollRestore({
 
   // Tier 3: Reload snapshot matching pathname + search + view/locale/query.
   if (navigationType === 'reload' && matchesLocation(savedReloadState, win)) {
+    coordinator.tier = 'reload'
     clearSavedState(win)
     if (savedReloadState.archivedVisible && savedReloadState.view === 'character' && !isArchivedCharactersVisible(doc)) {
       deps.requestArchivedVisible(win)
@@ -513,6 +754,13 @@ export function mountHomeScrollRestore({
     const cancelRestore = scheduleManagedRestore({
       win,
       revealAfter: true,
+      onCancelled: () => {
+        coordinator.userCancelled = true
+        coordinator.completed = true
+      },
+      onComplete: () => {
+        coordinator.completed = true
+      },
       run: () => {
         const position = resolveSnapshotScrollPosition(savedReloadState, win, doc)
         deps.restoreScrollPosition(win, position)
@@ -525,18 +773,25 @@ export function mountHomeScrollRestore({
   }
 
   // Tier 4: Initial `?q=` search focus (non-back_forward).
+  // Wait for SearchSpotlightIsland to report `notifyInitialSearchQueryReady` after filtering commits,
+  // while immediately cancelling if the user scrolls/interacts beforehand.
   if (currentLocation.query.trim().length > 0 && navigationType !== 'back_forward') {
+    coordinator.tier = 'search-query'
+    coordinator.initialSearchEligible = true
+    coordinator.pendingQuery = currentLocation.query.trim()
     revealRestoringShell(win)
     deps.onRestoreTierSelected?.('search-query')
-    const cancelRestore = scheduleManagedRestore({
-      win,
-      revealAfter: false,
-      run: () => {
-        deps.focusInitialSearch(win, doc)
-      },
+
+    const detachPreSearchCancel = attachUserScrollCancellation(win, () => {
+      coordinator.userCancelled = true
+      coordinator.initialSearchEligible = false
+      coordinator.completed = true
+      clearCoordinatorSearchWait()
     })
+    coordinator.cleanupPendingSearch = detachPreSearchCancel
+
     return () => {
-      cancelRestore()
+      clearCoordinatorSearchWait()
       detachBaseListeners()
     }
   }
@@ -544,10 +799,18 @@ export function mountHomeScrollRestore({
   // Tier 5: Target view's last saved scroll position or top.
   const savedViewY = deps.readSavedViewScrollY(currentLocation.viewMode, currentLocation.query)
   if (typeof savedViewY === 'number' && savedViewY > 0) {
+    coordinator.tier = 'view-memory'
     deps.onRestoreTierSelected?.('view-memory')
     const cancelRestore = scheduleManagedRestore({
       win,
       revealAfter: true,
+      onCancelled: () => {
+        coordinator.userCancelled = true
+        coordinator.completed = true
+      },
+      onComplete: () => {
+        coordinator.completed = true
+      },
       run: () => {
         deps.restoreScrollPosition(win, { x: win.scrollX, y: savedViewY })
       },
@@ -558,6 +821,8 @@ export function mountHomeScrollRestore({
     }
   }
 
+  coordinator.tier = 'none'
+  coordinator.completed = true
   revealRestoringShell(win)
   deps.onRestoreTierSelected?.('none')
   return detachBaseListeners

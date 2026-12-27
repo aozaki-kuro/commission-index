@@ -1,4 +1,5 @@
 import {
+  ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT,
   ARCHIVED_CONTAINER_SELECTOR,
   isArchivedCharactersVisible,
   requestArchivedCharactersVisibility,
@@ -6,6 +7,7 @@ import {
 import { homeUiStore } from '@features/home/store/homeUiStoreCore'
 import {
   clearHashIfTargetOffscreen,
+  getHashAnchorLifecycle,
   getHashTarget,
   isHashTargetHiddenByFilter,
   isUnmodifiedPrimaryClick,
@@ -14,12 +16,26 @@ import {
   setHashAnchorState,
 } from '@lib/navigation/hashAnchor'
 
+const COMMISSION_LIST_COMMITTED_EVENT = 'home:commission-list-committed'
+const COMMISSION_LIST_ROOT_ID = '--------Commissions--------'
+
 interface HomeHashTargetDeps {
   scrollToHashWithoutWrite: typeof scrollToHashTargetFromHrefWithoutHash
 }
 
 const defaultDeps: HomeHashTargetDeps = {
   scrollToHashWithoutWrite: scrollToHashTargetFromHrefWithoutHash,
+}
+
+function isCommissionListHydrated(doc: Document): boolean {
+  return doc.getElementById(COMMISSION_LIST_ROOT_ID)?.dataset.commissionListHydrated === 'true'
+}
+
+function isTargetInsideCollapsedArchived(target: HTMLElement, doc: Document): boolean {
+  const archivedContainer = target.closest<HTMLElement>(ARCHIVED_CONTAINER_SELECTOR)
+  if (!archivedContainer)
+    return false
+  return archivedContainer.classList.contains('hidden') || !isArchivedCharactersVisible(doc)
 }
 
 export function mountHomeHashTarget({
@@ -37,48 +53,72 @@ export function mountHomeHashTarget({
   }
   let rafId: number | null = null
   let scrollRafId: number | null = null
+  let awaitingDomCommit = false
+  let pendingArchivedHash: string | null = null
   let lastViewMode = homeUiStore.getSnapshot().viewMode
   let lastArchivedVisible = homeUiStore.getSnapshot().archivedVisible
   let lastHasActiveSearch = homeUiStore.getSnapshot().hasActiveSearch
   let lastMatchedPublicIds = homeUiStore.getSnapshot().matchedPublicIds
 
-  const scrollToTarget = (hash: string, target: HTMLElement) => {
-    setHashAnchorState(hash, 'pending', { filteredOut: false })
+  const cancelPendingScroll = () => {
+    if (rafId !== null) {
+      win.cancelAnimationFrame(rafId)
+      rafId = null
+    }
+  }
 
-    if (
-      target.closest(ARCHIVED_CONTAINER_SELECTOR)
-      && !isArchivedCharactersVisible(doc)
-      && !homeUiStore.getSnapshot().archivedVisible
-    ) {
-      const listRoot = doc.getElementById('--------Commissions--------')
-      if (listRoot?.dataset.commissionListHydrated !== 'true') {
-        const panel = doc.querySelector<HTMLElement>('[data-commission-view-panel="character"]')
-        const archivedContainer = panel?.querySelector<HTMLElement>(ARCHIVED_CONTAINER_SELECTOR)
-        if (panel && archivedContainer) {
-          archivedContainer.classList.remove('hidden')
-          panel.querySelector('[data-archived-divider="true"]')?.classList.remove('hidden')
-          panel.querySelector('[data-archived-sections-placeholder="true"]')?.classList.add('hidden')
-          panel.dataset.archivedVisibility = 'visible'
-        }
+  const expandArchivedForTarget = (hash: string) => {
+    if (!isCommissionListHydrated(doc)) {
+      const panel = doc.querySelector<HTMLElement>('[data-commission-view-panel="character"]')
+      const archivedContainer = panel?.querySelector<HTMLElement>(ARCHIVED_CONTAINER_SELECTOR)
+      if (panel && archivedContainer) {
+        archivedContainer.classList.remove('hidden')
+        panel.querySelector('[data-archived-divider="true"]')?.classList.remove('hidden')
+        panel.querySelector('[data-archived-sections-placeholder="true"]')?.classList.add('hidden')
+        panel.dataset.archivedVisibility = 'visible'
       }
       homeUiStore.setArchivedVisible(true)
       requestArchivedCharactersVisibility(win, 'visible')
+      return false
+    }
+
+    // Wait for React's post-commit DOM event before scrolling so the archived container is guaranteed unhidden.
+    pendingArchivedHash = hash
+    awaitingDomCommit = true
+    homeUiStore.setArchivedVisible(true)
+    requestArchivedCharactersVisibility(win, 'visible')
+    return true
+  }
+
+  const scrollToTarget = (hash: string, target: HTMLElement) => {
+    cancelPendingScroll()
+    setHashAnchorState(hash, 'pending', { filteredOut: false })
+
+    if (isTargetInsideCollapsedArchived(target, doc)) {
+      const waitingForReactCommit = expandArchivedForTarget(hash)
+      if (waitingForReactCommit)
+        return
     }
 
     if (isHashTargetHiddenByFilter(target)) {
+      pendingArchivedHash = null
       // Keep the hash intact (failed + filteredOut) so the filter-hidden notice can guide the user
       // instead of silently dropping the deep link or jumping to the wrong work.
       setHashAnchorState(hash, 'failed', { filteredOut: true })
       return
     }
 
-    if (rafId !== null)
-      win.cancelAnimationFrame(rafId)
     rafId = win.requestAnimationFrame(() => {
       rafId = null
+      if (win.location.hash !== hash)
+        return
       const latestTarget = getHashTarget(hash, doc)
       if (!latestTarget) {
         setHashAnchorState(hash, 'unknown', { filteredOut: false })
+        return
+      }
+      if (isTargetInsideCollapsedArchived(latestTarget, doc)) {
+        expandArchivedForTarget(hash)
         return
       }
       if (isHashTargetHiddenByFilter(latestTarget)) {
@@ -86,6 +126,7 @@ export function mountHomeHashTarget({
         return
       }
       const scrolled = deps.scrollToHashWithoutWrite(hash, doc)
+      pendingArchivedHash = null
       setHashAnchorState(hash, scrolled
         ? 'resolved'
         : 'unknown', { filteredOut: false })
@@ -93,8 +134,11 @@ export function mountHomeHashTarget({
   }
 
   const syncHashTarget = () => {
+    cancelPendingScroll()
     const hash = win.location.hash
     if (!hash) {
+      awaitingDomCommit = false
+      pendingArchivedHash = null
       resetHashAnchorState()
       return
     }
@@ -102,7 +146,9 @@ export function mountHomeHashTarget({
     setHashAnchorState(hash, 'pending', { filteredOut: false })
     const target = getHashTarget(hash, doc)
     if (!target) {
-      setHashAnchorState(hash, 'unknown', { filteredOut: false })
+      if (!awaitingDomCommit) {
+        setHashAnchorState(hash, 'unknown', { filteredOut: false })
+      }
       return
     }
     scrollToTarget(hash, target)
@@ -145,8 +191,31 @@ export function mountHomeHashTarget({
     })
   }
 
-  // Re-evaluate an active hash whenever view mode, archived visibility, or search filtering commits
-  // (e.g., clearing a filter that had hidden the explicit `#hash` target).
+  const onListDomCommitted = () => {
+    const hash = win.location.hash
+    if (!hash) {
+      awaitingDomCommit = false
+      pendingArchivedHash = null
+      return
+    }
+
+    const lifecycle = getHashAnchorLifecycle()
+    const shouldReevaluate
+      = awaitingDomCommit
+        || pendingArchivedHash === hash
+        || lifecycle?.hash !== hash
+        || lifecycle.state === 'pending'
+        || lifecycle.filteredOut
+
+    if (!shouldReevaluate)
+      return
+
+    awaitingDomCommit = false
+    syncHashTarget()
+  }
+
+  // Re-evaluate an active hash whenever view mode, archived visibility, or search filtering changes.
+  // When the React list is hydrated, wait for `home:commission-list-committed` instead of reading stale pre-commit DOM.
   const unsubStore = homeUiStore.subscribe(() => {
     const next = homeUiStore.getSnapshot()
     const changed = next.viewMode !== lastViewMode
@@ -159,13 +228,23 @@ export function mountHomeHashTarget({
     lastHasActiveSearch = next.hasActiveSearch
     lastMatchedPublicIds = next.matchedPublicIds
 
-    if (changed && win.location.hash) {
-      syncHashTarget()
+    if (!changed || !win.location.hash)
+      return
+
+    if (isCommissionListHydrated(doc)) {
+      cancelPendingScroll()
+      awaitingDomCommit = true
+      setHashAnchorState(win.location.hash, 'pending', { filteredOut: false })
+      return
     }
+
+    syncHashTarget()
   })
 
   win.addEventListener('hashchange', syncHashTarget)
   win.addEventListener('scroll', onWindowScroll, { passive: true })
+  win.addEventListener(COMMISSION_LIST_COMMITTED_EVENT, onListDomCommitted)
+  win.addEventListener(ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT, onListDomCommitted)
   doc.addEventListener('click', onDocumentClick)
   syncHashTarget()
 
@@ -173,11 +252,10 @@ export function mountHomeHashTarget({
     unsubStore()
     win.removeEventListener('hashchange', syncHashTarget)
     win.removeEventListener('scroll', onWindowScroll)
+    win.removeEventListener(COMMISSION_LIST_COMMITTED_EVENT, onListDomCommitted)
+    win.removeEventListener(ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT, onListDomCommitted)
     doc.removeEventListener('click', onDocumentClick)
-    if (rafId !== null) {
-      win.cancelAnimationFrame(rafId)
-      rafId = null
-    }
+    cancelPendingScroll()
     if (scrollRafId !== null) {
       win.cancelAnimationFrame(scrollRafId)
       scrollRafId = null
