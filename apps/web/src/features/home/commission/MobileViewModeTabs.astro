@@ -58,16 +58,31 @@ document.querySelector('[data-mobile-view-tabs="true"]')?.addEventListener('clic
     const targetUrl = new URL(link.href, window.location.href)
     if (targetUrl.origin !== window.location.origin || (targetUrl.hash && targetUrl.hash !== '#'))
       return
+    const currentQ = new URLSearchParams(window.location.search).get('q')?.trim()
+    let appendedQ = false
+    if (currentQ && !targetUrl.searchParams.get('q')?.trim()) {
+      targetUrl.searchParams.set('q', currentQ)
+      appendedQ = true
+    }
     const y = Math.max(0, Math.round(window.scrollY || 0))
     const hasSearchQuery = Boolean(targetUrl.searchParams.get('q')?.trim())
     if (y > 0 || hasSearchQuery) {
-      window.sessionStorage.setItem('home:view-switch-scroll-intent', JSON.stringify({
-        pathname: targetUrl.pathname,
-        search: targetUrl.search,
-        mode: 'preserve',
-        y,
-        createdAt: Date.now(),
-      }))
+      try {
+        window.sessionStorage.setItem('home:view-switch-scroll-intent', JSON.stringify({
+          pathname: targetUrl.pathname,
+          search: targetUrl.search,
+          mode: 'preserve',
+          y,
+          createdAt: Date.now(),
+        }))
+      }
+      catch {
+        // Storage blocked or quota exceeded: still preserve `?q=` during navigation below.
+      }
+    }
+    if (appendedQ) {
+      event.preventDefault()
+      window.location.assign(targetUrl.toString())
     }
   }
   catch {

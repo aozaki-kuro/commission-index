@@ -2,6 +2,7 @@ import type { WebLocale } from '@config/locales'
 import type { CommissionViewMode } from '@lib/navigation/homeLocation'
 import type { HomeLocaleMessages } from './homeLocale'
 import { SiteMeta } from '@config/siteMeta'
+import { HOME_LOCALE_SWITCHED_EVENT } from '@features/home/events'
 import { COMMISSION_LIST_ROOT_ID } from '@features/home/listing/listingConstants'
 import { homeUiStore, toCommissionViewMode } from '@features/home/store/homeUiStoreCore'
 import { getHomeRoutePathname, parseHomeLocation } from '@lib/navigation/homeLocation'
@@ -130,4 +131,10 @@ export function applyHomeLocaleToDocument(locale: WebLocale, doc: Document = doc
         : messages.controls.openNavigationMenu,
     )
   }
+
+  doc.defaultView?.dispatchEvent(
+    new CustomEvent(HOME_LOCALE_SWITCHED_EVENT, {
+      detail: { locale },
+    }),
+  )
 }

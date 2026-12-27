@@ -1,7 +1,12 @@
 import type { CommissionListCommittedDetail } from '@features/home/listing/listingContracts'
 import type { CommissionViewMode } from '@lib/navigation/homeLocation'
 import { SiteMeta } from '@config/siteMeta'
+import {
+  ARCHIVED_CHARACTERS_COLLAPSE_REQUEST_EVENT,
+  ARCHIVED_CHARACTERS_SHOW_REQUEST_EVENT,
+} from '@features/home/commission/archivedCharactersState'
 import { mountImageFadeIn } from '@features/home/commission/imageFadeIn'
+import { HOME_LOCALE_SWITCHED_EVENT } from '@features/home/events'
 import { mountHomeHashTarget } from '@features/home/homeHashTarget'
 import {
   mountHomeScrollRestore,
@@ -18,30 +23,51 @@ import { ANALYTICS_EVENTS } from '@lib/analytics/events'
 import { trackRybbitEvent } from '@lib/analytics/track'
 import { getHomeRoutePathname, parseHomeLocation } from '@lib/navigation/homeLocation'
 import { getHomeNavigationTransaction } from '@lib/navigation/homeNavigationTransaction'
+import { OPEN_COMMISSION_SEARCH_PANEL_EVENT } from '@lib/navigation/jumpToCommissionSearch'
 import { restoreScrollPosition } from '@lib/navigation/restoreScrollPosition'
 
 type Cleanup = () => void
 type Mount = () => Cleanup
 
-type IdleWindow = Window & {
-  requestIdleCallback?: (callback: () => void, options?: { timeout: number }) => number
-  cancelIdleCallback?: (handle: number) => void
-}
-
-const HOME_DEFERRED_MOUNT_TIMEOUT_MS = 1200
-const HOME_DEFERRED_MOUNT_FALLBACK_DELAY_MS = 180
-const HOME_DEFERRED_LOAD_FALLBACK_MS = 4500
 const EARLY_DEFERRED_TRIGGER_SELECTOR = [
   '#home-controls',
-  '#character-list',
   '#commission-search',
   '[data-mobile-hamburger]',
   '[data-mobile-hamburger-inline-toggle]',
+  '[data-mobile-keyword-trigger]',
   '[data-mobile-view-tabs]',
   '[data-load-archived-characters]',
   '[data-commission-interest-key]',
 ].join(', ')
 const INLINE_HAMBURGER_TOGGLE_SELECTOR = '[data-mobile-hamburger-inline-toggle="true"]'
+const MOBILE_HAMBURGER_ROOT_SELECTOR = '[data-mobile-hamburger="true"]'
+
+function isEditableShortcutTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof Element))
+    return false
+  return (
+    (target instanceof HTMLElement && target.isContentEditable)
+    || target.closest('input, textarea, select, [contenteditable="true"], [contenteditable=""]') !== null
+  )
+}
+
+function isGlobalSearchShortcut(event: KeyboardEvent): boolean {
+  if (event.isComposing || event.keyCode === 229)
+    return false
+  const isModK = (event.metaKey || event.ctrlKey)
+    && !event.altKey
+    && !event.shiftKey
+    && event.key.toLowerCase() === 'k'
+  if (isModK)
+    return true
+  return (
+    event.key === '/'
+    && !event.metaKey
+    && !event.ctrlKey
+    && !event.altKey
+    && !isEditableShortcutTarget(event.target)
+  )
+}
 
 export interface CommissionListHydrationHandleLike {
   dispose: () => void
@@ -68,7 +94,9 @@ interface HomePageClientDeps {
   retryCommissionListHydration: (
     options: CommissionListHydrationRequestOptions,
   ) => Promise<CommissionListHydrationHandleLike | null>
-  scheduleDeferredMount: (task: () => void) => Cleanup
+  // Optional scheduler override for tests; in production list hydration is strictly intent-driven
+  // (zero React/catalog network or hydrateRoot overhead on cold start until the visitor interacts).
+  scheduleDeferredMount?: (task: () => void) => Cleanup
 }
 
 interface MountHomePageClientOptions {
@@ -146,70 +174,6 @@ const defaultDeps: HomePageClientDeps = {
       trackInterestEvent,
       onClearSearchFilter,
     })
-  },
-  scheduleDeferredMount: (task) => {
-    const idleWindow = window as IdleWindow
-    const scheduleIdle = (): Cleanup => {
-      if (typeof idleWindow.requestIdleCallback === 'function') {
-        const handle = idleWindow.requestIdleCallback(task, {
-          timeout: HOME_DEFERRED_MOUNT_TIMEOUT_MS,
-        })
-        return () => {
-          idleWindow.cancelIdleCallback?.(handle)
-        }
-      }
-
-      const timeoutHandle = window.setTimeout(task, HOME_DEFERRED_MOUNT_FALLBACK_DELAY_MS)
-      return () => {
-        window.clearTimeout(timeoutHandle)
-      }
-    }
-
-    // Wait for the LCP priority image (or window load, with a bounded fallback) before kicking off
-    // idle list hydration + catalog fetch so React/catalog downloads never contend with the first-screen
-    // artwork; early user interaction or initial ?q= intent still cancels this wait and starts immediately.
-    if (document.readyState === 'complete') {
-      return scheduleIdle()
-    }
-
-    let cancelIdle: Cleanup | null = null
-    let loadFallbackTimer: number | null = null
-    let startedIdle = false
-    const priorityImg = document.querySelector<HTMLImageElement>('img[fetchpriority="high"]')
-
-    const startIdleOnce = () => {
-      if (startedIdle)
-        return
-      startedIdle = true
-      window.removeEventListener('load', startIdleOnce)
-      priorityImg?.removeEventListener('load', startIdleOnce)
-      priorityImg?.removeEventListener('error', startIdleOnce)
-      if (loadFallbackTimer !== null) {
-        window.clearTimeout(loadFallbackTimer)
-        loadFallbackTimer = null
-      }
-      cancelIdle = scheduleIdle()
-    }
-
-    if (priorityImg && priorityImg.complete) {
-      return scheduleIdle()
-    }
-
-    window.addEventListener('load', startIdleOnce, { once: true })
-    priorityImg?.addEventListener('load', startIdleOnce, { once: true })
-    priorityImg?.addEventListener('error', startIdleOnce, { once: true })
-    loadFallbackTimer = window.setTimeout(startIdleOnce, HOME_DEFERRED_LOAD_FALLBACK_MS)
-    return () => {
-      startedIdle = true
-      window.removeEventListener('load', startIdleOnce)
-      priorityImg?.removeEventListener('load', startIdleOnce)
-      priorityImg?.removeEventListener('error', startIdleOnce)
-      if (loadFallbackTimer !== null) {
-        window.clearTimeout(loadFallbackTimer)
-        loadFallbackTimer = null
-      }
-      cancelIdle?.()
-    }
   },
 }
 
@@ -331,9 +295,17 @@ export function mountHomePageClient({ deps: depsOverrides }: MountHomePageClient
   }
 
   const detachEarlyTriggers = () => {
+    document.removeEventListener('pointerover', onEarlyInteraction, true)
     document.removeEventListener('pointerdown', onEarlyInteraction, true)
-    document.removeEventListener('keydown', onEarlyInteraction, true)
-    document.removeEventListener('click', onEarlyInlineHamburgerClick, true)
+    document.removeEventListener('touchstart', onEarlyInteraction, true)
+    document.removeEventListener('focusin', onEarlyInteraction, true)
+    document.removeEventListener('click', onEarlyInteraction, true)
+    document.removeEventListener('keydown', onEarlyKeyDown, true)
+    window.removeEventListener(OPEN_COMMISSION_SEARCH_PANEL_EVENT, startDeferredLoad)
+    window.removeEventListener(ARCHIVED_CHARACTERS_SHOW_REQUEST_EVENT, startDeferredLoad)
+    window.removeEventListener(ARCHIVED_CHARACTERS_COLLAPSE_REQUEST_EVENT, startDeferredLoad)
+    window.removeEventListener(HOME_LOCALE_SWITCHED_EVENT, startDeferredLoad)
+    window.removeEventListener('popstate', startDeferredLoad)
   }
 
   const runListHydration = (mode: 'mount' | 'retry') => {
@@ -404,7 +376,7 @@ export function mountHomePageClient({ deps: depsOverrides }: MountHomePageClient
     })
   }
 
-  const startDeferredLoad = () => {
+  function startDeferredLoad() {
     if (disposed)
       return
 
@@ -417,17 +389,23 @@ export function mountHomePageClient({ deps: depsOverrides }: MountHomePageClient
   function onEarlyInteraction(event: Event) {
     if (!(event.target instanceof Element) || !event.target.closest(EARLY_DEFERRED_TRIGGER_SELECTOR))
       return
+    if (event.type === 'click') {
+      const inlineTrigger = event.target.closest<HTMLElement>(INLINE_HAMBURGER_TOGGLE_SELECTOR)
+      if (inlineTrigger) {
+        inlineTrigger.dataset.pendingOpen = 'true'
+      }
+    }
     startDeferredLoad()
   }
 
-  function onEarlyInlineHamburgerClick(event: Event) {
-    if (!(event.target instanceof Element))
+  function onEarlyKeyDown(event: KeyboardEvent) {
+    if (isGlobalSearchShortcut(event)) {
+      startDeferredLoad()
       return
-    const trigger = event.target.closest<HTMLElement>(INLINE_HAMBURGER_TOGGLE_SELECTOR)
-    if (!trigger)
-      return
-    trigger.dataset.pendingOpen = 'true'
-    startDeferredLoad()
+    }
+    if (event.target instanceof Element && event.target.closest(EARLY_DEFERRED_TRIGGER_SELECTOR)) {
+      startDeferredLoad()
+    }
   }
 
   try {
@@ -504,22 +482,31 @@ export function mountHomePageClient({ deps: depsOverrides }: MountHomePageClient
     })
     cleanups.push(unsubNavHead)
 
+    document.addEventListener('pointerover', onEarlyInteraction, true)
     document.addEventListener('pointerdown', onEarlyInteraction, true)
-    document.addEventListener('keydown', onEarlyInteraction, true)
-    document.addEventListener('click', onEarlyInlineHamburgerClick, true)
+    document.addEventListener('touchstart', onEarlyInteraction, { capture: true, passive: true })
+    document.addEventListener('focusin', onEarlyInteraction, true)
+    document.addEventListener('click', onEarlyInteraction, true)
+    document.addEventListener('keydown', onEarlyKeyDown, true)
+    window.addEventListener(OPEN_COMMISSION_SEARCH_PANEL_EVENT, startDeferredLoad)
+    window.addEventListener(ARCHIVED_CHARACTERS_SHOW_REQUEST_EVENT, startDeferredLoad)
+    window.addEventListener(ARCHIVED_CHARACTERS_COLLAPSE_REQUEST_EVENT, startDeferredLoad)
+    window.addEventListener(HOME_LOCALE_SWITCHED_EVENT, startDeferredLoad)
+    window.addEventListener('popstate', startDeferredLoad)
 
     const hasPendingPreHydrationIntent
       = parseHomeLocation(window.location.href).query.trim().length > 0
         || Boolean(document.documentElement.dataset.searchPendingKeyword)
         || Boolean(document.documentElement.dataset.searchPendingOpen)
         || document.querySelector<HTMLElement>(INLINE_HAMBURGER_TOGGLE_SELECTOR)?.dataset.pendingOpen === 'true'
+        || Boolean(document.querySelector<HTMLElement>(MOBILE_HAMBURGER_ROOT_SELECTOR)?.dataset.pendingOpenSource)
         || Boolean(document.querySelector('[data-commission-interest-key][data-pending-interest="true"]'))
         || Boolean(document.querySelector('[data-commission-view-panel="character"][data-archived-visibility="visible"]'))
 
     if (hasPendingPreHydrationIntent) {
       startDeferredLoad()
     }
-    else {
+    else if (deps.scheduleDeferredMount) {
       cancelDeferredMount = deps.scheduleDeferredMount(() => {
         cancelDeferredMount = null
         startDeferredLoad()

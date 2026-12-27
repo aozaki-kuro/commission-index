@@ -511,6 +511,69 @@ describe('desktopSidebarNav & sidebarDisclosureSlide', () => {
     expect(midCloseAnims[0]?.cancel).toHaveBeenCalledOnce()
   })
 
+  it('replays one-shot pre-hydration locale and archived disclosure intents once on mount', async () => {
+    const mainSections = document.createElement('div')
+    mainSections.innerHTML = `
+      <div data-commission-view-panel="character" data-archived-visibility="hidden" data-commission-view-active="true">
+        <section id="alpha"><h2 id="title-alpha">Alpha</h2></section>
+        <div data-archived-sections-container="true" class="hidden">
+          <section id="orion"><h2 id="title-orion">Orion</h2></section>
+        </div>
+      </div>
+    `
+    document.body.append(mainSections)
+
+    const showSpy = vi.fn()
+    window.addEventListener(ARCHIVED_CHARACTERS_SHOW_REQUEST_EVENT, showSpy)
+
+    document.documentElement.dataset.sidebarPendingLocaleOpen = 'true'
+    document.documentElement.dataset.sidebarPendingArchivedOpen = 'true'
+
+    await dom.render(
+      <DesktopSidebarNav
+        activeNavItems={ACTIVE_NAV_ITEMS}
+        archivedNavItems={ARCHIVED_NAV_ITEMS}
+        monthNavItems={MONTH_NAV_ITEMS}
+        locale="en"
+        localeOptions={LOCALE_OPTIONS}
+        localeSwitcherLabel="Language"
+        controls={CONTROLS}
+      />,
+    )
+
+    expect(document.documentElement.dataset.sidebarPendingLocaleOpen).toBeUndefined()
+    expect(document.documentElement.dataset.sidebarPendingArchivedOpen).toBeUndefined()
+    expect(dom.container.querySelector<HTMLButtonElement>('[data-sidebar-locale-menu] button')?.getAttribute('aria-expanded')).toBe('true')
+    expect(dom.container.querySelector<HTMLButtonElement>('[data-sidebar-archived-details="true"] [data-load-archived-characters="true"]')?.getAttribute('aria-expanded')).toBe('true')
+    expect(getHomeUiState().archivedVisible).toBe(true)
+    expect(showSpy).toHaveBeenCalledOnce()
+
+    // When pre-hydration archived expand already flipped DOM visibility, replay clears the flag without double-dispatching.
+    await dom.unmount()
+    showSpy.mockClear()
+    mainSections.querySelector<HTMLElement>('[data-commission-view-panel="character"]')!.dataset.archivedVisibility = 'visible'
+    document.documentElement.dataset.sidebarPendingArchivedOpen = 'true'
+
+    await dom.render(
+      <DesktopSidebarNav
+        activeNavItems={ACTIVE_NAV_ITEMS}
+        archivedNavItems={ARCHIVED_NAV_ITEMS}
+        monthNavItems={MONTH_NAV_ITEMS}
+        locale="en"
+        localeOptions={LOCALE_OPTIONS}
+        localeSwitcherLabel="Language"
+        controls={CONTROLS}
+      />,
+    )
+
+    expect(document.documentElement.dataset.sidebarPendingArchivedOpen).toBeUndefined()
+    expect(getHomeUiState().archivedVisible).toBe(true)
+    expect(showSpy).not.toHaveBeenCalled()
+
+    window.removeEventListener(ARCHIVED_CHARACTERS_SHOW_REQUEST_EVENT, showSpy)
+    mainSections.remove()
+  })
+
   it('renders SSR landmark markup cleanly without browser globals', () => {
     const html = renderToStaticMarkup(
       <DesktopSidebarNav

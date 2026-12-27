@@ -5,7 +5,7 @@ import type { UnpublishedInterestTrackProperties } from './interestStore'
 import type { CommissionDisplayModel, HomeDisplayCatalog, ListingViewMode } from './listingContracts'
 import { getHomeLocaleMessages, normalizeHomeLocale } from '@features/home/i18n/homeLocale'
 import { homeUiStore } from '@features/home/store/homeUiStoreCore'
-import { createElement } from 'react'
+import { createElement, startTransition } from 'react'
 import { hydrateRoot } from 'react-dom/client'
 import { CommissionListView } from './CommissionListView'
 import {
@@ -552,30 +552,46 @@ export async function mountCommissionListHydration(
   }
 
   try {
-    root = hydrateRoot(
-      container,
-      createElement(CommissionListView, {
-        catalog: rawCatalog,
-        initialLocale: snapshot.initialLocale,
-        initialViewMode: snapshot.initialViewMode,
-        initialArchivedVisible: snapshot.initialArchivedVisible,
-        initialLocaleMessages,
-        initialLoadedPublicIds: snapshot.initialLoadedPublicIds,
-        initialDomRecordedInterestKeys: snapshot.initialDomRecordedInterestKeys,
-        initialPendingInterestKeys: snapshot.initialPendingInterestKeys,
-        initialMemoryPendingInterestKeys: snapshot.initialMemoryPendingInterestKeys,
-        initialTrackedInterestKeys: snapshot.initialTrackedInterestKeys,
-        store,
-        win,
-        trackInterestEvent,
-        onClearSearchFilter,
-        onArchivedVisibilityChange,
-        onHydrationCommitted: handleHydrationCommitted,
-      }),
-      {
-        onRecoverableError: handleRecoverableError,
-      },
-    )
+    let syncHydrateError: unknown = null
+    let hasSyncHydrateError = false
+    startTransition(() => {
+      try {
+        root = hydrateRoot(
+          container,
+          createElement(CommissionListView, {
+            catalog: rawCatalog,
+            initialLocale: snapshot.initialLocale,
+            initialViewMode: snapshot.initialViewMode,
+            initialArchivedVisible: snapshot.initialArchivedVisible,
+            initialLocaleMessages,
+            initialLoadedPublicIds: snapshot.initialLoadedPublicIds,
+            initialDomRecordedInterestKeys: snapshot.initialDomRecordedInterestKeys,
+            initialPendingInterestKeys: snapshot.initialPendingInterestKeys,
+            initialMemoryPendingInterestKeys: snapshot.initialMemoryPendingInterestKeys,
+            initialTrackedInterestKeys: snapshot.initialTrackedInterestKeys,
+            store,
+            win,
+            trackInterestEvent,
+            onClearSearchFilter,
+            onArchivedVisibilityChange,
+            onHydrationCommitted: handleHydrationCommitted,
+          }),
+          {
+            onRecoverableError: handleRecoverableError,
+          },
+        )
+      }
+      catch (error) {
+        hasSyncHydrateError = true
+        syncHydrateError = error
+      }
+    })
+    if (hasSyncHydrateError) {
+      throw syncHydrateError
+    }
+    if (!root) {
+      throw new Error('hydrateRoot did not return a React root')
+    }
   }
   catch (error) {
     detachExternalAbort()

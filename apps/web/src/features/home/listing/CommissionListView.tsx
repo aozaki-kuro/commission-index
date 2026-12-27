@@ -3,6 +3,7 @@ import type { HomeLocaleMessages } from '@features/home/i18n/homeLocale'
 import type { HomeUiState, HomeUiStore } from '@features/home/store/homeUiStoreCore'
 import type { UnpublishedInterestTrackProperties } from './interestStore'
 import type { CommissionListCommittedDetail, HomeDisplayCatalog, ListingViewMode } from './listingContracts'
+import { Button } from '@commission-index/ui/button'
 import {
   ARCHIVED_CHARACTERS_COLLAPSE_REQUEST_EVENT,
   ARCHIVED_CHARACTERS_COLLAPSED_EVENT,
@@ -439,15 +440,17 @@ export function CommissionListView({
           className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-gray-200 bg-gray-50 px-4 py-3 text-sm text-gray-700 dark:border-gray-800 dark:bg-gray-900 dark:text-gray-200"
         >
           <span>{hiddenHashCopy.message}</span>
-          <button
+          <Button
             type="button"
+            variant="unstyled"
+            size="none"
             data-clear-filter-for-hash="true"
             data-link-style="true"
             onClick={handleClearFilterForHash}
             className="shrink-0 border-0 bg-transparent p-0 text-sm font-medium text-gray-900 dark:text-gray-100"
           >
             {hiddenHashCopy.clearActionLabel}
-          </button>
+          </Button>
         </div>
       )
     : null

@@ -3,6 +3,7 @@ import type { CommissionViewMode } from '@features/home/commission/viewModeState
 import type { HomeLocaleMessages, HomeLocaleOption } from '@features/home/i18n/homeLocale'
 import type { CharacterNavItem } from '@lib/characters/nav'
 import type { MouseEvent as ReactMouseEvent, ReactNode } from 'react'
+import { Button } from '@commission-index/ui/button'
 import { cn } from '@commission-index/ui/cn'
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from '@commission-index/ui/collapsible'
 import { normalizeWebLocale } from '@config/locales'
@@ -542,7 +543,23 @@ export function DesktopSidebarNav({
 
     // Sync initial URL/DOM state on client mount (snaps without triggering mount-time slide).
     setHomeViewMode(toStoreViewMode(readCommissionViewMode(window)))
-    setArchivedVisible(isArchivedCharactersVisible(document))
+    const initialArchivedVisible = isArchivedCharactersVisible(document)
+    setArchivedVisible(initialArchivedVisible)
+
+    // Replay one-shot disclosure clicks captured by DesktopSidebarNav.astro before hydration.
+    const htmlDataset = document.documentElement.dataset
+    if (htmlDataset.sidebarPendingLocaleOpen === 'true') {
+      delete htmlDataset.sidebarPendingLocaleOpen
+      preloadHomeLocaleSwitch()
+      setLocaleMenuOpen(true)
+    }
+    if (htmlDataset.sidebarPendingArchivedOpen === 'true') {
+      delete htmlDataset.sidebarPendingArchivedOpen
+      if (!initialArchivedVisible) {
+        setArchivedVisible(true)
+        requestArchivedCharactersVisibility(window, 'visible')
+      }
+    }
 
     const abortController = new AbortController()
     abortControllerRef.current = abortController
@@ -1003,8 +1020,10 @@ export function DesktopSidebarNav({
 
         <div className="pointer-events-none fixed bottom-8 left-[calc(50%+22rem)] z-20 hidden w-[min(calc(50%-22.5rem),13.625rem)] lg:block">
           <div className="pl-[clamp(1rem,calc(50vw-31rem),3rem)]">
-            <button
+            <Button
               type="button"
+              variant="unstyled"
+              size="none"
               data-sidebar-back-to-top-button="true"
               aria-label={activeControls.backToTop}
               title={activeControls.backToTop}
@@ -1024,7 +1043,7 @@ export function DesktopSidebarNav({
             >
               <IconChevronUp stroke={1.8} className="size-5" aria-hidden="true" />
               <span className="sr-only">{activeControls.backToTop}</span>
-            </button>
+            </Button>
           </div>
         </div>
       </aside>

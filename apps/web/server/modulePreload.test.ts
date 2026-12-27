@@ -63,4 +63,58 @@ describe('modulePreload', () => {
     const html = '<!doctype html><html><head></head><body><script type="module">1</script></body></html>'
     expect(injectModulePreloadsIntoHtml(html, () => ['./ignored.js'])).toBe(html)
   })
+
+  it('inserts modulepreloads right after the early image preload ahead of inline styles', () => {
+    const html = [
+      '<!doctype html><html><head>',
+      '<meta charset="utf-8">',
+      '<link rel="preload" as="image" href="/_astro/hero.webp" fetchpriority="high">',
+      '<style>body{margin:0}</style>',
+      '</head><body>',
+      '<script type="module" src="/_astro/entry.aaaa.js"></script>',
+      '</body></html>',
+    ].join('')
+
+    const result = injectModulePreloadsIntoHtml(
+      html,
+      asset => asset === '/_astro/entry.aaaa.js'
+        ? ['./chunk.bbbb.js']
+        : [],
+    )
+
+    expect(result).toBe([
+      '<!doctype html><html><head>',
+      '<meta charset="utf-8">',
+      '<link rel="preload" as="image" href="/_astro/hero.webp" fetchpriority="high">',
+      '<link rel="modulepreload" href="/_astro/entry.aaaa.js">',
+      '<link rel="modulepreload" href="/_astro/chunk.bbbb.js">',
+      '<style>body{margin:0}</style>',
+      '</head><body>',
+      '<script type="module" src="/_astro/entry.aaaa.js"></script>',
+      '</body></html>',
+    ].join(''))
+  })
+
+  it('falls back to inserting before </head> when no image preload link exists', () => {
+    const html = [
+      '<!doctype html><html><head>',
+      '<link rel="preload" as="font" href="/_astro/font.woff2">',
+      '<style>body{margin:0}</style>',
+      '</head><body>',
+      '<script type="module" src="/_astro/entry.aaaa.js"></script>',
+      '</body></html>',
+    ].join('')
+
+    const result = injectModulePreloadsIntoHtml(html, () => [])
+
+    expect(result).toBe([
+      '<!doctype html><html><head>',
+      '<link rel="preload" as="font" href="/_astro/font.woff2">',
+      '<style>body{margin:0}</style>',
+      '<link rel="modulepreload" href="/_astro/entry.aaaa.js">',
+      '</head><body>',
+      '<script type="module" src="/_astro/entry.aaaa.js"></script>',
+      '</body></html>',
+    ].join(''))
+  })
 })

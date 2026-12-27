@@ -1,5 +1,6 @@
 import type { HomeLocaleMessages } from '@features/home/i18n/homeLocale'
 import type { ReactNode } from 'react'
+import { Button } from '@commission-index/ui/button'
 import { memo } from 'react'
 
 export interface ArchivedDisclosureProps {
@@ -43,8 +44,10 @@ function ArchivedDisclosureBase({
             {controls.archivedCharactersCollapsedHint}
           </p>
 
-          <button
+          <Button
             type="button"
+            variant="unstyled"
+            size="none"
             data-load-archived-characters="true"
             onClick={onShowArchived}
             className="group mt-5 inline-flex items-center gap-1.5 rounded-sm border-0 bg-transparent p-0 text-sm text-gray-600 transition-opacity hover:opacity-70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gray-500 dark:text-gray-300 dark:focus-visible:outline-gray-400"
@@ -66,7 +69,7 @@ function ArchivedDisclosureBase({
             <span>
               {controls.loadArchivedCharacters}
             </span>
-          </button>
+          </Button>
         </div>
       </div>
       <div

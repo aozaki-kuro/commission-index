@@ -2,10 +2,11 @@ import type { DragHandleProps } from '../hooks/useNativeDragReorder'
 import { dedupeKeywords, MAX_FEATURED_KEYWORDS, normalizeKeyword, normalizeKeywordKey } from '@commission-index/domain'
 import { Badge } from '@commission-index/ui/badge'
 import { Button } from '@commission-index/ui/button'
-import { Field, FieldLabel } from '@commission-index/ui/field'
+import { Field, FieldLabel, FieldSet } from '@commission-index/ui/field'
 import { Input } from '@commission-index/ui/input'
 import { Separator } from '@commission-index/ui/separator'
 import { Skeleton } from '@commission-index/ui/skeleton'
+import { Toggle } from '@commission-index/ui/toggle'
 import { IconArrowDown, IconArrowUp, IconGripHorizontal, IconX } from '@tabler/icons-react'
 import { useActionState, useCallback, useDeferredValue, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { arrayMove, useNativeDragReorder } from '../hooks/useNativeDragReorder'
@@ -226,7 +227,7 @@ export function AdminSuggestionDashboard({ featuredKeywords, keywordOptions, isR
             : '— / 6 selected'}
         </Badge>
       </header>
-      <fieldset disabled={disabled} aria-busy={!isReady && isLoading} className="min-w-0 space-y-6">
+      <FieldSet disabled={disabled} aria-busy={!isReady && isLoading} className="min-w-0 gap-6">
         <div className="grid min-w-0 gap-8 @min-[48rem]/workspace:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
           <section className="min-w-0 space-y-3" aria-labelledby="suggestion-order-title">
             <div className="space-y-3" {...containerProps}>
@@ -307,22 +308,19 @@ export function AdminSuggestionDashboard({ featuredKeywords, keywordOptions, isR
                           {filteredOptions.map((keyword) => {
                             const isSelected = selectedKeySet.has(normalizeKeywordKey(keyword))
                             return (
-                              <Button
+                              <Toggle
                                 key={keyword}
-                                type="button"
-                                variant={isSelected
-                                  ? 'default'
-                                  : 'outline'}
+                                variant="outline"
                                 size="sm"
-                                aria-pressed={isSelected}
-                                onClick={() => isSelected
+                                pressed={isSelected}
+                                onPressedChange={() => isSelected
                                   ? removeKeyword(keyword)
                                   : addKeyword(keyword)}
                                 disabled={!isSelected && !canAddMore}
                                 className="h-auto min-h-8 max-w-full py-1.5 text-left whitespace-normal break-words pointer-coarse:min-h-11"
                               >
                                 {keyword}
-                              </Button>
+                              </Toggle>
                             )
                           })}
                         </div>
@@ -353,7 +351,7 @@ export function AdminSuggestionDashboard({ featuredKeywords, keywordOptions, isR
             </Field>
           </section>
         </div>
-      </fieldset>
+      </FieldSet>
       <footer className="flex flex-wrap items-center justify-between gap-4 border-t border-gray-200 pt-5 dark:border-gray-800">
         <div className="space-y-1">
           <p className="text-sm font-medium text-gray-700 dark:text-gray-200" aria-live="polite">{selection.dirty ? 'Unsaved changes' : 'Saved selection'}</p>

@@ -1,6 +1,5 @@
 import type { AliasSuggestionItem } from '@commission-index/domain'
-import { Button, buttonVariants } from '@commission-index/ui/button'
-import { cn } from '@commission-index/ui/cn'
+import { Button } from '@commission-index/ui/button'
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from '@commission-index/ui/popover'
 import { Spinner } from '@commission-index/ui/spinner'
 import { IconRefresh, IconSparkles } from '@tabler/icons-react'
@@ -45,15 +44,14 @@ export function AliasSuggestionPopover({
       }}
     >
       <PopoverTrigger
-        type="button"
+        render={<Button type="button" variant="outline" size="icon" className="relative" />}
         disabled={disabled || isSuggesting}
         aria-busy={isSuggesting}
         aria-label={`Suggest alias for ${term}`}
         title={`Suggest alias for ${term}`}
-        className={cn(buttonVariants({ variant: 'outline', size: 'icon' }), 'relative')}
       >
         {isSuggesting
-          ? <Spinner className="size-4 motion-reduce:animate-none" />
+          ? <Spinner className="size-4" />
           : <IconSparkles className="size-4" stroke={1.8} aria-hidden="true" />}
         {suggestion && !isOpen && (
           <span className="pointer-events-none absolute top-1.5 right-1.5 size-1.5 rounded-full bg-amber-600 dark:bg-amber-400">

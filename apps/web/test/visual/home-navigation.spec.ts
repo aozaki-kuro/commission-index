@@ -169,17 +169,18 @@ test.describe('desktop deep links and sidebar', () => {
 
     await page.goto('/', { waitUntil: 'domcontentloaded' })
     await expectFixtureData(page)
-    await catalogRequested
 
     const root = page.locator('#--------Commissions--------')
     await expect(root).not.toHaveAttribute('data-commission-list-hydrated', 'true')
 
-    // Exercise an unrecorded interest button and the archived expand trigger before catalog hydration resolves.
+    // Exercise an unrecorded interest button to trigger lazy catalog loading, then expand archived before it resolves.
     const earlyInterestButton = page.locator('button[data-commission-interest-key]:not([disabled]):visible').first()
     await expect(earlyInterestButton).toBeVisible()
     const earlyInterestKey = await earlyInterestButton.getAttribute('data-commission-interest-key')
     expect(earlyInterestKey).toBeTruthy()
     await earlyInterestButton.click()
+    await catalogRequested
+    await expect(root).not.toHaveAttribute('data-commission-list-hydrated', 'true')
 
     await expandArchived(page)
 
@@ -217,14 +218,16 @@ test.describe('desktop deep links and sidebar', () => {
     await page.goto('/')
     await expectFixtureData(page)
     const root = page.locator('#--------Commissions--------')
+    const timelineLink = page.locator('a[data-view-mode="timeline"]:visible').first()
+    await expect(timelineLink).toBeVisible()
+    // Hovering a sidebar trigger wakes lazy list hydration without navigating so we can verify the 404 fallback.
+    await timelineLink.hover()
     await expect(root).toHaveAttribute('data-commission-list-hydrated', 'failed')
 
     const initialEntryCount = await page.locator('[data-commission-entry="true"]').count()
     expect(initialEntryCount).toBeGreaterThan(0)
 
     // Native <a href> view switch to /timeline/ must still work when catalog hydration fails.
-    const timelineLink = page.locator('a[data-view-mode="timeline"]:visible').first()
-    await expect(timelineLink).toBeVisible()
     await Promise.all([
       page.waitForURL(url => url.pathname === '/timeline/'),
       timelineLink.click(),
@@ -240,11 +243,13 @@ test.describe('desktop deep links and sidebar', () => {
     await page.goto('/')
     await expectFixtureData(page)
     const root = page.locator('#--------Commissions--------')
-    await expect(root).toHaveAttribute('data-commission-list-hydrated', 'true')
-
     const dateToggle = page.locator('[data-sidebar-view-mode-toggle="true"][data-view-mode="timeline"]')
     const charToggle = page.locator('[data-sidebar-view-mode-toggle="true"][data-view-mode="character"]')
     const searchRoot = page.locator('#commission-search')
+    // Hovering the sidebar toggle wakes both DesktopSidebarNavIsland and lazy list hydration.
+    await dateToggle.hover()
+    await expect(page.locator('#home-controls')).toHaveAttribute('data-sidebar-nav-ready', 'true')
+    await expect(root).toHaveAttribute('data-commission-list-hydrated', 'true')
 
     // 1. Shallow scroll (shared chrome + list top still visible): switching Character <-> Date has <= 1px drift.
     const shallowY = await page.evaluate(() => {
@@ -340,6 +345,36 @@ test.describe('desktop deep links and sidebar', () => {
     await expect.poll(async () => Math.abs((await page.evaluate(() => window.scrollY)) - scrollBeforeReload)).toBeLessThanOrEqual(40)
     expect(await page.evaluate(() => window.sessionStorage.getItem('home:view-switch-scroll-intent'))).toBeNull()
   })
+
+  test('preserves ?q= on pre-hydration desktop sidebar click even when sessionStorage.setItem throws', async ({ page }) => {
+    let blockSidebarJs = true
+    await page.route('**/*DesktopSidebarNavIsland*', route =>
+      blockSidebarJs
+        ? route.abort()
+        : route.continue())
+
+    await page.addInitScript(() => {
+      const origSetItem = Storage.prototype.setItem
+      Storage.prototype.setItem = function setItem(this: Storage, key: string, value: string) {
+        if (this === window.sessionStorage) {
+          throw new DOMException('Blocked', 'SecurityError')
+        }
+        return origSetItem.call(this, key, value)
+      }
+    })
+
+    await page.goto('/?q=test')
+    await expectFixtureData(page)
+    await expect(page.locator('#home-controls')).not.toHaveAttribute('data-sidebar-nav-ready', 'true')
+
+    blockSidebarJs = false
+    const dateToggle = page.locator('#home-controls a[data-sidebar-view-mode-toggle="true"][data-view-mode="timeline"]')
+    await Promise.all([
+      page.waitForURL(url => url.pathname === '/timeline/' && url.search === '?q=test'),
+      dateToggle.click(),
+    ])
+    await expect(page.locator('[data-commission-view-panel="timeline"]')).toBeVisible()
+  })
 })
 
 test.describe('mobile navigation and restore', () => {
@@ -428,12 +463,14 @@ test.describe('mobile navigation and restore', () => {
     await page.goto('/')
     await expectFixtureData(page)
     const root = page.locator('#--------Commissions--------')
-    await expect(root).toHaveAttribute('data-commission-list-hydrated', 'true')
-
     const tabsWrap = page.locator('[data-mobile-view-tabs="true"]')
     const dateTab = tabsWrap.locator('[data-view-mode="timeline"]')
     const charTab = tabsWrap.locator('[data-view-mode="character"]')
     const searchRoot = page.locator('#commission-search')
+    // Focusing a tab wakes both MobileViewModeTabsIsland and lazy list hydration without navigating.
+    await dateTab.focus()
+    await expect(page.locator('[data-mobile-view-tabs="true"] astro-island')).not.toHaveAttribute('ssr')
+    await expect(root).toHaveAttribute('data-commission-list-hydrated', 'true')
 
     // 1. Scroll so the inline tabs sit near the upper third of the viewport, then toggle Date <-> Chara.
     const tabsScrollY = await page.evaluate(() => {
@@ -490,10 +527,11 @@ test.describe('mobile navigation and restore', () => {
 
     await page.goto('/')
     await expectFixtureData(page)
-    await expect(page.locator('#--------Commissions--------')).toHaveAttribute('data-commission-list-hydrated', 'failed')
-
     const tabsWrap = page.locator('[data-mobile-view-tabs="true"]')
     const dateTab = tabsWrap.locator('[data-view-mode="timeline"]')
+    // Focusing the tab wakes lazy list hydration without navigating so we can verify the 404 fallback.
+    await dateTab.focus()
+    await expect(page.locator('#--------Commissions--------')).toHaveAttribute('data-commission-list-hydrated', 'failed')
 
     const tabsScrollY = await page.evaluate(() => {
       const tabs = document.querySelector<HTMLElement>('[data-mobile-view-tabs="true"]')!
@@ -522,6 +560,12 @@ test.describe('age gate first-visit handoff', () => {
       locale: 'en-US',
     })
     const page = await context.newPage()
+    const unexpectedRequests: string[] = []
+    page.on('request', (request) => {
+      if (/SearchSpotlightIsland|home-display-catalog/i.test(request.url())) {
+        unexpectedRequests.push(request.url())
+      }
+    })
 
     try {
       await page.addInitScript(() => {
@@ -647,6 +691,7 @@ test.describe('age gate first-visit handoff', () => {
       await expect(page.locator('[data-age-gate-root]')).toHaveCount(0)
       expect(await page.evaluate(() => document.documentElement.dataset.ageGateAdopted ?? null)).toBeNull()
       expect(await page.evaluate(() => document.documentElement.dataset.ageGateOpen ?? null)).toBe('false')
+      expect(unexpectedRequests).toEqual([])
     }
     finally {
       await context.close()

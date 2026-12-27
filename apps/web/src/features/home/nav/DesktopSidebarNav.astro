@@ -52,8 +52,8 @@ const sidebarControls = {
   controls={sidebarControls}
   emptySectionIds={emptySectionIds}
 />
-{/* Block pre-hydration view-switch clicks while the age gate is open; otherwise record a one-shot
-    scroll intent before native navigation when clicked prior to DesktopSidebarNavIsland hydration. */}
+{/* Block pre-hydration view-switch/disclosure clicks while the age gate is open; otherwise preserve
+    `?q=` + scroll intent on view links and record one-shot disclosure intents before hydration. */}
 <script is:inline>
 document.getElementById('home-controls')?.addEventListener('click', (event) => {
   if (document.documentElement.dataset.ageGateOpen === 'true') {
@@ -65,15 +65,28 @@ document.getElementById('home-controls')?.addEventListener('click', (event) => {
     return
   if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
     return
-  const link = event.target instanceof Element
-    ? event.target.closest('a[data-sidebar-view-mode-toggle="true"]')
+  const target = event.target instanceof Element
+    ? event.target
     : null
+  if (!target)
+    return
+  if (target.closest('[data-sidebar-locale-menu] button, [data-sidebar-locale-menu] [data-slot="collapsible-trigger"]')) {
+    document.documentElement.dataset.sidebarPendingLocaleOpen = 'true'
+    return
+  }
+  const link = target.closest('a[data-sidebar-view-mode-toggle="true"]')
   if (!(link instanceof HTMLAnchorElement))
     return
   try {
     const targetUrl = new URL(link.href, window.location.href)
     if (targetUrl.origin !== window.location.origin || (targetUrl.hash && targetUrl.hash !== '#'))
       return
+    const currentQ = new URLSearchParams(window.location.search).get('q')?.trim()
+    let appendedQ = false
+    if (currentQ && !targetUrl.searchParams.get('q')?.trim()) {
+      targetUrl.searchParams.set('q', currentQ)
+      appendedQ = true
+    }
     const currentScrollY = Math.max(0, Math.round(window.scrollY || 0))
     const listRoot = document.getElementById('--------Commissions--------')
     const listRect = listRoot?.getBoundingClientRect()
@@ -100,18 +113,45 @@ document.getElementById('home-controls')?.addEventListener('click', (event) => {
     }
     const hasSearchQuery = Boolean(targetUrl.searchParams.get('q')?.trim())
     if (mode === 'list-entry' || y > 0 || hasSearchQuery) {
-      window.sessionStorage.setItem('home:view-switch-scroll-intent', JSON.stringify({
-        pathname: targetUrl.pathname,
-        search: targetUrl.search,
-        mode,
-        y,
-        createdAt: Date.now(),
-      }))
+      try {
+        window.sessionStorage.setItem('home:view-switch-scroll-intent', JSON.stringify({
+          pathname: targetUrl.pathname,
+          search: targetUrl.search,
+          mode,
+          y,
+          createdAt: Date.now(),
+        }))
+      }
+      catch {
+        // Storage blocked or quota exceeded: still preserve `?q=` during navigation below.
+      }
+    }
+    if (appendedQ) {
+      event.preventDefault()
+      window.location.assign(targetUrl.toString())
     }
   }
   catch {
     // Storage blocked or malformed URL: fall back cleanly to native navigation.
   }
+})
+document.getElementById('character-list')?.addEventListener('click', (event) => {
+  if (document.documentElement.dataset.ageGateOpen === 'true') {
+    event.preventDefault()
+    return
+  }
+  const controlsRoot = document.getElementById('home-controls')
+  if (controlsRoot?.dataset.sidebarNavReady === 'true')
+    return
+  if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
+    return
+  const trigger = event.target instanceof Element
+    ? event.target.closest('[data-sidebar-archived-details="true"] [data-load-archived-characters="true"]')
+    : null
+  if (!trigger)
+    return
+  document.documentElement.dataset.sidebarPendingArchivedOpen = 'true'
+  window.dispatchEvent(new Event('home:archived-show-request'))
 })
 </script>
 
