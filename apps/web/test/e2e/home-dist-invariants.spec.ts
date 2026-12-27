@@ -341,13 +341,19 @@ test.describe('production dist routing, 7-anchor matrix, races, storage-blocked,
       const existsOnTimeline = await page.locator(`[id="${discovered.archivedEntryId}"]`).count()
       if (existsOnTimeline > 0) {
         await expectElementInViewport(page, `[id="${discovered.archivedEntryId}"]`, 'timeline copy of archived entry')
-        const characterViewLink = page.locator('a[data-view-mode="character"]:visible').first()
-        if (await characterViewLink.count() > 0) {
-          await characterViewLink.click()
-          await expect(page.locator('[data-commission-view-panel="character"]')).toBeVisible()
-          await expect(page.locator('[data-commission-view-panel="character"]')).toHaveAttribute('data-archived-visibility', 'visible')
-          await expectElementInViewport(page, `[id="${discovered.archivedEntryId}"]`, 'cross-view archived target')
+        const desktopViewLink = page.locator('[data-sidebar-view-mode-toggle="true"][data-view-mode="character"]:visible').first()
+        if (await desktopViewLink.count() > 0) {
+          await desktopViewLink.click()
         }
+        else {
+          // On mobile viewports, use the fixed floating hamburger menu so switching views does not
+          // scroll back to the top tabs and legitimately trigger offscreen hash cleanup first.
+          await page.locator('[data-mobile-hamburger-toggle="true"]').click()
+          await page.locator('#mobile-character-menu a[data-view-mode="character"]').first().click()
+        }
+        await expect(page.locator('[data-commission-view-panel="character"]')).toBeVisible()
+        await expect(page.locator('[data-commission-view-panel="character"]')).toHaveAttribute('data-archived-visibility', 'visible')
+        await expectElementInViewport(page, `[id="${discovered.archivedEntryId}"]`, 'cross-view archived target')
       }
     }
 
