@@ -1145,4 +1145,46 @@ describe('searchSpotlightIsland', () => {
     expect(getHomeUiState().searchIndexStatus).toBe('ready')
     expect(document.querySelector('[data-search-index-error="true"]')).toBeNull()
   })
+
+  it('preserves uncommitted input on hash-only popstate after debounced ?q= sync and tracks archived collapse accurately', async () => {
+    mountCommissionsListingDom()
+    await dom.render(<SearchSpotlightIsland {...DEFAULT_PROPS} />)
+    await flushFrames()
+
+    await act(async () => {
+      document.getElementById('search-browse-trigger')!.click()
+    })
+    await flushFrames()
+
+    const input = document.getElementById('commission-search-input') as HTMLInputElement
+    // 1. Type 'Sum' and wait for debounced ?q=Sum to commit to URL.
+    await act(async () => {
+      setNativeInputValue(input, 'Sum')
+    })
+    await flushFrames()
+    expect(new URLSearchParams(window.location.search).get('q')).toBe('Sum')
+
+    // 2. Type uncommitted 'Summer' (before debounce commits to URL), then receive a hash-only popstate.
+    await act(async () => {
+      setNativeInputValue(input, 'Summer')
+    })
+    window.history.replaceState(null, '', '/?q=Sum#alpha')
+    await act(async () => {
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    })
+    await flushFrames()
+    // Uncommitted 'Summer' must survive the hash-only popstate instead of reverting to 'Sum'.
+    expect(input.value).toBe('Summer')
+
+    // 3. Collapsing archived via event updates panelState even before store updates.
+    document.querySelector<HTMLElement>('[data-commission-view-panel="character"]')!.dataset.archivedVisibility = 'hidden'
+    await act(async () => {
+      setNativeInputValue(input, 'Rai')
+      window.dispatchEvent(new CustomEvent(ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT, {
+        detail: { visibility: 'hidden' },
+      }))
+    })
+    await flushFrames()
+    expect(getHomeUiState().hiddenArchivedMatchedCount).toBe(1)
+  })
 })

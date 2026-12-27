@@ -9,6 +9,7 @@ import { ANALYTICS_EVENTS } from '@lib/analytics/events'
 import { trackRybbitEvent } from '@lib/analytics/track'
 import { getHomeRoutePathname } from '@lib/navigation/homeLocation'
 import { getHomeNavigationTransaction } from '@lib/navigation/homeNavigationTransaction'
+import { restoreScrollPosition } from '@lib/navigation/restoreScrollPosition'
 
 type Cleanup = () => void
 type Mount = () => Cleanup
@@ -47,6 +48,7 @@ interface HomePageClientDeps {
   mountHomeHashTarget: Mount
   mountHomeScrollRestore: Mount
   mountImageFadeIn: Mount
+  restoreScrollPosition: (win: Window, position: { x: number, y: number }) => void
   // Dynamic chunk for vanilla deferred mounts (kept out of eager entry).
   loadDeferredMounts: () => Promise<Record<DeferredMountName, Mount>>
   // Dynamic chunk for React list hydration (kept strictly out of critical modulepreload).
@@ -101,6 +103,7 @@ const defaultDeps: HomePageClientDeps = {
   mountHomeHashTarget: () => mountHomeHashTarget(),
   mountHomeScrollRestore: () => mountHomeScrollRestore(),
   mountImageFadeIn: () => mountImageFadeIn(),
+  restoreScrollPosition,
   loadDeferredMounts: () => import('@features/home/homePageDeferredMounts').then(module => module.deferredMounts),
   loadCommissionListHydration: async ({
     container,
@@ -146,6 +149,14 @@ export function mountHomePageClient({ deps: depsOverrides }: MountHomePageClient
   let deferredMounted = false
   let listHydrationStarted = false
   let imageFadeInCleanup: Cleanup | null = null
+  let viewScrollRafId: number | null = null
+
+  const cancelPendingViewScroll = () => {
+    if (viewScrollRafId !== null) {
+      window.cancelAnimationFrame(viewScrollRafId)
+      viewScrollRafId = null
+    }
+  }
 
   const disposeImageFadeInOnce = () => {
     const cleanup = imageFadeInCleanup
@@ -154,6 +165,7 @@ export function mountHomePageClient({ deps: depsOverrides }: MountHomePageClient
   }
 
   const cleanupAll = () => {
+    cancelPendingViewScroll()
     disposeImageFadeInOnce()
     while (cleanups.length > 0) {
       cleanups.pop()?.()
@@ -258,10 +270,29 @@ export function mountHomePageClient({ deps: depsOverrides }: MountHomePageClient
     )
     imageFadeInCleanup = deps.mountImageFadeIn()
 
-    // Keep head metadata (<title>, canonical, og:url) accurate on in-place view switches & popstate.
+    // Keep head metadata (<title>, canonical, og:url) accurate and restore target view scrollY
+    // on in-place view switches & view-changing popstate (never touching scroll on locale/bfcache).
     const unsubNavHead = getHomeNavigationTransaction().subscribe((event) => {
       if (event.viewChanged || event.reason === 'view' || event.reason === 'popstate') {
         syncHeadMetadataForView(event.location.locale, event.location.viewMode, document)
+      }
+
+      if (
+        (event.reason === 'view' || (event.reason === 'popstate' && event.viewChanged))
+        && !event.location.hash
+        && event.restoreScrollY !== null
+      ) {
+        cancelPendingViewScroll()
+        const targetY = event.restoreScrollY
+        viewScrollRafId = window.requestAnimationFrame(() => {
+          viewScrollRafId = null
+          if (disposed)
+            return
+          deps.restoreScrollPosition(window, { x: window.scrollX, y: targetY })
+        })
+      }
+      else if (event.reason === 'view' || event.reason === 'popstate') {
+        cancelPendingViewScroll()
       }
     })
     cleanups.push(unsubNavHead)

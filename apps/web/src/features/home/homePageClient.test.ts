@@ -160,6 +160,42 @@ describe('mountHomePageClient', () => {
     cleanup()
   })
 
+  it('restores target view scrollY on in-place view switch and leaves scroll untouched on locale switch', () => {
+    const restoreScrollSpy = vi.fn()
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      cb(0)
+      return 1
+    })
+    vi.stubGlobal('scrollY', 4000)
+
+    const { deps } = createMockMounts()
+    const cleanup = mountHomePageClient({
+      deps: {
+        ...deps,
+        restoreScrollPosition: restoreScrollSpy,
+        loadDeferredMounts: vi.fn(async () => deps.deferredMounts),
+        scheduleDeferredMount: () => () => {},
+      },
+    })
+
+    // Switching from Character (y=4000) to Timeline (no saved scrollY) restores y=0.
+    getHomeNavigationTransaction().commitViewSwitch('timeline')
+    expect(restoreScrollSpy).toHaveBeenCalledWith(window, { x: 0, y: 0 })
+
+    // Switching locale must NOT touch scroll position.
+    restoreScrollSpy.mockClear()
+    getHomeNavigationTransaction().commitLocaleSwitch('ja')
+    expect(restoreScrollSpy).not.toHaveBeenCalled()
+
+    // Switching back to Character restores saved y=4000.
+    vi.stubGlobal('scrollY', 250)
+    getHomeNavigationTransaction().commitViewSwitch('character')
+    expect(restoreScrollSpy).toHaveBeenCalledWith(window, { x: 0, y: 4000 })
+
+    cleanup()
+    vi.restoreAllMocks()
+  })
+
   it('queues early inline hamburger clicks and skips idle delay when pre-mount pendingOpen is already set', async () => {
     document.body.innerHTML = '<button id="inline-menu" data-mobile-hamburger-inline-toggle="true" type="button">Menu</button>'
     const first = createMockMounts()

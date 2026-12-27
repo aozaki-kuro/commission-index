@@ -1366,10 +1366,18 @@ export function SearchSpotlightIsland({
       }
     })
 
-    // Unified navigation transaction subscription (popstate, view switch, search clear, hash-only).
+    // Unified navigation transaction subscription (popstate, view switch, search input/clear, locale, hash-only).
     const unsubNavTx = getHomeNavigationTransaction().subscribe((navEvent) => {
       if (disposedRef.current)
         return
+      if (
+        navEvent.reason === 'search-input'
+        || navEvent.reason === 'search-clear'
+        || navEvent.reason === 'view'
+        || navEvent.reason === 'locale'
+      ) {
+        lastAddressQueryRef.current = navEvent.location.query
+      }
       if (navEvent.viewChanged) {
         modeRef.current = navEvent.location.viewMode
       }
@@ -1437,9 +1445,18 @@ export function SearchSpotlightIsland({
       openPanel({})
     }
 
-    const onArchivedVisibilityChange = () => {
+    const onArchivedVisibilityChange = (event: Event) => {
+      const detail = event instanceof CustomEvent && event.detail && typeof event.detail === 'object'
+        ? (event.detail as { visibility?: unknown })
+        : null
+      const nextArchivedVisible
+        = detail?.visibility === 'visible'
+          ? true
+          : detail?.visibility === 'hidden'
+            ? false
+            : isArchivedCharactersVisible()
       panelStateRef.current = {
-        archivedVisible: isArchivedCharactersVisible() || getHomeUiState().archivedVisible,
+        archivedVisible: nextArchivedVisible,
       }
       scheduleRecomputeRef.current({ immediate: true })
     }

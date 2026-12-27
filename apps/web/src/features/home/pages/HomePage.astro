@@ -312,47 +312,130 @@ catch {
           if (!root)
             return
 
-          const expandArchivedDom = () => {
+          const setArchivedDomVisibility = (visible) => {
             const panel = root.querySelector('[data-commission-view-panel="character"]')
             const archivedContainer = panel?.querySelector('[data-archived-sections-container="true"]')
             if (!(panel instanceof HTMLElement) || !(archivedContainer instanceof HTMLElement))
-              return
-            archivedContainer.classList.remove('hidden')
-            panel.querySelector('[data-archived-divider="true"]')?.classList.remove('hidden')
-            panel.querySelector('[data-archived-sections-placeholder="true"]')?.classList.add('hidden')
-            panel.dataset.archivedVisibility = 'visible'
+              return false
+            archivedContainer.classList.toggle('hidden', !visible)
+            panel.querySelector('[data-archived-divider="true"]')?.classList.toggle('hidden', !visible)
+            panel.querySelector('[data-archived-sections-placeholder="true"]')?.classList.toggle('hidden', visible)
+            panel.dataset.archivedVisibility = visible
+              ? 'visible'
+              : 'hidden'
+            return true
           }
 
-          // Pre-paint archived reveal for character deep links so archived hashes land cleanly even if
-          // external scripts are delayed or blocked.
-          if (isCharacterView && window.location.hash) {
-            let initialHashId = ''
+          const expandArchivedDom = () => setArchivedDomVisibility(true)
+
+          const matchesCurrentLocation = snapshot =>
+            Boolean(
+              snapshot
+              && typeof snapshot === 'object'
+              && snapshot.archivedVisible === true
+              && snapshot.pathname === window.location.pathname
+              && snapshot.search === window.location.search,
+            )
+
+          // Pre-paint archived reveal for character deep links, archived deep reloads, and Back/Forward
+          // history snapshots so scroll restoration and archived hashes land cleanly before React hydrates
+          // (and even when external scripts are blocked).
+          if (isCharacterView) {
+            let expandedPrePaint = false
+
+            // 1. Back/Forward history snapshot with archivedVisible === true
             try {
-              initialHashId = decodeURIComponent(window.location.hash.slice(1))
+              const historyState = window.history.state
+              if (
+                historyState
+                && typeof historyState === 'object'
+                && matchesCurrentLocation(historyState.__homeNavScroll)
+              ) {
+                expandedPrePaint = expandArchivedDom()
+              }
             }
             catch {
-              initialHashId = ''
+              // Ignore unreadable history state.
             }
-            if (initialHashId) {
-              const directTarget = document.getElementById(initialHashId)
-              let legacyTarget = null
-              if (!directTarget) {
-                const match = /^(.+)-commission-([\da-f]{8}-[\da-f]{4}-[1-8][\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12})$/.exec(initialHashId)
-                if (match) {
-                  const escapedKey = `${match[1]}::${match[2]}`.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
-                  legacyTarget = root.querySelector(`[data-commission-search-key="${escapedKey}"]`)
-                    ?? root.querySelector(`[data-commission-search-key$="::${match[2]}"]`)
+
+            // 2. Reload scroll snapshot with archivedVisible === true
+            if (!expandedPrePaint) {
+              try {
+                const navigationEntry = window.performance.getEntriesByType('navigation')[0]
+                const navigationType
+                  = navigationEntry && 'type' in navigationEntry
+                    ? String(navigationEntry.type)
+                    : ''
+                if (navigationType === 'reload') {
+                  const rawScrollState = window.sessionStorage.getItem('home:scroll-state')
+                  if (rawScrollState && matchesCurrentLocation(JSON.parse(rawScrollState))) {
+                    expandedPrePaint = expandArchivedDom()
+                  }
                 }
               }
-              const resolvedTarget = directTarget ?? legacyTarget
-              if (resolvedTarget?.closest('[data-archived-sections-container="true"]')) {
-                expandArchivedDom()
+              catch {
+                // Ignore blocked or malformed sessionStorage.
               }
-              if (!directTarget && legacyTarget instanceof HTMLElement) {
-                legacyTarget.scrollIntoView()
+            }
+
+            // 3. Explicit #hash targeting an archived entry (direct ID, legacy date anchor, or legacy UUID)
+            if (window.location.hash) {
+              let initialHashId = ''
+              try {
+                initialHashId = decodeURIComponent(window.location.hash.slice(1))
+              }
+              catch {
+                initialHashId = ''
+              }
+              if (initialHashId) {
+                const directTarget = document.getElementById(initialHashId)
+                let legacyTarget = null
+                if (!directTarget) {
+                  const match = /^(.+)-commission-([\da-f]{8}-[\da-f]{4}-[1-8][\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12})$/i.exec(initialHashId)
+                  if (match) {
+                    const escapedKey = `${match[1]}::${match[2]}`.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
+                    legacyTarget = root.querySelector(`[data-commission-search-key="${escapedKey}"]`)
+                      ?? root.querySelector(`[data-commission-search-key$="::${match[2]}"]`)
+                  }
+                }
+                const resolvedTarget = directTarget ?? legacyTarget
+                if (resolvedTarget?.closest('[data-archived-sections-container="true"]')) {
+                  expandArchivedDom()
+                }
+                if (!directTarget && legacyTarget instanceof HTMLElement) {
+                  legacyTarget.scrollIntoView()
+                }
               }
             }
           }
+
+          // Answer pre-hydration archived expand/collapse requests synchronously (e.g. from
+          // mountHomeScrollRestore or early nav clicks) until React takes over.
+          const onPreHydrationArchivedShow = () => {
+            if (root.dataset.commissionListHydrated === 'true') {
+              window.removeEventListener('home:archived-show-request', onPreHydrationArchivedShow)
+              return
+            }
+            if (expandArchivedDom()) {
+              window.dispatchEvent(new CustomEvent('home:archived-state-change', {
+                detail: { visibility: 'visible' },
+              }))
+            }
+          }
+          const onPreHydrationArchivedCollapse = () => {
+            if (root.dataset.commissionListHydrated === 'true') {
+              window.removeEventListener('home:archived-collapse-request', onPreHydrationArchivedCollapse)
+              return
+            }
+            if (setArchivedDomVisibility(false)) {
+              window.dispatchEvent(new CustomEvent('home:archived-state-change', {
+                detail: { visibility: 'hidden' },
+              }))
+              window.dispatchEvent(new Event('home:archived-collapsed'))
+            }
+          }
+          window.addEventListener('home:archived-show-request', onPreHydrationArchivedShow)
+          window.addEventListener('home:archived-collapse-request', onPreHydrationArchivedCollapse)
 
           // Capture pre-hydration interest votes and archived-expand clicks before React hydrates the list.
           root.addEventListener('click', (event) => {
