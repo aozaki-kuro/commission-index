@@ -258,11 +258,7 @@ function isHydrationSafeHomeDisplayCatalog(
   return true
 }
 
-function resolvePublicIdFromEntry(entry: HTMLElement): string | null {
-  const direct = entry.dataset.commissionPublicId?.trim()
-  if (direct)
-    return direct
-
+function resolvePublicIdFromSearchKey(entry: HTMLElement): string | null {
   const searchKey = entry.dataset.commissionSearchKey?.trim()
   if (!searchKey)
     return null
@@ -273,6 +269,70 @@ function resolvePublicIdFromEntry(entry: HTMLElement): string | null {
 
   const extracted = searchKey.slice(separatorIndex + 2).trim()
   return extracted || null
+}
+
+function resolvePublicIdFromEntry(entry: HTMLElement): string | null {
+  return entry.dataset.commissionPublicId?.trim() || resolvePublicIdFromSearchKey(entry)
+}
+
+/**
+ * Verifies the validated catalog matches the live SSR DOM 1:1 (sections and entry `elementId` +
+ * `publicId` in exact DOM order) for the active `initialViewMode` BEFORE calling `hydrateRoot`.
+ * Prevents a self-consistent mismatched/empty catalog from triggering React #418 and wiping SSR DOM.
+ */
+function doesCatalogMatchSsrDom(
+  catalog: HomeDisplayCatalog,
+  initialViewMode: ListingViewMode,
+  container: HTMLElement,
+): boolean {
+  const sections = initialViewMode === 'timeline'
+    ? catalog.projection.timelineSections
+    : [
+        ...catalog.projection.activeCharacterSections,
+        ...catalog.projection.archivedCharacterSections,
+      ]
+
+  const domSections = container.querySelectorAll<HTMLElement>('[data-character-section="true"]')
+  if (domSections.length !== sections.length)
+    return false
+
+  const commissionsById = new Map<string, CommissionDisplayModel>()
+  for (const commission of catalog.commissions) {
+    commissionsById.set(commission.publicId, commission)
+  }
+
+  const expectedEntries: Array<{ publicId: string, elementId: string }> = []
+  for (let i = 0; i < sections.length; i += 1) {
+    const section = sections[i]
+    if (domSections[i].id !== section.sectionId)
+      return false
+    for (const publicId of section.commissionPublicIds) {
+      const commission = commissionsById.get(publicId)
+      if (!commission)
+        return false
+      expectedEntries.push({ publicId: commission.publicId, elementId: commission.elementId })
+    }
+  }
+
+  const domEntries = container.querySelectorAll<HTMLElement>('[data-commission-entry="true"]')
+  if (domEntries.length !== expectedEntries.length)
+    return false
+
+  for (let i = 0; i < expectedEntries.length; i += 1) {
+    const domEntry = domEntries[i]
+    const expected = expectedEntries[i]
+    const searchKeyPublicId = resolvePublicIdFromSearchKey(domEntry)
+    const entryPublicId = resolvePublicIdFromEntry(domEntry)
+    if (
+      domEntry.id !== expected.elementId
+      || entryPublicId !== expected.publicId
+      || (searchKeyPublicId !== null && searchKeyPublicId !== expected.publicId)
+    ) {
+      return false
+    }
+  }
+
+  return true
 }
 
 function consumeWindowPendingInterestMemory(win: Window | null | undefined): Set<string> {
@@ -294,6 +354,16 @@ function consumeWindowPendingInterestMemory(win: Window | null | undefined): Set
   return adopted
 }
 
+function resolveInitialViewModeFromContainer(container: HTMLElement): ListingViewMode {
+  const rawViewMode = container.dataset.initialViewMode
+  if (rawViewMode === 'timeline' || rawViewMode === 'character') {
+    return rawViewMode
+  }
+  return container.querySelector('[data-commission-view-panel="timeline"]')
+    ? 'timeline'
+    : 'character'
+}
+
 /**
  * Snapshots live DOM mutations applied by pre-paint scripts and vanilla listeners right before
  * `hydrateRoot` so the initial React hydration pass matches the live DOM with zero mismatches.
@@ -307,17 +377,7 @@ export function snapshotPreHydrationDomState(
 ): PreHydrationDomSnapshot {
   const rawLocale = container.dataset.initialLocale ?? doc.documentElement.lang
   const initialLocale = normalizeHomeLocale(rawLocale)
-
-  const rawViewMode = container.dataset.initialViewMode
-  let initialViewMode: ListingViewMode
-  if (rawViewMode === 'timeline' || rawViewMode === 'character') {
-    initialViewMode = rawViewMode
-  }
-  else {
-    initialViewMode = container.querySelector('[data-commission-view-panel="timeline"]')
-      ? 'timeline'
-      : 'character'
-  }
+  const initialViewMode = resolveInitialViewModeFromContainer(container)
 
   const characterPanel = container.querySelector<HTMLElement>('[data-commission-view-panel="character"]')
   const initialArchivedVisible = characterPanel?.dataset.archivedVisibility === 'visible'
@@ -574,6 +634,25 @@ export async function mountCommissionListHydration(
 
   // Strict version lock & complete projection integrity: NEVER hydrate v1 HTML with a v2 or corrupted catalog.
   if (!isHydrationSafeHomeDisplayCatalog(rawCatalog, catalogVersion)) {
+    detachExternalAbort()
+    if (isCurrentAttempt()) {
+      activeAttemptByContainer.delete(container)
+    }
+    container.setAttribute(COMMISSION_LIST_HYDRATED_ATTR, 'failed')
+    syncStoreListHydrationStatus(store, 'failed')
+    return {
+      hydrated: false,
+      reason: 'catalog-version-mismatch',
+      catalogVersion,
+      dispose,
+    }
+  }
+
+  // Verify the fetched catalog matches the live SSR DOM 1:1 (exact ordered sections + entry IDs/publicIds)
+  // BEFORE consuming pre-hydration DOM/memory markers or calling hydrateRoot, so a self-consistent empty
+  // or drifted catalog can never wipe SSR content or consume pending interest clicks.
+  const initialViewMode = resolveInitialViewModeFromContainer(container)
+  if (!doesCatalogMatchSsrDom(rawCatalog, initialViewMode, container)) {
     detachExternalAbort()
     if (isCurrentAttempt()) {
       activeAttemptByContainer.delete(container)

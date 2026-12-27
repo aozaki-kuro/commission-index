@@ -1439,4 +1439,52 @@ describe('commissionListView SSR & zero-mismatch hydration', () => {
     expect(container.innerHTML).toBe(ssrHtml)
     expect(disposeFadeSpy).not.toHaveBeenCalled()
   })
+
+  it('rejects a self-consistent all-empty catalog against non-empty SSR DOM before hydrateRoot so SSR entries are never wiped (R3 P1)', async () => {
+    const validCatalog = createTestCatalog()
+    const selfConsistentEmptyCatalog: HomeDisplayCatalog = {
+      schemaVersion: HOME_DISPLAY_CATALOG_SCHEMA_VERSION,
+      catalogVersion: CATALOG_VERSION,
+      commissions: [],
+      projection: {
+        activeCharacterSections: [],
+        archivedCharacterSections: [],
+        timelineSections: [],
+        archivedCharacterCount: 0,
+        archivedCommissionCount: 0,
+        totalPublicCommissions: 0,
+        totalDatedCommissions: 0,
+        imagePriority: {
+          character: { priorityPublicId: null, eagerPublicId: null },
+          timeline: { priorityPublicId: null, eagerPublicId: null },
+        },
+      },
+    }
+
+    const container = mountSsrContainer({ catalog: validCatalog, locale: 'en', viewMode: 'character' })
+    const initialSsrHtml = container.innerHTML
+    expect(container.querySelectorAll('[data-commission-entry="true"]').length).toBe(4)
+
+    const store = createHomeUiStore()
+    const disposeFadeSpy = vi.fn()
+    const onRecoverableError = vi.fn()
+
+    const result = await mountCommissionListHydration({
+      container,
+      store,
+      fetchImpl: createCatalogFetchMock(selfConsistentEmptyCatalog, 200),
+      disposeImageFadeIn: disposeFadeSpy,
+      onRecoverableError,
+    })
+
+    expect(result.hydrated).toBe(false)
+    expect(result.reason).toBe('catalog-version-mismatch')
+    expect(container.getAttribute(COMMISSION_LIST_HYDRATED_ATTR)).toBe('failed')
+    expect(store.getSnapshot().listHydrationStatus).toBe('failed')
+    expect(container.innerHTML).toBe(initialSsrHtml)
+    expect(container.querySelectorAll('[data-commission-entry="true"]').length).toBe(4)
+    expect(disposeFadeSpy).not.toHaveBeenCalled()
+    expect(onRecoverableError).not.toHaveBeenCalled()
+    expect(getActiveCatalogPublicIds(container)).toBeNull()
+  })
 })
