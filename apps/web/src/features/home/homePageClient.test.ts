@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { homeUiStore } from '@features/home/store/homeUiStoreCore'
+import { getHomeNavigationTransaction, resetHomeNavigationTransaction } from '@lib/navigation/homeNavigationTransaction'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mountHomePageClient } from './homePageClient'
 
 function createDeferred<T>() {
@@ -18,19 +20,23 @@ function createMockMounts() {
     return () => cleanups.push(name)
   })
   const deferredMounts = {
-    mountMobileViewModeTabs: make('viewTabs'),
-    mountUnpublishedInterestButtons: make('interest'),
     mountFloatingButtonsAutoHide: make('floatingHide'),
   }
+  const loadCommissionListHydration = vi.fn(async ({ disposeImageFadeIn }: { disposeImageFadeIn: () => void }) => {
+    order.push('listHydration')
+    disposeImageFadeIn()
+    return {
+      dispose: () => cleanups.push('listHydration'),
+    }
+  })
   return {
     order,
     cleanups,
     deps: {
-      mountCommissionViewModeDomSync: make('viewMode'),
-      mountArchivedCharactersToggle: make('archivedToggle'),
       mountHomeHashTarget: make('hashTarget'),
       mountHomeScrollRestore: make('scrollRestore'),
       mountImageFadeIn: make('imageFadeIn'),
+      loadCommissionListHydration,
       ...deferredMounts,
       deferredMounts,
     },
@@ -38,11 +44,21 @@ function createMockMounts() {
 }
 
 describe('mountHomePageClient', () => {
-  afterEach(() => {
-    document.body.innerHTML = ''
+  beforeEach(() => {
+    homeUiStore.reset()
+    resetHomeNavigationTransaction()
+    window.history.replaceState(null, '', '/')
   })
 
-  it('mounts critical modules in order and loads deferred mounts once when scheduled', async () => {
+  afterEach(() => {
+    document.body.innerHTML = ''
+    document.head.innerHTML = ''
+    homeUiStore.reset()
+    resetHomeNavigationTransaction()
+  })
+
+  it('mounts critical modules in order and loads deferred + list hydration once when scheduled', async () => {
+    document.body.innerHTML = '<div id="--------Commissions--------" data-catalog-version="v1"></div>'
     const { order, cleanups, deps } = createMockMounts()
     let runDeferred: (() => void) | null = null
     const cancelDeferred = vi.fn()
@@ -60,27 +76,34 @@ describe('mountHomePageClient', () => {
     })
 
     expect(order).toEqual([
-      'viewMode',
-      'archivedToggle',
       'hashTarget',
       'scrollRestore',
       'imageFadeIn',
     ])
     expect(loadDeferredMounts).not.toHaveBeenCalled()
+    expect(deps.loadCommissionListHydration).not.toHaveBeenCalled()
 
     runDeferred!()
     await vi.waitFor(() => {
       expect(order).toContain('floatingHide')
+      expect(order).toContain('listHydration')
     })
     expect(loadDeferredMounts).toHaveBeenCalledOnce()
+    expect(deps.loadCommissionListHydration).toHaveBeenCalledOnce()
+    // Vanilla imageFadeIn listener was disposed right on React takeover.
+    expect(cleanups).toContain('imageFadeIn')
 
     cleanup()
     expect(cleanups).toContain('floatingHide')
-    expect(cleanups).toContain('viewMode')
+    expect(cleanups).toContain('listHydration')
+    expect(cleanups).toContain('hashTarget')
   })
 
-  it('triggers deferred loading immediately on early interaction inside home triggers', async () => {
-    document.body.innerHTML = '<div id="home-controls"><button id="btn">Click</button></div>'
+  it('triggers deferred loading and list hydration immediately on early interaction inside home triggers', async () => {
+    document.body.innerHTML = `
+      <div id="home-controls"><button id="btn">Click</button></div>
+      <div id="--------Commissions--------" data-catalog-version="v1"></div>
+    `
     const { order, deps } = createMockMounts()
     const cancelDeferred = vi.fn()
     const loadDeferredMounts = vi.fn(async () => deps.deferredMounts)
@@ -96,8 +119,44 @@ describe('mountHomePageClient', () => {
     document.getElementById('btn')!.dispatchEvent(new Event('pointerdown', { bubbles: true }))
     expect(cancelDeferred).toHaveBeenCalledOnce()
     await vi.waitFor(() => {
-      expect(order).toContain('viewTabs')
+      expect(order).toContain('floatingHide')
+      expect(order).toContain('listHydration')
     })
+    cleanup()
+  })
+
+  it('updates canonical, og:url, and document title when view switches via navigation transaction', () => {
+    document.head.innerHTML = `
+      <title>Commission Index</title>
+      <link rel="canonical" href="https://crystallize.cc/">
+      <meta property="og:title" content="Commission Index">
+      <meta property="og:url" content="https://crystallize.cc/">
+      <meta name="twitter:title" content="Commission Index">
+    `
+    document.body.innerHTML = `
+      <div
+        id="--------Commissions--------"
+        data-title-character="Commission Index"
+        data-title-timeline="Timeline | Commission Index"
+      ></div>
+    `
+    const { deps } = createMockMounts()
+    const cleanup = mountHomePageClient({
+      deps: {
+        ...deps,
+        loadDeferredMounts: vi.fn(async () => deps.deferredMounts),
+        scheduleDeferredMount: () => () => {},
+      },
+    })
+
+    getHomeNavigationTransaction().commitViewSwitch('timeline')
+    expect(document.title).toBe('Timeline | Commission Index')
+    expect(document.querySelector<HTMLLinkElement>('link[rel="canonical"]')?.href).toBe(
+      'https://crystallize.cc/timeline/',
+    )
+    expect(document.querySelector<HTMLMetaElement>('meta[property="og:url"]')?.content).toBe(
+      'https://crystallize.cc/timeline/',
+    )
     cleanup()
   })
 
@@ -162,8 +221,6 @@ describe('mountHomePageClient', () => {
     await Promise.resolve()
 
     expect(order).toEqual([
-      'viewMode',
-      'archivedToggle',
       'hashTarget',
       'scrollRestore',
       'imageFadeIn',

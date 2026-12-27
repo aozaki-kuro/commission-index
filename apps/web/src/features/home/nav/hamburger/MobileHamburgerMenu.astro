@@ -1,4 +1,5 @@
 ---
+import type { CommissionViewMode } from '@features/home/commission/viewModeState'
 import type { HomeLocaleMessages, HomeLocaleOption } from '@features/home/i18n/homeLocale'
 import type { CharacterNavItem } from '@lib/characters/nav'
 import { MobileNavCapsuleAndMenu } from '@features/home/mobile/MobileNavCapsuleAndMenu'
@@ -9,8 +10,10 @@ interface MobileHamburgerMenuProps {
   monthNavItems: CharacterNavItem[]
   controls: HomeLocaleMessages['controls']
   locale: string
+  viewMode?: CommissionViewMode
   localeOptions: HomeLocaleOption[]
   localeSwitcherLabel: string
+  emptySectionIds?: string[]
 }
 
 const {
@@ -19,8 +22,10 @@ const {
   monthNavItems,
   controls,
   locale,
+  viewMode = 'character',
   localeOptions,
   localeSwitcherLabel,
+  emptySectionIds = [],
 } = Astro.props as MobileHamburgerMenuProps
 ---
 
@@ -31,8 +36,10 @@ const {
   monthNavItems={monthNavItems}
   controls={controls}
   locale={locale}
+  viewMode={viewMode}
   localeOptions={localeOptions}
   localeSwitcherLabel={localeSwitcherLabel}
+  emptySectionIds={emptySectionIds}
 />
 
 {/* Capture taps on the floating capsule menu slot before client:idle hydrates MobileNavCapsuleAndMenu. */}

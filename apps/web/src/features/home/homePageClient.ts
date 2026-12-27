@@ -1,9 +1,14 @@
 import type { DeferredMounts } from '@features/home/homePageDeferredMounts'
-import { mountArchivedCharactersToggle } from '@features/home/commission/archivedCharactersToggle'
-import { mountCommissionViewModeDomSync } from '@features/home/commission/commissionViewModeDomSync'
+import type { CommissionViewMode } from '@lib/navigation/homeLocation'
+import { SiteMeta } from '@config/siteMeta'
 import { mountImageFadeIn } from '@features/home/commission/imageFadeIn'
 import { mountHomeHashTarget } from '@features/home/homeHashTarget'
 import { mountHomeScrollRestore, revealRestoringShell } from '@features/home/homeScrollRestore'
+import { homeUiStore } from '@features/home/store/homeUiStoreCore'
+import { ANALYTICS_EVENTS } from '@lib/analytics/events'
+import { trackRybbitEvent } from '@lib/analytics/track'
+import { getHomeRoutePathname } from '@lib/navigation/homeLocation'
+import { getHomeNavigationTransaction } from '@lib/navigation/homeNavigationTransaction'
 
 type Cleanup = () => void
 type Mount = () => Cleanup
@@ -15,26 +20,42 @@ type IdleWindow = Window & {
 
 const HOME_DEFERRED_MOUNT_TIMEOUT_MS = 1200
 const HOME_DEFERRED_MOUNT_FALLBACK_DELAY_MS = 180
-const EARLY_DEFERRED_TRIGGER_SELECTOR
-  = '#home-controls, #character-list, [data-mobile-hamburger], [data-mobile-hamburger-inline-toggle], [data-mobile-view-tabs], [data-commission-interest-key]'
+const EARLY_DEFERRED_TRIGGER_SELECTOR = [
+  '#home-controls',
+  '#character-list',
+  '#commission-search',
+  '[data-mobile-hamburger]',
+  '[data-mobile-hamburger-inline-toggle]',
+  '[data-mobile-view-tabs]',
+  '[data-load-archived-characters]',
+  '[data-commission-interest-key]',
+].join(', ')
 const INLINE_HAMBURGER_TOGGLE_SELECTOR = '[data-mobile-hamburger-inline-toggle="true"]'
+const COMMISSION_LIST_ROOT_ID = '--------Commissions--------'
 
 type DeferredMountName = keyof DeferredMounts
 
 const DEFERRED_MOUNT_ORDER: readonly DeferredMountName[] = [
-  'mountMobileViewModeTabs',
-  'mountUnpublishedInterestButtons',
   'mountFloatingButtonsAutoHide',
 ]
 
+export interface CommissionListHydrationHandleLike {
+  dispose: () => void
+}
+
 interface HomePageClientDeps {
-  mountCommissionViewModeDomSync: Mount
-  mountArchivedCharactersToggle: Mount
   mountHomeHashTarget: Mount
   mountHomeScrollRestore: Mount
   mountImageFadeIn: Mount
-  // The deferred group is one dynamic chunk, kept out of the eager entry; a dep given per mount overrides it.
+  // Dynamic chunk for vanilla deferred mounts (kept out of eager entry).
   loadDeferredMounts: () => Promise<Record<DeferredMountName, Mount>>
+  // Dynamic chunk for React list hydration (kept strictly out of critical modulepreload).
+  loadCommissionListHydration: (options: {
+    container: HTMLElement
+    disposeImageFadeIn: () => void
+    trackInterestEvent: (properties: { readonly commission: string }) => void
+    onClearSearchFilter: () => void
+  }) => Promise<CommissionListHydrationHandleLike | null>
   scheduleDeferredMount: (task: () => void) => Cleanup
 }
 
@@ -42,13 +63,59 @@ interface MountHomePageClientOptions {
   deps?: Partial<HomePageClientDeps & Record<DeferredMountName, Mount>>
 }
 
+function setMetaContent(doc: Document, selector: string, value: string): void {
+  const el = doc.querySelector(selector)
+  if (el instanceof HTMLMetaElement) {
+    el.content = value
+  }
+}
+
+/**
+ * Keeps `<title>`, `canonical`, `og:url`, `og:title`, and `twitter:title` synchronized when
+ * switching between Character and Timeline views in place without statically importing `homeLocale.ts`.
+ */
+function syncHeadMetadataForView(
+  locale: 'en' | 'zh-tw' | 'ja',
+  viewMode: CommissionViewMode,
+  doc: Document = document,
+): void {
+  const canonicalUrl = new URL(getHomeRoutePathname(locale, viewMode), SiteMeta.canonicalUrl).toString()
+  const canonicalLink = doc.querySelector('link[rel="canonical"]')
+  if (canonicalLink instanceof HTMLLinkElement) {
+    canonicalLink.href = canonicalUrl
+  }
+  setMetaContent(doc, 'meta[property="og:url"]', canonicalUrl)
+
+  const listRoot = doc.getElementById(COMMISSION_LIST_ROOT_ID)
+  const nextTitle = viewMode === 'timeline'
+    ? listRoot?.dataset.titleTimeline
+    : listRoot?.dataset.titleCharacter
+  if (nextTitle) {
+    doc.title = nextTitle
+    setMetaContent(doc, 'meta[property="og:title"]', nextTitle)
+    setMetaContent(doc, 'meta[name="twitter:title"]', nextTitle)
+  }
+}
+
 const defaultDeps: HomePageClientDeps = {
-  mountCommissionViewModeDomSync: () => mountCommissionViewModeDomSync(),
-  mountArchivedCharactersToggle: () => mountArchivedCharactersToggle(),
   mountHomeHashTarget: () => mountHomeHashTarget(),
   mountHomeScrollRestore: () => mountHomeScrollRestore(),
   mountImageFadeIn: () => mountImageFadeIn(),
   loadDeferredMounts: () => import('@features/home/homePageDeferredMounts').then(module => module.deferredMounts),
+  loadCommissionListHydration: async ({
+    container,
+    disposeImageFadeIn,
+    trackInterestEvent,
+    onClearSearchFilter,
+  }) => {
+    const module = await import('@features/home/listing/mountCommissionListHydration')
+    return module.mountCommissionListHydration({
+      container,
+      disposeImageFadeIn,
+      trackInterestEvent,
+      onClearSearchFilter,
+    })
+  },
   scheduleDeferredMount: (task) => {
     const idleWindow = window as IdleWindow
     if (typeof idleWindow.requestIdleCallback === 'function') {
@@ -72,21 +139,22 @@ export function mountHomePageClient({ deps: depsOverrides }: MountHomePageClient
     ...defaultDeps,
     ...depsOverrides,
   }
-  const criticalMounts: Mount[] = [
-    deps.mountCommissionViewModeDomSync,
-    // The toggle restores saved visibility before the hash target and scroll restore read the layout.
-    deps.mountArchivedCharactersToggle,
-    deps.mountHomeHashTarget,
-    deps.mountHomeScrollRestore,
-    deps.mountImageFadeIn,
-  ]
   const cleanups: Cleanup[] = []
   let cancelDeferredMount: Cleanup | null = null
   let disposed = false
   let deferredLoading = false
   let deferredMounted = false
+  let listHydrationStarted = false
+  let imageFadeInCleanup: Cleanup | null = null
+
+  const disposeImageFadeInOnce = () => {
+    const cleanup = imageFadeInCleanup
+    imageFadeInCleanup = null
+    cleanup?.()
+  }
 
   const cleanupAll = () => {
+    disposeImageFadeInOnce()
     while (cleanups.length > 0) {
       cleanups.pop()?.()
     }
@@ -98,8 +166,48 @@ export function mountHomePageClient({ deps: depsOverrides }: MountHomePageClient
     document.removeEventListener('click', onEarlyInlineHamburgerClick, true)
   }
 
+  const startListHydration = () => {
+    if (disposed || listHydrationStarted)
+      return
+    const container = document.getElementById(COMMISSION_LIST_ROOT_ID)
+    if (!container || !container.dataset.catalogVersion)
+      return
+
+    listHydrationStarted = true
+    deps.loadCommissionListHydration({
+      container,
+      disposeImageFadeIn: disposeImageFadeInOnce,
+      trackInterestEvent: (properties) => {
+        trackRybbitEvent(ANALYTICS_EVENTS.iWantToSeeIt, {
+          commission: properties.commission,
+        })
+      },
+      onClearSearchFilter: () => {
+        homeUiStore.setSearchQuery('')
+        homeUiStore.clearSearchProjection()
+        getHomeNavigationTransaction().clearSearchQuery()
+      },
+    }).then((handle) => {
+      if (!handle)
+        return
+      if (disposed) {
+        handle.dispose()
+        return
+      }
+      cleanups.push(() => handle.dispose())
+    }, (error: unknown) => {
+      listHydrationStarted = false
+      console.error('[home] commission list hydration failed to load', error)
+    })
+  }
+
   const startDeferredLoad = () => {
-    if (disposed || deferredLoading || deferredMounted)
+    if (disposed)
+      return
+
+    startListHydration()
+
+    if (deferredLoading || deferredMounted)
       return
     deferredLoading = true
     cancelDeferredMount?.()
@@ -107,7 +215,7 @@ export function mountHomePageClient({ deps: depsOverrides }: MountHomePageClient
 
     deps.loadDeferredMounts().then((loaded) => {
       deferredLoading = false
-      // A soft navigation can tear down while the chunk loads; mounting now would bind to the next page.
+      // A teardown can occur while the chunk loads; mounting now would leak listeners.
       if (disposed || deferredMounted)
         return
       deferredMounted = true
@@ -144,15 +252,30 @@ export function mountHomePageClient({ deps: depsOverrides }: MountHomePageClient
   }
 
   try {
-    for (const mount of criticalMounts) {
-      cleanups.push(mount())
-    }
+    cleanups.push(
+      deps.mountHomeHashTarget(),
+      deps.mountHomeScrollRestore(),
+    )
+    imageFadeInCleanup = deps.mountImageFadeIn()
+
+    // Keep head metadata (<title>, canonical, og:url) accurate on in-place view switches & popstate.
+    const unsubNavHead = getHomeNavigationTransaction().subscribe((event) => {
+      if (event.viewChanged || event.reason === 'view' || event.reason === 'popstate') {
+        syncHeadMetadataForView(event.location.locale, event.location.viewMode, document)
+      }
+    })
+    cleanups.push(unsubNavHead)
 
     document.addEventListener('pointerdown', onEarlyInteraction, true)
     document.addEventListener('keydown', onEarlyInteraction, true)
     document.addEventListener('click', onEarlyInlineHamburgerClick, true)
-    // Inline script in Description.astro records taps that happened before mountHomePageClient runs; load immediately instead of waiting for idle.
-    if (document.querySelector<HTMLElement>(INLINE_HAMBURGER_TOGGLE_SELECTOR)?.dataset.pendingOpen === 'true') {
+
+    const hasPendingPreHydrationIntent
+      = document.querySelector<HTMLElement>(INLINE_HAMBURGER_TOGGLE_SELECTOR)?.dataset.pendingOpen === 'true'
+        || Boolean(document.querySelector('[data-commission-interest-key][data-pending-interest="true"]'))
+        || Boolean(document.querySelector('[data-commission-view-panel="character"][data-archived-visibility="visible"]'))
+
+    if (hasPendingPreHydrationIntent) {
       startDeferredLoad()
     }
     else {

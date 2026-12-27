@@ -1,20 +1,19 @@
 ---
-import { getCharacterAliasesMap } from '@data/characterAliases'
-import { getCreatorAliasesMap } from '@data/creatorAliases'
-import { getKeywordAliasesMap } from '@data/keywordAliases'
+import type { ListingViewMode } from '@lib/home/listingDisplayModel'
 import CommissionDescription from '@features/home/blocks/Description.astro'
 import Footer from '@features/home/blocks/Footer.astro'
 import MobileViewModeTabs from '@features/home/commission/MobileViewModeTabs.astro'
 import HomeClientScript from '@features/home/HomeClientScript.astro'
 import {
   getHomeLocaleMessages,
+  getHomePageTitle,
   HOME_LOCALE_SWITCH_ITEMS,
   normalizeHomeLocale,
 } from '@features/home/i18n/homeLocale'
+import { renderCommissionListServer } from '@features/home/listing/renderCommissionListServer'
 import DesktopSidebarNav from '@features/home/nav/DesktopSidebarNav.astro'
 import MobileHamburgerMenu from '@features/home/nav/hamburger/MobileHamburgerMenu.astro'
 import CommissionSearchIsland from '@features/home/search/CommissionSearchIsland.astro'
-import StaticCommissionSections from '@features/home/server/StaticCommissionSections.astro'
 import {
   AGE_CONFIRM_DURATION,
   CONFIRMED_AGE_KEY,
@@ -25,20 +24,25 @@ import AgeGateScript from '@features/home/warning/AgeGateScript.astro'
 import BaseLayout from '@layouts/BaseLayout.astro'
 import { getHomePageSharedData } from '@lib/home/buildSitePayload'
 import { getHomePriorityImage } from '@lib/home/homePriorityImage'
-import { getRelativeLocaleUrl } from 'astro:i18n'
-import { DEFAULT_WEB_LOCALE } from '../../../config/locales'
+import { getHomeRoutePathname } from '@lib/navigation/homeLocation'
+import { buildHomeDisplayCatalogArtifact } from '@lib/pipeline/homeDisplayCatalog'
+import { buildHomeSearchEntriesArtifact } from '@lib/pipeline/homeSearchEntries'
 
 interface HomePageProps {
   locale?: string
+  viewMode?: ListingViewMode
 }
 
-const { locale } = Astro.props as HomePageProps
+const { locale, viewMode = 'character' } = Astro.props as HomePageProps
 const resolvedLocale = normalizeHomeLocale(locale)
+const resolvedViewMode: ListingViewMode = viewMode === 'timeline'
+  ? 'timeline'
+  : 'character'
 const messages = getHomeLocaleMessages(resolvedLocale)
 const localeOptions = HOME_LOCALE_SWITCH_ITEMS.map(item => ({
   locale: item.locale,
   label: item.label,
-  href: getRelativeLocaleUrl(item.locale),
+  href: getHomeRoutePathname(item.locale, resolvedViewMode),
 }))
 
 const {
@@ -52,7 +56,6 @@ const {
   activeCharacterNameSet,
   keywordBrowseCreators,
   missingSourceImages,
-  firstVisibleActiveIndex,
 } = getHomePageSharedData()
 
 const keywordBrowseSections = [
@@ -78,38 +81,90 @@ if (missingSourceImages.length > 0) {
   if (import.meta.env.DEV) {
     console.warn(`[images] ${message}`)
   }
- else {
+  else {
     throw new Error(message)
   }
 }
 
-// Production builds search from `/search/home-search-entries.<v>.json`; only dev embeds DOM search attributes.
-const devAliases = import.meta.env.DEV
-  ? {
-      characterAliasesMap: getCharacterAliasesMap(),
-      creatorAliasesMap: getCreatorAliasesMap(),
-      keywordAliasesMap: getKeywordAliasesMap(),
-    }
-  : {
-      characterAliasesMap: null,
-      creatorAliasesMap: null,
-      keywordAliasesMap: null,
-    }
+const [catalogArtifact, priorityImage] = await Promise.all([
+  buildHomeDisplayCatalogArtifact(),
+  getHomePriorityImage(resolvedViewMode),
+])
+const searchIndexVersion = buildHomeSearchEntriesArtifact().version
+const commissionListHtml = renderCommissionListServer({
+  catalog: catalogArtifact.catalog,
+  locale: resolvedLocale,
+  viewMode: resolvedViewMode,
+  archivedVisible: false,
+  localeMessages: messages,
+})
 
-const priorityImage = getHomePriorityImage()
+const emptySectionIds = [
+  ...catalogArtifact.catalog.projection.activeCharacterSections,
+  ...catalogArtifact.catalog.projection.archivedCharacterSections,
+  ...catalogArtifact.catalog.projection.timelineSections,
+]
+  .filter(section => section.totalCommissions <= 0)
+  .map(section => section.sectionId)
 
-const resolvedCanonicalPath = resolvedLocale === DEFAULT_WEB_LOCALE
-  ? '/'
-  : `/${resolvedLocale}/`
+const characterTitle = getHomePageTitle(messages, 'character')
+const timelineTitle = getHomePageTitle(messages, 'timeline')
+const pageTitle = resolvedViewMode === 'timeline'
+  ? timelineTitle
+  : characterTitle
+const resolvedCanonicalPath = getHomeRoutePathname(resolvedLocale, resolvedViewMode)
+const timelineRoutePath = getHomeRoutePathname(resolvedLocale, 'timeline')
 ---
 
 <BaseLayout
-  fullTitle={messages.meta.title}
+  fullTitle={pageTitle}
   description={messages.meta.description}
-  priorityImage={await priorityImage}
+  priorityImage={priorityImage}
   lang={messages.lang}
   canonicalPath={resolvedCanonicalPath}
 >
+  {
+    resolvedViewMode === 'character'
+      ? (
+          <script
+            is:inline
+            slot="head-start"
+            define:vars={{ timelineRoutePath }}
+          >
+            {
+              // Earliest <head> compatibility redirect for legacy `/?view=timeline` URLs:
+              // strips only `view`, preserves all other query params (e.g. `?q=`) and `#hash`,
+              // and guards strictly against redirect loops.
+              const search = window.location.search
+              if (search && search.includes('view=')) {
+                try {
+                  const params = new URLSearchParams(search)
+                  if (params.get('view') === 'timeline') {
+                    const currentPath = window.location.pathname.replace(/\/+$/, '') || '/'
+                    const targetPath = timelineRoutePath.replace(/\/+$/, '') || '/'
+                    if (currentPath !== targetPath && !currentPath.endsWith('/timeline')) {
+                      params.delete('view')
+                      const nextSearch = params.toString()
+                      const queryPart = nextSearch
+                        ? `?${nextSearch}`
+                        : ''
+                      const nextUrl = `${timelineRoutePath}${queryPart}${window.location.hash}`
+                      const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`
+                      if (nextUrl !== currentUrl) {
+                        window.location.replace(nextUrl)
+                      }
+                    }
+                  }
+                }
+                catch {
+                  // Ignore malformed URLs and render character view normally.
+                }
+              }
+            }
+          </script>
+        )
+      : null
+  }
   <style is:global slot="head">
     html[data-home-scroll-restoring='true'] [data-home-scroll-restore-shell='true'] {
       opacity: 0;
@@ -201,6 +256,7 @@ catch {
     <div class="w-full max-w-2xl">
       <CommissionSearchIsland
         locale={resolvedLocale}
+        viewMode={resolvedViewMode}
         featuredKeywords={featuredSearchKeywords}
         suggestionAliasGroups={suggestionAliasGroups}
         keywordBrowseCharactersLabel={messages.controls.browseCharacters}
@@ -213,36 +269,114 @@ catch {
         monthNavItems={payload.monthNavItems}
         controls={messages.controls}
         locale={resolvedLocale}
+        viewMode={resolvedViewMode}
         localeOptions={localeOptions}
         localeSwitcherLabel={messages.localeSwitcherLabel}
+        emptySectionIds={emptySectionIds}
       />
       <MobileViewModeTabs
+        locale={resolvedLocale}
+        viewMode={resolvedViewMode}
         byCharacterLabel={messages.controls.byCharacter}
         byDateLabel={messages.controls.byDate}
       />
       <DesktopSidebarNav
         locale={resolvedLocale}
+        viewMode={resolvedViewMode}
         localeOptions={localeOptions}
         localeSwitcherLabel={messages.localeSwitcherLabel}
         controls={messages.controls}
         activeNavItems={activeCharacterNavItems}
         archivedNavItems={archivedCharacterNavItems}
         monthNavItems={payload.monthNavItems}
+        emptySectionIds={emptySectionIds}
       />
       {/* Exclude both the listing and sibling Footer from scroll anchoring: disabling it only on the listing
           lets Chrome anchor to Footer when archived expands or search clears, jumping the viewport to the bottom. */}
       <div data-home-scroll-restore-shell="true" class="[overflow-anchor:none]">
-        <StaticCommissionSections
-          locale={resolvedLocale}
-          activeChars={payload.characterStatus.active}
-          archivedChars={payload.characterStatus.archived}
-          firstVisibleActiveIndex={firstVisibleActiveIndex}
-          commissionMap={payload.commissionMap}
-          characterAliasesMap={devAliases.characterAliasesMap}
-          creatorAliasesMap={devAliases.creatorAliasesMap}
-          keywordAliasesMap={devAliases.keywordAliasesMap}
-          timelineGroups={payload.timelineGroups}
-        />
+        <div
+          id="--------Commissions--------"
+          data-search-index-version={searchIndexVersion}
+          data-catalog-version={catalogArtifact.catalogVersion}
+          data-catalog-schema-version={String(catalogArtifact.schemaVersion)}
+          data-initial-locale={resolvedLocale}
+          data-initial-view-mode={resolvedViewMode}
+          data-title-character={characterTitle}
+          data-title-timeline={timelineTitle}
+        >
+          <Fragment set:html={commissionListHtml} />
+        </div>
+        <script is:inline define:vars={{ isCharacterView: resolvedViewMode === 'character' }}>
+        (() => {
+          const root = document.getElementById('--------Commissions--------')
+          if (!root)
+            return
+
+          const expandArchivedDom = () => {
+            const panel = root.querySelector('[data-commission-view-panel="character"]')
+            const archivedContainer = panel?.querySelector('[data-archived-sections-container="true"]')
+            if (!(panel instanceof HTMLElement) || !(archivedContainer instanceof HTMLElement))
+              return
+            archivedContainer.classList.remove('hidden')
+            panel.querySelector('[data-archived-divider="true"]')?.classList.remove('hidden')
+            panel.querySelector('[data-archived-sections-placeholder="true"]')?.classList.add('hidden')
+            panel.dataset.archivedVisibility = 'visible'
+          }
+
+          // Pre-paint archived reveal for character deep links so archived hashes land cleanly even if
+          // external scripts are delayed or blocked.
+          if (isCharacterView && window.location.hash) {
+            let initialHashId = ''
+            try {
+              initialHashId = decodeURIComponent(window.location.hash.slice(1))
+            }
+            catch {
+              initialHashId = ''
+            }
+            if (initialHashId) {
+              const directTarget = document.getElementById(initialHashId)
+              let legacyTarget = null
+              if (!directTarget) {
+                const match = /^(.+)-commission-([\da-f]{8}-[\da-f]{4}-[1-8][\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12})$/.exec(initialHashId)
+                if (match) {
+                  const escapedKey = `${match[1]}::${match[2]}`.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
+                  legacyTarget = root.querySelector(`[data-commission-search-key="${escapedKey}"]`)
+                    ?? root.querySelector(`[data-commission-search-key$="::${match[2]}"]`)
+                }
+              }
+              const resolvedTarget = directTarget ?? legacyTarget
+              if (resolvedTarget?.closest('[data-archived-sections-container="true"]')) {
+                expandArchivedDom()
+              }
+              if (!directTarget && legacyTarget instanceof HTMLElement) {
+                legacyTarget.scrollIntoView()
+              }
+            }
+          }
+
+          // Capture pre-hydration interest votes and archived-expand clicks before React hydrates the list.
+          root.addEventListener('click', (event) => {
+            if (root.dataset.commissionListHydrated === 'true')
+              return
+            if (document.documentElement.dataset.ageGateOpen === 'true')
+              return
+            const target = event.target
+            if (!(target instanceof Element))
+              return
+
+            const archivedButton = target.closest('[data-load-archived-characters="true"]')
+            if (archivedButton instanceof HTMLElement) {
+              expandArchivedDom()
+              return
+            }
+
+            const interestButton = target.closest('[data-commission-interest-key]')
+            if (interestButton instanceof HTMLButtonElement && !interestButton.disabled) {
+              interestButton.dataset.pendingInterest = 'true'
+            }
+          })
+        })()
+        </script>
         <HomeClientScript />
         <Footer locale={resolvedLocale} />
       </div>

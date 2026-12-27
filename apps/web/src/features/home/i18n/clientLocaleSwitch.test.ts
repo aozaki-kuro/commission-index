@@ -3,8 +3,9 @@ import {
   getWebLocalePathname,
   resolveWebLocaleFromPathname,
 } from '@config/locales'
-import { getHomeLocaleMessages } from '@features/home/i18n/homeLocale'
+import { getHomeLocaleMessages, getHomePageTitle } from '@features/home/i18n/homeLocale'
 import { homeUiStore } from '@features/home/store/homeUiStoreCore'
+import { resetHomeNavigationTransaction } from '@lib/navigation/homeNavigationTransaction'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { applyHomeLocaleToDocument } from './clientLocaleSwitch'
 import { buildLocaleUrl, mountHomeLocalePopstate, switchHomeLocale } from './localeSwitchTrigger'
@@ -30,58 +31,27 @@ function mountSampleHomeDom() {
     <p data-i18n="footer.rightsLine" data-i18n-index="0">Rights</p>
     <p data-i18n="footer.obscuredNames">Obscured</p>
     <p data-i18n="footer.noIndexing">No index</p>
-    <p data-i18n="controls.collapsedArchivedSummary" data-i18n-chars="3" data-i18n-commissions="12">3 Archived Characters / 12 commissions</p>
-    <span data-i18n="controls.loadArchivedCharacters">Show archived</span>
-    <p data-i18n="listing.toBeAnnounced">To be announced ...</p>
-    <div data-commission-image="true" data-commission-alt="© 2025 Anon & Crystallize" data-i18n-anon-year="2025">
-      <img
-        alt="Alice, Anon, 2025/01/02, Part 2"
-        data-i18n-alt-char="Alice"
-        data-i18n-alt-creator=""
-        data-i18n-alt-date="2025/01/02"
-        data-i18n-alt-part="2"
-      />
+    <div id="--------Commissions--------" data-title-character="Commission Index" data-title-timeline="Timeline | Commission Index">
+      <img alt="Alice, Anon, 2025/01/02, Part 2" />
     </div>
-    <span data-i18n="listing.anonymousCreator">Anon</span>
-    <span data-commission-part-label data-commission-part-number="2">Part 2</span>
-    <a data-i18n="listing.designLink">Design</a>
-    <button
-      type="button"
-      data-commission-interest-key="unrecorded"
-      data-commission-interest-recorded-label="Recorded"
-      data-commission-interest-recorded-title="Already recorded"
-      title="Record interest in this unpublished commission"
-      aria-pressed="false"
-    >
-      <span data-commission-interest-label>Want this</span>
-    </button>
-    <button
-      type="button"
-      data-commission-interest-key="recorded"
-      data-commission-interest-recorded-label="Recorded"
-      data-commission-interest-recorded-title="Already recorded"
-      title="Already recorded"
-      aria-pressed="true"
-      disabled
-    >
-      <span data-commission-interest-label>Recorded</span>
-    </button>
   `
 }
 
 describe('in-place locale switching', () => {
   beforeEach(() => {
     homeUiStore.reset()
+    resetHomeNavigationTransaction()
     window.history.replaceState(null, '', '/')
     mountSampleHomeDom()
   })
 
   afterEach(() => {
     homeUiStore.reset()
+    resetHomeNavigationTransaction()
     vi.restoreAllMocks()
   })
 
-  it('resolves and formats locale pathnames consistently', () => {
+  it('resolves and formats locale pathnames consistently across character and timeline routes', () => {
     expect(getWebLocalePathname('en')).toBe('/')
     expect(getWebLocalePathname('zh-tw')).toBe('/zh-tw/')
     expect(getWebLocalePathname('ja')).toBe('/ja/')
@@ -92,13 +62,13 @@ describe('in-place locale switching', () => {
     expect(resolveWebLocaleFromPathname('/zh-tw/')).toBe('zh-tw')
     expect(resolveWebLocaleFromPathname('/unknown/')).toBe('en')
 
-    expect(buildLocaleUrl('ja', 'https://crystallize.cc/?view=timeline&q=alice#sec-1')).toBe(
-      '/ja/?view=timeline&q=alice#sec-1',
+    expect(buildLocaleUrl('ja', 'https://crystallize.cc/timeline/?q=alice#sec-1')).toBe(
+      '/ja/timeline/?q=alice#sec-1',
     )
     expect(buildLocaleUrl('en', 'https://crystallize.cc/zh-tw/?q=rain')).toBe('/?q=rain')
   })
 
-  it('patches static DOM nodes, head metadata, image alts, interest buttons, and store in place', () => {
+  it('patches static Astro chrome, view-aware head metadata, and store in place without tearing down images', () => {
     const imgBefore = document.querySelector('img')
     applyHomeLocaleToDocument('ja', document)
 
@@ -108,13 +78,16 @@ describe('in-place locale switching', () => {
     expect(document.querySelector<HTMLLinkElement>('link[rel="canonical"]')?.href).toBe(
       'https://crystallize.cc/ja/',
     )
+    expect(document.querySelector<HTMLMetaElement>('meta[property="og:url"]')?.content).toBe(
+      'https://crystallize.cc/ja/',
+    )
     expect(document.querySelector<HTMLMetaElement>('meta[name="description"]')?.content).toBe(
       ja.meta.description,
     )
     expect(homeUiStore.getSnapshot().locale).toBe('ja')
     expect(homeUiStore.getSnapshot().localeMessages).toBe(ja)
 
-    // Same <img> node stays mounted with zero DOM teardown.
+    // Same <img> node stays mounted with zero DOM teardown (React owns card i18n via homeUiStore).
     expect(document.querySelector('img')).toBe(imgBefore)
     expect(document.querySelector('h1')?.textContent).toBe(ja.description.heading)
     expect(
@@ -123,34 +96,25 @@ describe('in-place locale switching', () => {
     expect(document.querySelector('[data-i18n="update.totalCommissions"]')?.textContent).toBe(
       `${ja.update.formatTotalCommissions(150)} 🎉`,
     )
-    expect(document.querySelector('[data-i18n="controls.collapsedArchivedSummary"]')?.textContent).toBe(
-      ja.controls.formatCollapsedArchivedSummary(3, 12),
-    )
-    expect(document.querySelector('[data-commission-image]')?.getAttribute('data-commission-alt')).toBe(
-      `© 2025 ${ja.listing.anonymousCreator} & Crystallize`,
-    )
-    expect(document.querySelector('img')?.alt).toBe(
-      `Alice, ${ja.listing.anonymousCreator}, 2025/01/02, ${ja.listing.formatPartLabel(2)}`,
-    )
-    expect(document.querySelector('[data-commission-part-label]')?.textContent).toBe(
-      ja.listing.formatPartLabel(2),
-    )
-    expect(document.querySelector('[data-i18n="listing.designLink"]')?.textContent).toBe(
-      ja.listing.designLink,
+    expect(document.getElementById('--------Commissions--------')?.dataset.titleTimeline).toBe(
+      getHomePageTitle(ja, 'timeline'),
     )
 
-    const unrecordedBtn = document.querySelector<HTMLButtonElement>('[data-commission-interest-key="unrecorded"]')!
-    expect(unrecordedBtn.querySelector('[data-commission-interest-label]')?.textContent).toBe(ja.listing.wantThis)
-    expect(unrecordedBtn.title).toBe(ja.listing.wantThisTitle)
-    expect(unrecordedBtn.dataset.commissionInterestRecordedLabel).toBe(ja.listing.wantThisRecorded)
-
-    const recordedBtn = document.querySelector<HTMLButtonElement>('[data-commission-interest-key="recorded"]')!
-    expect(recordedBtn.querySelector('[data-commission-interest-label]')?.textContent).toBe(ja.listing.wantThisRecorded)
-    expect(recordedBtn.title).toBe(ja.listing.wantThisRecordedTitle)
+    // Timeline route updates canonical, og:url, and timeline page title.
+    window.history.replaceState(null, '', '/zh-tw/timeline/')
+    applyHomeLocaleToDocument('zh-tw', document)
+    const zhTw = getHomeLocaleMessages('zh-tw')
+    expect(document.title).toBe(getHomePageTitle(zhTw, 'timeline'))
+    expect(document.querySelector<HTMLLinkElement>('link[rel="canonical"]')?.href).toBe(
+      'https://crystallize.cc/zh-tw/timeline/',
+    )
+    expect(document.querySelector<HTMLMetaElement>('meta[property="og:url"]')?.content).toBe(
+      'https://crystallize.cc/zh-tw/timeline/',
+    )
   })
 
-  it('pushes locale URL preserving query/hash and syncs back on popstate', async () => {
-    window.history.replaceState(null, '', '/?view=timeline&q=alice#top')
+  it('pushes canonical timeline locale URL preserving query/hash and syncs back on popstate', async () => {
+    window.history.replaceState(null, '', '/timeline/?q=alice#top')
     const cleanupPopstate = mountHomeLocalePopstate(window, document)
 
     const switched = await switchHomeLocale('zh-tw', {
@@ -158,13 +122,13 @@ describe('in-place locale switching', () => {
       doc: document,
     })
     expect(switched).toBe(true)
-    expect(window.location.pathname).toBe('/zh-tw/')
-    expect(window.location.search).toBe('?view=timeline&q=alice')
+    expect(window.location.pathname).toBe('/zh-tw/timeline/')
+    expect(window.location.search).toBe('?q=alice')
     expect(window.location.hash).toBe('#top')
     expect(document.documentElement.lang).toBe('zh-Hant-TW')
 
-    // Simulate browser Back to English pathname without pushing a new entry.
-    window.history.replaceState(null, '', '/?view=timeline&q=alice#top')
+    // Simulate browser Back to English timeline pathname without pushing a new entry.
+    window.history.replaceState(null, '', '/timeline/?q=alice#top')
     window.dispatchEvent(new PopStateEvent('popstate'))
     await vi.waitFor(() => {
       expect(homeUiStore.getSnapshot().locale).toBe('en')
@@ -253,12 +217,12 @@ describe('in-place locale switching', () => {
     })
 
     // Address changes while chunk is still in flight.
-    window.history.replaceState(null, '', '/?view=timeline&q=new#sec-2')
+    window.history.replaceState(null, '', '/timeline/?q=new#sec-2')
     resolveJa()
 
     expect(await pending).toBe(true)
-    expect(window.location.pathname).toBe('/ja/')
-    expect(window.location.search).toBe('?view=timeline&q=new')
+    expect(window.location.pathname).toBe('/ja/timeline/')
+    expect(window.location.search).toBe('?q=new')
     expect(window.location.hash).toBe('#sec-2')
   })
 })

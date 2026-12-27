@@ -1,4 +1,5 @@
 ---
+import type { CommissionViewMode } from '@features/home/commission/viewModeState'
 import type { SearchSuggestionAliasGroup } from '@features/home/search/commissionSearchIndex'
 import type { KeywordBrowseGroup } from '@lib/home/keywordBrowseGroups'
 import { SearchSpotlightIsland } from '@features/home/search/SearchSpotlightIsland'
@@ -6,6 +7,7 @@ import '@features/home/search/searchSpotlight.css'
 
 interface Props {
   locale?: string
+  viewMode?: CommissionViewMode
   featuredKeywords?: string[]
   suggestionAliasGroups?: SearchSuggestionAliasGroup[]
   keywordBrowseCharactersLabel?: string
@@ -15,6 +17,7 @@ interface Props {
 
 const {
   locale,
+  viewMode = 'character',
   featuredKeywords = [],
   suggestionAliasGroups = [],
   keywordBrowseCharactersLabel,
@@ -26,6 +29,7 @@ const {
 <SearchSpotlightIsland
   client:idle
   locale={locale}
+  viewMode={viewMode}
   featuredKeywords={featuredKeywords}
   suggestionAliasGroups={suggestionAliasGroups}
   keywordBrowseCharactersLabel={keywordBrowseCharactersLabel}

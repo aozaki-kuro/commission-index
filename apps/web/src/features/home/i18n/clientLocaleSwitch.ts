@@ -1,13 +1,15 @@
 import type { WebLocale } from '@config/locales'
+import type { CommissionViewMode } from '@lib/navigation/homeLocation'
 import type { HomeLocaleMessages } from './homeLocale'
-import { getWebLocalePathname } from '@config/locales'
 import { SiteMeta } from '@config/siteMeta'
-import { buildCommissionImageAlt } from '@features/home/commission/commissionImageAlt'
-import { homeUiStore } from '@features/home/store/homeUiStoreCore'
-import { getHomeLocaleMessages } from './homeLocale'
+import { homeUiStore, toCommissionViewMode } from '@features/home/store/homeUiStoreCore'
+import { getHomeRoutePathname, parseHomeLocation } from '@lib/navigation/homeLocation'
+import { getHomeLocaleMessages, getHomePageTitle } from './homeLocale'
 
 type StaticI18nResolver = (messages: HomeLocaleMessages, el: HTMLElement) => string
 
+// Static Astro chrome/hero/footer/age-gate nodes only. Commission cards, archived disclosure,
+// and interest buttons are owned by React `<CommissionListView />` and re-render via `homeUiStore`.
 const STATIC_I18N_RESOLVERS: Record<string, StaticI18nResolver> = {
   'description.heading': m => m.description.heading,
   'description.introductionTitle': m => m.description.introductionTitle,
@@ -35,18 +37,6 @@ const STATIC_I18N_RESOLVERS: Record<string, StaticI18nResolver> = {
   },
   'footer.obscuredNames': m => m.footer.obscuredNames,
   'footer.noIndexing': m => m.footer.noIndexing,
-  'controls.archivedCharactersCollapsedTitle': m => m.controls.archivedCharactersCollapsedTitle,
-  'controls.archivedCharactersCollapsedHint': m => m.controls.archivedCharactersCollapsedHint,
-  'controls.loadArchivedCharacters': m => m.controls.loadArchivedCharacters,
-  'controls.collapsedArchivedSummary': (m, el) => {
-    const characterCount = Number(el.dataset.i18nChars ?? '0')
-    const commissionCount = Number(el.dataset.i18nCommissions ?? '0')
-    return m.controls.formatCollapsedArchivedSummary(characterCount, commissionCount)
-  },
-  'listing.toBeAnnounced': m => m.listing.toBeAnnounced,
-  'listing.sourceImageNotFound': m => m.listing.sourceImageNotFound,
-  'listing.designLink': m => m.listing.designLink,
-  'listing.anonymousCreator': m => m.listing.anonymousCreator,
   'warning.title': m => m.warning.title,
   'warning.srDescription': m => m.warning.srDescription,
   'warning.contentLine1': m => m.warning.contentLine1,
@@ -62,32 +52,61 @@ function setMetaContent(doc: Document, selector: string, value: string): void {
   }
 }
 
-function updateDocumentHeadMetadata(locale: WebLocale, messages: HomeLocaleMessages, doc: Document): void {
-  doc.documentElement.lang = messages.lang
-  doc.title = messages.meta.title
+function resolveCurrentViewMode(doc: Document): CommissionViewMode {
+  const win = doc.defaultView ?? (typeof window !== 'undefined'
+    ? window
+    : null)
+  if (win?.location?.href) {
+    return parseHomeLocation(win.location.href).viewMode
+  }
+  return toCommissionViewMode(homeUiStore.getSnapshot().viewMode)
+}
 
-  const canonicalUrl = new URL(getWebLocalePathname(locale), SiteMeta.canonicalUrl).toString()
+function updateDocumentHeadMetadata(
+  locale: WebLocale,
+  viewMode: CommissionViewMode,
+  messages: HomeLocaleMessages,
+  doc: Document,
+): void {
+  const characterTitle = getHomePageTitle(messages, 'character')
+  const timelineTitle = getHomePageTitle(messages, 'timeline')
+  const pageTitle = viewMode === 'timeline'
+    ? timelineTitle
+    : characterTitle
+
+  doc.documentElement.lang = messages.lang
+  doc.title = pageTitle
+
+  const listRoot = doc.getElementById('--------Commissions--------')
+  if (listRoot) {
+    listRoot.dataset.titleCharacter = characterTitle
+    listRoot.dataset.titleTimeline = timelineTitle
+  }
+
+  const canonicalUrl = new URL(getHomeRoutePathname(locale, viewMode), SiteMeta.canonicalUrl).toString()
   const canonicalLink = doc.querySelector('link[rel="canonical"]')
   if (canonicalLink instanceof HTMLLinkElement) {
     canonicalLink.href = canonicalUrl
   }
 
   setMetaContent(doc, 'meta[name="description"]', messages.meta.description)
-  setMetaContent(doc, 'meta[property="og:title"]', messages.meta.title)
+  setMetaContent(doc, 'meta[property="og:title"]', pageTitle)
   setMetaContent(doc, 'meta[property="og:description"]', messages.meta.description)
   setMetaContent(doc, 'meta[property="og:url"]', canonicalUrl)
-  setMetaContent(doc, 'meta[name="twitter:title"]', messages.meta.title)
+  setMetaContent(doc, 'meta[name="twitter:title"]', pageTitle)
   setMetaContent(doc, 'meta[name="twitter:description"]', messages.meta.description)
 }
 
 /**
- * Patches all localized static DOM text and publishes the new locale messages to `homeUiStore`
- * so React islands re-render in place with zero network HTML fetch and zero DOM/image teardown.
+ * Patches localized static Astro chrome (head, hero, footer, age-gate shield, inline menu trigger)
+ * and publishes the new locale messages to `homeUiStore` so React islands and `<CommissionListView />`
+ * re-render in place with zero network HTML fetch and zero DOM/image teardown.
  */
 export function applyHomeLocaleToDocument(locale: WebLocale, doc: Document = document): void {
   const messages = getHomeLocaleMessages(locale)
+  const viewMode = resolveCurrentViewMode(doc)
 
-  updateDocumentHeadMetadata(locale, messages, doc)
+  updateDocumentHeadMetadata(locale, viewMode, messages, doc)
   homeUiStore.setLocale(locale, messages)
 
   for (const el of doc.querySelectorAll<HTMLElement>('[data-i18n]')) {
@@ -109,52 +128,5 @@ export function applyHomeLocaleToDocument(locale: WebLocale, doc: Document = doc
         ? messages.controls.closeNavigationMenu
         : messages.controls.openNavigationMenu,
     )
-  }
-
-  for (const el of doc.querySelectorAll<HTMLElement>('[data-commission-part-label][data-commission-part-number]')) {
-    const partNumber = Number(el.dataset.commissionPartNumber)
-    if (Number.isFinite(partNumber)) {
-      el.textContent = messages.listing.formatPartLabel(partNumber)
-    }
-  }
-
-  for (const button of doc.querySelectorAll<HTMLButtonElement>('[data-commission-interest-key]')) {
-    button.dataset.commissionInterestRecordedLabel = messages.listing.wantThisRecorded
-    button.dataset.commissionInterestRecordedTitle = messages.listing.wantThisRecordedTitle
-    const isRecorded = button.disabled || button.getAttribute('aria-pressed') === 'true'
-    const label = button.querySelector<HTMLElement>('[data-commission-interest-label]')
-    if (label) {
-      label.textContent = isRecorded
-        ? messages.listing.wantThisRecorded
-        : messages.listing.wantThis
-    }
-    button.title = isRecorded
-      ? messages.listing.wantThisRecordedTitle
-      : messages.listing.wantThisTitle
-  }
-
-  for (const wrapper of doc.querySelectorAll<HTMLElement>('[data-commission-image][data-i18n-anon-year]')) {
-    const year = wrapper.dataset.i18nAnonYear ?? ''
-    wrapper.dataset.commissionAlt = year
-      ? `© ${year} ${messages.listing.anonymousCreator} & Crystallize`
-      : `${messages.listing.anonymousCreator} & Crystallize`
-  }
-
-  for (const img of doc.querySelectorAll<HTMLImageElement>('img[data-i18n-alt-char]')) {
-    const characterName = img.dataset.i18nAltChar ?? ''
-    const creator = img.dataset.i18nAltCreator ?? ''
-    const dateLabel = img.dataset.i18nAltDate ?? ''
-    const rawPart = img.dataset.i18nAltPart
-    const partNumber = rawPart !== undefined && rawPart !== ''
-      ? Number(rawPart)
-      : null
-    img.alt = buildCommissionImageAlt({
-      characterName,
-      creatorLabel: creator || messages.listing.anonymousCreator,
-      dateLabel,
-      partLabel: partNumber !== null && Number.isFinite(partNumber)
-        ? messages.listing.formatPartLabel(partNumber)
-        : null,
-    })
   }
 }

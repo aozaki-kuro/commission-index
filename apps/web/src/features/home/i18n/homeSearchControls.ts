@@ -11,6 +11,8 @@ interface HomeSearchControls {
   clearSearch: string
   loadArchivedCharacters: string
   closeSearchPanel: string
+  searchIndexLoadFailed: string
+  retrySearchIndex: string
   searchSyntaxHint: string
   searchBrowseHint: string
   searchTypingHint: string
@@ -34,6 +36,8 @@ const HOME_SEARCH_CONTROLS: Record<HomeSearchLocale, HomeSearchControls> = {
     clearSearch: 'Clear search',
     loadArchivedCharacters: 'Load',
     closeSearchPanel: 'Close',
+    searchIndexLoadFailed: 'Search index could not be loaded.',
+    retrySearchIndex: 'Retry',
     searchSyntaxHint: 'space AND · | OR · ! exclude',
     searchBrowseHint: 'click chip or type to filter',
     searchTypingHint: '↑↓ navigate · ↵ apply · esc close',
@@ -62,6 +66,8 @@ const HOME_SEARCH_CONTROLS: Record<HomeSearchLocale, HomeSearchControls> = {
     clearSearch: '清除搜尋',
     loadArchivedCharacters: '載入',
     closeSearchPanel: '關閉',
+    searchIndexLoadFailed: '無法載入搜尋索引。',
+    retrySearchIndex: '重試',
     searchSyntaxHint: '空格 AND · | OR · ! 排除',
     searchBrowseHint: '點擊標籤或輸入以篩選',
     searchTypingHint: '↑↓ 選擇 · ↵ 套用 · esc 關閉',
@@ -84,6 +90,8 @@ const HOME_SEARCH_CONTROLS: Record<HomeSearchLocale, HomeSearchControls> = {
     clearSearch: '検索をクリア',
     loadArchivedCharacters: '読み込む',
     closeSearchPanel: '閉じる',
+    searchIndexLoadFailed: '検索インデックスを読み込めませんでした。',
+    retrySearchIndex: '再試行',
     searchSyntaxHint: 'スペース AND · | OR · ! 除外',
     searchBrowseHint: 'タグ選択または入力で絞り込み',
     searchTypingHint: '↑↓ 選択 · ↵ 適用 · esc 閉じる',

@@ -576,14 +576,17 @@ describe('mobileNavCapsuleAndMenu', () => {
     const panel = document.querySelector<HTMLElement>('[data-mobile-hamburger-panel="true"]')!
     const viewport = document.querySelector<HTMLElement>('[data-slot="dialog-viewport"]')!
     const searchAction = document.querySelector<HTMLButtonElement>('[data-mobile-hamburger-search-action="true"]')!
-    const viewModeButtons = Array.from(
-      document.querySelectorAll<HTMLButtonElement>('[data-mobile-hamburger-view-mode-toggle="true"]'),
+    const viewModeLinks = Array.from(
+      document.querySelectorAll<HTMLAnchorElement>('[data-mobile-hamburger-view-mode-toggle="true"]'),
     )
+    expect(viewModeLinks).toHaveLength(2)
+    expect(viewModeLinks[0]?.getAttribute('href')).toBe('/')
+    expect(viewModeLinks[1]?.getAttribute('href')).toBe('/timeline/')
 
-    // All three utility buttons must keep py-(--menu-pad) (never stripped by tailwind-merge p-0).
-    for (const button of [searchAction, ...viewModeButtons]) {
-      expect(button.className).toContain('py-(--menu-pad)')
-      expect(button.className).not.toMatch(/\bp-0\b/)
+    // All three utility controls must keep py-(--menu-pad) (never stripped by tailwind-merge p-0).
+    for (const control of [searchAction, ...viewModeLinks]) {
+      expect(control.className).toContain('py-(--menu-pad)')
+      expect(control.className).not.toMatch(/\bp-0\b/)
     }
 
     // Closed state: DialogViewport and DialogPopup are hidden.

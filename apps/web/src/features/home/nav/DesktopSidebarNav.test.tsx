@@ -6,7 +6,8 @@ import {
   ARCHIVED_CHARACTERS_SHOW_REQUEST_EVENT,
   ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT,
 } from '@features/home/commission/archivedCharactersState'
-import { getHomeUiState, homeUiStore } from '@features/home/store/homeUiStore'
+import { getHomeUiState, homeUiStore, setSearchProjection, setSearchQuery } from '@features/home/store/homeUiStore'
+import { resetHomeNavigationTransaction } from '@lib/navigation/homeNavigationTransaction'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -104,7 +105,9 @@ describe('desktopSidebarNav & sidebarDisclosureSlide', () => {
 
   beforeEach(() => {
     homeUiStore.reset()
+    resetHomeNavigationTransaction()
     window.history.replaceState(null, '', '/')
+    Element.prototype.scrollIntoView = vi.fn()
     vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
       cb(0)
       return 1
@@ -119,6 +122,7 @@ describe('desktopSidebarNav & sidebarDisclosureSlide', () => {
   afterEach(async () => {
     await dom.unmount()
     homeUiStore.reset()
+    resetHomeNavigationTransaction()
     document.body.innerHTML = ''
   })
 
@@ -166,15 +170,67 @@ describe('desktopSidebarNav & sidebarDisclosureSlide', () => {
     })
     expect(localeTrigger.getAttribute('aria-expanded')).toBe('true')
 
-    // View mode toggle switches store, URL, and nav panel visibility
-    const dateToggle = dom.container.querySelector<HTMLButtonElement>('[data-sidebar-view-mode-toggle="true"][data-view-mode="timeline"]')!
+    // View mode toggle uses real <a href>, preserves Ctrl/Cmd clicks & ?q=, and switches to /timeline/
+    const charToggle = dom.container.querySelector<HTMLAnchorElement>('[data-sidebar-view-mode-toggle="true"][data-view-mode="character"]')!
+    const dateToggle = dom.container.querySelector<HTMLAnchorElement>('[data-sidebar-view-mode-toggle="true"][data-view-mode="timeline"]')!
+    expect(charToggle.tagName).toBe('A')
+    expect(charToggle.getAttribute('href')).toBe('/')
+    expect(dateToggle.getAttribute('href')).toBe('/timeline/')
+
     await act(async () => {
+      setSearchQuery('Summer')
+    })
+    expect(dateToggle.getAttribute('href')).toBe('/timeline/?q=Summer')
+
+    const cmdClick = new MouseEvent('click', {
+      bubbles: true,
+      cancelable: true,
+      metaKey: true,
+      button: 0,
+    })
+    await act(async () => {
+      dateToggle.dispatchEvent(cmdClick)
+    })
+    expect(cmdClick.defaultPrevented).toBe(false)
+    expect(getHomeUiState().viewMode).toBe('character')
+
+    await act(async () => {
+      setSearchQuery('')
       dateToggle.click()
     })
     expect(getHomeUiState().viewMode).toBe('date')
-    expect(window.location.search).toBe('?view=timeline')
+    expect(window.location.pathname).toBe('/timeline/')
     expect(dom.container.querySelector('[data-sidebar-nav-panel="timeline"]')?.classList.contains('hidden')).toBe(false)
     expect(dom.container.querySelector('[data-sidebar-nav-panel="character"]')?.classList.contains('hidden')).toBe(true)
+
+    // Switch back to character view to verify declarative search section availability & archived disclosure
+    await act(async () => {
+      charToggle.click()
+    })
+    expect(window.location.pathname).toBe('/')
+
+    // Declarative section availability from homeUiStore (zero DOM scraping)
+    const alphaLink = dom.container.querySelector<HTMLAnchorElement>('[data-sidebar-section-id="alpha"]')!
+    expect(alphaLink.getAttribute('aria-disabled')).toBeNull()
+    await act(async () => {
+      setSearchProjection({
+        matchedPublicIds: new Set(['p-orion']),
+        visibleSectionIds: new Set(['orion']),
+        hasActiveSearch: true,
+        hiddenArchivedMatchedCount: 1,
+      })
+    })
+    expect(alphaLink.getAttribute('aria-disabled')).toBe('true')
+    expect(alphaLink.tabIndex).toBe(-1)
+    await act(async () => {
+      setSearchProjection({
+        matchedPublicIds: null,
+        visibleSectionIds: null,
+        hasActiveSearch: false,
+        hiddenArchivedMatchedCount: 0,
+      })
+    })
+    expect(alphaLink.getAttribute('aria-disabled')).toBeNull()
 
     // Archived Collapsible syncs with archived events & requests show on trigger click
     const showSpy = vi.fn()
@@ -203,6 +259,11 @@ describe('desktopSidebarNav & sidebarDisclosureSlide', () => {
     expect(archivedTrigger.getAttribute('aria-expanded')).toBe('true')
 
     // Clicking an archived character link while archived sections are hidden requests archived visibility.
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent(ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT, {
+        detail: { visibility: 'hidden' },
+      }))
+    })
     showSpy.mockClear()
     const archivedLink = dom.container.querySelector<HTMLAnchorElement>('[data-sidebar-character-status="archived"]')!
     await act(async () => {

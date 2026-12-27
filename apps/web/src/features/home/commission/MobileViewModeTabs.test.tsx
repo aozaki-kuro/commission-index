@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 import type { ReactNode } from 'react'
-import { getHomeUiState, homeUiStore } from '@features/home/store/homeUiStore'
+import { getHomeUiState, homeUiStore, setSearchQuery } from '@features/home/store/homeUiStore'
+import { resetHomeNavigationTransaction } from '@lib/navigation/homeNavigationTransaction'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { mountMobileViewModeTabs } from './mobileViewModeTabs'
 import { MobileViewModeTabs } from './MobileViewModeTabsIsland'
 
 function createDomHarness() {
@@ -48,76 +48,109 @@ describe('mobileViewModeTabs', () => {
 
   beforeEach(() => {
     homeUiStore.reset()
+    resetHomeNavigationTransaction()
     window.history.replaceState(null, '', '/')
   })
 
   afterEach(async () => {
     await dom.unmount()
     homeUiStore.reset()
+    resetHomeNavigationTransaction()
+    document.body.innerHTML = ''
   })
 
-  it('renders Base UI line tabs with underline indicator and switches viewMode in store and URL', async () => {
+  it('renders Base UI line tabs as real <a href> links, preserves Ctrl/Cmd clicks, and switches to /timeline/ in place', async () => {
     await dom.render(
-      <MobileViewModeTabs byCharacterLabel="By Character" byDateLabel="By Date" />,
+      <MobileViewModeTabs locale="en" viewMode="character" byCharacterLabel="By Character" byDateLabel="By Date" />,
     )
 
     const tablist = dom.container.querySelector('[role="tablist"]')
-    const tabs = Array.from(dom.container.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+    const tabs = Array.from(dom.container.querySelectorAll<HTMLAnchorElement>('[role="tab"]'))
     expect(tablist).not.toBeNull()
     expect(tabs).toHaveLength(2)
+    expect(tabs[0]?.tagName).toBe('A')
+    expect(tabs[1]?.tagName).toBe('A')
+    expect(tabs[0]?.getAttribute('href')).toBe('/')
+    expect(tabs[1]?.getAttribute('href')).toBe('/timeline/')
     expect(tabs[0]?.getAttribute('aria-selected')).toBe('true')
     expect(tabs[1]?.getAttribute('aria-selected')).toBe('false')
     expect(tabs[0]?.querySelector('[data-slot="tabs-line-indicator"]')?.className).toContain('origin-left')
     expect(dom.container.dataset.mobileViewTabsReady).toBe('true')
 
+    // Preserves ?q= on href after hydration so modified/middle-click opens new tab with query intact.
+    await act(async () => {
+      setSearchQuery('Summer')
+    })
+    expect(tabs[1]?.getAttribute('href')).toBe('/timeline/?q=Summer')
+
+    // Ctrl+click leaves current view untouched and does not prevent default navigation.
+    const ctrlClick = new MouseEvent('click', {
+      bubbles: true,
+      cancelable: true,
+      ctrlKey: true,
+      button: 0,
+    })
+    await act(async () => {
+      tabs[1]?.dispatchEvent(ctrlClick)
+    })
+    expect(ctrlClick.defaultPrevented).toBe(false)
+    expect(getHomeUiState().viewMode).toBe('character')
+    expect(window.location.pathname).toBe('/')
+
+    // Unmodified primary click switches view in place to canonical /timeline/.
     await act(async () => {
       tabs[1]?.click()
     })
-
     expect(getHomeUiState().viewMode).toBe('date')
-    expect(window.location.search).toBe('?view=timeline')
+    expect(window.location.pathname).toBe('/timeline/')
     expect(tabs[0]?.getAttribute('aria-selected')).toBe('false')
     expect(tabs[1]?.getAttribute('aria-selected')).toBe('true')
+  })
+
+  it('degrades to native <a href> navigation when catalog hydration failed', async () => {
+    const listRoot = document.createElement('div')
+    listRoot.id = '--------Commissions--------'
+    listRoot.dataset.catalogVersion = 'abc123'
+    listRoot.dataset.commissionListHydrated = 'failed'
+    document.body.append(listRoot)
+
+    await dom.render(
+      <MobileViewModeTabs locale="ja" viewMode="character" byCharacterLabel="キャラ別" byDateLabel="日付別" />,
+    )
+
+    const dateTab = dom.container.querySelector<HTMLAnchorElement>('[data-view-mode="timeline"]')!
+    expect(dateTab.getAttribute('href')).toBe('/ja/timeline/')
+
+    const primaryClick = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 })
+    await act(async () => {
+      dateTab.dispatchEvent(primaryClick)
+    })
+    expect(primaryClick.defaultPrevented).toBe(false)
+    expect(window.location.pathname).toBe('/')
   })
 
   it('replays pre-hydration pendingViewMode clicks seamlessly on mount', async () => {
     dom.container.dataset.pendingViewMode = 'timeline'
 
     await dom.render(
-      <MobileViewModeTabs byCharacterLabel="By Character" byDateLabel="By Date" />,
+      <MobileViewModeTabs locale="en" viewMode="character" byCharacterLabel="By Character" byDateLabel="By Date" />,
     )
 
     expect(dom.container.dataset.pendingViewMode).toBeUndefined()
     expect(getHomeUiState().viewMode).toBe('date')
-    expect(window.location.search).toBe('?view=timeline')
+    expect(window.location.pathname).toBe('/timeline/')
   })
 
-  it('pre-hydration bridge handles clicks before React hydrates and yields once ready', () => {
-    document.body.innerHTML = `
-      <div data-mobile-view-tabs="true">
-        <button type="button" role="tab" data-mobile-view-mode-toggle="true" data-view-mode="character" aria-selected="true">By Character</button>
-        <button type="button" role="tab" data-mobile-view-mode-toggle="true" data-view-mode="timeline" aria-selected="false">By Date</button>
-      </div>
-    `
-    const cleanup = mountMobileViewModeTabs()
-    const dateTab = document.querySelector<HTMLButtonElement>('[data-view-mode="timeline"]')!
-
-    dateTab.click()
-    expect(window.location.search).toBe('?view=timeline')
-    expect(dateTab.getAttribute('aria-selected')).toBe('true')
-    expect(dateTab.hasAttribute('data-active')).toBe(true)
-
-    cleanup()
-  })
-
-  it('renders zero-CLS SSR markup with line tab indicators', () => {
+  it('renders zero-CLS SSR markup with real <a href> and route-accurate active tab', () => {
     const html = renderToStaticMarkup(
-      <MobileViewModeTabs byCharacterLabel="By Character" byDateLabel="By Date" />,
+      <MobileViewModeTabs locale="zh-tw" viewMode="timeline" byCharacterLabel="依角色" byDateLabel="依日期" />,
     )
     expect(html).toContain('role="tablist"')
     expect(html).toContain('data-mobile-view-mode-toggle="true"')
     expect(html).toContain('data-slot="tabs-line-indicator"')
-    expect(html).toContain('By Character')
-    expect(html).toContain('By Date')
+    expect(html).toContain('href="/zh-tw/"')
+    expect(html).toContain('href="/zh-tw/timeline/"')
+    expect(html).toContain('依角色')
+    expect(html).toContain('依日期')
   })
 })

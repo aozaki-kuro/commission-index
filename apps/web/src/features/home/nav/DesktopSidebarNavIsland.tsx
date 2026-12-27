@@ -5,15 +5,13 @@ import type { CharacterNavItem } from '@lib/characters/nav'
 import type { MouseEvent as ReactMouseEvent, ReactNode } from 'react'
 import { cn } from '@commission-index/ui/cn'
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from '@commission-index/ui/collapsible'
+import { normalizeWebLocale } from '@config/locales'
 import {
   ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT,
   isArchivedCharactersVisible,
   requestArchivedCharactersVisibility,
 } from '@features/home/commission/archivedCharactersState'
-import {
-  readCommissionViewMode,
-  replaceCommissionViewModeInAddress,
-} from '@features/home/commission/viewModeState'
+import { readCommissionViewMode } from '@features/home/commission/viewModeState'
 import { COMMISSION_VIEW_MODE_CHANGE_EVENT, COMMISSION_VIEW_PANEL_SHOWN_EVENT } from '@features/home/events'
 import { preloadHomeLocaleSwitch, switchHomeLocale } from '@features/home/i18n/localeSwitchTrigger'
 import { STYLES } from '@features/home/nav/hamburger/constants'
@@ -31,14 +29,12 @@ import {
   resolveElementsByIds,
 } from '@lib/characters/scrollSpy'
 import {
-  clearHashIfTargetOffscreen,
   clearLocationHash,
   isUnmodifiedPrimaryClick,
   scrollToHashTargetFromHrefWithoutHash,
 } from '@lib/navigation/hashAnchor'
+import { buildHomeLocation } from '@lib/navigation/homeLocation'
 import { jumpToCommissionSearch } from '@lib/navigation/jumpToCommissionSearch'
-import { SIDEBAR_SEARCH_STATE_EVENT } from '@lib/navigation/sidebarSearchState'
-import { syncHiddenSectionLinkAvailability } from '@lib/navigation/syncHiddenSectionLinkAvailability'
 import { prefersReducedMotion } from '@lib/utils/prefersReducedMotion'
 import {
   IconArrowBadgeRightFilled,
@@ -48,8 +44,13 @@ import {
   IconSearch,
   IconTimeline,
 } from '@tabler/icons-react'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { handleHomeNavCharacterLinkClick, trackHomeNavUsed } from './homeNavClick'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import {
+  DISABLED_SECTION_LINK_CLASS,
+  handleHomeNavCharacterLinkClick,
+  handleViewModeLinkClick,
+  trackHomeNavUsed,
+} from './homeNavClick'
 import { runCollapsibleDisclosureSlide } from './sidebarDisclosureSlide'
 
 type DesktopSidebarControlsLabels = Pick<
@@ -68,9 +69,11 @@ interface DesktopSidebarNavProps {
   archivedNavItems: CharacterNavItem[]
   monthNavItems: CharacterNavItem[]
   locale: string
+  viewMode?: CommissionViewMode
   localeOptions: HomeLocaleOption[]
   localeSwitcherLabel: string
   controls: DesktopSidebarControlsLabels
+  emptySectionIds?: string[]
 }
 
 const DESKTOP_SIDEBAR_QUERY = '(min-width: 64rem)'
@@ -86,22 +89,6 @@ const SIDEBAR_NAV_LINK_CLASS
 const useIsomorphicLayoutEffect = typeof window !== 'undefined'
   ? useLayoutEffect
   : useEffect
-
-function resolveSectionIdFromHref(rawHref: string | null) {
-  if (!rawHref)
-    return null
-  const value = rawHref.startsWith('#')
-    ? rawHref.slice(1)
-    : rawHref
-  if (!value)
-    return null
-  try {
-    return decodeURIComponent(value) || null
-  }
-  catch {
-    return null
-  }
-}
 
 function getVisibleTitleIds(panel: HTMLElement | null) {
   if (!panel)
@@ -169,6 +156,11 @@ function createClosingFlagStore(): ClosingFlagStore {
 }
 
 const getServerClosingSnapshot = () => false
+const subscribeNoop = () => () => {}
+
+function useIsHydrated(): boolean {
+  return useSyncExternalStore(subscribeNoop, () => true, () => false)
+}
 
 interface SidebarDisclosureProps {
   kind: 'locale' | 'archived'
@@ -387,34 +379,73 @@ export function DesktopSidebarNav({
   archivedNavItems,
   monthNavItems,
   locale,
+  viewMode: initialViewMode = 'character',
   localeOptions,
   localeSwitcherLabel,
   controls,
+  emptySectionIds,
 }: DesktopSidebarNavProps) {
-  const viewMode = useHomeUiState(state => state.viewMode)
+  const storeViewMode = useHomeUiState(state => state.viewMode)
   const archivedVisible = useHomeUiState(state => state.archivedVisible)
   const storeLocale = useHomeUiState(state => state.locale)
   const storeMessages = useHomeUiState(state => state.localeMessages)
+  const storeSearchQuery = useHomeUiState(state => state.searchQuery)
+  const visibleSectionIds = useHomeUiState(state => state.visibleSectionIds)
+  const hasActiveSearch = useHomeUiState(state => state.hasActiveSearch)
+
+  const isHydrated = useIsHydrated()
   const [localeMenuOpen, setLocaleMenuOpen] = useState(false)
-  const [activeTitleId, setActiveTitleId] = useState(() => activeNavItems[0]?.titleId ?? '')
+  const [activeTitleId, setActiveTitleId] = useState(() =>
+    initialViewMode === 'timeline'
+      ? (monthNavItems[0]?.titleId ?? '')
+      : (activeNavItems[0]?.titleId ?? ''),
+  )
   const [backToTopVisible, setBackToTopVisible] = useState(false)
 
   const activeLocale = storeMessages
     ? storeLocale
     : locale
+  const normalizedLocale = normalizeWebLocale(activeLocale)
   const activeLocaleSwitcherLabel = storeMessages?.localeSwitcherLabel ?? localeSwitcherLabel
   const activeControls = storeMessages?.controls ?? controls
+  const commissionViewMode: CommissionViewMode = isHydrated
+    ? toCommissionViewMode(storeViewMode)
+    : initialViewMode
+  const activeQueryForHref = isHydrated
+    ? storeSearchQuery
+    : ''
+
+  const emptySectionIdSet = useMemo(
+    () => new Set(emptySectionIds ?? []),
+    [emptySectionIds],
+  )
+
+  const isSectionDisabled = useCallback((sectionId: string): boolean => {
+    if (emptySectionIdSet.has(sectionId))
+      return true
+    if (hasActiveSearch && visibleSectionIds !== null)
+      return !visibleSectionIds.has(sectionId)
+    return false
+  }, [emptySectionIdSet, hasActiveSearch, visibleSectionIds])
+
+  const characterViewHref = buildHomeLocation({
+    locale: normalizedLocale,
+    viewMode: 'character',
+    query: activeQueryForHref,
+  })
+  const timelineViewHref = buildHomeLocation({
+    locale: normalizedLocale,
+    viewMode: 'timeline',
+    query: activeQueryForHref,
+  })
 
   const navRootRef = useRef<HTMLElement | null>(null)
   const characterPanelRef = useRef<HTMLUListElement | null>(null)
   const timelinePanelRef = useRef<HTMLUListElement | null>(null)
   const hasTrackedSearchRef = useRef(false)
   const abortControllerRef = useRef<AbortController | null>(null)
-  const scheduleLinksRef = useRef<((invalidate?: boolean) => void) | null>(null)
-  const scheduleDotsRef = useRef<(() => void) | null>(null)
+  const invalidateAndSyncDotsRef = useRef<(() => void) | null>(null)
   const scheduleClearHashRef = useRef<(() => void) | null>(null)
-
-  const commissionViewMode: CommissionViewMode = toCommissionViewMode(viewMode)
 
   useEffect(() => {
     const navRoot = navRootRef.current
@@ -462,17 +493,6 @@ export function DesktopSidebarNav({
       return next
     }
 
-    const syncCharacterLinkAvailability = () => {
-      const panel = getVisiblePanel(readCommissionViewMode(window))
-      if (!panel)
-        return
-      syncHiddenSectionLinkAvailability({
-        root: panel,
-        linkSelector: CHARACTER_LINK_SELECTOR,
-        getSectionId: link => resolveSectionIdFromHref(link.getAttribute('href')),
-      })
-    }
-
     const syncActiveDot = () => {
       if (!isDesktopVisible())
         return
@@ -494,30 +514,27 @@ export function DesktopSidebarNav({
         : nextVisible)
     }
 
+    // Check desktop breakpoint FIRST so mobile scrolling never triggers desktop sidebar work
+    // (offscreen hash cleanup is handled by homeHashTarget.ts with 4-state lifecycle guards).
     const scrollTask = frameTask(window, () => {
-      clearHashIfTargetOffscreen()
       if (!isDesktopVisible())
         return
       syncActiveDot()
       syncBackToTop()
     })
     const clearHashNowTask = frameTask(window, () => clearLocationHash())
-    const linksTask = frameTask(window, syncCharacterLinkAvailability)
     const dotsTask = frameTask(window, syncActiveDot)
 
-    const scheduleLinks = (invalidate = false) => {
-      if (invalidate)
-        cachedSnapshot = null
-      linksTask.schedule()
+    const invalidateAndSyncDots = () => {
+      cachedSnapshot = null
+      dotsTask.schedule()
     }
-    scheduleLinksRef.current = scheduleLinks
-    scheduleDotsRef.current = dotsTask.schedule
+    invalidateAndSyncDotsRef.current = invalidateAndSyncDots
     scheduleClearHashRef.current = clearHashNowTask.schedule
 
     const syncAll = () => {
       cachedSnapshot = null
       setHomeViewMode(toStoreViewMode(readCommissionViewMode(window)))
-      linksTask.schedule()
       scrollTask.schedule()
     }
 
@@ -527,13 +544,7 @@ export function DesktopSidebarNav({
       if (visibility === 'visible' || visibility === 'hidden') {
         setArchivedVisible(visibility === 'visible')
       }
-      linksTask.schedule()
       dotsTask.schedule()
-    }
-
-    const onSidebarSearchState = () => {
-      scheduleLinks(true)
-      scrollTask.schedule()
     }
 
     const onDesktopMediaChange = (event: MediaQueryListEvent) => {
@@ -545,14 +556,12 @@ export function DesktopSidebarNav({
     const cancelAllTasks = () => {
       scrollTask.cancel()
       clearHashNowTask.cancel()
-      linksTask.cancel()
       dotsTask.cancel()
     }
 
     window.addEventListener('scroll', scrollTask.schedule, { passive: true })
     window.addEventListener('resize', dotsTask.schedule)
     desktopMedia?.addEventListener?.('change', onDesktopMediaChange)
-    window.addEventListener(SIDEBAR_SEARCH_STATE_EVENT, onSidebarSearchState)
     window.addEventListener(ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT, onArchivedStateChanged)
     window.addEventListener(COMMISSION_VIEW_MODE_CHANGE_EVENT, syncAll)
     window.addEventListener(COMMISSION_VIEW_PANEL_SHOWN_EVENT, syncAll)
@@ -563,13 +572,11 @@ export function DesktopSidebarNav({
     return () => {
       abortController.abort()
       abortControllerRef.current = null
-      scheduleLinksRef.current = null
-      scheduleDotsRef.current = null
+      invalidateAndSyncDotsRef.current = null
       scheduleClearHashRef.current = null
       window.removeEventListener('scroll', scrollTask.schedule)
       window.removeEventListener('resize', dotsTask.schedule)
       desktopMedia?.removeEventListener?.('change', onDesktopMediaChange)
-      window.removeEventListener(SIDEBAR_SEARCH_STATE_EVENT, onSidebarSearchState)
       window.removeEventListener(ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT, onArchivedStateChanged)
       window.removeEventListener(COMMISSION_VIEW_MODE_CHANGE_EVENT, syncAll)
       window.removeEventListener(COMMISSION_VIEW_PANEL_SHOWN_EVENT, syncAll)
@@ -578,14 +585,38 @@ export function DesktopSidebarNav({
     }
   }, [])
 
-  const handleViewModeClick = useCallback((nextMode: CommissionViewMode) => {
-    if (nextMode !== readCommissionViewMode(window)) {
-      replaceCommissionViewModeInAddress(window, nextMode)
-    }
-    else {
-      setHomeViewMode(toStoreViewMode(nextMode))
-      scheduleLinksRef.current?.(true)
-      scheduleDotsRef.current?.()
+  // Refresh scrollSpy heading targets whenever view, archived visibility, or search projection commits.
+  useEffect(() => {
+    if (!isHydrated)
+      return
+    invalidateAndSyncDotsRef.current?.()
+  }, [
+    isHydrated,
+    commissionViewMode,
+    archivedVisible,
+    hasActiveSearch,
+    visibleSectionIds,
+  ])
+
+  const handleViewModeClick = useCallback((
+    event: ReactMouseEvent<HTMLAnchorElement>,
+    nextMode: CommissionViewMode,
+  ) => {
+    const outcome = handleViewModeLinkClick({
+      event: event.nativeEvent,
+      nextMode,
+      win: window,
+      doc: document,
+      onSameMode: () => {
+        setHomeViewMode(toStoreViewMode(nextMode))
+        invalidateAndSyncDotsRef.current?.()
+      },
+      onSwitched: () => {
+        invalidateAndSyncDotsRef.current?.()
+      },
+    })
+    if (outcome !== 'native') {
+      event.preventDefault()
     }
   }, [])
 
@@ -605,8 +636,8 @@ export function DesktopSidebarNav({
     const nextVisibility: ArchivedCharactersVisibility = nextOpen
       ? 'visible'
       : 'hidden'
-    requestArchivedCharactersVisibility(window, nextVisibility)
     setArchivedVisible(nextOpen)
+    requestArchivedCharactersVisibility(window, nextVisibility)
   }, [])
 
   const handleCharacterLinkClick = useCallback(
@@ -627,11 +658,14 @@ export function DesktopSidebarNav({
           requestArchivedVisibility: requestArchivedCharactersVisibility,
         },
         onArchivedVisible: () => {
-          scheduleLinksRef.current?.(true)
-          scheduleDotsRef.current?.()
+          invalidateAndSyncDotsRef.current?.()
         },
         signal: abortControllerRef.current?.signal,
       })
+
+      if (event.nativeEvent.defaultPrevented) {
+        event.preventDefault()
+      }
 
       if (outcome === 'navigated') {
         scheduleClearHashRef.current?.()
@@ -696,10 +730,17 @@ export function DesktopSidebarNav({
               <ul className="space-y-2 *:first:mt-3">
                 {localeOptions.map((option) => {
                   const isActive = option.locale === activeLocale
+                  const optionHref = isHydrated
+                    ? buildHomeLocation({
+                        locale: option.locale,
+                        viewMode: commissionViewMode,
+                        query: activeQueryForHref,
+                      })
+                    : option.href
                   return (
                     <li key={option.locale} className="text-gray-700 dark:text-gray-200">
                       <a
-                        href={option.href}
+                        href={optionHref}
                         aria-current={isActive ? 'page' : undefined}
                         onPointerEnter={preloadHomeLocaleSwitch}
                         onFocus={preloadHomeLocaleSwitch}
@@ -725,71 +766,77 @@ export function DesktopSidebarNav({
             </SidebarDisclosure>
 
             <div className="space-y-2">
-              <button
-                type="button"
-                data-sidebar-view-mode-toggle="true"
-                data-view-mode="character"
-                aria-pressed={commissionViewMode === 'character'}
-                data-link-style="true"
-                suppressHydrationWarning
-                onClick={() => handleViewModeClick('character')}
-                className={cn(
-                  'flex min-h-5 w-full appearance-none items-center gap-2 rounded-sm border-0 bg-transparent p-0 text-left no-underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gray-500 dark:focus-visible:outline-gray-400',
+              <div
+                className={
                   commissionViewMode === 'character'
                     ? 'text-gray-900 dark:text-white'
-                    : 'text-gray-700 dark:text-gray-200',
-                )}
+                    : 'text-gray-700 dark:text-gray-200'
+                }
               >
-                <span className={SIDEBAR_LEAD_SLOT_CLASS} aria-hidden="true">
-                  <IconArrowBadgeRightFilled
-                    data-sidebar-view-mode-indicator=""
-                    suppressHydrationWarning
-                    className={cn(
-                      'size-4 text-gray-500 transition-[opacity,scale] duration-300 dark:text-gray-400',
-                      commissionViewMode === 'character'
-                        ? 'scale-100 opacity-100'
-                        : 'scale-95 opacity-0',
-                    )}
-                    aria-hidden="true"
-                  />
-                </span>
-                <span className={SIDEBAR_LABEL_CLASS}>
-                  {activeControls.byCharacter}
-                </span>
-              </button>
+                <a
+                  href={characterViewHref}
+                  data-sidebar-view-mode-toggle="true"
+                  data-view-mode="character"
+                  aria-current={commissionViewMode === 'character'
+                    ? 'page'
+                    : undefined}
+                  data-link-style="true"
+                  onClick={event => handleViewModeClick(event, 'character')}
+                  className="flex min-h-5 w-full items-center gap-2 rounded-sm p-0 text-left no-underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gray-500 dark:focus-visible:outline-gray-400"
+                >
+                  <span className={SIDEBAR_LEAD_SLOT_CLASS} aria-hidden="true">
+                    <IconArrowBadgeRightFilled
+                      data-sidebar-view-mode-indicator=""
+                      className={cn(
+                        'size-4 text-gray-500 transition-[opacity,scale] duration-300 dark:text-gray-400',
+                        commissionViewMode === 'character'
+                          ? 'scale-100 opacity-100'
+                          : 'scale-95 opacity-0',
+                      )}
+                      aria-hidden="true"
+                    />
+                  </span>
+                  <span className={SIDEBAR_LABEL_CLASS}>
+                    {activeControls.byCharacter}
+                  </span>
+                </a>
+              </div>
 
-              <button
-                type="button"
-                data-sidebar-view-mode-toggle="true"
-                data-view-mode="timeline"
-                aria-pressed={commissionViewMode === 'timeline'}
-                data-link-style="true"
-                suppressHydrationWarning
-                onClick={() => handleViewModeClick('timeline')}
-                className={cn(
-                  'flex min-h-5 w-full appearance-none items-center gap-2 rounded-sm border-0 bg-transparent p-0 text-left no-underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gray-500 dark:focus-visible:outline-gray-400',
+              <div
+                className={
                   commissionViewMode === 'timeline'
                     ? 'text-gray-900 dark:text-white'
-                    : 'text-gray-700 dark:text-gray-200',
-                )}
+                    : 'text-gray-700 dark:text-gray-200'
+                }
               >
-                <span className={SIDEBAR_LEAD_SLOT_CLASS} aria-hidden="true">
-                  <IconArrowBadgeRightFilled
-                    data-sidebar-view-mode-indicator=""
-                    suppressHydrationWarning
-                    className={cn(
-                      'size-4 text-gray-500 transition-[opacity,scale] duration-300 dark:text-gray-400',
-                      commissionViewMode === 'timeline'
-                        ? 'scale-100 opacity-100'
-                        : 'scale-95 opacity-0',
-                    )}
-                    aria-hidden="true"
-                  />
-                </span>
-                <span className={SIDEBAR_LABEL_CLASS}>
-                  {activeControls.byDate}
-                </span>
-              </button>
+                <a
+                  href={timelineViewHref}
+                  data-sidebar-view-mode-toggle="true"
+                  data-view-mode="timeline"
+                  aria-current={commissionViewMode === 'timeline'
+                    ? 'page'
+                    : undefined}
+                  data-link-style="true"
+                  onClick={event => handleViewModeClick(event, 'timeline')}
+                  className="flex min-h-5 w-full items-center gap-2 rounded-sm p-0 text-left no-underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gray-500 dark:focus-visible:outline-gray-400"
+                >
+                  <span className={SIDEBAR_LEAD_SLOT_CLASS} aria-hidden="true">
+                    <IconArrowBadgeRightFilled
+                      data-sidebar-view-mode-indicator=""
+                      className={cn(
+                        'size-4 text-gray-500 transition-[opacity,scale] duration-300 dark:text-gray-400',
+                        commissionViewMode === 'timeline'
+                          ? 'scale-100 opacity-100'
+                          : 'scale-95 opacity-0',
+                      )}
+                      aria-hidden="true"
+                    />
+                  </span>
+                  <span className={SIDEBAR_LABEL_CLASS}>
+                    {activeControls.byDate}
+                  </span>
+                </a>
+              </div>
             </div>
           </div>
         </div>
@@ -807,7 +854,6 @@ export function DesktopSidebarNav({
             <ul
               ref={characterPanelRef}
               data-sidebar-nav-panel="character"
-              suppressHydrationWarning
               className={cn(
                 'space-y-2',
                 commissionViewMode !== 'character' && 'hidden',
@@ -826,6 +872,7 @@ export function DesktopSidebarNav({
 
               {activeNavItems.map(({ displayName, sectionHash, titleId, sectionId }) => {
                 const isActive = activeTitleId === titleId
+                const disabled = isSectionDisabled(sectionId)
                 return (
                   <li key={sectionId} className="text-gray-700 dark:text-gray-200">
                     <a
@@ -834,8 +881,17 @@ export function DesktopSidebarNav({
                       data-sidebar-character-status="active"
                       data-sidebar-title-id={titleId}
                       data-sidebar-section-id={sectionId}
+                      aria-disabled={disabled
+                        ? 'true'
+                        : undefined}
+                      tabIndex={disabled
+                        ? -1
+                        : undefined}
                       onClick={event => handleCharacterLinkClick(event, false)}
-                      className={SIDEBAR_NAV_LINK_CLASS}
+                      className={cn(
+                        SIDEBAR_NAV_LINK_CLASS,
+                        disabled && DISABLED_SECTION_LINK_CLASS,
+                      )}
                     >
                       <span className={SIDEBAR_LEAD_SLOT_CLASS} aria-hidden="true">
                         <span
@@ -865,6 +921,7 @@ export function DesktopSidebarNav({
                     <ul className="space-y-2 *:first:mt-4">
                       {archivedNavItems.map(({ displayName, sectionHash, titleId, sectionId }) => {
                         const isActive = activeTitleId === titleId
+                        const disabled = isSectionDisabled(sectionId)
                         return (
                           <li key={sectionId} className="text-gray-700 dark:text-gray-200">
                             <a
@@ -873,8 +930,17 @@ export function DesktopSidebarNav({
                               data-sidebar-character-status="archived"
                               data-sidebar-title-id={titleId}
                               data-sidebar-section-id={sectionId}
+                              aria-disabled={disabled
+                                ? 'true'
+                                : undefined}
+                              tabIndex={disabled
+                                ? -1
+                                : undefined}
                               onClick={event => handleCharacterLinkClick(event, true)}
-                              className={SIDEBAR_NAV_LINK_CLASS}
+                              className={cn(
+                                SIDEBAR_NAV_LINK_CLASS,
+                                disabled && DISABLED_SECTION_LINK_CLASS,
+                              )}
                             >
                               <span className={SIDEBAR_LEAD_SLOT_CLASS} aria-hidden="true">
                                 <span
@@ -901,7 +967,6 @@ export function DesktopSidebarNav({
             <ul
               ref={timelinePanelRef}
               data-sidebar-nav-panel="timeline"
-              suppressHydrationWarning
               className={cn(
                 'space-y-2',
                 commissionViewMode !== 'timeline' && 'hidden',
@@ -917,6 +982,7 @@ export function DesktopSidebarNav({
               </li>
               {monthNavItems.map(({ displayName, sectionHash, titleId, sectionId }) => {
                 const isActive = activeTitleId === titleId
+                const disabled = isSectionDisabled(sectionId)
                 return (
                   <li key={sectionId} className="text-gray-700 dark:text-gray-200">
                     <a
@@ -925,8 +991,17 @@ export function DesktopSidebarNav({
                       data-sidebar-character-status="active"
                       data-sidebar-title-id={titleId}
                       data-sidebar-section-id={sectionId}
+                      aria-disabled={disabled
+                        ? 'true'
+                        : undefined}
+                      tabIndex={disabled
+                        ? -1
+                        : undefined}
                       onClick={event => handleCharacterLinkClick(event, false)}
-                      className={SIDEBAR_NAV_LINK_CLASS}
+                      className={cn(
+                        SIDEBAR_NAV_LINK_CLASS,
+                        disabled && DISABLED_SECTION_LINK_CLASS,
+                      )}
                     >
                       <span className={SIDEBAR_LEAD_SLOT_CLASS} aria-hidden="true">
                         <span
