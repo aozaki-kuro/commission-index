@@ -52,6 +52,9 @@ function CommissionCardBase({
         data-commission-public-id={entry.publicId}
         data-character-section-id={sectionId}
         data-commission-search-key={entry.searchKey}
+        data-offscreen-cv={!priority && !eager
+          ? 'true'
+          : undefined}
       >
         <CommissionImage
           publicId={entry.publicId}

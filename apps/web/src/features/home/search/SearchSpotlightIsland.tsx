@@ -42,7 +42,7 @@ import { readCommissionViewMode } from '@features/home/commission/viewModeState'
 import { COMMISSION_VIEW_MODE_CHANGE_EVENT } from '@features/home/events'
 import { notifyInitialSearchQueryReady } from '@features/home/homeScrollRestore'
 import { resolveHomeSearchControls } from '@features/home/i18n/homeSearchControls'
-import { COMMISSION_LIST_RETRY_EVENT, COMMISSION_LIST_ROOT_ID } from '@features/home/listing/listingContracts'
+import { COMMISSION_LIST_RETRY_EVENT, COMMISSION_LIST_ROOT_ID } from '@features/home/listing/listingConstants'
 import { STYLES } from '@features/home/nav/hamburger/constants'
 import { createSpotlightTransition } from '@features/home/search/browsePopoverClose'
 import {
@@ -92,6 +92,7 @@ import {
 } from '@features/home/store/homeUiStore'
 import { ANALYTICS_EVENTS } from '@lib/analytics/events'
 import { trackRybbitEvent } from '@lib/analytics/track'
+import { injectLazyStyleOnce } from '@lib/dom/injectLazyStyle'
 import { getHomeNavigationTransaction } from '@lib/navigation/homeNavigationTransaction'
 import {
   OPEN_COMMISSION_SEARCH_PANEL_EVENT,
@@ -107,7 +108,13 @@ import {
 } from '@lib/search/index'
 import { IconSearch, IconX } from '@tabler/icons-react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import './searchSpotlight.css'
+import searchSpotlightCss from './searchSpotlight.css?inline'
+
+// Inject Spotlight modal & mobile browse sheet CSS synchronously when this lazy island loads on the
+// client so closed-modal rules (~10 KB) stay out of SSR <head> with zero extra RTT or FOUC.
+if (typeof window !== 'undefined') {
+  injectLazyStyleOnce('search-spotlight', searchSpotlightCss)
+}
 
 const useIsomorphicLayoutEffect = typeof window !== 'undefined'
   ? useLayoutEffect

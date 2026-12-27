@@ -216,7 +216,10 @@ lighthouseToken: LIGHTHOUSE_USER_AGENT_TOKEN,
   </script>
   <script is:inline slot="head">
 try {
-  if (!window.location.hash) {
+  if (window.location.hash) {
+    document.documentElement.dataset.homeCvBypass = 'true'
+  }
+  else {
     const navigationEntry = window.performance.getEntriesByType('navigation')[0]
     const navigationType
       = navigationEntry && 'type' in navigationEntry
@@ -266,6 +269,7 @@ try {
 
     if (shouldGuardFirstPaint) {
       document.documentElement.dataset.homeScrollRestoring = 'true'
+      document.documentElement.dataset.homeCvBypass = 'true'
 
       try {
         window.history.scrollRestoration = 'manual'

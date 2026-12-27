@@ -114,8 +114,8 @@ function CommissionImageBase({
         alt={imageAlt}
         className="pointer-events-none relative z-10 block w-full select-none"
         loading={loading}
-        decoding={priority ? 'sync' : 'async'}
-        fetchPriority={priority ? 'high' : undefined}
+        decoding="async"
+        fetchPriority={priority ? 'high' : 'low'}
         style={IMAGE_STYLE}
         onLoad={handleLoad}
         onError={handleError}

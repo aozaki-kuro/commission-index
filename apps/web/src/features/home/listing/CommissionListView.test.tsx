@@ -338,13 +338,14 @@ describe('commissionListView SSR & zero-mismatch hydration', () => {
       const highPriorityImgs = imgs.filter(img => img.getAttribute('fetchpriority') === 'high')
       expect(highPriorityImgs).toHaveLength(1)
       expect(highPriorityImgs[0].getAttribute('loading')).toBe('eager')
-      expect(highPriorityImgs[0].getAttribute('decoding')).toBe('sync')
+      expect(highPriorityImgs[0].getAttribute('decoding')).toBe('async')
       expect(highPriorityImgs[0].closest('[data-commission-image]')?.hasAttribute('data-loaded')).toBe(true)
 
       const eagerOnlyImgs = imgs.filter(
-        img => img.getAttribute('loading') === 'eager' && !img.getAttribute('fetchpriority'),
+        img => img.getAttribute('loading') === 'eager' && img.getAttribute('fetchpriority') !== 'high',
       )
       expect(eagerOnlyImgs).toHaveLength(1)
+      expect(eagerOnlyImgs[0].getAttribute('fetchpriority')).toBe('low')
       expect(eagerOnlyImgs[0].getAttribute('decoding')).toBe('async')
       expect(eagerOnlyImgs[0].closest('[data-commission-image]')?.hasAttribute('data-loaded')).toBe(false)
     }

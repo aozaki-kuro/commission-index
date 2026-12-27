@@ -1,17 +1,6 @@
-/* Unified Search Strip, Desktop/Tablet 720px Spotlight & Mobile Full-Screen Browse Sheet.
+/* Unified Desktop/Tablet 720px Spotlight & Mobile Full-Screen Browse Sheet.
    Keep unprefixed backdrop-filter / mask-image AFTER -webkit- equivalents so Vite 8 LightningCSS
    preserves standard properties in production builds, and never mix standalone `translate` with `transform`. */
-
-/* Right-edge fade hints horizontal scroll on narrow screens; pr-6 lets the last chip scroll past the fade. */
-#search-keyword-list {
-  scrollbar-width: none;
-  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 1.5rem), transparent 100%);
-  mask-image: linear-gradient(to right, #000 calc(100% - 1.5rem), transparent 100%);
-}
-
-#search-keyword-list::-webkit-scrollbar {
-  display: none;
-}
 
 @keyframes search-panel-view-in {
   from {

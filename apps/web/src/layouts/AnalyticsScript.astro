@@ -45,11 +45,45 @@ if (!import.meta.env.DEV) {
     document.head.appendChild(script)
   }
 
-  if (typeof analyticsWindow.requestIdleCallback === 'function') {
-    analyticsWindow.requestIdleCallback(loadAnalyticsScript, { timeout: 4000 })
+  const scheduleAnalytics = () => {
+    if (typeof analyticsWindow.requestIdleCallback === 'function') {
+      analyticsWindow.requestIdleCallback(loadAnalyticsScript, { timeout: 4000 })
+    }
+    else {
+      window.setTimeout(loadAnalyticsScript, 1200)
+    }
+  }
+
+  // Wait for the LCP image / window load before scheduling third-party analytics so it never competes with first paint.
+  if (document.readyState === 'complete') {
+    scheduleAnalytics()
   }
   else {
-    window.setTimeout(loadAnalyticsScript, 1200)
+    let scheduled = false
+    let fallbackTimer: number | null = null
+    const priorityImg = document.querySelector<HTMLImageElement>('img[fetchpriority="high"]')
+    const triggerOnce = () => {
+      if (scheduled)
+        return
+      scheduled = true
+      window.removeEventListener('load', triggerOnce)
+      priorityImg?.removeEventListener('load', triggerOnce)
+      priorityImg?.removeEventListener('error', triggerOnce)
+      if (fallbackTimer !== null) {
+        window.clearTimeout(fallbackTimer)
+        fallbackTimer = null
+      }
+      scheduleAnalytics()
+    }
+    if (priorityImg && priorityImg.complete) {
+      scheduleAnalytics()
+    }
+    else {
+      window.addEventListener('load', triggerOnce, { once: true })
+      priorityImg?.addEventListener('load', triggerOnce, { once: true })
+      priorityImg?.addEventListener('error', triggerOnce, { once: true })
+      fallbackTimer = window.setTimeout(triggerOnce, 4500)
+    }
   }
 }
 </script>

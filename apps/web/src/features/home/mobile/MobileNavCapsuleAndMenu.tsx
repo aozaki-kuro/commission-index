@@ -42,6 +42,7 @@ import {
 } from '@features/home/store/homeUiStore'
 import { AGE_GATE_STATE_EVENT, isAgeGateOpen } from '@features/home/warning/ageGate'
 import { trackRybbitEvent } from '@lib/analytics/track'
+import { injectLazyStyleOnce } from '@lib/dom/injectLazyStyle'
 import { getHashTarget, isUnmodifiedPrimaryClick, scrollToHashTargetFromHrefWithoutHash } from '@lib/navigation/hashAnchor'
 import { getHomeNavigationTransaction } from '@lib/navigation/homeNavigationTransaction'
 import { jumpToCommissionSearch, openCommissionSearchPanel } from '@lib/navigation/jumpToCommissionSearch'
@@ -58,7 +59,13 @@ import {
   collectSectionFollowers,
   createCharacterSectionFlipController,
 } from './mobileMenuSectionFlip'
-import './mobileNavCapsuleAndMenu.css'
+import mobileNavCapsuleAndMenuCss from './mobileNavCapsuleAndMenu.css?inline'
+
+// Inject mobile capsule/menu CSS synchronously when this mobile-only island loads on the client
+// so Desktop never downloads it and Frame 0 <head> stays lean with zero extra RTT or FOUC.
+if (typeof window !== 'undefined') {
+  injectLazyStyleOnce('mobile-nav-capsule', mobileNavCapsuleAndMenuCss)
+}
 
 const INLINE_TOGGLE_SELECTOR = '[data-mobile-hamburger-inline-toggle="true"]'
 const PANEL_FOCUSABLE_SELECTOR = 'a[href]:not([aria-disabled="true"]), button:not([disabled])'
