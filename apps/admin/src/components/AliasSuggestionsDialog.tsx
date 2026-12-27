@@ -312,7 +312,7 @@ function AliasSuggestionsDialogBody({
                       {term}
                     </span>
                     <span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-gray-500 dark:text-gray-400">
-                      <Spinner className="size-3.5 motion-reduce:animate-none" />
+                      <Spinner className="size-3.5" />
                       <span>Checking…</span>
                     </span>
                   </div>
