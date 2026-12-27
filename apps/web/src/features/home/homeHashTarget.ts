@@ -4,6 +4,10 @@ import {
   isArchivedCharactersVisible,
   requestArchivedCharactersVisibility,
 } from '@features/home/commission/archivedCharactersState'
+import {
+  COMMISSION_LIST_COMMITTED_EVENT,
+  COMMISSION_LIST_ROOT_ID,
+} from '@features/home/listing/listingContracts'
 import { homeUiStore } from '@features/home/store/homeUiStoreCore'
 import {
   clearHashIfTargetOffscreen,
@@ -15,9 +19,6 @@ import {
   scrollToHashTargetFromHrefWithoutHash,
   setHashAnchorState,
 } from '@lib/navigation/hashAnchor'
-
-const COMMISSION_LIST_COMMITTED_EVENT = 'home:commission-list-committed'
-const COMMISSION_LIST_ROOT_ID = '--------Commissions--------'
 
 interface HomeHashTargetDeps {
   scrollToHashWithoutWrite: typeof scrollToHashTargetFromHrefWithoutHash

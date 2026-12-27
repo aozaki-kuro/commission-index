@@ -14,7 +14,7 @@ import { getKeywordAliases } from '@data/keywordAliases'
 import { buildCharacterNavItems } from '@lib/characters/nav'
 import { buildCreatorBrowseTerms, buildKeywordBrowseGroups } from '@lib/home/keywordBrowseGroups'
 import { buildHomeUpdateSummary } from '@lib/home/updateSummary'
-import { listMissingSourceImages, resolveSourceImageByCommissionId } from '@lib/images/sourceImageRegistry'
+import { listMissingSourceImages } from '@lib/images/sourceImageRegistry'
 
 export interface HomePageSharedData {
   payload: SitePayload
@@ -27,8 +27,6 @@ export interface HomePageSharedData {
   activeCharacterNameSet: Set<string>
   keywordBrowseCreators: string[]
   missingSourceImages: string[]
-  firstVisibleActiveIndex: number
-  firstSourceImage: ImageMetadata | null
 }
 
 function loadSitePayload(): SitePayload {
@@ -93,19 +91,6 @@ function loadHomePageSharedData(): HomePageSharedData {
   const commissions = payload.commissionData.flatMap(character => character.Commissions)
   const missingSourceImages = listMissingSourceImages(commissions)
 
-  const firstVisibleActiveIndex = payload.characterStatus.active.findIndex(
-    item => (commissionMap.get(item.DisplayName)?.Commissions?.length ?? 0) > 0,
-  )
-  const firstCharacterName = firstVisibleActiveIndex >= 0
-    ? payload.characterStatus.active[firstVisibleActiveIndex]?.DisplayName
-    : undefined
-  const firstCommission = firstCharacterName
-    ? commissionMap.get(firstCharacterName)?.Commissions?.[0]
-    : undefined
-  const firstSourceImage = firstCommission
-    ? resolveSourceImageByCommissionId(firstCommission.id)
-    : null
-
   return {
     payload,
     activeCharacterNavItems: buildCharacterNavItems(payload.characterStatus.active),
@@ -117,8 +102,6 @@ function loadHomePageSharedData(): HomePageSharedData {
     activeCharacterNameSet,
     keywordBrowseCreators,
     missingSourceImages,
-    firstVisibleActiveIndex,
-    firstSourceImage,
   }
 }
 

@@ -23,7 +23,7 @@ import {
 import AgeGateScript from '@features/home/warning/AgeGateScript.astro'
 import BaseLayout from '@layouts/BaseLayout.astro'
 import { getHomePageSharedData } from '@lib/home/buildSitePayload'
-import { getHomePriorityImage } from '@lib/home/homePriorityImage'
+import { resolvePriorityImageFromCatalog } from '@lib/home/homePriorityImage'
 import { getHomeRoutePathname } from '@lib/navigation/homeLocation'
 import { buildHomeDisplayCatalogArtifact } from '@lib/pipeline/homeDisplayCatalog'
 import { buildHomeSearchEntriesArtifact } from '@lib/pipeline/homeSearchEntries'
@@ -86,10 +86,8 @@ if (missingSourceImages.length > 0) {
   }
 }
 
-const [catalogArtifact, priorityImage] = await Promise.all([
-  buildHomeDisplayCatalogArtifact(),
-  getHomePriorityImage(resolvedViewMode),
-])
+const catalogArtifact = await buildHomeDisplayCatalogArtifact()
+const priorityImage = resolvePriorityImageFromCatalog(catalogArtifact.catalog, resolvedViewMode)
 const searchIndexVersion = buildHomeSearchEntriesArtifact().version
 const commissionListHtml = renderCommissionListServer({
   catalog: catalogArtifact.catalog,

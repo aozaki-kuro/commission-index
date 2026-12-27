@@ -2,6 +2,8 @@ import type { WebLocale } from '@config/locales'
 import type { CommissionViewMode } from '@features/home/commission/viewModeState'
 import type { HomeLocaleMessages } from '@features/home/i18n/homeLocale'
 import { DEFAULT_WEB_LOCALE, resolveWebLocaleFromPathname } from '@config/locales'
+import { COMMISSION_LIST_ROOT_ID } from '@features/home/listing/listingContracts'
+import { parseHomeLocation } from '@lib/navigation/homeLocation'
 
 export type HomeViewMode = 'character' | 'date'
 export type SearchIndexStatus = 'idle' | 'loading' | 'ready' | 'error'
@@ -23,7 +25,6 @@ export interface HomeUiState extends HomeSearchProjection {
   readonly searchOpen: boolean
   readonly mobileMenuOpen: boolean
   readonly ageGateOpen: boolean
-  readonly floatingSearchVisible: boolean
   readonly searchIndexStatus: SearchIndexStatus
   readonly listHydrationStatus: ListHydrationStatus
 }
@@ -49,7 +50,6 @@ const DEFAULT_HOME_UI_STATE: HomeUiState = Object.freeze({
   searchOpen: false,
   mobileMenuOpen: false,
   ageGateOpen: false,
-  floatingSearchVisible: false,
   ...EMPTY_SEARCH_PROJECTION,
   searchIndexStatus: 'idle',
   listHydrationStatus: 'idle',
@@ -133,13 +133,7 @@ function mergeStatePatch(current: HomeUiState, partial: Partial<HomeUiState>): H
 }
 
 function resolveViewModeFromLocation(location: Pick<Location, 'pathname' | 'search'>): HomeViewMode {
-  const segments = location.pathname.replace(/^\/+|\/+$/g, '').split('/').filter(Boolean)
-  if (segments.includes('timeline'))
-    return 'date'
-
-  return new URLSearchParams(location.search).get('view') === 'timeline'
-    ? 'date'
-    : 'character'
+  return toStoreViewMode(parseHomeLocation(`${location.pathname}${location.search}`).viewMode)
 }
 
 export interface HomeUiStore {
@@ -155,7 +149,6 @@ export interface HomeUiStore {
   setSearchOpen: (searchOpen: boolean) => void
   setMobileMenuOpen: (mobileMenuOpen: boolean) => void
   setAgeGateOpen: (ageGateOpen: boolean) => void
-  setFloatingSearchVisible: (floatingSearchVisible: boolean) => void
   setSearchProjection: (projection: HomeSearchProjection) => void
   clearSearchProjection: () => void
   setSearchIndexStatus: (searchIndexStatus: SearchIndexStatus) => void
@@ -206,7 +199,6 @@ export function createHomeUiStore(initial?: HomeUiInitialSnapshotInput): HomeUiS
     setSearchOpen: searchOpen => patch({ searchOpen }),
     setMobileMenuOpen: mobileMenuOpen => patch({ mobileMenuOpen }),
     setAgeGateOpen: ageGateOpen => patch({ ageGateOpen }),
-    setFloatingSearchVisible: floatingSearchVisible => patch({ floatingSearchVisible }),
     setSearchProjection: projection => patch(projection),
     clearSearchProjection: () => patch(EMPTY_SEARCH_PROJECTION),
     setSearchIndexStatus: searchIndexStatus => patch({ searchIndexStatus }),
@@ -261,10 +253,6 @@ export function setAgeGateOpen(open: boolean): void {
   homeUiStore.setAgeGateOpen(open)
 }
 
-export function setFloatingSearchVisible(visible: boolean): void {
-  homeUiStore.setFloatingSearchVisible(visible)
-}
-
 export function setSearchProjection(projection: HomeSearchProjection): void {
   homeUiStore.setSearchProjection(projection)
 }
@@ -309,7 +297,7 @@ export function mountHomeUiStoreBridge({
     const archivedVisible = characterPanel?.dataset.archivedVisibility === 'visible'
     const ageGateOpen = doc.documentElement.dataset.ageGateOpen === 'true'
       || doc.documentElement.dataset.ageGateInitial === 'open'
-    const listingRoot = doc.getElementById('--------Commissions--------')
+    const listingRoot = doc.getElementById(COMMISSION_LIST_ROOT_ID)
     const hydratedAttr = listingRoot?.dataset.commissionListHydrated
     const listHydrationStatus: ListHydrationStatus | undefined = hydratedAttr === 'true'
       ? 'ready'

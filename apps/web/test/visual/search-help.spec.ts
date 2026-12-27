@@ -257,7 +257,7 @@ test('mobile Tags trigger opens full-screen Search & Tags panel without auto-foc
   await expect(input).not.toBeFocused()
 })
 
-test('featured chips render before the search controller loads and run on early tap', async ({ page }) => {
+test('featured chips render before the search island hydrates and run on early tap', async ({ page }) => {
   let heldController = false
   let releaseController = () => {}
   const controllerHeld = new Promise<void>((resolve) => {
@@ -279,29 +279,6 @@ test('featured chips render before the search controller loads and run on early 
   const keyword = await chip.getAttribute('data-keyword')
   await chip.click()
   releaseController()
-
-  await expect(page).toHaveURL(/[?&]q=/)
-  await expect(page.locator('#commission-search-input')).toHaveValue(new RegExp(keyword!.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
-  await expect(page.locator('#search-active-bar')).toBeVisible()
-})
-
-test('a chip tapped before the search island mounts still runs its search', async ({ page }) => {
-  let releaseIsland = () => {}
-  const islandHeld = new Promise<void>((resolve) => {
-    releaseIsland = resolve
-  })
-  await page.goto('/')
-  await expectFixtureData(page)
-  await page.route(/SearchSpotlightIsland/, async (route) => {
-    await islandHeld
-    await route.continue()
-  })
-  await page.goto('/', { waitUntil: 'commit' })
-
-  const chip = page.locator('#search-keyword-list [data-keyword]').first()
-  const keyword = await chip.getAttribute('data-keyword')
-  await chip.click()
-  releaseIsland()
 
   await expect(page).toHaveURL(/[?&]q=/)
   await expect(page.locator('#commission-search-input')).toHaveValue(new RegExp(keyword!.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))

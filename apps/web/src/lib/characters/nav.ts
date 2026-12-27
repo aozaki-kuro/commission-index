@@ -1,5 +1,6 @@
 import type { CharacterNavItem } from '@commission-index/domain'
 import fs from 'node:fs'
+import process from 'node:process'
 import { getGeneratedFactSourceContent, resolveGeneratedFactSourcePath } from '@data/generatedFactSource'
 import { kebabCase } from '@lib/utils/strings'
 
@@ -238,13 +239,21 @@ let cachedFactSourceAnchors: {
   shortHashes: Map<string, string>
 } | null = null
 
+const isDevelopment = process.env.NODE_ENV === 'development'
+
 function readFactSourceAnchors() {
+  if (!isDevelopment && cachedFactSourceAnchors) {
+    return cachedFactSourceAnchors
+  }
+
   const contentPath = resolveGeneratedFactSourcePath('content.json')
   // Unit tests run without an export; the build always has one, since export precedes it.
   if (!fs.existsSync(contentPath))
     return EMPTY_FACT_SOURCE_ANCHORS
   // Dev re-reads the fact source on every call, and this runs once per rendered anchor: key on the file instead.
-  const key = `${contentPath}:${fs.statSync(contentPath).mtimeMs}`
+  const key = isDevelopment
+    ? `${contentPath}:${fs.statSync(contentPath).mtimeMs}`
+    : contentPath
   if (cachedFactSourceAnchors?.key !== key) {
     const characters = getGeneratedFactSourceContent().characters
     const sectionIds = buildCharacterSectionIds(characters)

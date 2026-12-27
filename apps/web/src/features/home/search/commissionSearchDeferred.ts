@@ -3,9 +3,9 @@ import {
   buildPopularKeywordPoolFromSuggestTexts,
   CANONICAL_UUID_PATTERN,
 } from '@commission-index/domain'
+import { COMMISSION_LIST_ROOT_ID } from '@features/home/listing/listingContracts'
 
 const DEFAULT_MAX_POPULAR_KEYWORDS = 36
-const HOME_ROOT_ID = '--------Commissions--------'
 const HOME_SEARCH_VERSION_URL = '/search/home-search-version.json'
 const PUBLIC_ID_PATTERN = CANONICAL_UUID_PATTERN
 const YEAR_KEY_PATTERN = /^\d{4}$/
@@ -61,7 +61,7 @@ function readHomeSearchIndexVersion(doc?: Document): string | null {
   const resolvedDocument = doc ?? (typeof document !== 'undefined'
     ? document
     : null)
-  return resolvedDocument?.getElementById(HOME_ROOT_ID)?.dataset.searchIndexVersion || null
+  return resolvedDocument?.getElementById(COMMISSION_LIST_ROOT_ID)?.dataset.searchIndexVersion || null
 }
 
 async function fetchFreshHomeSearchIndexVersion(): Promise<string | null> {

@@ -8,10 +8,11 @@ export interface HashAnchorLifecycleSnapshot {
   readonly filteredOut: boolean
 }
 
-const INACTIVE_VIEW_PANEL_SELECTOR
+export const INACTIVE_VIEW_PANEL_SELECTOR
   = '[data-commission-view-panel][data-commission-view-active="false"]'
-const ACTIVE_VIEW_PANEL_SELECTOR
+export const ACTIVE_VIEW_PANEL_SELECTOR
   = '[data-commission-view-panel][data-commission-view-active="true"]'
+export const ARCHIVED_COLLAPSED_SELECTOR = '[data-archived-sections-container="true"].hidden'
 const BACKSLASH_PATTERN = /\\/g
 const DOUBLE_QUOTE_PATTERN = /"/g
 const LEGACY_COMMISSION_HASH_ID_PATTERN
@@ -49,8 +50,20 @@ function decodeHashId(value: string) {
   }
 }
 
-function escapeAttributeSelectorValue(value: string) {
+export function escapeAttributeSelectorValue(value: string) {
   return value.replace(BACKSLASH_PATTERN, '\\\\').replace(DOUBLE_QUOTE_PATTERN, '\\"')
+}
+
+export function isEntryVisibleForAnchoring(entry: HTMLElement): boolean {
+  if (entry.classList.contains('hidden'))
+    return false
+  if (entry.closest(INACTIVE_VIEW_PANEL_SELECTOR))
+    return false
+  if (entry.closest(ARCHIVED_COLLAPSED_SELECTOR))
+    return false
+  if (entry.closest('[data-character-section="true"].hidden'))
+    return false
+  return true
 }
 
 const getExactIdSelector = (id: string) => `[id="${escapeAttributeSelectorValue(id)}"]`

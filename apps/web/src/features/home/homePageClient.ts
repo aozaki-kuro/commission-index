@@ -1,4 +1,3 @@
-import type { DeferredMounts } from '@features/home/homePageDeferredMounts'
 import type { CommissionViewMode } from '@lib/navigation/homeLocation'
 import { SiteMeta } from '@config/siteMeta'
 import { mountImageFadeIn } from '@features/home/commission/imageFadeIn'
@@ -11,6 +10,7 @@ import {
 import {
   COMMISSION_LIST_COMMITTED_EVENT,
   COMMISSION_LIST_RETRY_EVENT,
+  COMMISSION_LIST_ROOT_ID,
 } from '@features/home/listing/listingContracts'
 import { homeUiStore, setListHydrationStatus } from '@features/home/store/homeUiStoreCore'
 import { ANALYTICS_EVENTS } from '@lib/analytics/events'
@@ -40,13 +40,6 @@ const EARLY_DEFERRED_TRIGGER_SELECTOR = [
   '[data-commission-interest-key]',
 ].join(', ')
 const INLINE_HAMBURGER_TOGGLE_SELECTOR = '[data-mobile-hamburger-inline-toggle="true"]'
-const COMMISSION_LIST_ROOT_ID = '--------Commissions--------'
-
-type DeferredMountName = keyof DeferredMounts
-
-const DEFERRED_MOUNT_ORDER: readonly DeferredMountName[] = [
-  'mountFloatingButtonsAutoHide',
-]
 
 export interface CommissionListHydrationHandleLike {
   dispose: () => void
@@ -66,8 +59,6 @@ interface HomePageClientDeps {
   mountImageFadeIn: Mount
   restoreScrollPosition: (win: Window, position: { x: number, y: number }) => void
   restoreHistoryScrollSnapshot: typeof restoreHistoryScrollSnapshot
-  // Dynamic chunk for vanilla deferred mounts (kept out of eager entry).
-  loadDeferredMounts: () => Promise<Record<DeferredMountName, Mount>>
   // Dynamic chunk for React list hydration (kept strictly out of critical modulepreload).
   loadCommissionListHydration: (
     options: CommissionListHydrationRequestOptions,
@@ -79,7 +70,7 @@ interface HomePageClientDeps {
 }
 
 interface MountHomePageClientOptions {
-  deps?: Partial<HomePageClientDeps & Record<DeferredMountName, Mount>>
+  deps?: Partial<HomePageClientDeps>
 }
 
 function setMetaContent(doc: Document, selector: string, value: string): void {
@@ -122,7 +113,6 @@ const defaultDeps: HomePageClientDeps = {
   mountImageFadeIn: () => mountImageFadeIn(),
   restoreScrollPosition,
   restoreHistoryScrollSnapshot,
-  loadDeferredMounts: () => import('@features/home/homePageDeferredMounts').then(module => module.deferredMounts),
   loadCommissionListHydration: async ({
     container,
     signal,
@@ -181,8 +171,6 @@ export function mountHomePageClient({ deps: depsOverrides }: MountHomePageClient
   const cleanups: Cleanup[] = []
   let cancelDeferredMount: Cleanup | null = null
   let disposed = false
-  let deferredLoading = false
-  let deferredMounted = false
   let listHydrationStarted = false
   let imageFadeInCleanup: Cleanup | null = null
   let hydrationAbortController: AbortController | null = null
@@ -337,42 +325,14 @@ export function mountHomePageClient({ deps: depsOverrides }: MountHomePageClient
     })
   }
 
-  const startListHydration = () => {
-    runListHydration('mount')
-  }
-
   const startDeferredLoad = () => {
     if (disposed)
       return
 
-    startListHydration()
-
-    if (deferredLoading || deferredMounted)
-      return
-    deferredLoading = true
     cancelDeferredMount?.()
     cancelDeferredMount = null
-
-    deps.loadDeferredMounts().then((loaded) => {
-      deferredLoading = false
-      // A teardown can occur while the chunk loads; mounting now would leak listeners.
-      if (disposed || deferredMounted)
-        return
-      deferredMounted = true
-      detachEarlyTriggers()
-      // Deferred features are independent; one failing must not tear down the critical mounts.
-      for (const name of DEFERRED_MOUNT_ORDER) {
-        try {
-          cleanups.push((depsOverrides?.[name] ?? loaded[name])())
-        }
-        catch (error) {
-          console.error('[home] deferred mount failed', error)
-        }
-      }
-    }, (error: unknown) => {
-      deferredLoading = false
-      console.error('[home] deferred mounts failed to load', error)
-    })
+    detachEarlyTriggers()
+    runListHydration('mount')
   }
 
   function onEarlyInteraction(event: Event) {

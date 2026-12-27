@@ -15,15 +15,10 @@ import {
   toCommissionViewMode,
   toStoreViewMode,
   useHomeUiState,
+  useIsHydrated,
 } from '@features/home/store/homeUiStore'
 import { getHomeNavigationTransaction } from '@lib/navigation/homeNavigationTransaction'
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-
-const subscribeNoop = () => () => {}
-
-function useIsHydrated(): boolean {
-  return useSyncExternalStore(subscribeNoop, () => true, () => false)
-}
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 interface MobileViewModeTabsProps {
   locale?: string
@@ -98,23 +93,8 @@ export function MobileViewModeTabs({
     const outerRoot = containerRef.current?.closest<HTMLElement>('[data-mobile-view-tabs="true"]')
     if (outerRoot) {
       outerRoot.dataset.mobileViewTabsReady = 'true'
-      const pending = outerRoot.dataset.pendingViewMode
-      if (pending === 'character' || pending === 'timeline') {
-        delete outerRoot.dataset.pendingViewMode
-        if (pending !== readCommissionViewMode(window)) {
-          commitInPlaceViewSwitch(window, pending, { knownSectionIds: knownSectionIdSet })
-        }
-        else {
-          setHomeViewMode(toStoreViewMode(pending))
-        }
-      }
-      else {
-        setHomeViewMode(toStoreViewMode(readCommissionViewMode(window)))
-      }
     }
-    else {
-      setHomeViewMode(toStoreViewMode(readCommissionViewMode(window)))
-    }
+    setHomeViewMode(toStoreViewMode(readCommissionViewMode(window)))
 
     const bumpLocation = () => setLocationTick(tick => tick + 1)
     const unsubNav = getHomeNavigationTransaction().subscribe(bumpLocation)

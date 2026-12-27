@@ -1,7 +1,6 @@
 import process from 'node:process'
 import react from '@astrojs/react'
 import tailwindcss from '@tailwindcss/vite'
-import icon from 'astro-icon'
 import { defineConfig, fontProviders, sharpImageService } from 'astro/config'
 import { assetsPipelineIntegration } from './server/assetsPipelineAstro'
 import { DEFAULT_WEB_LOCALE, WEB_LOCALES } from './src/config/locales'
@@ -106,7 +105,6 @@ export default defineConfig({
 
   integrations: [
     react(),
-    icon(),
     assetsPipelineIntegration(),
   ],
   vite: {
@@ -118,7 +116,7 @@ export default defineConfig({
     },
     optimizeDeps: {
       include: [
-        'fuse.js',
+        '@commission-index/domain > fuse.js',
         'react',
         'react-dom',
         'react-dom/client',

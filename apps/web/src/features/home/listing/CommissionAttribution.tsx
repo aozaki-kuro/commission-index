@@ -42,7 +42,7 @@ function CommissionAttributionBase({
             )
           : null}
 
-        <span data-i18n={presentation.isAnonymousCreator ? 'listing.anonymousCreator' : undefined}>
+        <span>
           {presentation.creatorLabel}
         </span>
 
@@ -86,7 +86,6 @@ function CommissionAttributionBase({
           ? (
               <a
                 href={links.designLink}
-                data-i18n="listing.designLink"
                 className={COMMISSION_LINK_TEXT_CLASS}
                 target="_blank"
                 rel="noopener noreferrer"

@@ -6,6 +6,7 @@ import type { scrollToHashTargetFromHrefWithoutHash } from '@lib/navigation/hash
 import { isArchivedCharactersVisible } from '@features/home/commission/archivedCharactersState'
 import { readCommissionViewMode } from '@features/home/commission/viewModeState'
 import { COMMISSION_VIEW_MODE_CHANGE_EVENT } from '@features/home/events'
+import { COMMISSION_LIST_ROOT_ID } from '@features/home/listing/listingContracts'
 import { homeUiStore, toStoreViewMode } from '@features/home/store/homeUiStoreCore'
 import { ANALYTICS_EVENTS } from '@lib/analytics/events'
 import { isUnmodifiedPrimaryClick } from '@lib/navigation/hashAnchor'
@@ -22,8 +23,6 @@ import { revealArchivedHomeNavTarget } from './homeNavTargetClient'
 // follow-up (the sidebar clears the hash a frame later, the hamburger closes the menu).
 
 type HomeNavLayout = 'desktop' | 'mobile'
-
-const COMMISSION_LIST_ROOT_ID = '--------Commissions--------'
 
 export const DISABLED_SECTION_LINK_CLASS
   = 'pointer-events-none opacity-70 aria-disabled:text-gray-500 dark:aria-disabled:text-gray-400'

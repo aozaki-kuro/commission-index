@@ -10,7 +10,8 @@ import {
   ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT,
 } from '@features/home/commission/archivedCharactersState'
 import { getHomeLocaleMessages } from '@features/home/i18n/homeLocale'
-import { homeUiStore } from '@features/home/store/homeUiStoreCore'
+import { homeUiStore, useIsHydrated } from '@features/home/store/homeUiStore'
+import { getHomeNavigationTransaction } from '@lib/navigation/homeNavigationTransaction'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { ArchivedDisclosure } from './ArchivedDisclosure'
 import { CommissionSection } from './CommissionSection'
@@ -29,18 +30,6 @@ import {
 const useIsomorphicLayoutEffect = typeof window !== 'undefined'
   ? useLayoutEffect
   : useEffect
-
-function subscribeHydrationNoop(): () => void {
-  return () => {}
-}
-
-function getHydratedClientSnapshot(): boolean {
-  return true
-}
-
-function getHydratedServerSnapshot(): boolean {
-  return false
-}
 
 function getEmptyHashServerSnapshot(): string {
   return ''
@@ -132,11 +121,7 @@ export function CommissionListView({
   // useSyncExternalStore's server snapshot, then immediately flip to live store/URL state right
   // after hydration commits. Zero hydration mismatch even if another island updated homeUiStore
   // before hydrateRoot ran.
-  const hasHydrated = useSyncExternalStore(
-    subscribeHydrationNoop,
-    getHydratedClientSnapshot,
-    getHydratedServerSnapshot,
-  )
+  const hasHydrated = useIsHydrated()
 
   const resolvedWindow = win !== undefined
     ? win
@@ -149,9 +134,13 @@ export function CommissionListView({
       return () => {}
     resolvedWindow.addEventListener('hashchange', listener)
     resolvedWindow.addEventListener('popstate', listener)
+    const unsubNav = typeof window !== 'undefined' && resolvedWindow === window
+      ? getHomeNavigationTransaction().subscribe(listener)
+      : null
     return () => {
       resolvedWindow.removeEventListener('hashchange', listener)
       resolvedWindow.removeEventListener('popstate', listener)
+      unsubNav?.()
     }
   }, [resolvedWindow])
 

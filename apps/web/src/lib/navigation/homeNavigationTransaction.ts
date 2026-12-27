@@ -6,6 +6,10 @@ import type {
   ParsedHomeLocation,
 } from './homeLocation'
 import {
+  ACTIVE_VIEW_PANEL_SELECTOR,
+  isEntryVisibleForAnchoring,
+} from './hashAnchor'
+import {
   buildHomeLocaleSwitchUrl,
   buildHomeSearchUrl,
   buildHomeViewSwitchUrl,
@@ -17,13 +21,8 @@ export type HomeHistoryScrollSnapshot = HomeScrollSnapshot
 export const HOME_HISTORY_SCROLL_STATE_FIELD = '__homeNavScroll'
 const DEFAULT_SEARCH_DEBOUNCE_MS = 300
 const MAX_VIEW_SCROLL_MEMORY_ENTRIES = 32
-const ACTIVE_VIEW_PANEL_SELECTOR
-  = '[data-commission-view-panel][data-commission-view-active="true"]'
-const INACTIVE_VIEW_PANEL_SELECTOR
-  = '[data-commission-view-panel][data-commission-view-active="false"]'
 const CHARACTER_PANEL_SELECTOR = '[data-commission-view-panel="character"]'
 const COMMISSION_ENTRY_SELECTOR = '[data-commission-entry="true"]'
-const ARCHIVED_COLLAPSED_SELECTOR = '[data-archived-sections-container="true"].hidden'
 
 export interface NavigationToken {
   readonly seq: number
@@ -104,18 +103,6 @@ function extractEntryPublicId(entry: HTMLElement): string | null {
     return null
   const publicId = searchKey.slice(sepIndex + 2).trim()
   return publicId || null
-}
-
-function isEntryVisibleForAnchoring(entry: HTMLElement): boolean {
-  if (entry.classList.contains('hidden'))
-    return false
-  if (entry.closest(INACTIVE_VIEW_PANEL_SELECTOR))
-    return false
-  if (entry.closest(ARCHIVED_COLLAPSED_SELECTOR))
-    return false
-  if (entry.closest('[data-character-section="true"].hidden'))
-    return false
-  return true
 }
 
 function findViewportAnchor(doc: Document): { anchorPublicId: string | null, anchorOffset: number | null } {

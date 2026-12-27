@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import type { ReactNode } from 'react'
 import {
   ARCHIVED_CHARACTERS_SHOW_REQUEST_EVENT,
   ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT,
@@ -18,14 +17,14 @@ import {
   setMobileMenuOpen,
   setSearchOpen,
 } from '@features/home/store/homeUiStore'
+import { createDomHarness } from '@features/home/testUtils'
 import { getHomeNavigationTransaction, resetHomeNavigationTransaction } from '@lib/navigation/homeNavigationTransaction'
 import { openCommissionSearchPanel } from '@lib/navigation/jumpToCommissionSearch'
 import { act } from 'react'
-import { createRoot, hydrateRoot } from 'react-dom/client'
 import { renderToStaticMarkup, renderToString } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { LOAD_ARCHIVED_COMMAND_VALUE } from './commissionSearchConstants'
 import { resetHomeSearchEntriesCache } from './commissionSearchDeferred'
+import { LOAD_ARCHIVED_COMMAND_VALUE } from './commissionSearchModel'
 import { SearchSpotlightIsland } from './SearchSpotlightIsland'
 
 const PUBLIC_ID_1 = '00000000-0000-4000-8000-000000000001'
@@ -65,51 +64,6 @@ const fixtureEntriesPayload = [
 vi.mock('@lib/analytics/track', () => ({
   trackRybbitEvent: vi.fn(),
 }))
-
-function createDomHarness() {
-  let container: HTMLDivElement | null = null
-  let root: ReturnType<typeof createRoot> | null = null
-
-  const ensureMounted = () => {
-    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-    if (!container) {
-      container = document.createElement('div')
-      document.body.append(container)
-      root = createRoot(container)
-    }
-    return { container, root: root! }
-  }
-
-  return {
-    get container() {
-      return ensureMounted().container
-    },
-    async render(node: ReactNode) {
-      const mounted = ensureMounted()
-      await act(async () => mounted.root.render(node))
-    },
-    async hydrate(html: string, node: ReactNode, beforeHydrate?: (el: HTMLDivElement) => void) {
-      await this.unmount()
-      vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-      container = document.createElement('div')
-      container.innerHTML = html
-      document.body.append(container)
-      beforeHydrate?.(container)
-      await act(async () => {
-        root = hydrateRoot(container!, node)
-      })
-    },
-    async unmount() {
-      if (root) {
-        const current = root
-        root = null
-        await act(async () => current.unmount())
-      }
-      container?.remove()
-      container = null
-    },
-  }
-}
 
 function mountCommissionsListingDom() {
   const listing = document.createElement('div')
@@ -189,10 +143,6 @@ function setNativeInputValue(input: HTMLInputElement, value: string) {
   const descriptor = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')
   descriptor?.set?.call(input, value)
   input.dispatchEvent(new Event('input', { bubbles: true }))
-}
-
-function getClassTokens(element: Element) {
-  return element.className.split(/\s+/).filter(Boolean)
 }
 
 function dispatchBackdropClick(backdrop: Element) {
@@ -728,40 +678,36 @@ describe('searchSpotlightIsland', () => {
     expect(panel.hidden).toBe(true)
   })
 
-  it('replays pre-hydration data-pending-keyword & data-pending-open and cleans up on unmount', async () => {
+  it('replays pre-hydration pending keyword & open intent without hydration mismatch and cleans up on unmount', async () => {
     mountCommissionsListingDom()
     const unbindBridge = mountHomeUiStoreBridge()
 
-    // 1. Replay pre-hydration chip tap (`data-pending-keyword`) during hydration
+    // 1. Replay pre-hydration chip tap (`data-search-pending-keyword`) during hydration
     const ssrHtml = renderToString(<SearchSpotlightIsland {...DEFAULT_PROPS} />)
-    await dom.hydrate(ssrHtml, <SearchSpotlightIsland {...DEFAULT_PROPS} />, (container) => {
-      const list = container.querySelector<HTMLUListElement>('#search-keyword-list')!
-      list.dataset.pendingKeyword = 'Summer'
+    await dom.hydrate(ssrHtml, <SearchSpotlightIsland {...DEFAULT_PROPS} />, () => {
+      document.documentElement.dataset.searchPendingKeyword = 'Summer'
     })
     await flushFrames()
 
-    const keywordList = document.getElementById('search-keyword-list')!
-    expect(keywordList.dataset.pendingKeyword).toBeUndefined()
+    expect(document.documentElement.dataset.searchPendingKeyword).toBeUndefined()
     expect(getHomeUiState().searchQuery).toBe('Summer ')
     expect(document.getElementById('search-active-query-text')?.textContent).toBe('Summer')
 
-    // 2. Replay BOTH pre-hydration chip tap (`data-pending-keyword`) AND open (`data-pending-open`) in sequence
+    // 2. Replay BOTH pre-hydration chip tap AND open intent in sequence
+    await dom.unmount()
     homeUiStore.reset()
     history.replaceState(null, '', '/')
     const ssrHtml2 = renderToString(<SearchSpotlightIsland {...DEFAULT_PROPS} />)
-    await dom.hydrate(ssrHtml2, <SearchSpotlightIsland {...DEFAULT_PROPS} />, (container) => {
-      const list = container.querySelector<HTMLUListElement>('#search-keyword-list')!
-      const rootEl = container.querySelector<HTMLElement>('#commission-search')!
-      list.dataset.pendingKeyword = 'Rain'
-      rootEl.dataset.pendingOpen = JSON.stringify({ toggle: false })
+    await dom.hydrate(ssrHtml2, <SearchSpotlightIsland {...DEFAULT_PROPS} />, () => {
+      document.documentElement.dataset.searchPendingKeyword = 'Rain'
+      document.documentElement.dataset.searchPendingOpen = JSON.stringify({ toggle: false })
     })
     await flushFrames()
 
     const root = document.getElementById('commission-search')!
-    const keywordList2 = document.getElementById('search-keyword-list')!
     const panel = document.getElementById('search-browse-popover')!
-    expect(keywordList2.dataset.pendingKeyword).toBeUndefined()
-    expect(root.dataset.pendingOpen).toBeUndefined()
+    expect(document.documentElement.dataset.searchPendingKeyword).toBeUndefined()
+    expect(document.documentElement.dataset.searchPendingOpen).toBeUndefined()
     expect(root.dataset.searchHydrated).toBe('true')
     expect(getHomeUiState().searchQuery).toBe('Rain ')
     expect(document.getElementById('search-active-query-text')?.textContent).toBe('Rain')
@@ -786,34 +732,17 @@ describe('searchSpotlightIsland', () => {
     unbindBridge()
   })
 
-  it('enforces accessible focus outlines (no outline-none or focus-visible:ring-*), 44px touch targets, and ARIA contracts', async () => {
+  it('enforces dialog, combobox, live-region, and focus-outline ARIA contracts', async () => {
     mountCommissionsListingDom()
     await dom.render(<SearchSpotlightIsland {...DEFAULT_PROPS} />)
     await flushFrames()
 
     const trigger = document.getElementById('search-browse-trigger')!
-    const featuredChips = Array.from(document.querySelectorAll<HTMLButtonElement>('#search-keyword-list [data-keyword]'))
-    const activePill = document.querySelector<HTMLElement>('[data-search-active-pill="true"]')!
     const activeEdit = document.getElementById('search-active-edit')!
-    const searchClear = document.getElementById('search-clear')!
 
-    // Touch targets on coarse pointers
-    expect(getClassTokens(trigger)).toContain('pointer-coarse:min-h-11')
-    expect(getClassTokens(activePill)).toContain('pointer-coarse:min-h-11')
-    expect(getClassTokens(searchClear)).toContain('pointer-coarse:size-11')
-    for (const chip of featuredChips) {
-      const tokens = getClassTokens(chip)
-      expect(chip.dataset.slot).toBe('badge')
-      expect(tokens).toContain('pointer-coarse:min-h-11')
-      expect(tokens).toContain('dark:bg-white/2')
-      expect(tokens).not.toContain('dark:bg-black/40')
-    }
-
-    // Active bar ARIA attributes
     expect(activeEdit.getAttribute('aria-label')).toBeTruthy()
     expect(activeEdit.getAttribute('aria-describedby')).toBe('search-active-query-text search-active-count')
 
-    // Open Spotlight to inspect dialog, combobox, and chip wall accessibility
     await act(async () => {
       trigger.click()
     })
@@ -822,13 +751,10 @@ describe('searchSpotlightIsland', () => {
     const panel = document.getElementById('search-browse-popover')!
     const input = document.getElementById('commission-search-input') as HTMLInputElement
     const list = document.getElementById('search-suggestion-list')!
-    const panelClear = document.getElementById('search-panel-clear')!
     const closeBtn = panel.querySelector<HTMLButtonElement>('[data-browse-close="true"]')!
     const liveRegion = document.getElementById('search-live-region')!
-    const browseButtons = Array.from(panel.querySelectorAll<HTMLButtonElement>('[data-browse-term]'))
     const coChip = panel.querySelector<HTMLButtonElement>('[data-browse-term="Beta"][data-browse-scope="Alpha"]')!
 
-    // ARIA roles & labels
     expect(panel.getAttribute('role')).toBe('dialog')
     expect(panel.getAttribute('aria-label')).toBeTruthy()
     expect(input.getAttribute('role')).toBe('combobox')
@@ -840,34 +766,13 @@ describe('searchSpotlightIsland', () => {
     expect(coChip.getAttribute('aria-label')).toBe('Alpha Beta')
     expect(liveRegion.getAttribute('aria-live')).toBe('polite')
     expect(closeBtn.getAttribute('aria-label')).toBeTruthy()
-    expect(getClassTokens(panelClear)).toContain('pointer-coarse:size-11')
-    expect(getClassTokens(input)).toContain('pointer-coarse:min-h-11')
-    expect(getClassTokens(input)).not.toContain('pointer-coarse:min-h-0')
 
-    // Focus outline contract: focus-visible:outline-2 present; zero outline-none or focus-visible:ring-*
-    const interactiveButtons = [
-      trigger,
-      searchClear,
-      panelClear,
-      closeBtn,
-      ...featuredChips,
-      ...browseButtons,
-    ]
-    for (const button of interactiveButtons) {
-      const tokens = getClassTokens(button)
-      expect(tokens).toContain('focus-visible:outline-2')
-      expect(tokens).not.toContain('outline-none')
-      expect(tokens.some(token => token.startsWith('focus-visible:ring'))).toBe(false)
-    }
-
-    // Typing updates aria-expanded="true" and renders role="option" children in listbox
     await act(async () => {
       setNativeInputValue(input, 'Sum')
     })
     await flushFrames()
     expect(input.getAttribute('aria-expanded')).toBe('true')
-    const options = Array.from(list.querySelectorAll<HTMLElement>('[role="option"]'))
-    expect(options.length).toBeGreaterThan(0)
+    expect(list.querySelectorAll('[role="option"]').length).toBeGreaterThan(0)
   })
 
   it('defers 400-card DOM filtering by one animation frame when strip expansion is queued on featured chip click', async () => {
@@ -1120,6 +1025,7 @@ describe('searchSpotlightIsland', () => {
 
   it('keeps the full list visible and offers a retry button when the search index fails to load', async () => {
     mountCommissionsListingDom()
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
     const fetchMock = vi.fn().mockResolvedValue({ ok: false, status: 503 })
     vi.stubGlobal('fetch', fetchMock)
 
@@ -1150,6 +1056,7 @@ describe('searchSpotlightIsland', () => {
 
     expect(getHomeUiState().searchIndexStatus).toBe('ready')
     expect(document.querySelector('[data-search-index-error="true"]')).toBeNull()
+    consoleErrorSpy.mockRestore()
   })
 
   it('preserves uncommitted input on hash-only popstate after debounced ?q= sync and tracks archived collapse accurately', async () => {

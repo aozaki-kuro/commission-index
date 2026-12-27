@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import type { HomeLocaleOption } from '@features/home/i18n/homeLocale'
 import type { CharacterNavItem } from '@lib/characters/nav'
-import type { ReactNode } from 'react'
 import {
   ARCHIVED_CHARACTERS_SHOW_REQUEST_EVENT,
   ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT,
@@ -13,10 +12,10 @@ import {
   setSearchProjection,
   setSearchQuery,
 } from '@features/home/store/homeUiStore'
+import { createDomHarness } from '@features/home/testUtils'
 import { clearLocationHash } from '@lib/navigation/hashAnchor'
 import { resetHomeNavigationTransaction } from '@lib/navigation/homeNavigationTransaction'
 import { act } from 'react'
-import { createRoot } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DesktopSidebarNav } from './DesktopSidebarNavIsland'
@@ -27,40 +26,6 @@ import {
   SIDEBAR_DISCLOSURE_OPEN_EASING,
   SIDEBAR_DISCLOSURE_OPEN_MS,
 } from './sidebarDisclosureSlide'
-
-function createDomHarness() {
-  let container: HTMLDivElement | null = null
-  let root: ReturnType<typeof createRoot> | null = null
-
-  const ensureMounted = () => {
-    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-    if (!container) {
-      container = document.createElement('div')
-      document.body.append(container)
-      root = createRoot(container)
-    }
-    return { container, root: root! }
-  }
-
-  return {
-    get container() {
-      return ensureMounted().container
-    },
-    async render(node: ReactNode) {
-      const mounted = ensureMounted()
-      await act(async () => mounted.root.render(node))
-    },
-    async unmount() {
-      if (root) {
-        const current = root
-        root = null
-        await act(async () => current.unmount())
-      }
-      container?.remove()
-      container = null
-    },
-  }
-}
 
 const ACTIVE_NAV_ITEMS: CharacterNavItem[] = [
   {
