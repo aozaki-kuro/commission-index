@@ -112,6 +112,7 @@ export default defineConfig({
       cssVariable: '--font-ibm-plex-sans',
       weights: [400, 600, 700],
       styles: ['normal'],
+      display: 'optional',
     },
     {
       provider: fontProviders.local(),
@@ -132,7 +133,7 @@ export default defineConfig({
           {
             weight: 400,
             style: 'normal',
-            display: 'swap',
+            display: 'optional',
             src: ['./src/assets/fonts/BerkeleyMono-Regular.woff2'],
           },
         ],
