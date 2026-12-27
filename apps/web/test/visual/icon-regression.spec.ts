@@ -87,14 +87,6 @@ async function expectUnionToMatchSnapshot(page: Page, snapshotName: string, loca
 
 test.beforeEach(async ({ page }) => {
   await primeStableUiState(page)
-  // `astro dev` serves `/_astro/fonts/*` with `Cache-Control: no-store`, so Chromium skips
-  // `font-display: optional` webfonts on every navigation in dev (unlike production `_headers`
-  // `immutable` cache). Swap to `block` for visual snapshots so they verify steady-state webfonts.
-  await page.route(/^http:\/\/127\.0\.0\.1:\d+\/$/, async (route) => {
-    const response = await route.fetch()
-    const body = (await response.text()).replaceAll('font-display:optional', 'font-display:block').replaceAll('font-display: optional', 'font-display: block')
-    await route.fulfill({ response, body })
-  })
 })
 
 test.describe('home desktop shells', () => {
