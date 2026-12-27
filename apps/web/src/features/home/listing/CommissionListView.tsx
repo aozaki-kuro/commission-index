@@ -1,0 +1,478 @@
+import type { WebLocale } from '@config/locales'
+import type { HomeLocaleMessages } from '@features/home/i18n/homeLocale'
+import type { HomeUiState, HomeUiStore } from '@features/home/store/homeUiStoreCore'
+import type { UnpublishedInterestTrackProperties } from './interestStore'
+import type { HomeDisplayCatalog, ListingViewMode } from './listingContracts'
+import {
+  ARCHIVED_CHARACTERS_COLLAPSE_REQUEST_EVENT,
+  ARCHIVED_CHARACTERS_COLLAPSED_EVENT,
+  ARCHIVED_CHARACTERS_SHOW_REQUEST_EVENT,
+  ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT,
+} from '@features/home/commission/archivedCharactersState'
+import { getHomeLocaleMessages } from '@features/home/i18n/homeLocale'
+import { homeUiStore } from '@features/home/store/homeUiStoreCore'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { ArchivedDisclosure } from './ArchivedDisclosure'
+import { CommissionSection } from './CommissionSection'
+import { createUnpublishedInterestStore, UnpublishedInterestContext } from './interestStore'
+import {
+  COMMISSION_LIST_ROOT_ID,
+  deriveListingResult,
+  getHiddenHashNoticeCopy,
+  indexCommissionsByPublicId,
+  readHomeUiListingSlice,
+  resolveListingAnchor,
+  toStoreViewMode,
+} from './listingContracts'
+
+function subscribeHydrationNoop(): () => void {
+  return () => {}
+}
+
+function getHydratedClientSnapshot(): boolean {
+  return true
+}
+
+function getHydratedServerSnapshot(): boolean {
+  return false
+}
+
+function getEmptyHashServerSnapshot(): string {
+  return ''
+}
+
+export interface CommissionListViewProps {
+  readonly catalog: HomeDisplayCatalog
+  readonly initialLocale: WebLocale
+  readonly initialViewMode: ListingViewMode
+  readonly initialArchivedVisible?: boolean
+  readonly initialLocaleMessages?: HomeLocaleMessages
+  readonly initialLoadedPublicIds?: ReadonlySet<string>
+  readonly initialDomRecordedInterestKeys?: ReadonlySet<string>
+  readonly initialPendingInterestKeys?: ReadonlySet<string>
+  readonly initialTrackedInterestKeys?: ReadonlySet<string>
+  readonly store?: HomeUiStore
+  readonly win?: Window | null
+  readonly trackInterestEvent?: (properties: UnpublishedInterestTrackProperties) => void
+  readonly onClearSearchFilter?: () => void
+  readonly onArchivedVisibilityChange?: (visible: boolean) => void
+}
+
+function buildRouteServerSnapshot(
+  store: HomeUiStore,
+  initialLocale: WebLocale,
+  initialViewMode: ListingViewMode,
+  initialArchivedVisible: boolean,
+  initialLocaleMessages: HomeLocaleMessages,
+): HomeUiState {
+  return Object.freeze({
+    ...store.getServerSnapshot(),
+    locale: initialLocale,
+    localeMessages: initialLocaleMessages,
+    viewMode: toStoreViewMode(initialViewMode),
+    archivedVisible: initialArchivedVisible,
+  })
+}
+
+export function CommissionListView({
+  catalog,
+  initialLocale,
+  initialViewMode,
+  initialArchivedVisible = false,
+  initialLocaleMessages,
+  initialLoadedPublicIds,
+  initialDomRecordedInterestKeys,
+  initialPendingInterestKeys,
+  initialTrackedInterestKeys,
+  store = homeUiStore,
+  win,
+  trackInterestEvent,
+  onClearSearchFilter,
+  onArchivedVisibilityChange,
+}: CommissionListViewProps) {
+  const resolvedInitialMessages = useMemo(
+    () => initialLocaleMessages ?? getHomeLocaleMessages(initialLocale),
+    [initialLocale, initialLocaleMessages],
+  )
+
+  const serverSnapshot = useMemo(
+    () => buildRouteServerSnapshot(
+      store,
+      initialLocale,
+      initialViewMode,
+      initialArchivedVisible,
+      resolvedInitialMessages,
+    ),
+    [
+      store,
+      initialLocale,
+      initialViewMode,
+      initialArchivedVisible,
+      resolvedInitialMessages,
+    ],
+  )
+
+  const storeState = useSyncExternalStore(
+    store.subscribe,
+    store.getSnapshot,
+    () => serverSnapshot,
+  )
+
+  // Match the exact SSR/pre-hydration DOM snapshot during SSR & initial hydrateRoot pass via
+  // useSyncExternalStore's server snapshot, then immediately flip to live store/URL state right
+  // after hydration commits. Zero hydration mismatch even if another island updated homeUiStore
+  // before hydrateRoot ran.
+  const hasHydrated = useSyncExternalStore(
+    subscribeHydrationNoop,
+    getHydratedClientSnapshot,
+    getHydratedServerSnapshot,
+  )
+
+  const resolvedWindow = win !== undefined
+    ? win
+    : (typeof window !== 'undefined'
+        ? window
+        : null)
+
+  const subscribeHash = useCallback((listener: () => void) => {
+    if (!resolvedWindow)
+      return () => {}
+    resolvedWindow.addEventListener('hashchange', listener)
+    resolvedWindow.addEventListener('popstate', listener)
+    return () => {
+      resolvedWindow.removeEventListener('hashchange', listener)
+      resolvedWindow.removeEventListener('popstate', listener)
+    }
+  }, [resolvedWindow])
+
+  const activeHash = useSyncExternalStore(
+    subscribeHash,
+    () => resolvedWindow?.location.hash ?? '',
+    getEmptyHashServerSnapshot,
+  )
+
+  const loadedPublicIdsRef = useRef<Set<string> | null>(null)
+  if (loadedPublicIdsRef.current === null) {
+    loadedPublicIdsRef.current = new Set(initialLoadedPublicIds ?? [])
+  }
+
+  const isImageInitiallyLoaded = useCallback(
+    (publicId: string) => loadedPublicIdsRef.current?.has(publicId) ?? false,
+    [],
+  )
+
+  const markImageLoaded = useCallback((publicId: string) => {
+    loadedPublicIdsRef.current?.add(publicId)
+  }, [])
+
+  const [interestStore] = useState(() =>
+    createUnpublishedInterestStore({
+      initialDomRecordedKeys: initialDomRecordedInterestKeys,
+      initialPendingClickKeys: initialPendingInterestKeys,
+      initialTrackedKeys: initialTrackedInterestKeys,
+      win,
+      trackEvent: trackInterestEvent,
+    }),
+  )
+
+  const commissionsById = useMemo(
+    () => indexCommissionsByPublicId(catalog.commissions),
+    [catalog.commissions],
+  )
+
+  const unpublishedPublicIds = useMemo(
+    () => catalog.commissions
+      .filter(entry => !entry.links.hasPublishedLinks)
+      .map(entry => entry.publicId),
+    [catalog.commissions],
+  )
+
+  // Hydrate persisted votes from storage and adopt any early pre-hydration clicks post-hydration.
+  useEffect(() => {
+    interestStore.hydrateFromStorageAndAdoptPending(unpublishedPublicIds)
+  }, [interestStore, unpublishedPublicIds])
+
+  const liveSlice = readHomeUiListingSlice(storeState)
+  const effectiveLocale = hasHydrated ? liveSlice.locale : initialLocale
+  const effectiveViewMode = hasHydrated ? liveSlice.viewMode : initialViewMode
+  const effectiveArchivedVisible = hasHydrated ? liveSlice.archivedVisible : initialArchivedVisible
+  const effectiveHasActiveSearch = hasHydrated ? liveSlice.hasActiveSearch : false
+  const effectiveMatchedPublicIds = hasHydrated ? liveSlice.matchedPublicIds : null
+
+  const localeMessages = useMemo(() => {
+    if (!hasHydrated)
+      return resolvedInitialMessages
+    if (liveSlice.localeMessages)
+      return liveSlice.localeMessages
+    return getHomeLocaleMessages(effectiveLocale)
+  }, [
+    hasHydrated,
+    resolvedInitialMessages,
+    liveSlice.localeMessages,
+    effectiveLocale,
+  ])
+
+  const listingResult = useMemo(
+    () => deriveListingResult({
+      projection: catalog.projection,
+      viewMode: effectiveViewMode,
+      archivedVisible: effectiveArchivedVisible,
+      hasActiveSearch: effectiveHasActiveSearch,
+      matchedPublicIds: effectiveMatchedPublicIds,
+    }),
+    [
+      catalog.projection,
+      effectiveViewMode,
+      effectiveArchivedVisible,
+      effectiveHasActiveSearch,
+      effectiveMatchedPublicIds,
+    ],
+  )
+
+  // Keep `#--------Commissions--------[data-search-active]` synchronized for Spotlight min-height CSS.
+  useEffect(() => {
+    if (!resolvedWindow)
+      return
+    const rootEl = resolvedWindow.document.getElementById(COMMISSION_LIST_ROOT_ID)
+    if (!rootEl)
+      return
+    if (effectiveHasActiveSearch) {
+      if (rootEl.dataset.searchActive !== 'true') {
+        rootEl.dataset.searchActive = 'true'
+      }
+    }
+    else if ('searchActive' in rootEl.dataset) {
+      delete rootEl.dataset.searchActive
+    }
+  }, [resolvedWindow, effectiveHasActiveSearch])
+
+  const commitArchivedVisibility = useCallback((visible: boolean) => {
+    const previous = store.getSnapshot().archivedVisible
+    store.setArchivedVisible(visible)
+    onArchivedVisibilityChange?.(visible)
+
+    if (resolvedWindow) {
+      resolvedWindow.dispatchEvent(
+        new CustomEvent(ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT, {
+          detail: {
+            visibility: visible
+              ? 'visible'
+              : 'hidden',
+          },
+        }),
+      )
+      if (!visible && previous) {
+        resolvedWindow.dispatchEvent(new Event(ARCHIVED_CHARACTERS_COLLAPSED_EVENT))
+      }
+    }
+  }, [store, onArchivedVisibilityChange, resolvedWindow])
+
+  // Bridge legacy/nav/hash archived show & collapse request events directly into the store.
+  useEffect(() => {
+    if (!resolvedWindow)
+      return
+
+    const handleShowRequest = () => commitArchivedVisibility(true)
+    const handleCollapseRequest = () => commitArchivedVisibility(false)
+
+    resolvedWindow.addEventListener(ARCHIVED_CHARACTERS_SHOW_REQUEST_EVENT, handleShowRequest)
+    resolvedWindow.addEventListener(ARCHIVED_CHARACTERS_COLLAPSE_REQUEST_EVENT, handleCollapseRequest)
+    return () => {
+      resolvedWindow.removeEventListener(ARCHIVED_CHARACTERS_SHOW_REQUEST_EVENT, handleShowRequest)
+      resolvedWindow.removeEventListener(ARCHIVED_CHARACTERS_COLLAPSE_REQUEST_EVENT, handleCollapseRequest)
+    }
+  }, [resolvedWindow, commitArchivedVisibility])
+
+  const handleShowArchived = useCallback(() => {
+    commitArchivedVisibility(true)
+  }, [commitArchivedVisibility])
+
+  const hiddenHashTarget = useMemo(() => {
+    if (!hasHydrated || !effectiveHasActiveSearch || !activeHash)
+      return null
+
+    const resolved = resolveListingAnchor(
+      catalog.projection,
+      commissionsById,
+      effectiveViewMode,
+      activeHash,
+    )
+    if (!resolved)
+      return null
+
+    const isHidden = resolved.kind === 'commission'
+      ? (effectiveMatchedPublicIds !== null && !effectiveMatchedPublicIds.has(resolved.publicId))
+      : !listingResult.matchedSectionIds.has(resolved.sectionId)
+
+    return isHidden ? resolved : null
+  }, [
+    hasHydrated,
+    effectiveHasActiveSearch,
+    activeHash,
+    catalog.projection,
+    commissionsById,
+    effectiveViewMode,
+    effectiveMatchedPublicIds,
+    listingResult.matchedSectionIds,
+  ])
+
+  const handleClearFilterForHash = useCallback(() => {
+    const target = hiddenHashTarget
+    if (onClearSearchFilter) {
+      onClearSearchFilter()
+    }
+    else {
+      store.patch({
+        searchQuery: '',
+        matchedPublicIds: null,
+        visibleSectionIds: null,
+        hasActiveSearch: false,
+        hiddenArchivedMatchedCount: 0,
+      } as Partial<HomeUiState>)
+
+      if (resolvedWindow) {
+        const url = new URL(resolvedWindow.location.href)
+        if (url.searchParams.has('q')) {
+          url.searchParams.delete('q')
+          const nextSearch = url.searchParams.toString()
+          const nextUrl = `${url.pathname}${nextSearch
+            ? `?${nextSearch}`
+            : ''}${url.hash}`
+          resolvedWindow.history.replaceState(resolvedWindow.history.state, '', nextUrl)
+        }
+      }
+    }
+
+    const targetIsArchived = target
+      ? (target.kind === 'commission'
+          ? target.characterStatus === 'archived'
+          : target.status === 'archived')
+      : false
+
+    if (targetIsArchived && !store.getSnapshot().archivedVisible) {
+      commitArchivedVisibility(true)
+    }
+
+    if (target && resolvedWindow) {
+      resolvedWindow.requestAnimationFrame(() => {
+        const targetEl = resolvedWindow.document.getElementById(target.elementId)
+        targetEl?.scrollIntoView()
+      })
+    }
+  }, [
+    hiddenHashTarget,
+    onClearSearchFilter,
+    store,
+    resolvedWindow,
+    commitArchivedVisibility,
+  ])
+
+  const hiddenHashCopy = getHiddenHashNoticeCopy(effectiveLocale)
+  const hiddenHashNotice = hiddenHashTarget
+    ? (
+        <div
+          role="status"
+          data-hidden-hash-target-notice="true"
+          data-hidden-hash-target-id={hiddenHashTarget.elementId}
+          className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-gray-200 bg-gray-50 px-4 py-3 text-sm text-gray-700 dark:border-gray-800 dark:bg-gray-900 dark:text-gray-200"
+        >
+          <span>{hiddenHashCopy.message}</span>
+          <button
+            type="button"
+            data-clear-filter-for-hash="true"
+            data-link-style="true"
+            onClick={handleClearFilterForHash}
+            className="shrink-0 border-0 bg-transparent p-0 text-sm font-medium text-gray-900 dark:text-gray-100"
+          >
+            {hiddenHashCopy.clearActionLabel}
+          </button>
+        </div>
+      )
+    : null
+
+  const imagePriority = catalog.projection.imagePriority[effectiveViewMode]
+
+  if (effectiveViewMode === 'timeline') {
+    return (
+      <UnpublishedInterestContext value={interestStore}>
+        <div
+          data-commission-view-panel="timeline"
+          data-commission-view-active="true"
+        >
+          {hiddenHashNotice}
+          {catalog.projection.timelineSections.map(section => (
+            <CommissionSection
+              key={section.sectionId}
+              section={section}
+              commissionsById={commissionsById}
+              listingMessages={localeMessages.listing}
+              hidden={effectiveHasActiveSearch && !listingResult.visibleSectionIds.has(section.sectionId)}
+              hasActiveSearch={effectiveHasActiveSearch}
+              matchedPublicIds={effectiveMatchedPublicIds}
+              priorityPublicId={imagePriority.priorityPublicId}
+              eagerPublicId={imagePriority.eagerPublicId}
+              isImageInitiallyLoaded={isImageInitiallyLoaded}
+              onImageLoaded={markImageLoaded}
+            />
+          ))}
+        </div>
+      </UnpublishedInterestContext>
+    )
+  }
+
+  return (
+    <UnpublishedInterestContext value={interestStore}>
+      <div
+        data-commission-view-panel="character"
+        data-commission-view-active="true"
+        data-archived-visibility={effectiveArchivedVisible ? 'visible' : 'hidden'}
+      >
+        {hiddenHashNotice}
+        {catalog.projection.activeCharacterSections.map(section => (
+          <CommissionSection
+            key={section.sectionId}
+            section={section}
+            commissionsById={commissionsById}
+            listingMessages={localeMessages.listing}
+            hidden={effectiveHasActiveSearch && !listingResult.visibleSectionIds.has(section.sectionId)}
+            hasActiveSearch={effectiveHasActiveSearch}
+            matchedPublicIds={effectiveMatchedPublicIds}
+            priorityPublicId={imagePriority.priorityPublicId}
+            eagerPublicId={imagePriority.eagerPublicId}
+            isImageInitiallyLoaded={isImageInitiallyLoaded}
+            onImageLoaded={markImageLoaded}
+          />
+        ))}
+        {catalog.projection.archivedCharacterSections.length > 0
+          ? (
+              <ArchivedDisclosure
+                archivedVisible={effectiveArchivedVisible}
+                showPlaceholder={listingResult.showArchivedPlaceholder}
+                showDivider={listingResult.showArchivedDivider}
+                archivedCharacterCount={catalog.projection.archivedCharacterCount}
+                archivedCommissionCount={catalog.projection.archivedCommissionCount}
+                controls={localeMessages.controls}
+                onShowArchived={handleShowArchived}
+              >
+                {catalog.projection.archivedCharacterSections.map(section => (
+                  <CommissionSection
+                    key={section.sectionId}
+                    section={section}
+                    commissionsById={commissionsById}
+                    listingMessages={localeMessages.listing}
+                    hidden={effectiveHasActiveSearch && !listingResult.matchedSectionIds.has(section.sectionId)}
+                    hasActiveSearch={effectiveHasActiveSearch}
+                    matchedPublicIds={effectiveMatchedPublicIds}
+                    priorityPublicId={imagePriority.priorityPublicId}
+                    eagerPublicId={imagePriority.eagerPublicId}
+                    isImageInitiallyLoaded={isImageInitiallyLoaded}
+                    onImageLoaded={markImageLoaded}
+                  />
+                ))}
+              </ArchivedDisclosure>
+            )
+          : null}
+      </div>
+    </UnpublishedInterestContext>
+  )
+}

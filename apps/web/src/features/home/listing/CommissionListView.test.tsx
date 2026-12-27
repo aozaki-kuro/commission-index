@@ -1,0 +1,964 @@
+// @vitest-environment jsdom
+import type { WebLocale } from '@config/locales'
+import type { HomeUiState } from '@features/home/store/homeUiStoreCore'
+import type { CommissionDisplayModel, HomeDisplayCatalog, ListingViewMode } from './listingContracts'
+import type { CommissionListHydrationHandle, MountCommissionListHydrationOptions } from './mountCommissionListHydration'
+import {
+  ARCHIVED_CHARACTERS_COLLAPSE_REQUEST_EVENT,
+  ARCHIVED_CHARACTERS_COLLAPSED_EVENT,
+  ARCHIVED_CHARACTERS_SHOW_REQUEST_EVENT,
+  ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT,
+} from '@features/home/commission/archivedCharactersState'
+import { mountImageFadeIn } from '@features/home/commission/imageFadeIn'
+import { getHomeLocaleMessages } from '@features/home/i18n/homeLocale'
+import { createHomeUiStore } from '@features/home/store/homeUiStoreCore'
+import { act, createElement } from 'react'
+import { renderToString } from 'react-dom/server'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { CommissionListView } from './CommissionListView'
+import { UNPUBLISHED_INTEREST_STORAGE_PREFIX } from './interestStore'
+import {
+  COMMISSION_LIST_HYDRATED_ATTR,
+  COMMISSION_LIST_ROOT_ID,
+  HOME_DISPLAY_CATALOG_SCHEMA_VERSION,
+  indexCommissionsByPublicId,
+  resolveListingAnchor,
+} from './listingContracts'
+import { mountCommissionListHydration } from './mountCommissionListHydration'
+import { renderCommissionListServer } from './renderCommissionListServer'
+
+const CATALOG_VERSION = 'v1-abc12345'
+
+function createTestCatalog(catalogVersion = CATALOG_VERSION): HomeDisplayCatalog {
+  const commissions: CommissionDisplayModel[] = [
+    {
+      publicId: '11111111-1111-4111-8111-111111111111',
+      characterName: 'Alice',
+      characterStatus: 'active',
+      characterSectionId: 'alice',
+      elementId: 'alice-1111111',
+      searchKey: 'alice::11111111-1111-4111-8111-111111111111',
+      legacyDateAnchorId: 'alice-20250501',
+      commissionDate: '2025-05-01',
+      yearKey: '2025',
+      creatorName: 'Artist One',
+      partNumber: 1,
+      description: 'Spring sketch',
+      links: {
+        mainLinks: [
+          { type: 'Twitter', url: 'https://x.com/artist1/status/1' },
+        ],
+        designLink: 'https://example.com/design-1',
+        hasPublishedLinks: true,
+      },
+      image: {
+        src: '/_astro/alice-1.webp',
+        srcSet: '/_astro/alice-1-768.webp 768w, /_astro/alice-1-1280.webp 1280w',
+        sizes: '(max-width: 768px) 92vw, 640px',
+        width: 1280,
+        height: 525,
+      },
+    },
+    {
+      publicId: '22222222-2222-4222-8222-222222222222',
+      characterName: 'Alice',
+      characterStatus: 'active',
+      characterSectionId: 'alice',
+      elementId: 'alice-2222222',
+      searchKey: 'alice::22222222-2222-4222-8222-222222222222',
+      // Same-day dedup: second entry on 2025-05-01 has null legacyDateAnchorId.
+      legacyDateAnchorId: null,
+      commissionDate: '2025-05-01',
+      yearKey: '2025',
+      creatorName: '',
+      partNumber: 2,
+      description: '',
+      links: {
+        mainLinks: [],
+        designLink: null,
+        hasPublishedLinks: false,
+      },
+      image: {
+        src: '/_astro/alice-2.webp',
+        srcSet: '/_astro/alice-2-768.webp 768w, /_astro/alice-2-1280.webp 1280w',
+        sizes: '(max-width: 768px) 92vw, 640px',
+        width: 1280,
+        height: 525,
+      },
+    },
+    {
+      publicId: '33333333-3333-4333-8333-333333333333',
+      characterName: 'Alice',
+      characterStatus: 'active',
+      characterSectionId: 'alice',
+      elementId: 'alice-3333333',
+      searchKey: 'alice::33333333-3333-4333-8333-333333333333',
+      legacyDateAnchorId: null,
+      commissionDate: null,
+      yearKey: null,
+      creatorName: 'Artist Missing Img',
+      partNumber: null,
+      description: 'Undated draft',
+      links: {
+        mainLinks: [],
+        designLink: null,
+        hasPublishedLinks: false,
+      },
+      image: null,
+    },
+    {
+      publicId: '44444444-4444-4444-8444-444444444444',
+      characterName: 'Bob Archived',
+      characterStatus: 'archived',
+      characterSectionId: 'bob-archived',
+      elementId: 'bob-archived-4444444',
+      searchKey: 'bob-archived::44444444-4444-4444-8444-444444444444',
+      legacyDateAnchorId: 'bob-archived-20240115',
+      commissionDate: '2024-01-15',
+      yearKey: '2024',
+      creatorName: 'Artist Two',
+      partNumber: null,
+      description: 'Winter piece',
+      links: {
+        mainLinks: [
+          { type: 'Pixiv', url: 'https://www.pixiv.net/artworks/42' },
+        ],
+        designLink: null,
+        hasPublishedLinks: true,
+      },
+      image: {
+        src: '/_astro/bob-4.webp',
+        srcSet: '/_astro/bob-4-768.webp 768w, /_astro/bob-4-1280.webp 1280w',
+        sizes: '(max-width: 768px) 92vw, 640px',
+        width: 1280,
+        height: 525,
+      },
+    },
+  ]
+
+  return {
+    schemaVersion: HOME_DISPLAY_CATALOG_SCHEMA_VERSION,
+    catalogVersion,
+    commissions,
+    projection: {
+      activeCharacterSections: [
+        {
+          kind: 'character',
+          sectionId: 'alice',
+          titleId: 'title-alice',
+          sectionHash: '#alice',
+          titleHash: '#title-alice',
+          displayName: 'Alice',
+          status: 'active',
+          commissionPublicIds: [
+            '11111111-1111-4111-8111-111111111111',
+            '22222222-2222-4222-8222-222222222222',
+            '33333333-3333-4333-8333-333333333333',
+          ],
+          totalCommissions: 3,
+        },
+        {
+          kind: 'character',
+          sectionId: 'upcoming',
+          titleId: 'title-upcoming',
+          sectionHash: '#upcoming',
+          titleHash: '#title-upcoming',
+          displayName: 'Upcoming',
+          status: 'active',
+          commissionPublicIds: [],
+          totalCommissions: 0,
+        },
+      ],
+      archivedCharacterSections: [
+        {
+          kind: 'character',
+          sectionId: 'bob-archived',
+          titleId: 'title-bob-archived',
+          sectionHash: '#bob-archived',
+          titleHash: '#title-bob-archived',
+          displayName: 'Bob Archived',
+          status: 'archived',
+          commissionPublicIds: ['44444444-4444-4444-8444-444444444444'],
+          totalCommissions: 1,
+        },
+      ],
+      timelineSections: [
+        {
+          kind: 'timeline',
+          sectionId: 'timeline-year-2025',
+          titleId: 'title-timeline-year-2025',
+          sectionHash: '#timeline-year-2025',
+          titleHash: '#title-timeline-year-2025',
+          displayName: '2025',
+          yearKey: '2025',
+          commissionPublicIds: [
+            '22222222-2222-4222-8222-222222222222',
+            '11111111-1111-4111-8111-111111111111',
+          ],
+          totalCommissions: 2,
+        },
+        {
+          kind: 'timeline',
+          sectionId: 'timeline-year-2024',
+          titleId: 'title-timeline-year-2024',
+          sectionHash: '#timeline-year-2024',
+          titleHash: '#title-timeline-year-2024',
+          displayName: '2024',
+          yearKey: '2024',
+          commissionPublicIds: ['44444444-4444-4444-8444-444444444444'],
+          totalCommissions: 1,
+        },
+      ],
+      archivedCharacterCount: 1,
+      archivedCommissionCount: 1,
+      totalPublicCommissions: 4,
+      totalDatedCommissions: 3,
+      imagePriority: {
+        character: {
+          priorityPublicId: '11111111-1111-4111-8111-111111111111',
+          eagerPublicId: '22222222-2222-4222-8222-222222222222',
+        },
+        timeline: {
+          priorityPublicId: '22222222-2222-4222-8222-222222222222',
+          eagerPublicId: '11111111-1111-4111-8111-111111111111',
+        },
+      },
+    },
+  }
+}
+
+function mountSsrContainer({
+  catalog,
+  locale,
+  viewMode,
+  archivedVisible = false,
+}: {
+  catalog: HomeDisplayCatalog
+  locale: WebLocale
+  viewMode: ListingViewMode
+  archivedVisible?: boolean
+}): HTMLDivElement {
+  const html = renderCommissionListServer({
+    catalog,
+    locale,
+    viewMode,
+    archivedVisible,
+  })
+
+  const container = document.createElement('div')
+  container.id = COMMISSION_LIST_ROOT_ID
+  container.dataset.catalogVersion = catalog.catalogVersion
+  container.dataset.catalogSchemaVersion = String(catalog.schemaVersion)
+  container.dataset.initialLocale = locale
+  container.dataset.initialViewMode = viewMode
+  container.innerHTML = html
+  document.body.appendChild(container)
+  return container
+}
+
+async function hydrateInAct(
+  options: MountCommissionListHydrationOptions,
+): Promise<CommissionListHydrationHandle> {
+  let result!: CommissionListHydrationHandle
+  await act(async () => {
+    result = await mountCommissionListHydration(options)
+  })
+  return result
+}
+
+function createCatalogFetchMock(payload: unknown, status = 200) {
+  return vi.fn(async () => ({
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => payload,
+  })) as unknown as typeof fetch
+}
+
+describe('commissionListView SSR & zero-mismatch hydration', () => {
+  const originalLocalStorageDescriptor = Object.getOwnPropertyDescriptor(window, 'localStorage')
+  let consoleErrorSpy: ReturnType<typeof vi.spyOn>
+  let consoleWarnSpy: ReturnType<typeof vi.spyOn>
+
+  beforeEach(() => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+    document.body.innerHTML = ''
+    delete document.documentElement.dataset.imageFade
+    window.history.replaceState(null, '', '/')
+    window.localStorage.clear()
+    consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    consoleWarnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  })
+
+  afterEach(() => {
+    if (originalLocalStorageDescriptor) {
+      Object.defineProperty(window, 'localStorage', originalLocalStorageDescriptor)
+    }
+    document.body.innerHTML = ''
+    vi.restoreAllMocks()
+  })
+
+  it('strips React 19 auto-emitted <link rel="preload" as="image"> tags while preserving exact image priority attributes', () => {
+    const catalog = createTestCatalog()
+
+    // Confirm real React 19 renderToString actually emits image preload links before stripping.
+    const rawReactHtml = renderToString(
+      createElement(CommissionListView, {
+        catalog,
+        initialLocale: 'en',
+        initialViewMode: 'character',
+        store: createHomeUiStore({ locale: 'en', viewMode: 'character', archivedVisible: false }),
+        win: null,
+      }),
+    )
+    expect(rawReactHtml).toMatch(/<link\b[^>]+rel="preload"[^>]+as="image"/i)
+
+    // Verify our SSR wrapper cleanly strips all image preload links across both views.
+    for (const viewMode of ['character', 'timeline'] as const) {
+      const ssrHtml = renderCommissionListServer({
+        catalog,
+        locale: 'en',
+        viewMode,
+      })
+
+      expect(ssrHtml).not.toMatch(/<link\b[^>]+rel="preload"/i)
+      expect(ssrHtml).not.toContain('<link ')
+
+      const wrapper = document.createElement('div')
+      wrapper.innerHTML = ssrHtml
+      const imgs = [
+        ...wrapper.querySelectorAll('img'),
+      ]
+      const highPriorityImgs = imgs.filter(img => img.getAttribute('fetchpriority') === 'high')
+      expect(highPriorityImgs).toHaveLength(1)
+      expect(highPriorityImgs[0].getAttribute('loading')).toBe('eager')
+      expect(highPriorityImgs[0].getAttribute('decoding')).toBe('sync')
+      expect(highPriorityImgs[0].closest('[data-commission-image]')?.hasAttribute('data-loaded')).toBe(true)
+
+      const eagerOnlyImgs = imgs.filter(
+        img => img.getAttribute('loading') === 'eager' && !img.getAttribute('fetchpriority'),
+      )
+      expect(eagerOnlyImgs).toHaveLength(1)
+      expect(eagerOnlyImgs[0].getAttribute('decoding')).toBe('async')
+      expect(eagerOnlyImgs[0].closest('[data-commission-image]')?.hasAttribute('data-loaded')).toBe(false)
+    }
+  })
+
+  it.each<[WebLocale, ListingViewMode]>([
+    ['en', 'character'],
+    ['en', 'timeline'],
+    ['zh-tw', 'character'],
+    ['zh-tw', 'timeline'],
+    ['ja', 'character'],
+    ['ja', 'timeline'],
+  ])('hydrates %s / %s with ZERO console errors, warnings, or onRecoverableError and globally unique DOM IDs', async (locale, viewMode) => {
+    const catalog = createTestCatalog()
+    const messages = getHomeLocaleMessages(locale)
+    const container = mountSsrContainer({ catalog, locale, viewMode })
+    const store = createHomeUiStore()
+    const onRecoverableError = vi.fn()
+    const fetchMock = createCatalogFetchMock(catalog)
+
+    // Verify single panel and globally unique IDs in SSR HTML before hydration.
+    expect(container.querySelectorAll('[data-commission-view-panel]')).toHaveLength(1)
+    expect(container.querySelector(`[data-commission-view-panel="${viewMode}"]`)).not.toBeNull()
+    const ids = [
+      ...container.querySelectorAll('[id]'),
+    ].map(el => el.id)
+    expect(new Set(ids).size).toBe(ids.length)
+
+    const handle = await hydrateInAct({
+      container,
+      store,
+      fetchImpl: fetchMock,
+      onRecoverableError,
+    })
+
+    expect(handle.hydrated).toBe(true)
+    expect(container.getAttribute(COMMISSION_LIST_HYDRATED_ATTR)).toBe('true')
+    expect(fetchMock).toHaveBeenCalledWith(
+      `/catalog/home-display-catalog.${CATALOG_VERSION}.json`,
+      expect.objectContaining({ credentials: 'same-origin' }),
+    )
+    expect(onRecoverableError).not.toHaveBeenCalled()
+    expect(consoleErrorSpy).not.toHaveBeenCalled()
+    expect(consoleWarnSpy).not.toHaveBeenCalled()
+
+    // Verify localized labels & DOM contracts.
+    if (viewMode === 'character') {
+      expect(container.querySelector('#upcoming [data-i18n="listing.toBeAnnounced"]')?.textContent)
+        .toBe(messages.listing.toBeAnnounced)
+      expect(container.querySelector('#alice-3333333 [data-i18n="listing.sourceImageNotFound"]')?.textContent)
+        .toBe(messages.listing.sourceImageNotFound)
+      expect(container.querySelector('[data-archived-sections-container="true"]')?.classList.contains('hidden'))
+        .toBe(true)
+      expect(container.querySelector('[data-archived-divider="true"]')?.classList.contains('hidden'))
+        .toBe(true)
+      expect(container.querySelector('[data-archived-sections-placeholder="true"]')?.classList.contains('hidden'))
+        .toBe(false)
+      expect(container.querySelector('#alice-20250501')?.classList.contains('sr-only')).toBe(true)
+      expect(container.querySelector('#alice-20250501')?.getAttribute('aria-hidden')).toBe('true')
+    }
+    else {
+      expect(container.querySelector('#timeline-year-2025')).not.toBeNull()
+      expect(container.querySelector('#title-timeline-year-2025')).not.toBeNull()
+      // Undated entry excluded from timeline.
+      expect(container.querySelector('#alice-3333333')).toBeNull()
+    }
+
+    // Verify ImageCopyrightNotice `data-commission-alt` contract.
+    const anonWrapper = container.querySelector('#alice-2222222 [data-commission-image="true"]')
+    expect(anonWrapper?.getAttribute('data-commission-alt'))
+      .toBe(`© 2025 ${messages.listing.anonymousCreator} & Crystallize`)
+
+    await act(async () => {
+      handle?.dispose()
+    })
+  })
+
+  it('snapshots pre-loaded images from imageFadeIn and disposes vanilla listener on takeover with zero hydration mismatch', async () => {
+    const catalog = createTestCatalog()
+    const container = mountSsrContainer({ catalog, locale: 'en', viewMode: 'character' })
+
+    // Simulate non-priority image #2 already complete when mountImageFadeIn runs before hydration.
+    const secondImg = container.querySelector<HTMLImageElement>('#alice-2222222 img')!
+    const fourthImg = container.querySelector<HTMLImageElement>('#bob-archived-4444444 img')!
+    Object.defineProperty(secondImg, 'complete', { configurable: true, value: true })
+    Object.defineProperty(fourthImg, 'complete', { configurable: true, value: false })
+
+    const rawDisposeImageFadeIn = mountImageFadeIn({ doc: document })
+    const disposeImageFadeInSpy = vi.fn(rawDisposeImageFadeIn)
+
+    expect(secondImg.parentElement?.hasAttribute('data-loaded')).toBe(true)
+    expect(fourthImg.parentElement?.hasAttribute('data-loaded')).toBe(false)
+
+    const onRecoverableError = vi.fn()
+    const handle = await hydrateInAct({
+      container,
+      store: createHomeUiStore(),
+      fetchImpl: createCatalogFetchMock(catalog),
+      disposeImageFadeIn: disposeImageFadeInSpy,
+      onRecoverableError,
+    })
+
+    expect(handle.hydrated).toBe(true)
+    expect(disposeImageFadeInSpy).toHaveBeenCalledTimes(1)
+    expect(onRecoverableError).not.toHaveBeenCalled()
+    expect(consoleErrorSpy).not.toHaveBeenCalled()
+    expect(consoleWarnSpy).not.toHaveBeenCalled()
+    expect(container.querySelector('#alice-2222222 [data-commission-image]')?.hasAttribute('data-loaded')).toBe(true)
+
+    await act(async () => {
+      handle?.dispose()
+    })
+  })
+
+  it('hydrates pre-expanded archived state (pre-paint script mutation) with zero hydration mismatch', async () => {
+    const catalog = createTestCatalog()
+    const container = mountSsrContainer({ catalog, locale: 'en', viewMode: 'character' })
+
+    // Exact DOM mutations performed by the pre-paint inline script for archived deep links.
+    const panel = container.querySelector<HTMLElement>('[data-commission-view-panel="character"]')!
+    panel.querySelector('[data-archived-sections-container="true"]')?.classList.remove('hidden')
+    panel.querySelector('[data-archived-divider="true"]')?.classList.remove('hidden')
+    panel.querySelector('[data-archived-sections-placeholder="true"]')?.classList.add('hidden')
+    panel.dataset.archivedVisibility = 'visible'
+
+    const store = createHomeUiStore()
+    const onRecoverableError = vi.fn()
+    const handle = await hydrateInAct({
+      container,
+      store,
+      fetchImpl: createCatalogFetchMock(catalog),
+      onRecoverableError,
+    })
+
+    expect(handle.hydrated).toBe(true)
+    expect(store.getSnapshot().archivedVisible).toBe(true)
+    expect(panel.dataset.archivedVisibility).toBe('visible')
+    expect(onRecoverableError).not.toHaveBeenCalled()
+    expect(consoleErrorSpy).not.toHaveBeenCalled()
+    expect(consoleWarnSpy).not.toHaveBeenCalled()
+
+    await act(async () => {
+      handle?.dispose()
+    })
+  })
+
+  it('enforces exact catalogVersion & schemaVersion lock and leaves SSR HTML untouched on 404/offline/version mismatch', async () => {
+    const catalog = createTestCatalog(CATALOG_VERSION)
+
+    // Case 1: 404 fetch failure
+    const container404 = mountSsrContainer({ catalog, locale: 'en', viewMode: 'character' })
+    const ssrSnapshot404 = container404.innerHTML
+    const disposeFade404 = vi.fn()
+    const result404 = await mountCommissionListHydration({
+      container: container404,
+      store: createHomeUiStore(),
+      fetchImpl: createCatalogFetchMock({ error: 'not found' }, 404),
+      disposeImageFadeIn: disposeFade404,
+    })
+
+    expect(result404.hydrated).toBe(false)
+    expect(result404.reason).toBe('catalog-fetch-failed')
+    expect(container404.getAttribute(COMMISSION_LIST_HYDRATED_ATTR)).toBe('failed')
+    expect(container404.innerHTML).toBe(ssrSnapshot404)
+    expect(disposeFade404).not.toHaveBeenCalled()
+
+    // Case 2: v2 catalog returned for v1 HTML (MUST NEVER hydrate mixed versions)
+    container404.remove()
+    const containerMismatch = mountSsrContainer({ catalog, locale: 'en', viewMode: 'character' })
+    const ssrSnapshotMismatch = containerMismatch.innerHTML
+    const disposeFadeMismatch = vi.fn()
+    const v2Catalog = createTestCatalog('v2-newer999')
+    const resultMismatch = await mountCommissionListHydration({
+      container: containerMismatch,
+      store: createHomeUiStore(),
+      fetchImpl: createCatalogFetchMock(v2Catalog, 200),
+      disposeImageFadeIn: disposeFadeMismatch,
+    })
+
+    expect(resultMismatch.hydrated).toBe(false)
+    expect(resultMismatch.reason).toBe('catalog-version-mismatch')
+    expect(containerMismatch.getAttribute(COMMISSION_LIST_HYDRATED_ATTR)).toBe('failed')
+    expect(containerMismatch.innerHTML).toBe(ssrSnapshotMismatch)
+    expect(disposeFadeMismatch).not.toHaveBeenCalled()
+  })
+
+  it('filters non-destructively (never unmounting <img> nodes) and shows/clears the hidden #hash target notice', async () => {
+    const catalog = createTestCatalog()
+    const container = mountSsrContainer({ catalog, locale: 'en', viewMode: 'character' })
+    const store = createHomeUiStore()
+
+    // Navigate to an explicit hash targeting an archived commission before filtering.
+    window.history.replaceState(null, '', '/?q=alice#bob-archived-4444444')
+
+    const imgBefore = container.querySelector<HTMLImageElement>('#alice-1111111 img')!
+    const handle = await hydrateInAct({
+      container,
+      store,
+      fetchImpl: createCatalogFetchMock(catalog),
+    })
+
+    // Apply search filter matching only alice-1111111 (hiding bob-archived-4444444).
+    await act(async () => {
+      store.patch({
+        searchQuery: 'alice',
+        hasActiveSearch: true,
+        matchedPublicIds: new Set(['11111111-1111-4111-8111-111111111111']),
+        visibleSectionIds: new Set(['alice']),
+        hiddenArchivedMatchedCount: 0,
+      } as Partial<HomeUiState>)
+    })
+
+    // Non-destructive filtering: same <img> node instance remains mounted.
+    expect(container.querySelector<HTMLImageElement>('#alice-1111111 img')).toBe(imgBefore)
+    expect(container.querySelector('#alice-1111111')?.classList.contains('hidden')).toBe(false)
+    expect(container.querySelector('#alice-2222222')?.classList.contains('hidden')).toBe(true)
+    expect(container.querySelector('#upcoming')?.classList.contains('hidden')).toBe(true)
+    expect(container.dataset.searchActive).toBe('true')
+    // Archived placeholder hides when search has 0 archived matches.
+    expect(container.querySelector('[data-archived-sections-placeholder="true"]')?.classList.contains('hidden')).toBe(true)
+
+    // Hidden hash target notice appears with clear button.
+    const notice = container.querySelector('[data-hidden-hash-target-notice="true"]')
+    expect(notice).not.toBeNull()
+    expect(notice?.getAttribute('role')).toBe('status')
+    expect(notice?.getAttribute('data-hidden-hash-target-id')).toBe('bob-archived-4444444')
+
+    const scrollIntoViewMock = vi.fn()
+    const targetEl = container.querySelector<HTMLElement>('#bob-archived-4444444')!
+    targetEl.scrollIntoView = scrollIntoViewMock
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      cb(0)
+      return 1
+    })
+
+    // Clicking "Clear filter" clears filter, removes ?q=, expands archived, and scrolls to target.
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-clear-filter-for-hash="true"]')?.click()
+    })
+
+    expect(container.querySelector('[data-hidden-hash-target-notice="true"]')).toBeNull()
+    expect(container.dataset.searchActive).toBeUndefined()
+    expect(store.getSnapshot().archivedVisible).toBe(true)
+    expect(window.location.search).toBe('')
+    expect(window.location.hash).toBe('#bob-archived-4444444')
+    expect(scrollIntoViewMock).toHaveBeenCalled()
+
+    await act(async () => {
+      handle?.dispose()
+    })
+  })
+
+  it('hydrates cleanly even when homeUiStore already received an active search filter before hydrateRoot', async () => {
+    const catalog = createTestCatalog()
+    const container = mountSsrContainer({ catalog, locale: 'en', viewMode: 'character' })
+    const store = createHomeUiStore()
+
+    // Simulate SearchSpotlightIsland applying ?q= before mountCommissionListHydration finishes fetching catalog.
+    store.patch({
+      searchQuery: 'alice',
+      hasActiveSearch: true,
+      matchedPublicIds: new Set(['11111111-1111-4111-8111-111111111111']),
+      visibleSectionIds: new Set(['alice']),
+    } as Partial<HomeUiState>)
+
+    const onRecoverableError = vi.fn()
+    const handle = await hydrateInAct({
+      container,
+      store,
+      fetchImpl: createCatalogFetchMock(catalog),
+      onRecoverableError,
+    })
+
+    expect(handle.hydrated).toBe(true)
+    expect(onRecoverableError).not.toHaveBeenCalled()
+    expect(consoleErrorSpy).not.toHaveBeenCalled()
+    expect(consoleWarnSpy).not.toHaveBeenCalled()
+    // After commit, the active search filter is immediately applied.
+    expect(container.querySelector('#alice-2222222')?.classList.contains('hidden')).toBe(true)
+    expect(container.querySelector('#alice-1111111')?.classList.contains('hidden')).toBe(false)
+
+    await act(async () => {
+      handle?.dispose()
+    })
+  })
+
+  it('handles InterestButton post-hydration localStorage, pre-hydration early clicks, analytics dedupe, and storage-blocked fallback', async () => {
+    const catalog = createTestCatalog()
+
+    // Pre-populate storage with vote for commission #3 (undated unpublished).
+    window.localStorage.setItem(
+      `${UNPUBLISHED_INTEREST_STORAGE_PREFIX}33333333-3333-4333-8333-333333333333`,
+      '1',
+    )
+
+    const container = mountSsrContainer({ catalog, locale: 'en', viewMode: 'character' })
+    const btn2 = container.querySelector<HTMLButtonElement>(
+      '[data-commission-interest-key="22222222-2222-4222-8222-222222222222"]',
+    )!
+    const btn3 = container.querySelector<HTMLButtonElement>(
+      '[data-commission-interest-key="33333333-3333-4333-8333-333333333333"]',
+    )!
+
+    // SSR always renders unrecorded.
+    expect(btn2.getAttribute('aria-pressed')).toBe('false')
+    expect(btn3.getAttribute('aria-pressed')).toBe('false')
+
+    // Simulate pre-hydration early click recorded on btn2 via data-pending-interest="true".
+    btn2.dataset.pendingInterest = 'true'
+
+    const trackSpy = vi.fn()
+    const onRecoverableError = vi.fn()
+    const handle = await hydrateInAct({
+      container,
+      store: createHomeUiStore(),
+      fetchImpl: createCatalogFetchMock(catalog),
+      trackInterestEvent: trackSpy,
+      onRecoverableError,
+    })
+
+    expect(onRecoverableError).not.toHaveBeenCalled()
+    expect(consoleErrorSpy).not.toHaveBeenCalled()
+    expect(consoleWarnSpy).not.toHaveBeenCalled()
+
+    // Both buttons are now recorded; analytics fired ONLY for btn2 (early click), NOT btn3 (pre-existing storage).
+    expect(btn2.disabled).toBe(true)
+    expect(btn2.getAttribute('aria-pressed')).toBe('true')
+    expect(btn2.querySelector('[data-commission-interest-label]')?.textContent).toBe('Recorded')
+    expect(btn3.disabled).toBe(true)
+    expect(btn3.getAttribute('aria-pressed')).toBe('true')
+    expect(trackSpy).toHaveBeenCalledTimes(1)
+    expect(trackSpy).toHaveBeenCalledWith({ commission: '22222222-2222-4222-8222-222222222222' })
+    expect(
+      window.localStorage.getItem(`${UNPUBLISHED_INTEREST_STORAGE_PREFIX}22222222-2222-4222-8222-222222222222`),
+    ).toBe('1')
+
+    await act(async () => {
+      handle?.dispose()
+    })
+
+    // Storage-blocked test: localStorage getter throws SecurityError.
+    container.remove()
+    Object.defineProperty(window, 'localStorage', {
+      configurable: true,
+      get() {
+        throw new DOMException('Storage blocked', 'SecurityError')
+      },
+    })
+
+    const blockedContainer = mountSsrContainer({ catalog, locale: 'en', viewMode: 'character' })
+    const blockedStore = createHomeUiStore()
+    const blockedTrackSpy = vi.fn()
+    const blockedHandle = await hydrateInAct({
+      container: blockedContainer,
+      store: blockedStore,
+      fetchImpl: createCatalogFetchMock(catalog),
+      trackInterestEvent: blockedTrackSpy,
+      onRecoverableError,
+    })
+
+    const blockedBtn2 = blockedContainer.querySelector<HTMLButtonElement>(
+      '[data-commission-interest-key="22222222-2222-4222-8222-222222222222"]',
+    )!
+    await act(async () => {
+      blockedBtn2.click()
+      blockedBtn2.click()
+    })
+
+    expect(blockedBtn2.disabled).toBe(true)
+    expect(blockedTrackSpy).toHaveBeenCalledTimes(1)
+
+    // Switch to timeline view: memory fallback keeps commission #2 recorded across views!
+    await act(async () => {
+      blockedStore.setViewMode('date')
+    })
+
+    const timelineBtn2 = blockedContainer.querySelector<HTMLButtonElement>(
+      '[data-commission-interest-key="22222222-2222-4222-8222-222222222222"]',
+    )!
+    expect(timelineBtn2.disabled).toBe(true)
+    expect(timelineBtn2.getAttribute('aria-pressed')).toBe('true')
+    expect(consoleErrorSpy).not.toHaveBeenCalled()
+    expect(consoleWarnSpy).not.toHaveBeenCalled()
+
+    await act(async () => {
+      blockedHandle?.dispose()
+    })
+  })
+
+  it('switches views and locales in place, never re-fades loaded/cached images, and bridges archived events', async () => {
+    const catalog = createTestCatalog()
+    const container = mountSsrContainer({ catalog, locale: 'en', viewMode: 'character' })
+    const store = createHomeUiStore()
+
+    // Ensure non-priority images start incomplete in jsdom.
+    for (const img of container.querySelectorAll<HTMLImageElement>('img')) {
+      const isPriority = img.getAttribute('fetchpriority') === 'high'
+      Object.defineProperty(img, 'complete', { configurable: true, value: isPriority })
+    }
+
+    const handle = await hydrateInAct({
+      container,
+      store,
+      fetchImpl: createCatalogFetchMock(catalog),
+    })
+
+    // Trigger load + decode on image #2 and error on image #4.
+    const img2 = container.querySelector<HTMLImageElement>('#alice-2222222 img')!
+    Object.defineProperty(img2, 'decode', {
+      configurable: true,
+      value: vi.fn(() => Promise.resolve()),
+    })
+    await act(async () => {
+      img2.dispatchEvent(new Event('load'))
+      await Promise.resolve()
+    })
+    expect(container.querySelector('#alice-2222222 [data-commission-image]')?.hasAttribute('data-loaded')).toBe(true)
+
+    const img4 = container.querySelector<HTMLImageElement>('#bob-archived-4444444 img')!
+    await act(async () => {
+      img4.dispatchEvent(new Event('error'))
+    })
+    expect(container.querySelector('#bob-archived-4444444 [data-commission-image]')?.hasAttribute('data-loaded')).toBe(true)
+
+    // Switch locale in place to Japanese without unmounting img2.
+    await act(async () => {
+      store.setLocale('ja', getHomeLocaleMessages('ja'))
+    })
+    expect(container.querySelector<HTMLImageElement>('#alice-2222222 img')).toBe(img2)
+    expect(container.querySelector('#alice-2222222 [data-commission-image]')?.getAttribute('data-commission-alt'))
+      .toBe('© 2025 匿名 & Crystallize')
+
+    // Archived disclosure click & custom event bridge.
+    const stateChanges: string[] = []
+    const onStateChange = (event: Event) => {
+      stateChanges.push((event as CustomEvent<{ visibility: string }>).detail.visibility)
+    }
+    const collapsedSpy = vi.fn()
+    window.addEventListener(ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT, onStateChange)
+    window.addEventListener(ARCHIVED_CHARACTERS_COLLAPSED_EVENT, collapsedSpy)
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-load-archived-characters="true"]')?.click()
+    })
+    expect(store.getSnapshot().archivedVisible).toBe(true)
+    expect(stateChanges).toEqual(['visible'])
+
+    await act(async () => {
+      window.dispatchEvent(new Event(ARCHIVED_CHARACTERS_COLLAPSE_REQUEST_EVENT))
+    })
+    expect(store.getSnapshot().archivedVisible).toBe(false)
+    expect(collapsedSpy).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      window.dispatchEvent(new Event(ARCHIVED_CHARACTERS_SHOW_REQUEST_EVENT))
+    })
+    expect(store.getSnapshot().archivedVisible).toBe(true)
+
+    window.removeEventListener(ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT, onStateChange)
+    window.removeEventListener(ARCHIVED_CHARACTERS_COLLAPSED_EVENT, collapsedSpy)
+
+    // Switch to timeline view: already-loaded images #1, #2, #4 immediately carry data-loaded without re-fading.
+    await act(async () => {
+      store.setViewMode('date')
+    })
+    expect(container.querySelector('[data-commission-view-panel="timeline"]')).not.toBeNull()
+    expect(container.querySelector('#alice-1111111 [data-commission-image]')?.hasAttribute('data-loaded')).toBe(true)
+    expect(container.querySelector('#alice-2222222 [data-commission-image]')?.hasAttribute('data-loaded')).toBe(true)
+    expect(container.querySelector('#bob-archived-4444444 [data-commission-image]')?.hasAttribute('data-loaded')).toBe(true)
+
+    await act(async () => {
+      handle?.dispose()
+    })
+  })
+
+  it('resolves all 7 anchor formats cleanly including legacy UUID rename fallback', () => {
+    const catalog = createTestCatalog()
+    const byId = indexCommissionsByPublicId(catalog.commissions)
+
+    expect(resolveListingAnchor(catalog.projection, byId, 'character', '#alice')).toMatchObject({
+      kind: 'section',
+      sectionId: 'alice',
+      elementId: 'alice',
+    })
+    expect(resolveListingAnchor(catalog.projection, byId, 'character', '#title-alice')).toMatchObject({
+      kind: 'section',
+      sectionId: 'alice',
+      elementId: 'title-alice',
+    })
+    expect(resolveListingAnchor(catalog.projection, byId, 'character', '#alice-1111111')).toMatchObject({
+      kind: 'commission',
+      elementId: 'alice-1111111',
+      publicId: '11111111-1111-4111-8111-111111111111',
+    })
+    expect(resolveListingAnchor(catalog.projection, byId, 'character', '#old-renamed-slug-commission-11111111-1111-4111-8111-111111111111')).toMatchObject({
+      kind: 'commission',
+      elementId: 'alice-1111111',
+      publicId: '11111111-1111-4111-8111-111111111111',
+    })
+    expect(resolveListingAnchor(catalog.projection, byId, 'character', '#alice-20250501')).toMatchObject({
+      kind: 'commission',
+      elementId: 'alice-20250501',
+      publicId: '11111111-1111-4111-8111-111111111111',
+    })
+    expect(resolveListingAnchor(catalog.projection, byId, 'timeline', '#timeline-year-2025')).toMatchObject({
+      kind: 'section',
+      sectionId: 'timeline-year-2025',
+      elementId: 'timeline-year-2025',
+    })
+    expect(resolveListingAnchor(catalog.projection, byId, 'timeline', '#title-timeline-year-2025')).toMatchObject({
+      kind: 'section',
+      sectionId: 'timeline-year-2025',
+      elementId: 'title-timeline-year-2025',
+    })
+  })
+
+  it('reveals browser-cached images via useLayoutEffect on view switch even when never loaded in the initial view', async () => {
+    const catalog = createTestCatalog()
+    const container = mountSsrContainer({ catalog, locale: 'en', viewMode: 'character' })
+    const store = createHomeUiStore()
+
+    // Keep all non-priority images incomplete in Character view so image #4 is never added to loadedPublicIdsRef.
+    for (const img of container.querySelectorAll<HTMLImageElement>('img')) {
+      const isPriority = img.getAttribute('fetchpriority') === 'high'
+      Object.defineProperty(img, 'complete', { configurable: true, value: isPriority })
+    }
+
+    const handle = await hydrateInAct({
+      container,
+      store,
+      fetchImpl: createCatalogFetchMock(catalog),
+    })
+
+    expect(container.querySelector('#bob-archived-4444444 [data-commission-image]')?.hasAttribute('data-loaded')).toBe(false)
+
+    // Simulate browser HTTP cache returning `img.complete === true` for newly mounted Timeline images.
+    // CommissionImage's useLayoutEffect must synchronously mark `data-loaded` before paint without waiting for onLoad.
+    const originalCompleteDesc = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'complete')
+    Object.defineProperty(HTMLImageElement.prototype, 'complete', {
+      configurable: true,
+      get: () => true,
+    })
+    try {
+      await act(async () => {
+        store.setViewMode('date')
+      })
+
+      expect(container.querySelector('#bob-archived-4444444 [data-commission-image]')?.hasAttribute('data-loaded')).toBe(true)
+    }
+    finally {
+      if (originalCompleteDesc) {
+        Object.defineProperty(HTMLImageElement.prototype, 'complete', originalCompleteDesc)
+      }
+    }
+
+    await act(async () => {
+      handle.dispose()
+    })
+  })
+
+  it('adopts DOM-mutated pre-hydration interest clicks without mismatch and handles dispose-during-fetch abort cleanly', async () => {
+    const catalog = createTestCatalog()
+    const container = mountSsrContainer({ catalog, locale: 'en', viewMode: 'character' })
+
+    // Simulate pre-hydration DOM mutation on button #2 (already disabled + aria-pressed="true" + recorded icons/text).
+    const btn2 = container.querySelector<HTMLButtonElement>(
+      '[data-commission-interest-key="22222222-2222-4222-8222-222222222222"]',
+    )!
+    btn2.disabled = true
+    btn2.setAttribute('aria-pressed', 'true')
+    btn2.removeAttribute('data-link-style')
+    btn2.title = btn2.dataset.commissionInterestRecordedTitle ?? ''
+    btn2.querySelector('[data-commission-interest-icon="default"]')?.classList.add('hidden')
+    btn2.querySelector('[data-commission-interest-icon="recorded"]')?.classList.remove('hidden')
+    const label2 = btn2.querySelector('[data-commission-interest-label]')
+    if (label2)
+      label2.textContent = btn2.dataset.commissionInterestRecordedLabel ?? ''
+
+    const trackSpy = vi.fn()
+    const onRecoverableError = vi.fn()
+    const handle = await hydrateInAct({
+      container,
+      store: createHomeUiStore(),
+      fetchImpl: createCatalogFetchMock(catalog),
+      trackInterestEvent: trackSpy,
+      onRecoverableError,
+    })
+
+    expect(handle.hydrated).toBe(true)
+    expect(onRecoverableError).not.toHaveBeenCalled()
+    expect(consoleErrorSpy).not.toHaveBeenCalled()
+    expect(consoleWarnSpy).not.toHaveBeenCalled()
+    expect(trackSpy).toHaveBeenCalledTimes(1)
+    expect(trackSpy).toHaveBeenCalledWith({ commission: '22222222-2222-4222-8222-222222222222' })
+
+    await act(async () => {
+      handle.dispose()
+    })
+
+    // Disconnected container during in-flight fetch aborts cleanly without hydrating.
+    container.remove()
+    const detachedContainer = mountSsrContainer({ catalog, locale: 'en', viewMode: 'character' })
+    let resolveFetch!: (value: Response) => void
+    const pendingFetch = vi.fn(() => new Promise<Response>((resolve) => {
+      resolveFetch = resolve
+    })) as unknown as typeof fetch
+
+    const hydrationPromise = mountCommissionListHydration({
+      container: detachedContainer,
+      store: createHomeUiStore(),
+      fetchImpl: pendingFetch,
+    })
+    detachedContainer.remove()
+    resolveFetch({
+      ok: true,
+      status: 200,
+      json: async () => catalog,
+    } as Response)
+
+    const abortedResult = await hydrationPromise
+    expect(abortedResult.hydrated).toBe(false)
+    expect(abortedResult.reason).toBe('aborted')
+  })
+})
