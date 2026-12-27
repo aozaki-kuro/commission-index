@@ -5,6 +5,7 @@ import {
   ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT,
 } from '@features/home/commission/archivedCharactersState'
 import { COMMISSION_VIEW_MODE_CHANGE_EVENT } from '@features/home/events'
+import * as homeScrollRestore from '@features/home/homeScrollRestore'
 import { getHomeLocaleMessages } from '@features/home/i18n/homeLocale'
 import {
   getHomeUiState,
@@ -12,10 +13,11 @@ import {
   mountHomeUiStoreBridge,
   setAgeGateOpen,
   setHomeLocale,
+  setListHydrationStatus,
   setMobileMenuOpen,
   setSearchOpen,
 } from '@features/home/store/homeUiStore'
-import { resetHomeNavigationTransaction } from '@lib/navigation/homeNavigationTransaction'
+import { getHomeNavigationTransaction, resetHomeNavigationTransaction } from '@lib/navigation/homeNavigationTransaction'
 import { openCommissionSearchPanel } from '@lib/navigation/jumpToCommissionSearch'
 import { act } from 'react'
 import { createRoot, hydrateRoot } from 'react-dom/client'
@@ -987,15 +989,18 @@ describe('searchSpotlightIsland', () => {
     await flushFrames()
     expect(getHomeUiState().hasActiveSearch).toBe(false)
 
-    // Fresh mount with initial ?q=Summer auto-jumps once and preserves query across timeline view switch
+    // Fresh mount with initial ?q=Summer delegates scroll focus to homeScrollRestore coordinator (P1-3)
+    // and preserves query across timeline view switch.
     await dom.unmount()
-    scrollToSpy.mockClear()
+    const notifySpy = vi.spyOn(homeScrollRestore, 'notifyInitialSearchQueryReady').mockReturnValue(true)
     history.replaceState(null, '', '/?q=Summer')
     await dom.render(<SearchSpotlightIsland {...DEFAULT_PROPS} />)
     await flushFrames()
 
-    expect(scrollToSpy).toHaveBeenCalledTimes(1)
+    expect(notifySpy).toHaveBeenCalledTimes(1)
+    expect(notifySpy).toHaveBeenCalledWith(expect.objectContaining({ query: 'Summer' }))
     expect(document.getElementById('search-active-query-text')?.textContent).toBe('Summer')
+    notifySpy.mockRestore()
 
     history.replaceState(null, '', '/timeline/?q=Summer')
     await act(async () => {
@@ -1186,5 +1191,115 @@ describe('searchSpotlightIsland', () => {
     })
     await flushFrames()
     expect(getHomeUiState().hiddenArchivedMatchedCount).toBe(1)
+  })
+
+  it('cancels debounced ?q= on 300ms bounce back to original query and flushes edits made while search index is loading (P1-4)', async () => {
+    mountCommissionsListingDom()
+    history.replaceState(null, '', '/?q=Summer')
+    await dom.render(<SearchSpotlightIsland {...DEFAULT_PROPS} />)
+    await flushFrames()
+
+    await act(async () => {
+      document.getElementById('search-active-edit')!.click()
+    })
+    await flushFrames()
+
+    const input = document.getElementById('commission-search-input') as HTMLInputElement
+    // Bounce: `?q=Summer` -> type `Rain` -> revert to `Summer` within 300ms.
+    await act(async () => {
+      setNativeInputValue(input, 'Rain')
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(120)
+    })
+    await act(async () => {
+      setNativeInputValue(input, 'Summer')
+    })
+    await flushFrames()
+    expect(new URLSearchParams(window.location.search).get('q')).toBe('Summer')
+
+    // Mid-load edit flush: start with unresolved search index fetch, type a query, then switch view.
+    await dom.unmount()
+    resetHomeSearchEntriesCache()
+    resetHomeNavigationTransaction()
+    homeUiStore.reset()
+    history.replaceState(null, '', '/')
+
+    let resolveFetch!: (value: unknown) => void
+    vi.stubGlobal('fetch', vi.fn(() => new Promise((res) => {
+      resolveFetch = res
+    })))
+
+    await dom.render(<SearchSpotlightIsland {...DEFAULT_PROPS} />)
+    await flushFrames()
+    await act(async () => {
+      document.getElementById('search-browse-trigger')!.click()
+    })
+    await flushFrames()
+
+    const input2 = document.getElementById('commission-search-input') as HTMLInputElement
+    await act(async () => {
+      setNativeInputValue(input2, 'Snow')
+    })
+    // Even while search index fetch is still pending, nav transaction knows about the pending query and flushes it on view switch.
+    expect(getHomeNavigationTransaction().hasPendingSearchQuery()).toBe(true)
+    getHomeNavigationTransaction().commitViewSwitch('timeline')
+    expect(window.location.pathname).toBe('/timeline/')
+    expect(new URLSearchParams(window.location.search).get('q')).toBe('Snow')
+
+    resolveFetch({
+      ok: true,
+      status: 200,
+      json: async () => fixtureEntriesPayload,
+    })
+    await flushFrames()
+  })
+
+  it('keeps archived collapsed after manual collapse on archived-only query (P1-6) and shows degraded notice when list hydration fails (P1-5)', async () => {
+    mountCommissionsListingDom()
+    await dom.render(<SearchSpotlightIsland {...DEFAULT_PROPS} />)
+    await flushFrames()
+
+    // P1-6: Search 'Rain' (archived-only) -> auto-expands archived once -> manual collapse stays collapsed.
+    await act(async () => {
+      document.getElementById('search-browse-trigger')!.click()
+    })
+    await flushFrames()
+    const input = document.getElementById('commission-search-input') as HTMLInputElement
+    await act(async () => {
+      setNativeInputValue(input, 'Rain')
+    })
+    await flushFrames()
+    expect(showArchivedSpy).toHaveBeenCalledTimes(1)
+
+    // Simulate archived expanded then manually collapsed by user.
+    const charPanel = document.querySelector<HTMLElement>('[data-commission-view-panel="character"]')!
+    charPanel.dataset.archivedVisibility = 'visible'
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent(ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT, {
+        detail: { visibility: 'visible' },
+      }))
+    })
+    await flushFrames()
+
+    showArchivedSpy.mockClear()
+    charPanel.dataset.archivedVisibility = 'hidden'
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent(ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT, {
+        detail: { visibility: 'hidden' },
+      }))
+    })
+    await flushFrames()
+    // Must NOT immediately re-expand archived on manual collapse!
+    expect(showArchivedSpy).not.toHaveBeenCalled()
+
+    // P1-5: When listHydrationStatus === 'failed', suppress fake match count and render degraded retry notice.
+    await act(async () => {
+      setListHydrationStatus('failed')
+    })
+    await flushFrames()
+    expect(document.querySelector('[data-search-list-hydration-error="true"]')).not.toBeNull()
+    expect(document.querySelector('[data-search-list-hydration-retry="true"]')).not.toBeNull()
+    expect(document.getElementById('search-active-count')?.textContent).toBe('')
   })
 })

@@ -255,8 +255,8 @@ JSON / HTML, or the archived toggle / hash navigation contract change.
   (input focus/pointerdown/typing, chip click, unified search/tags Spotlight open, `Cmd/Ctrl+K` or `/`) or a `popstate`
   onto `?q=`. Pre-hydration interactions on `CommissionSearchIsland.astro` queue `data-pending-keyword` and/or
   `data-pending-open` and replay in sequence on `client:idle` hydration. A query applied while the index is in flight is
-  held, not run against the index-less DOM (that would hide every entry and announce no results); a failed load falls
-  back to the DOM index and retries on the next interaction.
+  held, not run against an empty index (that would hide every entry and announce no results); a failed load keeps the
+  full commission list visible and surfaces a retry action in the Spotlight panel.
 - Published works render valid `http(s)` links from any host in `linkDisplay.ts` (known platforms prioritized first, remaining valid hosts rendered after)
 - Search locale labels resolve from `homeSearchControls.ts` (not the full `homeLocale` graph)
 - `?q=` mirrors the applied query: written via `replaceState(history.state, …)` ~300 ms after it is applied (never `pushState`), removed on clear; a self-write fires no location-change event; a `popstate` that changes `?q=` makes the address win over typed text, a hash-only one keeps it

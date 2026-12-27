@@ -5,6 +5,7 @@ import { Tabs, TabsList, TabsTrigger } from '@commission-index/ui/tabs'
 import { normalizeWebLocale } from '@config/locales'
 import { readCommissionViewMode } from '@features/home/commission/viewModeState'
 import {
+  buildNavViewSwitchHref,
   canSwitchViewInPlace,
   commitInPlaceViewSwitch,
   handleViewModeLinkClick,
@@ -15,8 +16,8 @@ import {
   toStoreViewMode,
   useHomeUiState,
 } from '@features/home/store/homeUiStore'
-import { buildHomeLocation } from '@lib/navigation/homeLocation'
-import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react'
+import { getHomeNavigationTransaction } from '@lib/navigation/homeNavigationTransaction'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 
 const subscribeNoop = () => () => {}
 
@@ -29,6 +30,7 @@ interface MobileViewModeTabsProps {
   viewMode?: CommissionViewMode
   byCharacterLabel: string
   byDateLabel: string
+  knownSectionIds?: string[]
 }
 
 const MOBILE_TAB_TRIGGER_CLASS
@@ -39,6 +41,7 @@ export function MobileViewModeTabs({
   viewMode: initialViewMode = 'character',
   byCharacterLabel,
   byDateLabel,
+  knownSectionIds,
 }: MobileViewModeTabsProps) {
   const storeViewMode = useHomeUiState(state => state.viewMode)
   const storeLocale = useHomeUiState(state => state.locale)
@@ -46,6 +49,7 @@ export function MobileViewModeTabs({
   const storeSearchQuery = useHomeUiState(state => state.searchQuery)
 
   const isHydrated = useIsHydrated()
+  const [locationTick, setLocationTick] = useState(0)
   const activeLocale = storeMessages
     ? storeLocale
     : locale
@@ -59,15 +63,33 @@ export function MobileViewModeTabs({
     ? storeSearchQuery
     : ''
 
-  const characterHref = buildHomeLocation({
+  const knownSectionIdSet = useMemo(
+    () => (knownSectionIds && knownSectionIds.length > 0
+      ? new Set(knownSectionIds)
+      : undefined),
+    [knownSectionIds],
+  )
+
+  const win = typeof window !== 'undefined'
+    ? window
+    : null
+  // Re-evaluate hrefs when hash/query/history updates occur on client (locationTick).
+  void locationTick
+  const characterHref = buildNavViewSwitchHref({
+    isHydrated,
     locale: normalizedLocale,
-    viewMode: 'character',
-    query: activeQueryForHref,
+    targetViewMode: 'character',
+    searchQuery: activeQueryForHref,
+    knownSectionIds: knownSectionIdSet,
+    win,
   })
-  const timelineHref = buildHomeLocation({
+  const timelineHref = buildNavViewSwitchHref({
+    isHydrated,
     locale: normalizedLocale,
-    viewMode: 'timeline',
-    query: activeQueryForHref,
+    targetViewMode: 'timeline',
+    searchQuery: activeQueryForHref,
+    knownSectionIds: knownSectionIdSet,
+    win,
   })
 
   const containerRef = useRef<HTMLDivElement | null>(null)
@@ -80,7 +102,7 @@ export function MobileViewModeTabs({
       if (pending === 'character' || pending === 'timeline') {
         delete outerRoot.dataset.pendingViewMode
         if (pending !== readCommissionViewMode(window)) {
-          commitInPlaceViewSwitch(window, pending)
+          commitInPlaceViewSwitch(window, pending, { knownSectionIds: knownSectionIdSet })
         }
         else {
           setHomeViewMode(toStoreViewMode(pending))
@@ -94,12 +116,20 @@ export function MobileViewModeTabs({
       setHomeViewMode(toStoreViewMode(readCommissionViewMode(window)))
     }
 
+    const bumpLocation = () => setLocationTick(tick => tick + 1)
+    const unsubNav = getHomeNavigationTransaction().subscribe(bumpLocation)
+    window.addEventListener('hashchange', bumpLocation)
+    window.addEventListener('popstate', bumpLocation)
+
     return () => {
+      unsubNav()
+      window.removeEventListener('hashchange', bumpLocation)
+      window.removeEventListener('popstate', bumpLocation)
       if (outerRoot) {
         delete outerRoot.dataset.mobileViewTabsReady
       }
     }
-  }, [])
+  }, [knownSectionIdSet])
 
   const handleTabLinkClick = useCallback((
     event: ReactMouseEvent<HTMLAnchorElement>,
@@ -108,6 +138,7 @@ export function MobileViewModeTabs({
     const outcome = handleViewModeLinkClick({
       event: event.nativeEvent,
       nextMode,
+      knownSectionIds: knownSectionIdSet,
       win: window,
       doc: document,
       onSameMode: () => {
@@ -117,7 +148,7 @@ export function MobileViewModeTabs({
     if (outcome !== 'native') {
       event.preventDefault()
     }
-  }, [])
+  }, [knownSectionIdSet])
 
   const handleValueChange = useCallback((
     nextValue: unknown,
@@ -137,14 +168,14 @@ export function MobileViewModeTabs({
       return
     }
     if (canSwitchViewInPlace(document)) {
-      commitInPlaceViewSwitch(window, nextCommissionMode)
+      commitInPlaceViewSwitch(window, nextCommissionMode, { knownSectionIds: knownSectionIdSet })
     }
     else {
       window.location.assign(nextCommissionMode === 'timeline'
         ? timelineHref
         : characterHref)
     }
-  }, [characterHref, timelineHref])
+  }, [characterHref, knownSectionIdSet, timelineHref])
 
   return (
     <div ref={containerRef}>

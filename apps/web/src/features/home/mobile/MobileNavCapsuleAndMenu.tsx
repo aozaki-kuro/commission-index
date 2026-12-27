@@ -22,6 +22,8 @@ import { preloadHomeLocaleSwitch, switchHomeLocale } from '@features/home/i18n/l
 import { MENU_TRANSITION_MS, STYLES } from '@features/home/nav/hamburger/constants'
 import { mountFloatingButtonsAutoHide } from '@features/home/nav/hamburger/floatingButtonsAutoHide'
 import {
+  buildNavLocaleSwitchHref,
+  buildNavViewSwitchHref,
   DISABLED_SECTION_LINK_CLASS,
   handleHomeNavCharacterLinkClick,
   handleViewModeLinkClick,
@@ -40,7 +42,8 @@ import {
 import { AGE_GATE_STATE_EVENT, isAgeGateOpen } from '@features/home/warning/ageGate'
 import { trackRybbitEvent } from '@lib/analytics/track'
 import { getHashTarget, isUnmodifiedPrimaryClick, scrollToHashTargetFromHrefWithoutHash } from '@lib/navigation/hashAnchor'
-import { buildHomeLocation, getHomeRoutePathname } from '@lib/navigation/homeLocation'
+import { getHomeRoutePathname } from '@lib/navigation/homeLocation'
+import { getHomeNavigationTransaction } from '@lib/navigation/homeNavigationTransaction'
 import { jumpToCommissionSearch, openCommissionSearchPanel } from '@lib/navigation/jumpToCommissionSearch'
 import {
   IconArrowBadgeLeftFilled,
@@ -155,6 +158,7 @@ export function MobileNavCapsuleAndMenu({
     ? storeSearchQuery
     : ''
 
+  const [locationTick, setLocationTick] = useState(0)
   const [mounted, setMounted] = useState(false)
   const [open, setOpen] = useState(false)
   const [panelNode, setPanelNode] = useState<HTMLDivElement | null>(null)
@@ -195,6 +199,14 @@ export function MobileNavCapsuleAndMenu({
     () => new Set(emptySectionIds ?? []),
     [emptySectionIds],
   )
+  const knownSectionIdSet = useMemo(
+    () => new Set([
+      ...activeNavItems,
+      ...archivedNavItems,
+      ...monthNavItems,
+    ].map(item => item.sectionId)),
+    [activeNavItems, archivedNavItems, monthNavItems],
+  )
 
   const isSectionDisabled = useCallback((sectionId: string): boolean => {
     if (emptySectionIdSet.has(sectionId))
@@ -206,15 +218,25 @@ export function MobileNavCapsuleAndMenu({
 
   const resolvedLocale = normalizeWebLocale(activeLocale)
   const timelineBasePath = getHomeRoutePathname(resolvedLocale, 'timeline')
-  const characterViewHref = buildHomeLocation({
+  const win = typeof window !== 'undefined'
+    ? window
+    : null
+  void locationTick
+  const characterViewHref = buildNavViewSwitchHref({
+    isHydrated: isClient,
     locale: resolvedLocale,
-    viewMode: 'character',
-    query: activeQueryForHref,
+    targetViewMode: 'character',
+    searchQuery: activeQueryForHref,
+    knownSectionIds: knownSectionIdSet,
+    win,
   })
-  const timelineViewHref = buildHomeLocation({
+  const timelineViewHref = buildNavViewSwitchHref({
+    isHydrated: isClient,
     locale: resolvedLocale,
-    viewMode: 'timeline',
-    query: activeQueryForHref,
+    targetViewMode: 'timeline',
+    searchQuery: activeQueryForHref,
+    knownSectionIds: knownSectionIdSet,
+    win,
   })
   const archivedToggleRow = 4 + activeNavItems.length
   const languageRow = archivedToggleRow + 1
@@ -601,11 +623,16 @@ export function MobileNavCapsuleAndMenu({
         closeMenuRef.current({ restoreFocus: true })
     }
 
+    const bumpLocation = () => setLocationTick(tick => tick + 1)
+    const unsubNav = getHomeNavigationTransaction().subscribe(bumpLocation)
+
     inlineToggle?.addEventListener('click', onInlineToggleClick)
     document.addEventListener('keydown', onDocumentKeyDown)
     desktopMedia?.addEventListener?.('change', onDesktopMediaChange)
     window.addEventListener(COMMISSION_VIEW_MODE_CHANGE_EVENT, onViewModeSync)
     window.addEventListener('popstate', onViewModeSync)
+    window.addEventListener('popstate', bumpLocation)
+    window.addEventListener('hashchange', bumpLocation)
     window.addEventListener(AGE_GATE_STATE_EVENT, onAgeGateStateChanged)
 
     const cleanupAutoHide = mountFloatingButtonsAutoHide({ win: window, doc: document })
@@ -623,6 +650,7 @@ export function MobileNavCapsuleAndMenu({
     return () => {
       abortController.abort()
       abortControllerRef.current = null
+      unsubNav()
       cleanupAutoHide()
       forceCloseImmediateRef.current()
       flipControllerRef.current = null
@@ -636,6 +664,8 @@ export function MobileNavCapsuleAndMenu({
       desktopMedia?.removeEventListener?.('change', onDesktopMediaChange)
       window.removeEventListener(COMMISSION_VIEW_MODE_CHANGE_EVENT, onViewModeSync)
       window.removeEventListener('popstate', onViewModeSync)
+      window.removeEventListener('popstate', bumpLocation)
+      window.removeEventListener('hashchange', bumpLocation)
       window.removeEventListener(AGE_GATE_STATE_EVENT, onAgeGateStateChanged)
     }
   }, [isClient])
@@ -682,6 +712,7 @@ export function MobileNavCapsuleAndMenu({
     const outcome = handleViewModeLinkClick({
       event: event.nativeEvent,
       nextMode,
+      knownSectionIds: knownSectionIdSet,
       win: window,
       doc: document,
       onSameMode: () => {
@@ -694,7 +725,7 @@ export function MobileNavCapsuleAndMenu({
     if (outcome !== 'native') {
       event.preventDefault()
     }
-  }, [])
+  }, [knownSectionIdSet])
 
   const handleSectionToggle = useCallback((sectionKey: CharacterSectionKey) => {
     if (typeof window === 'undefined' || typeof document === 'undefined')
@@ -1269,13 +1300,15 @@ export function MobileNavCapsuleAndMenu({
               <ul className="flex flex-wrap gap-x-5">
                 {localeOptions.map((option) => {
                   const isActive = option.locale === activeLocale
-                  const optionHref = isClient
-                    ? buildHomeLocation({
-                        locale: option.locale,
-                        viewMode: commissionViewMode,
-                        query: activeQueryForHref,
-                      })
-                    : option.href
+                  const optionHref = buildNavLocaleSwitchHref({
+                    isHydrated: isClient,
+                    targetLocale: option.locale,
+                    fallbackHref: option.href,
+                    viewMode: commissionViewMode,
+                    searchQuery: activeQueryForHref,
+                    knownSectionIds: knownSectionIdSet,
+                    win,
+                  })
                   return (
                     <li key={option.locale}>
                       <a

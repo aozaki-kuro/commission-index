@@ -3,8 +3,13 @@ import type { CommissionViewMode } from '@lib/navigation/homeLocation'
 import { SiteMeta } from '@config/siteMeta'
 import { mountImageFadeIn } from '@features/home/commission/imageFadeIn'
 import { mountHomeHashTarget } from '@features/home/homeHashTarget'
-import { mountHomeScrollRestore, revealRestoringShell } from '@features/home/homeScrollRestore'
-import { homeUiStore } from '@features/home/store/homeUiStoreCore'
+import {
+  mountHomeScrollRestore,
+  restoreHistoryScrollSnapshot,
+  revealRestoringShell,
+} from '@features/home/homeScrollRestore'
+import { COMMISSION_LIST_COMMITTED_EVENT } from '@features/home/listing/listingContracts'
+import { homeUiStore, setListHydrationStatus } from '@features/home/store/homeUiStoreCore'
 import { ANALYTICS_EVENTS } from '@lib/analytics/events'
 import { trackRybbitEvent } from '@lib/analytics/track'
 import { getHomeRoutePathname } from '@lib/navigation/homeLocation'
@@ -49,11 +54,13 @@ interface HomePageClientDeps {
   mountHomeScrollRestore: Mount
   mountImageFadeIn: Mount
   restoreScrollPosition: (win: Window, position: { x: number, y: number }) => void
+  restoreHistoryScrollSnapshot: typeof restoreHistoryScrollSnapshot
   // Dynamic chunk for vanilla deferred mounts (kept out of eager entry).
   loadDeferredMounts: () => Promise<Record<DeferredMountName, Mount>>
   // Dynamic chunk for React list hydration (kept strictly out of critical modulepreload).
   loadCommissionListHydration: (options: {
     container: HTMLElement
+    signal: AbortSignal
     disposeImageFadeIn: () => void
     trackInterestEvent: (properties: { readonly commission: string }) => void
     onClearSearchFilter: () => void
@@ -104,9 +111,11 @@ const defaultDeps: HomePageClientDeps = {
   mountHomeScrollRestore: () => mountHomeScrollRestore(),
   mountImageFadeIn: () => mountImageFadeIn(),
   restoreScrollPosition,
+  restoreHistoryScrollSnapshot,
   loadDeferredMounts: () => import('@features/home/homePageDeferredMounts').then(module => module.deferredMounts),
   loadCommissionListHydration: async ({
     container,
+    signal,
     disposeImageFadeIn,
     trackInterestEvent,
     onClearSearchFilter,
@@ -114,6 +123,7 @@ const defaultDeps: HomePageClientDeps = {
     const module = await import('@features/home/listing/mountCommissionListHydration')
     return module.mountCommissionListHydration({
       container,
+      signal,
       disposeImageFadeIn,
       trackInterestEvent,
       onClearSearchFilter,
@@ -149,12 +159,56 @@ export function mountHomePageClient({ deps: depsOverrides }: MountHomePageClient
   let deferredMounted = false
   let listHydrationStarted = false
   let imageFadeInCleanup: Cleanup | null = null
-  let viewScrollRafId: number | null = null
+  let hydrationAbortController: AbortController | null = null
+  let cancelPendingScroll: Cleanup | null = null
 
   const cancelPendingViewScroll = () => {
-    if (viewScrollRafId !== null) {
-      window.cancelAnimationFrame(viewScrollRafId)
-      viewScrollRafId = null
+    const cancel = cancelPendingScroll
+    cancelPendingScroll = null
+    cancel?.()
+  }
+
+  const scheduleViewScrollAfterCommit = (targetY: number) => {
+    cancelPendingViewScroll()
+    const listRoot = document.getElementById(COMMISSION_LIST_ROOT_ID)
+    const isListHydrated = listRoot?.dataset.commissionListHydrated === 'true'
+    let done = false
+    let rafId: number | null = null
+
+    function onListCommitted() {
+      applyScroll()
+    }
+
+    function applyScroll() {
+      if (done || disposed)
+        return
+      done = true
+      window.removeEventListener(COMMISSION_LIST_COMMITTED_EVENT, onListCommitted)
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId)
+        rafId = null
+      }
+      cancelPendingScroll = null
+      deps.restoreScrollPosition(window, { x: window.scrollX, y: targetY })
+    }
+
+    if (isListHydrated) {
+      window.addEventListener(COMMISSION_LIST_COMMITTED_EVENT, onListCommitted, { once: true })
+    }
+
+    // Fallback rAF ensures scroll still restores if the list is unhydrated or already committed.
+    rafId = window.requestAnimationFrame(() => {
+      rafId = null
+      applyScroll()
+    })
+
+    cancelPendingScroll = () => {
+      done = true
+      window.removeEventListener(COMMISSION_LIST_COMMITTED_EVENT, onListCommitted)
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId)
+        rafId = null
+      }
     }
   }
 
@@ -166,6 +220,8 @@ export function mountHomePageClient({ deps: depsOverrides }: MountHomePageClient
 
   const cleanupAll = () => {
     cancelPendingViewScroll()
+    hydrationAbortController?.abort()
+    hydrationAbortController = null
     disposeImageFadeInOnce()
     while (cleanups.length > 0) {
       cleanups.pop()?.()
@@ -186,8 +242,13 @@ export function mountHomePageClient({ deps: depsOverrides }: MountHomePageClient
       return
 
     listHydrationStarted = true
+    const abortController = new AbortController()
+    hydrationAbortController = abortController
+    setListHydrationStatus('loading')
+
     deps.loadCommissionListHydration({
       container,
+      signal: abortController.signal,
       disposeImageFadeIn: disposeImageFadeInOnce,
       trackInterestEvent: (properties) => {
         trackRybbitEvent(ANALYTICS_EVENTS.iWantToSeeIt, {
@@ -202,13 +263,17 @@ export function mountHomePageClient({ deps: depsOverrides }: MountHomePageClient
     }).then((handle) => {
       if (!handle)
         return
-      if (disposed) {
+      if (disposed || abortController.signal.aborted) {
         handle.dispose()
         return
       }
       cleanups.push(() => handle.dispose())
     }, (error: unknown) => {
       listHydrationStarted = false
+      if (disposed || abortController.signal.aborted)
+        return
+      container.dataset.commissionListHydrated = 'failed'
+      setListHydrationStatus('failed')
       console.error('[home] commission list hydration failed to load', error)
     })
   }
@@ -270,11 +335,28 @@ export function mountHomePageClient({ deps: depsOverrides }: MountHomePageClient
     )
     imageFadeInCleanup = deps.mountImageFadeIn()
 
-    // Keep head metadata (<title>, canonical, og:url) accurate and restore target view scrollY
-    // on in-place view switches & view-changing popstate (never touching scroll on locale/bfcache).
+    // Keep head metadata (<title>, canonical, og:url) accurate and restore per-entry history
+    // snapshots or target view scrollY after React commits DOM (never touching scroll on locale/bfcache).
     const unsubNavHead = getHomeNavigationTransaction().subscribe((event) => {
       if (event.viewChanged || event.reason === 'view' || event.reason === 'popstate') {
         syncHeadMetadataForView(event.location.locale, event.location.viewMode, document)
+      }
+
+      if (event.reason === 'locale' || event.reason === 'bfcache')
+        return
+
+      if (
+        event.reason === 'popstate'
+        && !event.location.hash
+        && event.historyScrollSnapshot !== null
+      ) {
+        cancelPendingViewScroll()
+        cancelPendingScroll = deps.restoreHistoryScrollSnapshot(event.historyScrollSnapshot, {
+          win: window,
+          doc: document,
+          restoreScrollPosition: deps.restoreScrollPosition,
+        })
+        return
       }
 
       if (
@@ -282,14 +364,7 @@ export function mountHomePageClient({ deps: depsOverrides }: MountHomePageClient
         && !event.location.hash
         && event.restoreScrollY !== null
       ) {
-        cancelPendingViewScroll()
-        const targetY = event.restoreScrollY
-        viewScrollRafId = window.requestAnimationFrame(() => {
-          viewScrollRafId = null
-          if (disposed)
-            return
-          deps.restoreScrollPosition(window, { x: window.scrollX, y: targetY })
-        })
+        scheduleViewScrollAfterCommit(event.restoreScrollY)
       }
       else if (event.reason === 'view' || event.reason === 'popstate') {
         cancelPendingViewScroll()

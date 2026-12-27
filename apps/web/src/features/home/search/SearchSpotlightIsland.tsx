@@ -43,6 +43,7 @@ import {
   readCommissionViewMode,
   subscribeCommissionViewMode,
 } from '@features/home/commission/viewModeState'
+import { notifyInitialSearchQueryReady } from '@features/home/homeScrollRestore'
 import { resolveHomeSearchControls } from '@features/home/i18n/homeSearchControls'
 import { STYLES } from '@features/home/nav/hamburger/constants'
 import { createSpotlightTransition } from '@features/home/search/browsePopoverClose'
@@ -92,7 +93,6 @@ import { ANALYTICS_EVENTS } from '@lib/analytics/events'
 import { trackRybbitEvent } from '@lib/analytics/track'
 import { getHomeNavigationTransaction } from '@lib/navigation/homeNavigationTransaction'
 import {
-  jumpToCommissionSearch,
   OPEN_COMMISSION_SEARCH_PANEL_EVENT,
   openCommissionSearchPanel,
 } from '@lib/navigation/jumpToCommissionSearch'
@@ -192,6 +192,8 @@ interface PanelViewSnapshot {
   visibleStatusMessage: string
   showEmptyHint: boolean
   hasIndexError: boolean
+  hasFuseError: boolean
+  canRetryFuse: boolean
   hasInputText: boolean
   hasQuery: boolean
   matchedCount: number | undefined
@@ -209,6 +211,8 @@ const EMPTY_PANEL_VIEW: PanelViewSnapshot = {
   visibleStatusMessage: '',
   showEmptyHint: false,
   hasIndexError: false,
+  hasFuseError: false,
+  canRetryFuse: false,
   hasInputText: false,
   hasQuery: false,
   matchedCount: undefined,
@@ -263,8 +267,10 @@ export function SearchSpotlightIsland({
   const hasBrowseSections = activeBrowseSections.length > 0
     || Boolean(activeBrowseArtists && activeBrowseArtists.creators.length > 0)
 
-  // Store subscription (synced into ref in layout effect so age-gate transitions never re-run the mount effect)
+  // Store subscriptions
   const storeAgeGateOpen = useHomeUiState(state => state.ageGateOpen)
+  const listHydrationStatus = useHomeUiState(state => state.listHydrationStatus)
+  const isListHydrationFailed = listHydrationStatus === 'failed'
   const ageGateOpenRef = useRef(storeAgeGateOpen)
   useIsomorphicLayoutEffect(() => {
     ageGateOpenRef.current = storeAgeGateOpen
@@ -320,11 +326,13 @@ export function SearchSpotlightIsland({
   const lastMatchedCountRef = useRef<number | undefined>(undefined)
   const modeRef = useRef<CommissionViewMode>(initialViewMode)
   const panelStateRef = useRef<PanelLoadedState>({ archivedVisible: false })
-  const didAutoJumpRef = useRef(true)
+  const initialSearchNotifiedRef = useRef(true)
   const indexStatusRef = useRef<SearchIndexStatus>('idle')
   const fuseStatusRef = useRef<FuseHydrationStatus>('idle')
   const autoShownArchivedQueryRef = useRef<string | null>(null)
   const lastAddressQueryRef = useRef('')
+  const lastScheduledAddressQueryRef = useRef('')
+  const hasPendingOwnSearchTimerRef = useRef(false)
   const lastAnnouncedStatusRef = useRef('')
   const highlightedOptionRef = useRef<SpotlightSuggestionOption | null>(null)
 
@@ -333,7 +341,6 @@ export function SearchSpotlightIsland({
   const recomputeTimerIdRef = useRef(0)
   const closeDeferRafIdRef = useRef(0)
   const immediateRecomputeRafIdRef = useRef(0)
-  const autoJumpRafIdRef = useRef(0)
   const isRecomputingRef = useRef(false)
   const isRerunRequestedRef = useRef(false)
 
@@ -358,13 +365,21 @@ export function SearchSpotlightIsland({
     setSearchIndexStatus(nextStatus)
   }, [])
 
-  const scheduleAddressSync = useCallback(() => {
+  const scheduleAddressSync = useCallback((nextQuery: string = queryRef.current) => {
     if (disposedRef.current)
       return
-    const currentQuery = queryRef.current
-    if (currentQuery === getUrlQuerySnapshot())
+    const tx = getHomeNavigationTransaction()
+    const currentUrlQuery = getUrlQuerySnapshot()
+    if (nextQuery === currentUrlQuery && !tx.hasPendingSearchQuery()) {
+      lastScheduledAddressQueryRef.current = nextQuery
       return
-    getHomeNavigationTransaction().scheduleSearchQuery(currentQuery)
+    }
+    if (tx.hasPendingSearchQuery() && nextQuery === lastScheduledAddressQueryRef.current) {
+      return
+    }
+    lastScheduledAddressQueryRef.current = nextQuery
+    hasPendingOwnSearchTimerRef.current = true
+    tx.scheduleSearchQuery(nextQuery)
   }, [])
 
   const setHtmlSearchPanelOpen = useCallback((open: boolean) => {
@@ -443,18 +458,69 @@ export function SearchSpotlightIsland({
     const loader = options?.retry
       ? retryHomeSearchEntries
       : loadHomeSearchEntriesSafe
-    void loader().then((result) => {
-      if (disposedRef.current)
-        return
-      if (result.status === 'ready') {
-        applyLoadedEntries(result.entries)
-        return
+    const resolveExpectedPublicIds = async (): Promise<ReadonlySet<string> | null> => {
+      if (getHomeUiState().listHydrationStatus !== 'ready')
+        return null
+      try {
+        const mod = await import('@features/home/listing/mountCommissionListHydration')
+        return mod.getActiveCatalogPublicIds()
       }
-      console.error(result.error)
-      updateIndexStatus('error')
-      scheduleRecomputeRef.current({ immediate: true })
-    })
+      catch {
+        return null
+      }
+    }
+    void resolveExpectedPublicIds()
+      .then(expectedPublicIds => loader(expectedPublicIds
+        ? { expectedPublicIds }
+        : undefined))
+      .then((result) => {
+        if (disposedRef.current)
+          return
+        if (result.status === 'ready') {
+          applyLoadedEntries(result.entries)
+          return
+        }
+        console.error(result.error)
+        updateIndexStatus('error')
+        scheduleRecomputeRef.current({ immediate: true })
+      })
   }, [applyLoadedEntries, updateIndexStatus])
+
+  const retryFuseHydration = useCallback(() => {
+    if (disposedRef.current)
+      return
+    fuseHydrationHandleRef.current?.cancel()
+    fuseHydrationHandleRef.current = null
+    fuseStatusRef.current = 'idle'
+    shouldWarmFuseRef.current = true
+    scheduleRecomputeRef.current({ immediate: true })
+  }, [])
+
+  const retryListHydration = useCallback(() => {
+    if (disposedRef.current || typeof document === 'undefined')
+      return
+    const container = document.getElementById('--------Commissions--------')
+    if (!container)
+      return
+    void import('@features/home/listing/mountCommissionListHydration')
+      .then(mod => mod.retryCommissionListHydration({
+        container,
+        trackInterestEvent: (properties) => {
+          trackRybbitEvent(ANALYTICS_EVENTS.iWantToSeeIt, {
+            commission: properties.commission,
+          })
+        },
+        onClearSearchFilter: () => {
+          setInputQuery('')
+          setInputText('')
+          getHomeNavigationTransaction().clearSearchQuery()
+          scheduleRecomputeRef.current({ immediate: true })
+        },
+      }))
+      .catch((error: unknown) => {
+        console.error('[home] retry commission list hydration failed', error)
+      })
+  }, [setInputQuery])
 
   const prepareSearchInteraction = useCallback(() => {
     shouldWarmFuseRef.current = true
@@ -490,6 +556,8 @@ export function SearchSpotlightIsland({
       visibleStatusMessage: '',
       showEmptyHint: false,
       hasIndexError: indexStatusRef.current === 'error',
+      hasFuseError: fuseStatusRef.current === 'error',
+      canRetryFuse: fuseStatusRef.current === 'error',
       hasInputText,
       hasQuery,
       matchedCount: lastMatchedCountRef.current,
@@ -542,13 +610,7 @@ export function SearchSpotlightIsland({
       setSearchQuery(effectiveQuery)
     }
 
-    if (!didAutoJumpRef.current && urlQuery) {
-      didAutoJumpRef.current = true
-      autoJumpRafIdRef.current = requestAnimationFrame(() => {
-        autoJumpRafIdRef.current = 0
-        jumpToCommissionSearch({ focusMode: 'none' })
-      })
-    }
+    scheduleAddressSync(queryRef.current)
 
     const waitingForIndex = indexStatusRef.current === 'loading'
       && !externalEntriesRef.current
@@ -557,8 +619,6 @@ export function SearchSpotlightIsland({
       updateBarAndPanelUi()
       return
     }
-
-    scheduleAddressSync()
 
     const nextPopularKeywords = computePopularKeywords()
     setPopularKeywords((prev) => {
@@ -634,12 +694,22 @@ export function SearchSpotlightIsland({
       hiddenArchivedMatchedCount: model.hiddenArchivedMatchedCount,
     })
 
+    if (!initialSearchNotifiedRef.current && model.indexStatus === 'ready' && model.hasActiveSearch) {
+      initialSearchNotifiedRef.current = true
+      notifyInitialSearchQueryReady({
+        query: queryRef.current,
+        win: window,
+        doc: document,
+      })
+    }
+
     if (liveRef.current && model.visibleStatusMessage !== lastAnnouncedStatusRef.current) {
       lastAnnouncedStatusRef.current = model.visibleStatusMessage
       liveRef.current.textContent = model.visibleStatusMessage
     }
 
-    const nextMatchedCount = model.indexStatus === 'ready'
+    const listFailed = getHomeUiState().listHydrationStatus === 'failed'
+    const nextMatchedCount = model.indexStatus === 'ready' && !model.isDegradedFuseResult && !listFailed
       ? model.visibleMatchedCount
       : undefined
     lastMatchedCountRef.current = nextMatchedCount
@@ -653,6 +723,8 @@ export function SearchSpotlightIsland({
       const shouldShowSuggestions = model.shouldShowSuggestionPanel
         && (!hasBrowseSections || isTypingInPanelRef.current)
       const showEmptyHint = !model.hasIndexError
+        && !model.isDegradedFuseResult
+        && !listFailed
         && isTypingInPanelRef.current
         && model.hasQuery
         && model.indexStatus === 'ready'
@@ -671,6 +743,8 @@ export function SearchSpotlightIsland({
         visibleStatusMessage: model.visibleStatusMessage,
         showEmptyHint,
         hasIndexError: model.hasIndexError,
+        hasFuseError: model.isDegradedFuseResult,
+        canRetryFuse: model.canRetryFuse,
         hasInputText,
         hasQuery: model.hasQuery,
         matchedCount: nextMatchedCount,
@@ -910,8 +984,9 @@ export function SearchSpotlightIsland({
     highlightedOptionRef.current = null
     setInputQuery(nextQuery)
     setInputText(nextQuery)
+    scheduleAddressSync(nextQuery)
     scheduleRecompute({ immediate: true })
-  }, [scheduleRecompute, setInputQuery])
+  }, [scheduleAddressSync, scheduleRecompute, setInputQuery])
 
   const applySuggestion = useCallback((
     suggestion: string | null,
@@ -927,6 +1002,7 @@ export function SearchSpotlightIsland({
       isSuggestionPanelDismissedRef.current = false
       setInputQuery(nextQuery)
       setInputText(nextQuery)
+      scheduleAddressSync(nextQuery)
       requestAnimationFrame(() => {
         const input = inputRef.current
         if (!input)
@@ -946,6 +1022,7 @@ export function SearchSpotlightIsland({
   }, [
     applySelectedQuery,
     closePanel,
+    scheduleAddressSync,
     scheduleRecompute,
     setInputQuery,
   ])
@@ -998,6 +1075,8 @@ export function SearchSpotlightIsland({
     setInputText('')
     isTypingInPanelRef.current = false
     highlightedOptionRef.current = null
+    hasPendingOwnSearchTimerRef.current = false
+    lastScheduledAddressQueryRef.current = ''
     getHomeNavigationTransaction().clearSearchQuery()
     lastAddressQueryRef.current = getUrlQuerySnapshot()
 
@@ -1024,10 +1103,16 @@ export function SearchSpotlightIsland({
     querySourceRef.current = 'input'
     const normalizedValue = normalizeQuotedTokenBoundary(nextRawValue)
     setInputQuery(normalizedValue)
+    scheduleAddressSync(normalizedValue)
     isTypingInPanelRef.current = normalizedValue.trim().length > 0
     isSuggestionPanelDismissedRef.current = false
     scheduleRecompute(options)
-  }, [prepareSearchInteraction, scheduleRecompute, setInputQuery])
+  }, [
+    prepareSearchInteraction,
+    scheduleAddressSync,
+    scheduleRecompute,
+    setInputQuery,
+  ])
 
   const handleInputChange = useCallback((nextValue: string) => {
     setInputText(nextValue)
@@ -1144,6 +1229,7 @@ export function SearchSpotlightIsland({
         querySourceRef.current = 'input'
         setInputQuery(nextQuery)
         setInputText(nextQuery)
+        scheduleAddressSync(nextQuery)
         closePanel({ restoreFocus: true })
         scheduleRecompute({ immediate: true })
       }
@@ -1154,6 +1240,7 @@ export function SearchSpotlightIsland({
     closePanel,
     handleComboboxSelect,
     panelView.shouldShowSuggestions,
+    scheduleAddressSync,
     scheduleRecompute,
     setInputQuery,
   ])
@@ -1173,8 +1260,13 @@ export function SearchSpotlightIsland({
       setInputQuery(nextQuery)
       setInputText(nextQuery)
       if (!nextQuery) {
+        hasPendingOwnSearchTimerRef.current = false
+        lastScheduledAddressQueryRef.current = ''
         getHomeNavigationTransaction().clearSearchQuery()
         lastAddressQueryRef.current = getUrlQuerySnapshot()
+      }
+      else {
+        scheduleAddressSync(nextQuery)
       }
       if (shouldAutoFocusOnPanelOpen()) {
         requestAnimationFrame(() => focusPanelInput(false))
@@ -1199,6 +1291,7 @@ export function SearchSpotlightIsland({
     closePanel,
     focusPanelInput,
     prepareSearchInteraction,
+    scheduleAddressSync,
     scheduleRecompute,
     setInputQuery,
     shouldAutoFocusOnPanelOpen,
@@ -1296,7 +1389,8 @@ export function SearchSpotlightIsland({
 
     const initialUrlQuery = getUrlQuerySnapshot()
     lastAddressQueryRef.current = initialUrlQuery
-    didAutoJumpRef.current = !initialUrlQuery
+    lastScheduledAddressQueryRef.current = initialUrlQuery
+    initialSearchNotifiedRef.current = !normalizeQuery(initialUrlQuery)
     if (initialUrlQuery) {
       queryRef.current = initialUrlQuery
       inputQueryRef.current = null
@@ -1317,20 +1411,23 @@ export function SearchSpotlightIsland({
       requestSearchIndex()
     }
 
-    // Store subscription for external searchOpen / searchQuery / viewMode / archivedVisible changes.
+    // Store subscription for external searchOpen / searchQuery / viewMode / archivedVisible / listHydrationStatus changes.
     // Track lastStoreSearchOpen and lastStoreViewMode so unrelated store updates (e.g. setSearchProjection)
     // never re-trigger openPanel or clobber a view mode update delivered via DOM events.
     let lastStoreSearchOpen = getHomeUiState().searchOpen
     let lastStoreViewMode = getHomeUiState().viewMode
+    let lastListHydrationStatus = getHomeUiState().listHydrationStatus
     const unsubStore = subscribeHomeUiState(() => {
       if (disposedRef.current)
         return
       const state = getHomeUiState()
       const searchOpenChanged = state.searchOpen !== lastStoreSearchOpen
       const viewModeChanged = state.viewMode !== lastStoreViewMode
+      const hydrationStatusChanged = state.listHydrationStatus !== lastListHydrationStatus
       lastStoreSearchOpen = state.searchOpen
       lastStoreViewMode = state.viewMode
-      let shouldRecompute = false
+      lastListHydrationStatus = state.listHydrationStatus
+      let shouldRecompute = hydrationStatusChanged
 
       if (viewModeChanged) {
         const nextMode = toCommissionViewMode(state.viewMode)
@@ -1377,6 +1474,10 @@ export function SearchSpotlightIsland({
         || navEvent.reason === 'locale'
       ) {
         lastAddressQueryRef.current = navEvent.location.query
+        if (navEvent.reason === 'search-input' || navEvent.reason === 'search-clear') {
+          hasPendingOwnSearchTimerRef.current = false
+          lastScheduledAddressQueryRef.current = navEvent.location.query
+        }
       }
       if (navEvent.viewChanged) {
         modeRef.current = navEvent.location.viewMode
@@ -1500,13 +1601,17 @@ export function SearchSpotlightIsland({
         cancelAnimationFrame(immediateRecomputeRafIdRef.current)
         immediateRecomputeRafIdRef.current = 0
       }
-      if (autoJumpRafIdRef.current) {
-        cancelAnimationFrame(autoJumpRafIdRef.current)
-        autoJumpRafIdRef.current = 0
-      }
       if (recomputeTimerIdRef.current) {
         clearTimeout(recomputeTimerIdRef.current)
         recomputeTimerIdRef.current = 0
+      }
+      if (hasPendingOwnSearchTimerRef.current) {
+        hasPendingOwnSearchTimerRef.current = false
+        const tx = getHomeNavigationTransaction()
+        if (tx.hasPendingSearchQuery()) {
+          // Cancel any pending debounced `?q=` write queued by this unmounting island without tearing down global listeners.
+          tx.scheduleSearchQuery(getUrlQuerySnapshot())
+        }
       }
       fuseHydrationHandleRef.current?.cancel()
       fuseHydrationHandleRef.current = null
@@ -1596,10 +1701,10 @@ export function SearchSpotlightIsland({
 
   const trimmedQuery = activeQuery.trim()
   const hasActiveQuery = Boolean(normalizeQuery(activeQuery))
-  const activeCountLabel = activeMatchedCount !== undefined
+  const activeCountLabel = !isListHydrationFailed && activeMatchedCount !== undefined
     ? controls.formatMatchCount(activeMatchedCount)
     : ''
-  const showPanelCount = panelView.hasQuery && panelView.matchedCount !== undefined
+  const showPanelCount = !isListHydrationFailed && panelView.hasQuery && panelView.matchedCount !== undefined
   const panelCountLabel = showPanelCount
     ? controls.formatMatchCount(panelView.matchedCount!)
     : ''
@@ -1788,6 +1893,28 @@ export function SearchSpotlightIsland({
         </div>
       </div>
 
+      {isListHydrationFailed && hasActiveQuery && (
+        <div
+          data-search-list-hydration-error="true"
+          role="status"
+          className="mt-2 flex items-center justify-between gap-3 rounded-lg border border-gray-200/80 bg-gray-100/60 px-3 py-2 text-xs text-gray-600 dark:border-gray-800 dark:bg-white/5 dark:text-gray-300"
+        >
+          <span>{controls.listHydrationFailed}</span>
+          <button
+            type="button"
+            data-search-list-hydration-retry="true"
+            data-link-style="true"
+            onClick={retryListHydration}
+            className={cn(
+              'shrink-0 font-medium text-gray-800 hover:opacity-70 dark:text-gray-100',
+              FOCUS_OUTLINE_CLASS,
+            )}
+          >
+            {controls.retrySearchIndex}
+          </button>
+        </div>
+      )}
+
       {/* Unified Search + Tags Spotlight (>= 48rem) & full-screen frosted mobile sheet (< 48rem) */}
       <Dialog
         open={dialogOpen}
@@ -1936,6 +2063,28 @@ export function SearchSpotlightIsland({
 
                   {/* Scrollable body: switches seamlessly between live typing suggestions and the character/artist chip field */}
                   <div data-search-panel-body="true" className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+                    {isListHydrationFailed && (
+                      <div
+                        data-search-list-hydration-error="true"
+                        role="status"
+                        className="flex items-center justify-between gap-3 border-b border-gray-200/75 px-6 py-2.5 text-xs text-gray-600 dark:border-gray-800/90 dark:text-gray-300"
+                      >
+                        <span>{controls.listHydrationFailed}</span>
+                        <button
+                          type="button"
+                          data-search-list-hydration-retry="true"
+                          data-link-style="true"
+                          onClick={retryListHydration}
+                          className={cn(
+                            'shrink-0 font-medium text-gray-800 underline-offset-2 hover:opacity-70 dark:text-gray-100',
+                            FOCUS_OUTLINE_CLASS,
+                          )}
+                        >
+                          {controls.retrySearchIndex}
+                        </button>
+                      </div>
+                    )}
+
                     {panelView.hasIndexError && (
                       <div
                         data-search-index-error="true"
@@ -1948,6 +2097,28 @@ export function SearchSpotlightIsland({
                           data-search-index-retry="true"
                           data-link-style="true"
                           onClick={() => requestSearchIndex({ retry: true })}
+                          className={cn(
+                            'shrink-0 font-medium text-gray-800 underline-offset-2 hover:opacity-70 dark:text-gray-100',
+                            FOCUS_OUTLINE_CLASS,
+                          )}
+                        >
+                          {controls.retrySearchIndex}
+                        </button>
+                      </div>
+                    )}
+
+                    {!panelView.hasIndexError && panelView.hasFuseError && panelView.canRetryFuse && (
+                      <div
+                        data-search-fuse-error="true"
+                        role="status"
+                        className="flex items-center justify-between gap-3 border-b border-gray-200/75 px-6 py-2.5 text-xs text-gray-600 dark:border-gray-800/90 dark:text-gray-300"
+                      >
+                        <span>{controls.fuseSearchDegraded}</span>
+                        <button
+                          type="button"
+                          data-search-fuse-retry="true"
+                          data-link-style="true"
+                          onClick={retryFuseHydration}
                           className={cn(
                             'shrink-0 font-medium text-gray-800 underline-offset-2 hover:opacity-70 dark:text-gray-100',
                             FOCUS_OUTLINE_CLASS,

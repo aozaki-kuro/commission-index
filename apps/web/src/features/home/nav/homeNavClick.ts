@@ -1,16 +1,20 @@
+import type { WebLocale } from '@config/locales'
 import type { ArchivedCharactersVisibility } from '@features/home/commission/archivedCharactersState'
 import type { CommissionViewMode } from '@features/home/commission/viewModeState'
 import type { trackRybbitEvent } from '@lib/analytics/track'
 import type { scrollToHashTargetFromHrefWithoutHash } from '@lib/navigation/hashAnchor'
 import { isArchivedCharactersVisible } from '@features/home/commission/archivedCharactersState'
-import {
-  readCommissionViewMode,
-  resolveCommissionViewModeFromElement,
-} from '@features/home/commission/viewModeState'
+import { readCommissionViewMode } from '@features/home/commission/viewModeState'
 import { COMMISSION_VIEW_MODE_CHANGE_EVENT } from '@features/home/events'
 import { homeUiStore, toStoreViewMode } from '@features/home/store/homeUiStoreCore'
 import { ANALYTICS_EVENTS } from '@lib/analytics/events'
 import { isUnmodifiedPrimaryClick } from '@lib/navigation/hashAnchor'
+import {
+  buildHomeLocaleSwitchUrl,
+  buildHomeLocation,
+  buildHomeViewSwitchUrl,
+  parseHomeLocation,
+} from '@lib/navigation/homeLocation'
 import { getHomeNavigationTransaction } from '@lib/navigation/homeNavigationTransaction'
 import { revealArchivedHomeNavTarget } from './homeNavTargetClient'
 
@@ -37,10 +41,88 @@ export function canSwitchViewInPlace(doc: Document = document): boolean {
   return listRoot.dataset.commissionListHydrated === 'true'
 }
 
-export function commitInPlaceViewSwitch(win: Window, nextMode: CommissionViewMode): void {
-  getHomeNavigationTransaction().commitViewSwitch(nextMode)
+export function commitInPlaceViewSwitch(
+  win: Window,
+  nextMode: CommissionViewMode,
+  options?: { knownSectionIds?: ReadonlySet<string> },
+): void {
+  getHomeNavigationTransaction().commitViewSwitch(nextMode, options)
   homeUiStore.setViewMode(toStoreViewMode(nextMode))
   win.dispatchEvent(new Event(COMMISSION_VIEW_MODE_CHANGE_EVENT))
+}
+
+/**
+ * Builds canonical `<a href>` view-switch links: deterministic SSR/initial-hydration path before
+ * mount, and `buildHomeViewSwitchUrl` post-hydration so `Ctrl/Cmd`/middle-click and degraded static
+ * navigation preserve work-level `#hash`, `?q=`, and extra query params while dropping view-specific hashes.
+ */
+export function buildNavViewSwitchHref({
+  isHydrated,
+  locale,
+  targetViewMode,
+  searchQuery,
+  knownSectionIds,
+  win,
+}: {
+  isHydrated: boolean
+  locale: WebLocale
+  targetViewMode: CommissionViewMode
+  searchQuery: string
+  knownSectionIds?: ReadonlySet<string>
+  win?: Window | null
+}): string {
+  if (!isHydrated || !win?.location?.href) {
+    return buildHomeLocation({
+      locale,
+      viewMode: targetViewMode,
+    })
+  }
+
+  const switchedHref = buildHomeViewSwitchUrl(win.location.href, targetViewMode, {
+    knownSectionIds,
+  })
+  const parsed = parseHomeLocation(switchedHref)
+  return buildHomeLocation({
+    locale,
+    viewMode: targetViewMode,
+    query: searchQuery || parsed.query,
+    hash: parsed.hash,
+    extraParams: parsed.extraParams,
+  })
+}
+
+export function buildNavLocaleSwitchHref({
+  isHydrated,
+  targetLocale,
+  fallbackHref,
+  viewMode,
+  searchQuery,
+  knownSectionIds,
+  win,
+}: {
+  isHydrated: boolean
+  targetLocale: WebLocale
+  fallbackHref: string
+  viewMode: CommissionViewMode
+  searchQuery: string
+  knownSectionIds?: ReadonlySet<string>
+  win?: Window | null
+}): string {
+  if (!isHydrated || !win?.location?.href) {
+    return fallbackHref
+  }
+
+  const switchedHref = buildHomeLocaleSwitchUrl(win.location.href, targetLocale, {
+    knownSectionIds,
+  })
+  const parsed = parseHomeLocation(switchedHref)
+  return buildHomeLocation({
+    locale: targetLocale,
+    viewMode,
+    query: searchQuery || parsed.query,
+    hash: parsed.hash,
+    extraParams: parsed.extraParams,
+  })
 }
 
 export function trackHomeNavUsed(
@@ -59,6 +141,7 @@ export function trackHomeNavUsed(
 interface HandleViewModeLinkClickOptions {
   event: MouseEvent
   nextMode: CommissionViewMode
+  knownSectionIds?: ReadonlySet<string>
   win?: Window
   doc?: Document
   onSameMode?: () => void
@@ -73,6 +156,7 @@ interface HandleViewModeLinkClickOptions {
 export function handleViewModeLinkClick({
   event,
   nextMode,
+  knownSectionIds,
   win = window,
   doc = document,
   onSameMode,
@@ -91,21 +175,9 @@ export function handleViewModeLinkClick({
     return 'native'
 
   event.preventDefault()
-  commitInPlaceViewSwitch(win, nextMode)
+  commitInPlaceViewSwitch(win, nextMode, { knownSectionIds })
   onSwitched?.()
   return 'switched'
-}
-
-/** Legacy button/element helper: commits the new mode via the unified navigation transaction. */
-export function handleViewModeToggleClick(win: Window, button: Element, onSameMode: () => void) {
-  const nextMode = resolveCommissionViewModeFromElement(button)
-  if (!nextMode)
-    return
-
-  if (nextMode !== readCommissionViewMode(win))
-    commitInPlaceViewSwitch(win, nextMode)
-  else
-    onSameMode()
 }
 
 interface HomeNavCharacterLinkClickOptions {

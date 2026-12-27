@@ -107,6 +107,12 @@ const emptySectionIds = [
   .filter(section => section.totalCommissions <= 0)
   .map(section => section.sectionId)
 
+const knownSectionIds = [
+  ...activeCharacterNavItems,
+  ...archivedCharacterNavItems,
+  ...payload.monthNavItems,
+].map(item => item.sectionId)
+
 const characterTitle = getHomePageTitle(messages, 'character')
 const timelineTitle = getHomePageTitle(messages, 'timeline')
 const pageTitle = resolvedViewMode === 'timeline'
@@ -279,6 +285,7 @@ catch {
         viewMode={resolvedViewMode}
         byCharacterLabel={messages.controls.byCharacter}
         byDateLabel={messages.controls.byDate}
+        knownSectionIds={knownSectionIds}
       />
       <DesktopSidebarNav
         locale={resolvedLocale}
@@ -455,6 +462,22 @@ catch {
 
             const interestButton = target.closest('[data-commission-interest-key]')
             if (interestButton instanceof HTMLButtonElement && !interestButton.disabled) {
+              const publicId = interestButton.dataset.commissionInterestKey?.trim()
+              if (publicId) {
+                const memKey = '__commissionIndexPendingInterestKeys'
+                const pendingSet = window[memKey] instanceof Set
+                  ? window[memKey]
+                  : (window[memKey] = new Set())
+                if (!pendingSet.has(publicId)) {
+                  pendingSet.add(publicId)
+                  try {
+                    window.localStorage.setItem(`commission-index:unpublished-interest:${publicId}`, '1')
+                  }
+                  catch {
+                    // Best-effort persistence when storage is blocked; memory set & data-pending-interest preserve the vote.
+                  }
+                }
+              }
               interestButton.dataset.pendingInterest = 'true'
             }
           })

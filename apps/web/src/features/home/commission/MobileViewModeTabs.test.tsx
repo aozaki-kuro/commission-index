@@ -77,11 +77,25 @@ describe('mobileViewModeTabs', () => {
     expect(tabs[0]?.querySelector('[data-slot="tabs-line-indicator"]')?.className).toContain('origin-left')
     expect(dom.container.dataset.mobileViewTabsReady).toBe('true')
 
-    // Preserves ?q= on href after hydration so modified/middle-click opens new tab with query intact.
+    // Preserves ?q=, extra query params, and work-level #hash while dropping section hashes on href after hydration.
+    window.history.replaceState(null, '', '/?utm=ref#alpha-1234567')
     await act(async () => {
+      window.dispatchEvent(new Event('hashchange'))
       setSearchQuery('Summer')
     })
-    expect(tabs[1]?.getAttribute('href')).toBe('/timeline/?q=Summer')
+    expect(tabs[1]?.getAttribute('href')).toBe('/timeline/?utm=ref&q=Summer#alpha-1234567')
+
+    // Section hash is dropped when building cross-view href.
+    window.history.replaceState(null, '', '/?utm=ref#alpha')
+    await act(async () => {
+      window.dispatchEvent(new Event('hashchange'))
+    })
+    expect(tabs[1]?.getAttribute('href')).toBe('/timeline/?utm=ref&q=Summer')
+
+    window.history.replaceState(null, '', '/')
+    await act(async () => {
+      window.dispatchEvent(new Event('hashchange'))
+    })
 
     // Ctrl+click leaves current view untouched and does not prevent default navigation.
     const ctrlClick = new MouseEvent('click', {

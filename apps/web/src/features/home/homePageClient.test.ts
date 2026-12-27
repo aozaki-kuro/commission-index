@@ -22,7 +22,8 @@ function createMockMounts() {
   const deferredMounts = {
     mountFloatingButtonsAutoHide: make('floatingHide'),
   }
-  const loadCommissionListHydration = vi.fn(async ({ disposeImageFadeIn }: { disposeImageFadeIn: () => void }) => {
+  const restoreHistoryScrollSnapshot = vi.fn(() => vi.fn())
+  const loadCommissionListHydration = vi.fn(async ({ disposeImageFadeIn }: { disposeImageFadeIn: () => void, signal: AbortSignal }) => {
     order.push('listHydration')
     disposeImageFadeIn()
     return {
@@ -36,6 +37,7 @@ function createMockMounts() {
       mountHomeHashTarget: make('hashTarget'),
       mountHomeScrollRestore: make('scrollRestore'),
       mountImageFadeIn: make('imageFadeIn'),
+      restoreHistoryScrollSnapshot,
       loadCommissionListHydration,
       ...deferredMounts,
       deferredMounts,
@@ -194,6 +196,65 @@ describe('mountHomePageClient', () => {
 
     cleanup()
     vi.restoreAllMocks()
+  })
+
+  it('aborts in-flight list hydration on cleanup (P2-3) and marks failed status when dynamic import rejects (P1-5)', async () => {
+    document.body.innerHTML = '<div id="--------Commissions--------" data-catalog-version="v1"></div>'
+    const container = document.getElementById('--------Commissions--------')!
+    const { deps } = createMockMounts()
+
+    // 1. Abort on cleanup while hydration promise is in flight (must NOT mark failed)
+    let capturedSignal: AbortSignal | null = null
+    const pendingHydration = createDeferred<{ dispose: () => void } | null>()
+    let runDeferred: (() => void) | null = null
+    const cleanup1 = mountHomePageClient({
+      deps: {
+        ...deps,
+        loadDeferredMounts: vi.fn(async () => deps.deferredMounts),
+        loadCommissionListHydration: vi.fn(({ signal }) => {
+          capturedSignal = signal
+          return pendingHydration.promise
+        }),
+        scheduleDeferredMount: (task) => {
+          runDeferred = task
+          return () => {}
+        },
+      },
+    })
+
+    runDeferred!()
+    expect(capturedSignal).not.toBeNull()
+    expect(capturedSignal!.aborted).toBe(false)
+    cleanup1()
+    expect(capturedSignal!.aborted).toBe(true)
+    expect(container.dataset.commissionListHydrated).toBeUndefined()
+
+    // 2. Dynamic import rejection sets data-commission-list-hydrated="failed" + store listHydrationStatus='failed'
+    homeUiStore.reset()
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    let runDeferred2: (() => void) | null = null
+    const cleanup2 = mountHomePageClient({
+      deps: {
+        ...deps,
+        loadDeferredMounts: vi.fn(async () => deps.deferredMounts),
+        loadCommissionListHydration: vi.fn(async () => {
+          throw new Error('chunk load failed')
+        }),
+        scheduleDeferredMount: (task) => {
+          runDeferred2 = task
+          return () => {}
+        },
+      },
+    })
+
+    runDeferred2!()
+    await vi.waitFor(() => {
+      expect(container.dataset.commissionListHydrated).toBe('failed')
+    })
+    expect(homeUiStore.getSnapshot().listHydrationStatus).toBe('failed')
+
+    cleanup2()
+    errorSpy.mockRestore()
   })
 
   it('queues early inline hamburger clicks and skips idle delay when pre-mount pendingOpen is already set', async () => {

@@ -13,6 +13,8 @@ interface HomeSearchControls {
   closeSearchPanel: string
   searchIndexLoadFailed: string
   retrySearchIndex: string
+  listHydrationFailed: string
+  fuseSearchDegraded: string
   searchSyntaxHint: string
   searchBrowseHint: string
   searchTypingHint: string
@@ -38,6 +40,8 @@ const HOME_SEARCH_CONTROLS: Record<HomeSearchLocale, HomeSearchControls> = {
     closeSearchPanel: 'Close',
     searchIndexLoadFailed: 'Search index could not be loaded.',
     retrySearchIndex: 'Retry',
+    listHydrationFailed: 'Filtering is unavailable until the listing finishes loading.',
+    fuseSearchDegraded: 'Fuzzy search failed to load; results may be incomplete.',
     searchSyntaxHint: 'space AND · | OR · ! exclude',
     searchBrowseHint: 'click chip or type to filter',
     searchTypingHint: '↑↓ navigate · ↵ apply · esc close',
@@ -68,6 +72,8 @@ const HOME_SEARCH_CONTROLS: Record<HomeSearchLocale, HomeSearchControls> = {
     closeSearchPanel: '關閉',
     searchIndexLoadFailed: '無法載入搜尋索引。',
     retrySearchIndex: '重試',
+    listHydrationFailed: '列表尚未完成互動初始化，目前無法套用篩選。',
+    fuseSearchDegraded: '模糊搜尋載入失敗，目前無法顯示完整結果。',
     searchSyntaxHint: '空格 AND · | OR · ! 排除',
     searchBrowseHint: '點擊標籤或輸入以篩選',
     searchTypingHint: '↑↓ 選擇 · ↵ 套用 · esc 關閉',
@@ -92,6 +98,8 @@ const HOME_SEARCH_CONTROLS: Record<HomeSearchLocale, HomeSearchControls> = {
     closeSearchPanel: '閉じる',
     searchIndexLoadFailed: '検索インデックスを読み込めませんでした。',
     retrySearchIndex: '再試行',
+    listHydrationFailed: 'リストの初期化に失敗したため、絞り込みを適用できません。',
+    fuseSearchDegraded: 'あいまい検索の読み込みに失敗したため、結果を表示できません。',
     searchSyntaxHint: 'スペース AND · | OR · ! 除外',
     searchBrowseHint: 'タグ選択または入力で絞り込み',
     searchTypingHint: '↑↓ 選択 · ↵ 適用 · esc 閉じる',

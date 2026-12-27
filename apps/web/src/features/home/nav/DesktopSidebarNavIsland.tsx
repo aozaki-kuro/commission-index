@@ -33,7 +33,7 @@ import {
   isUnmodifiedPrimaryClick,
   scrollToHashTargetFromHrefWithoutHash,
 } from '@lib/navigation/hashAnchor'
-import { buildHomeLocation } from '@lib/navigation/homeLocation'
+import { getHomeNavigationTransaction } from '@lib/navigation/homeNavigationTransaction'
 import { jumpToCommissionSearch } from '@lib/navigation/jumpToCommissionSearch'
 import { prefersReducedMotion } from '@lib/utils/prefersReducedMotion'
 import {
@@ -46,6 +46,8 @@ import {
 } from '@tabler/icons-react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import {
+  buildNavLocaleSwitchHref,
+  buildNavViewSwitchHref,
   DISABLED_SECTION_LINK_CLASS,
   handleHomeNavCharacterLinkClick,
   handleViewModeLinkClick,
@@ -394,6 +396,7 @@ export function DesktopSidebarNav({
   const hasActiveSearch = useHomeUiState(state => state.hasActiveSearch)
 
   const isHydrated = useIsHydrated()
+  const [locationTick, setLocationTick] = useState(0)
   const [localeMenuOpen, setLocaleMenuOpen] = useState(false)
   const [activeTitleId, setActiveTitleId] = useState(() =>
     initialViewMode === 'timeline'
@@ -419,6 +422,14 @@ export function DesktopSidebarNav({
     () => new Set(emptySectionIds ?? []),
     [emptySectionIds],
   )
+  const knownSectionIdSet = useMemo(
+    () => new Set([
+      ...activeNavItems,
+      ...archivedNavItems,
+      ...monthNavItems,
+    ].map(item => item.sectionId)),
+    [activeNavItems, archivedNavItems, monthNavItems],
+  )
 
   const isSectionDisabled = useCallback((sectionId: string): boolean => {
     if (emptySectionIdSet.has(sectionId))
@@ -428,15 +439,25 @@ export function DesktopSidebarNav({
     return false
   }, [emptySectionIdSet, hasActiveSearch, visibleSectionIds])
 
-  const characterViewHref = buildHomeLocation({
+  const win = typeof window !== 'undefined'
+    ? window
+    : null
+  void locationTick
+  const characterViewHref = buildNavViewSwitchHref({
+    isHydrated,
     locale: normalizedLocale,
-    viewMode: 'character',
-    query: activeQueryForHref,
+    targetViewMode: 'character',
+    searchQuery: activeQueryForHref,
+    knownSectionIds: knownSectionIdSet,
+    win,
   })
-  const timelineViewHref = buildHomeLocation({
+  const timelineViewHref = buildNavViewSwitchHref({
+    isHydrated,
     locale: normalizedLocale,
-    viewMode: 'timeline',
-    query: activeQueryForHref,
+    targetViewMode: 'timeline',
+    searchQuery: activeQueryForHref,
+    knownSectionIds: knownSectionIdSet,
+    win,
   })
 
   const navRootRef = useRef<HTMLElement | null>(null)
@@ -559,13 +580,18 @@ export function DesktopSidebarNav({
       dotsTask.cancel()
     }
 
+    const bumpLocation = () => setLocationTick(tick => tick + 1)
+    const unsubNav = getHomeNavigationTransaction().subscribe(bumpLocation)
+
     window.addEventListener('scroll', scrollTask.schedule, { passive: true })
     window.addEventListener('resize', dotsTask.schedule)
+    window.addEventListener('hashchange', bumpLocation)
     desktopMedia?.addEventListener?.('change', onDesktopMediaChange)
     window.addEventListener(ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT, onArchivedStateChanged)
     window.addEventListener(COMMISSION_VIEW_MODE_CHANGE_EVENT, syncAll)
     window.addEventListener(COMMISSION_VIEW_PANEL_SHOWN_EVENT, syncAll)
     window.addEventListener('popstate', syncAll)
+    window.addEventListener('popstate', bumpLocation)
 
     syncAll()
 
@@ -574,13 +600,16 @@ export function DesktopSidebarNav({
       abortControllerRef.current = null
       invalidateAndSyncDotsRef.current = null
       scheduleClearHashRef.current = null
+      unsubNav()
       window.removeEventListener('scroll', scrollTask.schedule)
       window.removeEventListener('resize', dotsTask.schedule)
+      window.removeEventListener('hashchange', bumpLocation)
       desktopMedia?.removeEventListener?.('change', onDesktopMediaChange)
       window.removeEventListener(ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT, onArchivedStateChanged)
       window.removeEventListener(COMMISSION_VIEW_MODE_CHANGE_EVENT, syncAll)
       window.removeEventListener(COMMISSION_VIEW_PANEL_SHOWN_EVENT, syncAll)
       window.removeEventListener('popstate', syncAll)
+      window.removeEventListener('popstate', bumpLocation)
       cancelAllTasks()
     }
   }, [])
@@ -605,6 +634,7 @@ export function DesktopSidebarNav({
     const outcome = handleViewModeLinkClick({
       event: event.nativeEvent,
       nextMode,
+      knownSectionIds: knownSectionIdSet,
       win: window,
       doc: document,
       onSameMode: () => {
@@ -618,7 +648,7 @@ export function DesktopSidebarNav({
     if (outcome !== 'native') {
       event.preventDefault()
     }
-  }, [])
+  }, [knownSectionIdSet])
 
   const handleSearchLinkClick = useCallback((event: ReactMouseEvent<HTMLAnchorElement>) => {
     if (!isUnmodifiedPrimaryClick(event.nativeEvent))
@@ -730,13 +760,15 @@ export function DesktopSidebarNav({
               <ul className="space-y-2 *:first:mt-3">
                 {localeOptions.map((option) => {
                   const isActive = option.locale === activeLocale
-                  const optionHref = isHydrated
-                    ? buildHomeLocation({
-                        locale: option.locale,
-                        viewMode: commissionViewMode,
-                        query: activeQueryForHref,
-                      })
-                    : option.href
+                  const optionHref = buildNavLocaleSwitchHref({
+                    isHydrated,
+                    targetLocale: option.locale,
+                    fallbackHref: option.href,
+                    viewMode: commissionViewMode,
+                    searchQuery: activeQueryForHref,
+                    knownSectionIds: knownSectionIdSet,
+                    win,
+                  })
                   return (
                     <li key={option.locale} className="text-gray-700 dark:text-gray-200">
                       <a
