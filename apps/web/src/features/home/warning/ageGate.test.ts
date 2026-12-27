@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { homeUiStore } from '@features/home/store/homeUiStoreCore'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   AGE_CONFIRM_DURATION,
   AGE_GATE_SHIELD_HANDOFF_EVENT,
@@ -46,6 +46,16 @@ describe('ageGate decision and pre-hydration shield', () => {
     delete document.documentElement.dataset[AGE_GATE_SHOWN_TRACKED_ATTR]
     document.documentElement.className = ''
     mountShieldDom()
+  })
+
+  afterEach(() => {
+    homeUiStore.reset()
+    delete (window as unknown as Record<string, unknown>)[CONFIRMED_IN_MEMORY_FLAG]
+    delete document.documentElement.dataset.ageGateOpen
+    delete document.documentElement.dataset.ageGateInitial
+    delete document.documentElement.dataset[AGE_GATE_SHOWN_TRACKED_ATTR]
+    document.documentElement.className = ''
+    document.body.innerHTML = ''
   })
 
   it('validates age confirmation timestamps, expiry, Lighthouse bypass, and memory flag', () => {

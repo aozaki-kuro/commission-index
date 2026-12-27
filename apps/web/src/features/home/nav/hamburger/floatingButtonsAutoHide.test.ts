@@ -28,6 +28,8 @@ describe('floatingButtonsAutoHide', () => {
 
   beforeEach(() => {
     homeUiStore.reset()
+    delete document.documentElement.dataset.ageGateOpen
+    delete document.documentElement.dataset.ageGateInitial
     scrollY = 0
     triggerTop = 580
     pendingRafs = []
@@ -82,6 +84,8 @@ describe('floatingButtonsAutoHide', () => {
 
   afterEach(() => {
     homeUiStore.reset()
+    delete document.documentElement.dataset.ageGateOpen
+    delete document.documentElement.dataset.ageGateInitial
     restoreDescriptor(window, 'scrollY', originalScrollY)
     restoreDescriptor(window, 'innerHeight', originalInnerHeight)
     restoreDescriptor(document.documentElement, 'scrollHeight', originalScrollHeight)

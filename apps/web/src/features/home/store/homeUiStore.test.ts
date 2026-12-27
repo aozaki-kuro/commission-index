@@ -69,6 +69,13 @@ describe('homeUiStore', () => {
 
   afterEach(() => {
     homeUiStore.reset()
+    document.body.innerHTML = ''
+    document.documentElement.className = ''
+    document.documentElement.style.overflow = ''
+    document.body.style.overflow = ''
+    delete document.documentElement.dataset.ageGateOpen
+    delete document.documentElement.dataset.ageGateInitial
+    window.history.replaceState(null, '', '/')
   })
 
   it('keeps homeUiStoreCore 100% vanilla TS with zero React imports', () => {
