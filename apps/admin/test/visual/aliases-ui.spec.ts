@@ -272,3 +272,191 @@ test('alias suggestions, Missing filter, and multi-column layout fit cleanly at 
   expect(await measureKeywordGeometry()).toEqual(keywordBefore)
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1280)
 })
+
+async function expectToolbarLayoutHealthy(
+  page: import('@playwright/test').Page,
+  panelId: string,
+  viewportWidth: number,
+  expectFullWidthSearch: boolean,
+) {
+  const result = await page.locator(`#${panelId} form > div`).first().evaluate((toolbar, { expectFullWidth }) => {
+    const toolbarRect = toolbar.getBoundingClientRect()
+    const style = window.getComputedStyle(toolbar)
+    const innerWidth = toolbarRect.width - Number.parseFloat(style.paddingLeft) - Number.parseFloat(style.paddingRight)
+
+    const search = toolbar.querySelector<HTMLInputElement>('input[type="search"]')!
+    const segmented = toolbar.querySelector<HTMLElement>('[role="group"][aria-label="Filter entries"]')!
+    const count = toolbar.querySelector<HTMLElement>('[aria-live="polite"]')!
+    const actionButtons = [
+      ...toolbar.querySelectorAll<HTMLButtonElement>('button'),
+    ].filter(button => !segmented.contains(button))
+    const segmentedButtons = [
+      ...segmented.querySelectorAll<HTMLButtonElement>('button'),
+    ]
+
+    const items = [
+      { name: 'search', el: search },
+      { name: 'segmented', el: segmented },
+      { name: 'count', el: count },
+      ...actionButtons.map(el => ({ name: el.textContent?.trim() || 'button', el })),
+    ].map(({ name, el }) => {
+      const r = el.getBoundingClientRect()
+      return {
+        name,
+        left: r.left,
+        right: r.right,
+        top: r.top,
+        bottom: r.bottom,
+        width: r.width,
+        height: r.height,
+      }
+    })
+
+    const overlaps: string[] = []
+    for (let i = 0; i < items.length; i += 1) {
+      for (let j = i + 1; j < items.length; j += 1) {
+        const a = items[i]!
+        const b = items[j]!
+        const separated = a.right <= b.left + 1 || b.right <= a.left + 1 || a.bottom <= b.top + 1 || b.bottom <= a.top + 1
+        if (!separated) {
+          overlaps.push(`${a.name} overlaps ${b.name}`)
+        }
+      }
+    }
+
+    const outOfBounds = items
+      .filter(item => item.left < toolbarRect.left - 1 || item.right > toolbarRect.right + 1 || item.top < toolbarRect.top - 1 || item.bottom > toolbarRect.bottom + 1)
+      .map(item => item.name)
+
+    const segmentedRect = segmented.getBoundingClientRect()
+    const segmentedOutOfBounds = segmentedButtons
+      .filter((button) => {
+        const r = button.getBoundingClientRect()
+        return r.left < segmentedRect.left - 1 || r.right > segmentedRect.right + 1 || r.top < segmentedRect.top - 1 || r.bottom > segmentedRect.bottom + 1
+      })
+      .map(button => button.textContent?.trim() || 'button')
+
+    const clippedButtons = [
+      ...segmentedButtons,
+      ...actionButtons,
+    ]
+      .filter(button => button.scrollWidth > button.clientWidth + 1)
+      .map(button => button.textContent?.trim() || 'button')
+
+    const searchWidth = search.getBoundingClientRect().width
+    return {
+      clippedButtons,
+      expectFullWidth,
+      innerWidth: Math.round(innerWidth * 10) / 10,
+      outOfBounds,
+      overlaps,
+      searchWidth: Math.round(searchWidth * 10) / 10,
+      segmentedOutOfBounds,
+    }
+  }, { expectFullWidth: expectFullWidthSearch })
+
+  expect(result.overlaps).toEqual([])
+  expect(result.outOfBounds).toEqual([])
+  expect(result.segmentedOutOfBounds).toEqual([])
+  expect(result.clippedButtons).toEqual([])
+  if (expectFullWidthSearch) {
+    expect(result.searchWidth).toBeGreaterThanOrEqual(result.innerWidth - 2)
+  }
+  else {
+    expect(result.searchWidth).toBeGreaterThanOrEqual(200)
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewportWidth)
+}
+
+test.describe('alias toolbar layout on touch mobile and narrow desktop', () => {
+  test.use({
+    hasTouch: true,
+    viewport: { width: 390, height: 844 },
+  })
+
+  test('keeps filter input full-width and controls non-overlapping across all tabs at 390px and 320px', async ({ page }) => {
+    const payload: AdminAliasesData = {
+      characterAliases: [
+        {
+          characterName: 'Ak*shi Myu',
+          aliases: ['明石繆'],
+          commissionCount: 3,
+        },
+        { characterName: 'AZKi', aliases: [], commissionCount: 14 },
+      ],
+      creatorAliases: [
+        {
+          creatorName: 'U枝Z狼',
+          aliases: ['Uedazirou'],
+          commissionCount: 1,
+        },
+        { creatorName: '七市', aliases: [], commissionCount: 2 },
+      ],
+      keywordAliases: [
+        {
+          baseKeyword: 'Aitsuki Nakuru',
+          aliases: ['藍月なくる'],
+          commissionCount: 3,
+        },
+        { baseKeyword: 'Hoshimachi Suisei', aliases: [], commissionCount: 4 },
+      ],
+    }
+
+    await mockAdminApi(page, {
+      aliases: () => payload,
+    })
+    await page.goto('/aliases')
+    await expect(page.getByLabel('Ak*shi Myu aliases', { exact: true })).toBeVisible()
+
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 844 })
+      await page.getByRole('tab', { name: 'Character' }).click()
+      await expectToolbarLayoutHealthy(page, 'aliases-panel-character', width, true)
+
+      await page.getByRole('tab', { name: 'Creator' }).click()
+      await expectToolbarLayoutHealthy(page, 'aliases-panel-creator', width, true)
+
+      await page.getByRole('tab', { name: 'Keyword' }).click()
+      await expectToolbarLayoutHealthy(page, 'aliases-panel-keyword', width, true)
+    }
+  })
+})
+
+test('alias toolbar stays uncrushed at narrow desktop width (1024px) across all tabs', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 900 })
+  const payload: AdminAliasesData = {
+    characterAliases: [
+      {
+        characterName: 'Ak*shi Myu',
+        aliases: ['明石繆'],
+        commissionCount: 3,
+      },
+    ],
+    creatorAliases: [
+      {
+        creatorName: 'U枝Z狼',
+        aliases: ['Uedazirou'],
+        commissionCount: 1,
+      },
+    ],
+    keywordAliases: [
+      {
+        baseKeyword: 'Aitsuki Nakuru',
+        aliases: ['藍月なくる'],
+        commissionCount: 3,
+      },
+    ],
+  }
+
+  await mockAdminApi(page, {
+    aliases: () => payload,
+  })
+  await page.goto('/aliases')
+  await expect(page.getByLabel('Ak*shi Myu aliases', { exact: true })).toBeVisible()
+
+  await expectToolbarLayoutHealthy(page, 'aliases-panel-character', 1024, false)
+  await page.getByRole('tab', { name: 'Creator' }).click()
+  await expectToolbarLayoutHealthy(page, 'aliases-panel-creator', 1024, false)
+  await page.getByRole('tab', { name: 'Keyword' }).click()
+  await expectToolbarLayoutHealthy(page, 'aliases-panel-keyword', 1024, false)
+})

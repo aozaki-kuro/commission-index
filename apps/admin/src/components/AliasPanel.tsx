@@ -345,7 +345,7 @@ export function AliasPanel({
       <h2 className="sr-only">{title}</h2>
 
       <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2.5 rounded-t-xl border-b border-gray-200/80 bg-white/85 px-4 py-3 backdrop-blur-xl sm:px-6 dark:border-gray-800 dark:bg-card/85">
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+        <div className="flex w-full max-w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto">
           <SearchInput
             id={`${id}-filter`}
             label={`Filter ${title.toLowerCase()}`}
@@ -353,50 +353,52 @@ export function AliasPanel({
             onValueChange={setQuery}
             disabled={isLoading || isUnavailable}
             placeholder={`Filter ${columnHeader.toLowerCase()} or alias`}
-            className="min-w-0 sm:w-56"
+            className="w-full min-w-0 sm:w-56"
           />
-          <div
-            role="group"
-            aria-label="Filter entries"
-            className={cn(tabsListVariants({ variant: 'segmented' }), 'flex-wrap')}
-          >
-            <button
-              type="button"
-              aria-pressed={!missingOnly}
-              data-active={!missingOnly
-                ? ''
-                : undefined}
-              disabled={isLoading || isUnavailable}
-              onClick={() => setMissingOnly(false)}
-              className={tabsTriggerVariants({ variant: 'segmented', size: 'sm' })}
+          <div className="flex w-full flex-wrap items-center justify-between gap-2 sm:w-auto sm:justify-start">
+            <div
+              role="group"
+              aria-label="Filter entries"
+              className={cn(tabsListVariants({ variant: 'segmented' }), 'flex-wrap')}
             >
-              All
-            </button>
-            <button
-              type="button"
-              aria-pressed={missingOnly}
-              data-active={missingOnly
-                ? ''
-                : undefined}
-              disabled={isLoading || isUnavailable}
-              onClick={() => setMissingOnly(true)}
-              className={cn(tabsTriggerVariants({ variant: 'segmented', size: 'sm' }), 'tabular-nums')}
-            >
-              {isLoading || isUnavailable
-                ? 'Missing'
-                : `Missing (${missingBaselineCount})`}
-            </button>
+              <button
+                type="button"
+                aria-pressed={!missingOnly}
+                data-active={!missingOnly
+                  ? ''
+                  : undefined}
+                disabled={isLoading || isUnavailable}
+                onClick={() => setMissingOnly(false)}
+                className={tabsTriggerVariants({ variant: 'segmented', size: 'sm' })}
+              >
+                All
+              </button>
+              <button
+                type="button"
+                aria-pressed={missingOnly}
+                data-active={missingOnly
+                  ? ''
+                  : undefined}
+                disabled={isLoading || isUnavailable}
+                onClick={() => setMissingOnly(true)}
+                className={cn(tabsTriggerVariants({ variant: 'segmented', size: 'sm' }), 'tabular-nums')}
+              >
+                {isLoading || isUnavailable
+                  ? 'Missing'
+                  : `Missing (${missingBaselineCount})`}
+              </button>
+            </div>
+            <span className="tabular-nums text-caption text-gray-500 dark:text-gray-400" aria-live="polite">
+              {changedRows.length > 0
+                ? `${changedRows.length} unsaved`
+                : isLoading || isUnavailable
+                  ? '— entries'
+                  : `${visibleRows.length} of ${rows.length} entries`}
+            </span>
           </div>
-          <span className="tabular-nums text-caption text-gray-500 dark:text-gray-400" aria-live="polite">
-            {changedRows.length > 0
-              ? `${changedRows.length} unsaved`
-              : isLoading || isUnavailable
-                ? '— entries'
-                : `${visibleRows.length} of ${rows.length} entries`}
-          </span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex w-full max-w-full flex-wrap items-center gap-2 sm:w-auto">
           {suggestionKind && (
             <Button
               ref={suggestMissingButtonRef}
@@ -414,15 +416,18 @@ export function AliasPanel({
                 setBatchDialogOpen(true)
               }}
               disabled={pending || isLoading || isUnavailable || missingDraftRows.length === 0}
-              className="tabular-nums"
+              className="grow tabular-nums sm:grow-0"
             >
               <IconSparkles className="size-4 shrink-0" stroke={1.8} aria-hidden="true" />
               <span>{`Suggest missing (${missingDraftRows.length})`}</span>
             </Button>
           )}
-          <fieldset disabled={pending || isLoading || isUnavailable || changedRows.length === 0} className="min-w-0">
-            <SubmitButton>{saveLabel}</SubmitButton>
-          </fieldset>
+          <SubmitButton
+            disabled={pending || isLoading || isUnavailable || changedRows.length === 0}
+            className="grow sm:grow-0"
+          >
+            {saveLabel}
+          </SubmitButton>
         </div>
       </div>
 
