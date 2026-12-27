@@ -324,6 +324,19 @@ catch {
         byDateLabel={messages.controls.byDate}
         knownSectionIds={knownSectionIds}
       />
+      {/* Stream desktop sidebars ahead of the listing (~4 KB brotli) so left/right rails paint
+          atomically on Frame 0 with the center column instead of popping in after 400 KB of HTML. */}
+      <DesktopSidebarNav
+        locale={resolvedLocale}
+        viewMode={resolvedViewMode}
+        localeOptions={localeOptions}
+        localeSwitcherLabel={messages.localeSwitcherLabel}
+        controls={messages.controls}
+        activeNavItems={activeCharacterNavItems}
+        archivedNavItems={archivedCharacterNavItems}
+        monthNavItems={payload.monthNavItems}
+        emptySectionIds={emptySectionIds}
+      />
       {/* Exclude both the listing and sibling Footer from scroll anchoring: disabling it only on the listing
           lets Chrome anchor to Footer when archived expands or search clears, jumping the viewport to the bottom. */}
       <div data-home-scroll-restore-shell="true" class="[overflow-anchor:none]">
@@ -566,6 +579,41 @@ catch {
           window.addEventListener('home:archived-show-request', onPreHydrationArchivedShow)
           window.addEventListener('home:archived-collapse-request', onPreHydrationArchivedCollapse)
 
+          // Update button DOM to recorded state immediately (safe for both prior-session and new votes).
+          const markInterestButtonRecordedDom = (button) => {
+            button.disabled = true
+            button.setAttribute('aria-pressed', 'true')
+            delete button.dataset.linkStyle
+            const recordedTitle = button.dataset.commissionInterestRecordedTitle
+            if (recordedTitle) {
+              button.title = recordedTitle
+            }
+            const recordedLabel = button.dataset.commissionInterestRecordedLabel
+            const labelEl = button.querySelector('[data-commission-interest-label]')
+            if (recordedLabel && labelEl) {
+              labelEl.textContent = recordedLabel
+            }
+            button.querySelector('[data-commission-interest-icon="default"]')?.classList.add('hidden')
+            button.querySelector('[data-commission-interest-icon="recorded"]')?.classList.remove('hidden')
+          }
+
+          // Sync returning voters' recorded interest buttons before paint without waking React.
+          try {
+            if (window.localStorage.length > 0) {
+              for (const button of root.querySelectorAll('[data-commission-interest-key]')) {
+                if (!(button instanceof HTMLButtonElement) || button.disabled)
+                  continue
+                const publicId = button.dataset.commissionInterestKey?.trim()
+                if (publicId && window.localStorage.getItem(`commission-index:unpublished-interest:${publicId}`) === '1') {
+                  markInterestButtonRecordedDom(button)
+                }
+              }
+            }
+          }
+          catch {
+            // Ignore restricted or blocked localStorage access.
+          }
+
           // Capture pre-hydration interest votes and archived-expand clicks before React hydrates the list.
           root.addEventListener('click', (event) => {
             if (root.dataset.commissionListHydrated === 'true')
@@ -606,21 +654,7 @@ catch {
                   }
                 }
 
-                // Update button DOM to recorded state immediately (safe for both prior-session and new votes).
-                interestButton.disabled = true
-                interestButton.setAttribute('aria-pressed', 'true')
-                delete interestButton.dataset.linkStyle
-                const recordedTitle = interestButton.dataset.commissionInterestRecordedTitle
-                if (recordedTitle) {
-                  interestButton.title = recordedTitle
-                }
-                const recordedLabel = interestButton.dataset.commissionInterestRecordedLabel
-                const labelEl = interestButton.querySelector('[data-commission-interest-label]')
-                if (recordedLabel && labelEl) {
-                  labelEl.textContent = recordedLabel
-                }
-                interestButton.querySelector('[data-commission-interest-icon="default"]')?.classList.add('hidden')
-                interestButton.querySelector('[data-commission-interest-icon="recorded"]')?.classList.remove('hidden')
+                markInterestButtonRecordedDom(interestButton)
 
                 // Persist and mark pending analytics ONLY for genuinely NEW votes; prior-session votes
                 // already in localStorage stay silently recorded with zero duplicate analytics.
@@ -642,8 +676,8 @@ catch {
         <span id="home-scroll-restore-ready" hidden></span>
         <HomeClientScript />
       </div>
-      {/* Stream fixed-position navigation shells after the listing so #--------Commissions--------
-          and the first commission cards arrive ~43 KB earlier in the initial HTML stream. */}
+      {/* Keep the closed mobile floating drawer after the listing so #--------Commissions--------
+          and the first commission cards stay as early as possible in the mobile HTML stream. */}
       <MobileHamburgerMenu
         activeNavItems={activeCharacterNavItems}
         archivedNavItems={archivedCharacterNavItems}
@@ -653,17 +687,6 @@ catch {
         viewMode={resolvedViewMode}
         localeOptions={localeOptions}
         localeSwitcherLabel={messages.localeSwitcherLabel}
-        emptySectionIds={emptySectionIds}
-      />
-      <DesktopSidebarNav
-        locale={resolvedLocale}
-        viewMode={resolvedViewMode}
-        localeOptions={localeOptions}
-        localeSwitcherLabel={messages.localeSwitcherLabel}
-        controls={messages.controls}
-        activeNavItems={activeCharacterNavItems}
-        archivedNavItems={archivedCharacterNavItems}
-        monthNavItems={payload.monthNavItems}
         emptySectionIds={emptySectionIds}
       />
     </div>

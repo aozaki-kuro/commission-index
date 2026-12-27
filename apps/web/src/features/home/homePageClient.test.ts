@@ -1,7 +1,10 @@
 // @vitest-environment jsdom
+import { ARCHIVED_CHARACTERS_SHOW_REQUEST_EVENT } from '@features/home/commission/archivedCharactersState'
+import { HOME_LOCALE_SWITCHED_EVENT } from '@features/home/events'
 import { COMMISSION_LIST_RETRY_EVENT } from '@features/home/listing/listingContracts'
 import { homeUiStore } from '@features/home/store/homeUiStoreCore'
 import { getHomeNavigationTransaction, resetHomeNavigationTransaction } from '@lib/navigation/homeNavigationTransaction'
+import { OPEN_COMMISSION_SEARCH_PANEL_EVENT } from '@lib/navigation/jumpToCommissionSearch'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mountHomePageClient } from './homePageClient'
 
@@ -528,7 +531,7 @@ describe('mountHomePageClient', () => {
     cleanupSecond()
   })
 
-  it('defers default idle list hydration until window load, cancels pending idle cleanly, and hydrates immediately on initial ?q=', async () => {
+  it('skips automatic idle list hydration by default even after window load, and wakes on pointer, key, locale, archived, search, or initial ?q= intent', async () => {
     document.body.innerHTML = `
       <div id="home-controls"><button id="early-btn" type="button">Nav</button></div>
       <div id="--------Commissions--------" data-catalog-version="v1"></div>
@@ -541,76 +544,72 @@ describe('mountHomePageClient', () => {
     }
     const origRequestIdle = idleWindow.requestIdleCallback
     const origCancelIdle = idleWindow.cancelIdleCallback
-    let pendingIdleCb: (() => void) | null = null
-    const requestIdleMock = vi.fn((cb: () => void) => {
-      pendingIdleCb = cb
-      return 42
-    })
-    const cancelIdleMock = vi.fn(() => {
-      pendingIdleCb = null
-    })
+    const requestIdleMock = vi.fn(() => 42)
+    const cancelIdleMock = vi.fn()
     idleWindow.requestIdleCallback = requestIdleMock
     idleWindow.cancelIdleCallback = cancelIdleMock
 
     try {
-      // 1. Waits for window load, then schedules idle callback without running it synchronously.
+      // 1. Even after window.load (and when readyState is complete), list hydration never auto-runs.
       const cleanup = mountHomePageClient({ deps })
+      window.dispatchEvent(new Event('load'))
+      await new Promise(resolve => setTimeout(resolve, 60))
       expect(requestIdleMock).not.toHaveBeenCalled()
       expect(deps.loadCommissionListHydration).not.toHaveBeenCalled()
-
-      window.dispatchEvent(new Event('load'))
-      expect(requestIdleMock).toHaveBeenCalledOnce()
-      expect(deps.loadCommissionListHydration).not.toHaveBeenCalled()
-
-      // Cleanup after load but before idle callback cancels handle 42 and never hydrates.
       cleanup()
-      expect(cancelIdleMock).toHaveBeenCalledWith(42)
-      expect(deps.loadCommissionListHydration).not.toHaveBeenCalled()
 
-      // 2. Cleanup before load removes the load listener so later load never schedules idle.
-      requestIdleMock.mockClear()
-      cancelIdleMock.mockClear()
-      const cleanupBeforeLoad = mountHomePageClient({ deps })
-      cleanupBeforeLoad()
-      window.dispatchEvent(new Event('load'))
+      readyStateSpy.mockReturnValue('complete')
+      const cleanupComplete = mountHomePageClient({ deps })
+      await new Promise(resolve => setTimeout(resolve, 60))
       expect(requestIdleMock).not.toHaveBeenCalled()
       expect(deps.loadCommissionListHydration).not.toHaveBeenCalled()
+      cleanupComplete()
 
-      // 3. Early interaction after load cancels pending idle handle 42 and hydrates once.
-      const cleanupEarly = mountHomePageClient({ deps })
-      window.dispatchEvent(new Event('load'))
-      expect(requestIdleMock).toHaveBeenCalledOnce()
+      // 2. Early pointer interaction wakes list hydration once.
+      const cleanupPointer = mountHomePageClient({ deps })
       document.getElementById('early-btn')!.dispatchEvent(new Event('pointerdown', { bubbles: true }))
-      expect(cancelIdleMock).toHaveBeenCalledWith(42)
-      await vi.waitFor(() => {
-        expect(order).toContain('listHydration')
-      })
+      await vi.waitFor(() => expect(order).toContain('listHydration'))
       expect(deps.loadCommissionListHydration).toHaveBeenCalledOnce()
-      cleanupEarly()
+      cleanupPointer()
 
-      // 4. Non-empty initial ?q= bypasses load/idle delay and hydrates immediately.
-      requestIdleMock.mockClear()
+      // 3. Global search shortcut wakes list hydration.
+      deps.loadCommissionListHydration.mockClear()
+      const cleanupKey = mountHomePageClient({ deps })
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, bubbles: true }))
+      await vi.waitFor(() => expect(deps.loadCommissionListHydration).toHaveBeenCalledOnce())
+      cleanupKey()
+
+      // 4. Locale switch event wakes list hydration.
+      deps.loadCommissionListHydration.mockClear()
+      const cleanupLocale = mountHomePageClient({ deps })
+      window.dispatchEvent(new CustomEvent(HOME_LOCALE_SWITCHED_EVENT, {
+        detail: { locale: 'ja' },
+      }))
+      await vi.waitFor(() => expect(deps.loadCommissionListHydration).toHaveBeenCalledOnce())
+      cleanupLocale()
+
+      // 5. Archived show request wakes list hydration.
+      deps.loadCommissionListHydration.mockClear()
+      const cleanupArchived = mountHomePageClient({ deps })
+      window.dispatchEvent(new Event(ARCHIVED_CHARACTERS_SHOW_REQUEST_EVENT))
+      await vi.waitFor(() => expect(deps.loadCommissionListHydration).toHaveBeenCalledOnce())
+      cleanupArchived()
+
+      // 6. Search panel open event wakes list hydration.
+      deps.loadCommissionListHydration.mockClear()
+      const cleanupSearchEvent = mountHomePageClient({ deps })
+      window.dispatchEvent(new Event(OPEN_COMMISSION_SEARCH_PANEL_EVENT))
+      await vi.waitFor(() => expect(deps.loadCommissionListHydration).toHaveBeenCalledOnce())
+      cleanupSearchEvent()
+
+      // 7. Non-empty initial ?q= wakes list hydration immediately.
       deps.loadCommissionListHydration.mockClear()
       window.history.replaceState(null, '', '/?q=Lucia')
       const cleanupQuery = mountHomePageClient({ deps })
       expect(requestIdleMock).not.toHaveBeenCalled()
-      await vi.waitFor(() => {
-        expect(deps.loadCommissionListHydration).toHaveBeenCalledOnce()
-      })
+      await vi.waitFor(() => expect(deps.loadCommissionListHydration).toHaveBeenCalledOnce())
       cleanupQuery()
       window.history.replaceState(null, '', '/')
-
-      // 5. When document.readyState is already 'complete', idle scheduling starts immediately.
-      requestIdleMock.mockClear()
-      deps.loadCommissionListHydration.mockClear()
-      readyStateSpy.mockReturnValue('complete')
-      const cleanupComplete = mountHomePageClient({ deps })
-      expect(requestIdleMock).toHaveBeenCalledOnce()
-      pendingIdleCb!()
-      await vi.waitFor(() => {
-        expect(deps.loadCommissionListHydration).toHaveBeenCalledOnce()
-      })
-      cleanupComplete()
     }
     finally {
       idleWindow.requestIdleCallback = origRequestIdle

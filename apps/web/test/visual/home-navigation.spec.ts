@@ -522,6 +522,12 @@ test.describe('age gate first-visit handoff', () => {
       locale: 'en-US',
     })
     const page = await context.newPage()
+    const unexpectedRequests: string[] = []
+    page.on('request', (request) => {
+      if (/SearchSpotlightIsland|home-display-catalog/i.test(request.url())) {
+        unexpectedRequests.push(request.url())
+      }
+    })
 
     try {
       await page.addInitScript(() => {
@@ -647,6 +653,7 @@ test.describe('age gate first-visit handoff', () => {
       await expect(page.locator('[data-age-gate-root]')).toHaveCount(0)
       expect(await page.evaluate(() => document.documentElement.dataset.ageGateAdopted ?? null)).toBeNull()
       expect(await page.evaluate(() => document.documentElement.dataset.ageGateOpen ?? null)).toBe('false')
+      expect(unexpectedRequests).toEqual([])
     }
     finally {
       await context.close()

@@ -17,11 +17,18 @@ const MOBILE_MEDIA_QUERY = '(max-width: 63.999rem)'
 const LCP_READY_TIMEOUT_MS = 4500
 const IDLE_SLICE_TIMEOUT_MS = 1200
 const IDLE_FALLBACK_DELAY_MS = 80
+const SCROLL_IDLE_DEBOUNCE_MS = 140
 const AGE_GATE_STORAGE_KEY = 'hasConfirmedAge'
 const AGE_GATE_MEMORY_FLAG = '__ageConfirmedInMemory'
+const AGE_GATE_STATE_EVENT = 'age-gate-state-change'
+const AGE_GATE_PANEL_SELECTOR = '[data-age-gate-panel]'
 const AGE_GATE_CONFIRM_DURATION_MS = 30 * 24 * 60 * 60 * 1000
 const LIGHTHOUSE_UA_TOKEN = 'lighthouse'
 const OPEN_SEARCH_PANEL_EVENT = 'commission:open-search-panel'
+const ARCHIVED_STATE_CHANGE_EVENT = 'home:archived-state-change'
+const VIEW_MODE_CHANGE_EVENT = 'commission-view-mode-change'
+const LOCALE_SWITCHED_EVENT = 'home:locale-switched'
+const SEARCH_ACTIVE_CHANGE_EVENT = 'home:search-active-change'
 
 let firstScreenReadyPromise: Promise<void> | null = null
 const idleQueue: Array<() => void> = []
@@ -205,10 +212,6 @@ function isAgeGateCurrentlyOpen(): boolean {
   return ds.ageGateInitial === 'open' || ds.ageGateOpen === 'true'
 }
 
-function runHydration(load: Parameters<ClientDirective>[0]): void {
-  void load().then(hydrate => hydrate())
-}
-
 function bindMediaGate(query: string, onActive: () => void): void {
   const mql = window.matchMedia(query)
   if (mql.matches) {
@@ -228,7 +231,15 @@ const homeClientDirective: ClientDirective = (load, options, el) => {
     ? options.value
     : '') as HomeClientDirectiveTarget
   let hydrated = false
+  let loadPromise: ReturnType<typeof load> | null = null
   const cleanups: Array<() => void> = []
+
+  const preloadOnce = () => {
+    if (!loadPromise) {
+      loadPromise = load()
+    }
+    return loadPromise
+  }
 
   const hydrateOnce = () => {
     if (hydrated)
@@ -237,7 +248,7 @@ const homeClientDirective: ClientDirective = (load, options, el) => {
     while (cleanups.length > 0) {
       cleanups.pop()?.()
     }
-    runHydration(load)
+    void preloadOnce().then(hydrate => hydrate())
   }
 
   const addListener = <T extends EventTarget>(
@@ -284,8 +295,8 @@ const homeClientDirective: ClientDirective = (load, options, el) => {
       return
     }
 
-    // Frame-0 static shield + home-critical handle Confirm/Leave clicks immediately; wake React
-    // AlertDialog on first Tab (focus trap) or post-LCP idle ONLY while the gate is still open.
+    // Frame-0 static shield owns instant first paint while Base UI AgeGateDialog adopts before
+    // Confirm is clicked (pointerover / focusin / Tab / post-LCP idle) to drive data-ending-style.
     const onTabKeyDown = (event: Event) => {
       if ((event as KeyboardEvent).key !== 'Tab')
         return
@@ -295,10 +306,92 @@ const homeClientDirective: ClientDirective = (load, options, el) => {
       }
       hydrateOnce()
     }
+    const onAgeGateInteraction = (event: Event) => {
+      if (!isAgeGateCurrentlyOpen()) {
+        document.removeEventListener('pointerover', onAgeGateInteraction, true)
+        document.removeEventListener('focusin', onAgeGateInteraction, true)
+        return
+      }
+      if (event.target instanceof Element && event.target.closest(AGE_GATE_PANEL_SELECTOR)) {
+        hydrateOnce()
+      }
+    }
     addListener(document, 'keydown', onTabKeyDown, true)
+    addListener(document, 'pointerover', onAgeGateInteraction, true)
+    addListener(document, 'focusin', onAgeGateInteraction, true)
 
     scheduleAfterFirstScreen(isAgeGateCurrentlyOpen)
     return
+  }
+
+  const bindUserScrollWake = () => {
+    let scrollIdleTimer: number | null = null
+    let scrollCommitScheduled = false
+    let scrolledWhileGateOpen = false
+
+    const clearScrollIdleTimer = () => {
+      if (scrollIdleTimer !== null) {
+        window.clearTimeout(scrollIdleTimer)
+        scrollIdleTimer = null
+      }
+    }
+
+    const commitScrollHydration = () => {
+      if (hydrated || scrollCommitScheduled || isAgeGateCurrentlyOpen())
+        return
+      scrollCommitScheduled = true
+      clearScrollIdleTimer()
+      window.removeEventListener('scroll', onScroll)
+      window.removeEventListener('scrollend', commitScrollHydration)
+      window.removeEventListener(AGE_GATE_STATE_EVENT, onGateStateChange)
+      scheduleAfterFirstScreen()
+    }
+
+    function onScroll() {
+      // Ignore programmatic scrollTo() fired by inline pre-paint scripts while HTML is still parsing;
+      // the post-DOMContentLoaded scrollY check below hydrates deep-scroll restores after LCP paints.
+      if (document.readyState === 'loading' || hydrated || scrollCommitScheduled)
+        return
+      if (isAgeGateCurrentlyOpen()) {
+        scrolledWhileGateOpen = true
+        return
+      }
+      // Prefetch module bytes immediately during scroll with zero DOM work, then defer hydrateRoot
+      // until scroll goes idle so active wheel/touch scrolling stays jank-free.
+      void preloadOnce()
+      clearScrollIdleTimer()
+      scrollIdleTimer = window.setTimeout(commitScrollHydration, SCROLL_IDLE_DEBOUNCE_MS)
+    }
+
+    function onGateStateChange(event: Event) {
+      if (hydrated || scrollCommitScheduled)
+        return
+      const detail = (event as CustomEvent<{ open?: boolean } | undefined>).detail
+      if (detail?.open === true || isAgeGateCurrentlyOpen())
+        return
+      if (scrolledWhileGateOpen || window.scrollY > 0) {
+        commitScrollHydration()
+      }
+    }
+
+    addListener(window, 'scroll', onScroll, { passive: true })
+    addListener(window, 'scrollend', commitScrollHydration, { passive: true })
+    addListener(window, AGE_GATE_STATE_EVENT, onGateStateChange)
+    cleanups.push(clearScrollIdleTimer)
+
+    const checkDeepScroll = () => {
+      if (hydrated || scrollCommitScheduled)
+        return
+      if (window.scrollY > 0 && !isAgeGateCurrentlyOpen()) {
+        commitScrollHydration()
+      }
+    }
+    if (document.readyState === 'loading') {
+      addListener(document, 'DOMContentLoaded', checkDeepScroll, { once: true })
+    }
+    else {
+      checkDeepScroll()
+    }
   }
 
   if (target === 'desktop-sidebar') {
@@ -307,8 +400,12 @@ const homeClientDirective: ClientDirective = (load, options, el) => {
       addListener(el, 'pointerdown', hydrateOnce, { capture: true, once: true })
       addListener(el, 'focusin', hydrateOnce, { capture: true, once: true })
       addListener(el, 'click', hydrateOnce, { capture: true, once: true })
-      addListener(window, 'scroll', hydrateOnce, { passive: true, once: true })
-      scheduleAfterFirstScreen()
+      addListener(window, ARCHIVED_STATE_CHANGE_EVENT, hydrateOnce, { once: true })
+      addListener(window, VIEW_MODE_CHANGE_EVENT, hydrateOnce, { once: true })
+      addListener(window, LOCALE_SWITCHED_EVENT, hydrateOnce, { once: true })
+      addListener(window, SEARCH_ACTIVE_CHANGE_EVENT, hydrateOnce, { once: true })
+      addListener(window, 'popstate', hydrateOnce, { once: true })
+      bindUserScrollWake()
     })
     return
   }
@@ -329,10 +426,14 @@ const homeClientDirective: ClientDirective = (load, options, el) => {
         }
       }
       addListener(document, 'pointerdown', onMobileTrigger, true)
+      addListener(document, 'touchstart', onMobileTrigger, { capture: true, passive: true })
       addListener(document, 'click', onMobileTrigger, true)
       addListener(document, 'focusin', onMobileTrigger, true)
-      addListener(window, 'scroll', hydrateOnce, { passive: true, once: true })
-      scheduleAfterFirstScreen()
+      addListener(window, VIEW_MODE_CHANGE_EVENT, hydrateOnce, { once: true })
+      addListener(window, LOCALE_SWITCHED_EVENT, hydrateOnce, { once: true })
+      addListener(window, SEARCH_ACTIVE_CHANGE_EVENT, hydrateOnce, { once: true })
+      addListener(window, 'popstate', hydrateOnce, { once: true })
+      bindUserScrollWake()
     })
     return
   }
@@ -340,9 +441,12 @@ const homeClientDirective: ClientDirective = (load, options, el) => {
   if (target === 'mobile-tabs') {
     bindMediaGate(MOBILE_MEDIA_QUERY, () => {
       addListener(el, 'pointerdown', hydrateOnce, { capture: true, once: true })
+      addListener(el, 'touchstart', hydrateOnce, { capture: true, passive: true })
       addListener(el, 'focusin', hydrateOnce, { capture: true, once: true })
       addListener(el, 'click', hydrateOnce, { capture: true, once: true })
-      scheduleAfterFirstScreen()
+      addListener(window, VIEW_MODE_CHANGE_EVENT, hydrateOnce, { once: true })
+      addListener(window, LOCALE_SWITCHED_EVENT, hydrateOnce, { once: true })
+      addListener(window, 'popstate', hydrateOnce, { once: true })
     })
     return
   }
@@ -354,9 +458,11 @@ const homeClientDirective: ClientDirective = (load, options, el) => {
     }
     addListener(el, 'pointerover', hydrateOnce, { capture: true, once: true })
     addListener(el, 'pointerdown', hydrateOnce, { capture: true, once: true })
+    addListener(el, 'touchstart', hydrateOnce, { capture: true, passive: true })
     addListener(el, 'focusin', hydrateOnce, { capture: true, once: true })
     addListener(el, 'click', hydrateOnce, { capture: true, once: true })
     addListener(window, OPEN_SEARCH_PANEL_EVENT, hydrateOnce, { once: true })
+    addListener(window, LOCALE_SWITCHED_EVENT, hydrateOnce, { once: true })
     addListener(window, 'popstate', () => {
       if (hasInitialSearchIntent()) {
         hydrateOnce()
@@ -369,6 +475,7 @@ const homeClientDirective: ClientDirective = (load, options, el) => {
       }
     }
     addListener(document, 'pointerdown', onDocTrigger, true)
+    addListener(document, 'touchstart', onDocTrigger, { capture: true, passive: true })
     addListener(document, 'click', onDocTrigger, true)
     addListener(document, 'keydown', (event) => {
       const keyEvent = event as KeyboardEvent
@@ -392,7 +499,6 @@ const homeClientDirective: ClientDirective = (load, options, el) => {
         hydrateOnce()
       }
     }, true)
-    scheduleAfterFirstScreen()
     return
   }
 

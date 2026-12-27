@@ -836,9 +836,7 @@ export function MobileNavCapsuleAndMenu({
 
   const rootOpacityClass = ageGateOpen
     ? 'invisible opacity-0'
-    : (isClient
-        ? 'opacity-100'
-        : '')
+    : 'opacity-100'
 
   return (
     <div

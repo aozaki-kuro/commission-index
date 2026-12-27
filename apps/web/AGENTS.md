@@ -41,25 +41,32 @@ the full catalog through `<astro-island props>`. Interactive shell islands run a
 `SearchSpotlightIsland` — using the custom `client:home` Astro directive (`src/lib/astro/homeClientDirective.ts`,
 registered via `addClientDirective` in `server/assetsPipelineAstro.ts`) instead of `client:idle`, paired with pure
 vanilla TS critical mounts (`HomeClientScript.astro` / `homePageClient.ts`) and `ImageCopyrightNotice` (lazy-mounted
-via `createRoot` on first `contextmenu`). `client:home` gates islands by viewport media query (`desktop-sidebar` on
-`>= 64rem`, `mobile-menu`/`mobile-tabs` on `< 64rem`), skips `AgeGateDialog` entirely when already confirmed (waking
-only on `storage` reset), wakes any island immediately on user interaction / scroll / `?q=` / pending pre-hydration
-intent, and otherwise staggers background hydration across separate `requestIdleCallback` slices strictly after the
-LCP priority image (`img[fetchpriority="high"]`) finishes loading and paints so React/Base UI chunks never contend
-with first paint or the hero artwork. Closed-modal / mobile-only CSS (`searchSpotlight.css`,
+via `createRoot` on first `contextmenu`). `client:home` gates islands by viewport media query (`desktop-sidebar` on `>= 64rem`, `mobile-menu`/`mobile-tabs` on
+`< 64rem`), skips `AgeGateDialog` entirely when already confirmed (waking only on cross-tab `storage` reset or
+race-gap invalidation), wakes `AgeGateDialog` on first visit via `pointerover`/`focusin` on `[data-age-gate-panel]`,
+`Tab`, or post-LCP idle so Base UI adopts before Confirm and owns `data-ending-style`, and wakes shell islands strictly
+on intent rather than post-LCP idle at `scrollY === 0` — user `scroll` after HTML parsing (ignored while the age gate
+is open, replayed on close if scrolled or `scrollY > 0`) prefetches `load()` immediately via `preloadOnce()` and
+commits hydration only once scrolling settles (`scrollend` or 140ms quiet timer, cancelled immediately by direct
+pointer/touch/focus/click reusing the warm promise), while deep-scroll restores (`scrollY > 0`) wait for the LCP
+priority image (`img[fetchpriority="high"]`) to load and `decode()` before hydrating in staggered `requestIdleCallback`
+slices. Closed-modal / mobile-only CSS (`searchSpotlight.css`,
 `mobileNavCapsuleAndMenu.css`) is imported via Vite `?inline` and injected synchronously on client hydration via
 `src/lib/dom/injectLazyStyle.ts` (leaving only `searchStrip.css` in SSR `<head>` so `<head>` stays inside TCP IW10),
 and offscreen commission cards (`data-offscreen-cv="true"`, everything after the first two `priority`/`eager` cards)
 plus `[data-archived-sections-placeholder="true"]` use `content-visibility: auto` so Frame 0 skips offscreen layout
 and never pulls unused offscreen font weights (such as `IBM Plex Sans 600`) ahead of the LCP image.
-`mountCommissionListHydration.ts` loads only via dynamic `import()` after the LCP priority image loads (or `window`
-`load` / bounded fallback, or immediately on early intent), fetches the exact immutable
+`mountCommissionListHydration.ts` loads only via dynamic `import()` on user intent (`pointer`/`touch`/`focus`/`click`/
+search shortcuts, `HOME_LOCALE_SWITCHED_EVENT`, archived expand/collapse, `OPEN_COMMISSION_SEARCH_PANEL_EVENT`,
+`popstate`, initial `?q=`, or pending pre-hydration state — zero automatic idle fetch or `hydrateRoot` on cold start),
+fetches the exact immutable
 `/catalog/home-display-catalog.<v>.json` matching `data-catalog-version` / `data-catalog-schema-version` (never mixing
 v2 catalog onto v1 HTML; on 404/offline it sets `data-commission-list-hydrated="failed"` and leaves SSR HTML untouched
 so real `<a href>` view links degrade cleanly to static navigation), snapshots pre-hydration DOM state
-(`[data-loaded]`, `data-archived-visibility`, early interest clicks), disposes vanilla `imageFadeIn` on takeover, and
-hydrates with `onRecoverableError` logging and zero `suppressHydrationWarning`. `astro.config.ts` splits React
-(`vendor-react`), Base UI/icon/utility packages (`vendor-ui`), and pure-TS critical boot modules (`home-critical`,
+(`[data-loaded]`, `data-archived-visibility`, early interest clicks, and returning-voter `localStorage` buttons synced
+pre-paint by `markInterestButtonRecordedDom` without `data-pending-interest`), disposes vanilla `imageFadeIn` on takeover,
+and wraps `hydrateRoot` in `startTransition` with `onRecoverableError` logging and zero `suppressHydrationWarning`. `astro.config.ts` splits React
+(`vendor-react`), Tabler icons (`vendor-icons`), Combobox / Floating UI positioning (`vendor-search-ui`), remaining Base UI/utility packages (`vendor-ui`), and pure-TS critical boot modules (`home-critical`,
 importing listing string constants only from `listing/listingConstants.ts` so `listingDisplayModel.ts` stays in the
 lazy hydration chunk, avoiding fragmented `<link rel="modulepreload">` requests) into dedicated chunks and sets
 `build.inlineStylesheets: 'always'` to eliminate render-blocking CSS requests. `BaseLayout.astro` emits the per-view LCP `<link rel="preload" as="image" ... fetchpriority="high">`
@@ -67,7 +74,7 @@ lazy hydration chunk, avoiding fragmented `<link rel="modulepreload">` requests)
 `<meta name="viewport">`, and disables `<Font preload={false} />` (keeping `@font-face` `font-display: swap` + Astro's
 metric-adjusted fallback faces so Chromium's `FontPreloadManager` never holds cold-start first paint for 120–170ms and
 cold visits/dev never stay stuck on Arial/Courier New). `server/assetsPipelineAstro.ts` (`server/modulePreload.ts`)
-injects `<link rel="modulepreload">` tags at build time (`astro:build:done`) only for external `/_astro/*.js` entry
+injects `<link rel="modulepreload">` tags at build time (`astro:build:done`) right after the early `<link rel="preload" as="image">` tag in `<head>` (falling back to before `</head>` when absent) only for external `/_astro/*.js` entry
 scripts and their static imports (never lazy `import(...)` / `__vite__mapDeps` chunks, so `vendor-react`, `vendor-ui`,
 `vendor-search`, full `homeLocale`, and list hydration never enter critical `<link rel="modulepreload">`).
 
@@ -139,12 +146,12 @@ scripts and their static imports (never lazy `import(...)` / `__vite__mapDeps` c
 - **Generated-data getters:** `data/cachedOutsideDev.ts` is the one "re-read in dev, cache in a build" wrapper; use it
   for a plain getter and keep bespoke caches (per-limit, path/mtime keyed) as they are.
 - **Deferred mounts:** `homePageClient.ts` mounts the critical pure-TS group statically and loads React list hydration
-  (`mountCommissionListHydration`) through dynamic `import()` at idle after `window` `load` (with a bounded fallback,
-  or immediately on early user intent, initial `?q=`, or pre-hydration state), so React/Base UI and the display catalog
-  stay out of the eager entry chunk and avoid contending with the LCP image during initial load (`DesktopSidebarNavIsland`,
-  `MobileNavCapsuleAndMenu` — which owns `mountFloatingButtonsAutoHide`, `MobileViewModeTabsIsland`, and
-  `SearchSpotlightIsland` hydrate directly via Astro `client:idle`). A teardown before a deferred chunk resolves skips
-  the mount. Do not import a deferred module statically from a critical one, or the chunk split is lost.
+  (`mountCommissionListHydration`) strictly on intent via dynamic `import()` (early pointer/touch/focus/click, search
+  shortcuts, `HOME_LOCALE_SWITCHED_EVENT`, archived requests, `OPEN_COMMISSION_SEARCH_PANEL_EVENT`, `popstate`, initial
+  `?q=`, or pending pre-hydration state — zero automatic idle fetch or `hydrateRoot` on cold start; `DesktopSidebarNavIsland`,
+  `MobileNavCapsuleAndMenu`, `MobileViewModeTabsIsland`, `SearchSpotlightIsland`, and `AgeGateDialog` use `client:home`).
+  A teardown before a deferred chunk resolves skips the mount. Do not import a deferred module statically from a critical
+  one, or the chunk split is lost.
 - **Floating buttons auto-hide:** below `lg` the bottom-center dual-slot floating capsule (`[data-mobile-hamburger="true"]` in `MobileHamburgerMenu.astro`, `bottom-[max(1.25rem,env(safe-area-inset-bottom))]`, left `Tags` opening `#search-browse-popover` and right `Menu` opening `#mobile-character-menu`, sharing one single frosted glass shell `[data-mobile-floating-shell="true"]` that contracts `6rem -> 2.5rem` into the centered `×` close button `[data-mobile-hamburger-close="true"]` with asymmetric icon timing so glass rings never stack mid-transition) gets `data-floating-hidden` (`nav/hamburger/floatingButtonsAutoHide.ts`, mounted from `MobileNavCapsuleAndMenu`) while scrolling down; never hidden near the top/bottom, while the menu is open, keyboard focus is inside, or the age gate is open. CSS-only hide (no `aria-hidden`/`inert`). The root also sets `data-floating-search-visible` until `#search-browse-trigger` (falling back to `#commission-search`) scrolls past the top edge (`rect.bottom <= 0`, clearing while `data-mobile-hamburger-open="true"` via `HAMBURGER_MENU_OPEN_CHANGE_EVENT`, or when keyboard-focused) so the capsule never collides with the first-screen search/tag/tab rows on any mobile viewport height; on the first screen `<lg`, the masthead inline trigger beside `<h1>` (`[data-mobile-hamburger-inline-toggle="true"]` in `Description.astro`) opens the same menu (an inline script queues pre-mount clicks via `data-pending-open` and `homePageClient.ts` starts deferred loading immediately when set, and `[data-mobile-floating-shell]` stays `2.5rem` while `data-floating-search-visible` + `data-mobile-hamburger-mounted="true"` so first-screen open/close glides as a pure 40px circle without expanding to 96px). Keep auto-hide transforms on `[data-mobile-hamburger-toggle-wrap="true"]`, never on `[data-mobile-hamburger]`, so the `fixed inset-0` panel/backdrop never inherit a transformed containing block; never put `pointer-events-auto` directly on `[data-mobile-floating-capsule]` or its buttons.
   It stays hidden while the reader pauses and returns on ~8px of upward travel, like iOS Safari's toolbar (owner ruled
   2026-11-02): a pause is when the reader is looking at the artwork under it, and scroll-pause-scroll reading would
@@ -226,7 +233,7 @@ scripts and their static imports (never lazy `import(...)` / `__vite__mapDeps` c
   `scale`/`translate` properties: transition those, not `transform`. Preserve all §3 signature motion contracts in
   `docs/ui-system-plan.md` across island edits.
 - **Vite 8 / LightningCSS production CSS gotchas:** `astro dev` serves unminified CSS while `astro build` runs Vite 8's LightningCSS minifier. Never declare standalone `translate` alongside `transform` in the same scoped rule (LightningCSS downlevels `translate` into `transform`, letting the later `transform` overwrite it — center fixed dialogs with `inset: <top> 0 auto 0; margin: 0 auto;` instead of `left: 50%; translate: -50% 0`), and never place `-webkit-backdrop-filter` _after_ standard `backdrop-filter` (LightningCSS deduplicates in declaration order and drops the unprefixed `backdrop-filter`, breaking blur in Chrome/Firefox). Always inspect `apps/web/dist/index.html` after editing scoped modal/backdrop CSS.
-- **Reload restore failsafe & stream order:** when reloading at a non-zero offset (or deep pre-hydration view switch), the inline `<head>` script in `HomePage.astro` sets `html[data-home-scroll-restoring="true"]` (hiding `body` with a 1.5 s delayed `forwards` failsafe animation) and injects `<link rel="expect" href="#home-scroll-restore-ready" blocking="render">` so Chrome/Safari hold the previous painted frame until the synchronous inline restore script scrolls and reveals before Frame 0 (zero empty-list flash or top-of-page jump). Fixed-position nav shells (`MobileHamburgerMenu`, `DesktopSidebarNav`) render after `[data-home-scroll-restore-shell]` so `#--------Commissions--------` streams ~43 KB earlier right behind Search/Tabs on `y = 0` loads too.
+- **Reload restore failsafe & stream order:** when reloading at a non-zero offset (or deep pre-hydration view switch), the inline `<head>` script in `HomePage.astro` sets `html[data-home-scroll-restoring="true"]` (hiding `body` with a 1.5 s delayed `forwards` failsafe animation) and injects `<link rel="expect" href="#home-scroll-restore-ready" blocking="render">` so Chrome/Safari hold the previous painted frame until the synchronous inline restore script scrolls and reveals before Frame 0 (zero empty-list flash or top-of-page jump). `<DesktopSidebarNav>` renders ahead of `[data-home-scroll-restore-shell]` so all three desktop columns paint atomically on Frame 0, while the closed `<MobileHamburgerMenu>` stays after `[data-home-scroll-restore-shell]` so mobile streams `#--------Commissions--------` first.
 - **Hash cleanup:** a hash left in the address bar wins over the saved scroll position on reload. `clearHashIfTargetOffscreen`
   drops it once the target's top edge leaves the viewport, not when the whole target does: character sections span
   many screens.
@@ -253,7 +260,7 @@ scripts and their static imports (never lazy `import(...)` / `__vite__mapDeps` c
 - **Unpublished interest:** the "want this" button keys its localStorage flag and `i_want_to_see_it { commission }`
   on `commission.publicId`; admin joins vote counts on that id (`GET /api/admin/interest`). Never key it on
   character name or date — same-day works collided and renames orphaned the votes.
-- **Age gate first frame:** an inline head script in `HomePage.astro` sets `html[data-age-gate-initial=open]` (and `data-age-gate-open`) before paint when `warning/ageGate.ts` says the gate must show. `AgeGateScript.astro` renders a static frame-0 pre-paint shield (`[data-age-gate-shield="true"]`, monochrome buttons + inline crystal `<svg>`) opaque with no animation so no extra image or eager React/Base UI preload fires ahead of the LCP image; `mountAgeGatePreHydrationShield` (`warning/ageGateMount.ts`, registered in `HomeClientScript.astro`) handles early shield clicks before the `client:home="age-gate"` `AgeGateDialog` Base UI `AlertDialog` island adopts state in `useLayoutEffect`, swapping `data-age-gate-initial` to `data-age-gate-adopted="true"` before first paint so the static shield hides atomically while Base UI's initial `data-starting-style` enter animation stays neutralized (`opacity: 1; scale: none`) — eliminating double-popping and double-backdrop stacking while preserving `data-ending-style` close transitions and dynamic cross-tab re-open animations (`data-age-gate-adopted` clears on close/unmount).
+- **Age gate first frame:** an inline head script in `HomePage.astro` sets `html[data-age-gate-initial=open]` (and `data-age-gate-open`) before paint when `warning/ageGate.ts` says the gate must show. `AgeGateScript.astro` renders a static frame-0 pre-paint shield (`[data-age-gate-shield="true"]`, monochrome buttons + inline crystal `<svg>`) opaque with no animation so no extra image or eager React/Base UI preload fires ahead of the LCP image; `mountAgeGatePreHydrationShield` (`warning/ageGateMount.ts`, registered in `HomeClientScript.astro`) handles early shield clicks before the `client:home="age-gate"` `AgeGateDialog` Base UI `AlertDialog` island adopts state in `useLayoutEffect` (waking on `pointerover`/`focusin` on `[data-age-gate-panel]`, `Tab`, or post-LCP idle while open, or on cross-tab `storage` reset when already confirmed), swapping `data-age-gate-initial` to `data-age-gate-adopted="true"` before first paint so the static shield hides atomically while Base UI's initial `data-starting-style` enter animation stays neutralized (`opacity: 1; scale: none`) — eliminating double-popping and double-backdrop stacking while preserving `data-ending-style` close transitions and dynamic cross-tab re-open animations (`data-age-gate-adopted` clears on close/unmount).
 - **Age gate persistence is best-effort:** unreadable or unwritable `localStorage` shows the gate on every full load (the inline head script and the module agree). A confirmation that cannot be persisted is remembered in memory via the `window[CONFIRMED_IN_MEMORY_FLAG]` flag (`warning/ageGate.ts`), which survives in-place language switches and resets on a full load.
 - **Hidden DOM + observers:** sections rendered with `display: none` must not be marked "entered viewport"
   by visibility observers; toggling visibility must let observers pick up newly laid-out elements without

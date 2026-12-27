@@ -2,6 +2,7 @@ import type { WebLocale } from '@config/locales'
 import type { CommissionViewMode } from '@features/home/commission/viewModeState'
 import type { HomeLocaleMessages } from '@features/home/i18n/homeLocale'
 import { DEFAULT_WEB_LOCALE, resolveWebLocaleFromPathname } from '@config/locales'
+import { HOME_SEARCH_ACTIVE_CHANGE_EVENT } from '@features/home/events'
 import { COMMISSION_LIST_ROOT_ID } from '@features/home/listing/listingConstants'
 import { parseHomeLocation } from '@lib/navigation/homeLocation'
 
@@ -344,6 +345,19 @@ export function mountHomeUiStoreBridge({
 
   syncFromAddressAndDom()
 
+  let lastHasActiveSearch = store.getSnapshot().hasActiveSearch
+  const unsubscribeStore = store.subscribe(() => {
+    const nextHasActiveSearch = store.getSnapshot().hasActiveSearch
+    if (nextHasActiveSearch === lastHasActiveSearch)
+      return
+    lastHasActiveSearch = nextHasActiveSearch
+    if (nextHasActiveSearch) {
+      win.dispatchEvent(new CustomEvent(HOME_SEARCH_ACTIVE_CHANGE_EVENT, {
+        detail: { active: true },
+      }))
+    }
+  })
+
   win.addEventListener('popstate', syncViewModeFromAddress)
   win.addEventListener('commission-view-mode-change', syncViewModeFromAddress)
   win.addEventListener('home:archived-state-change', onArchivedStateChange)
@@ -351,6 +365,7 @@ export function mountHomeUiStoreBridge({
   win.addEventListener('age-gate-state-change', onAgeGateStateChange)
 
   return () => {
+    unsubscribeStore()
     win.removeEventListener('popstate', syncViewModeFromAddress)
     win.removeEventListener('commission-view-mode-change', syncViewModeFromAddress)
     win.removeEventListener('home:archived-state-change', onArchivedStateChange)
