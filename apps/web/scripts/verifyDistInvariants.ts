@@ -3,6 +3,7 @@ import type {
   GeneratedFactSourceContent,
   GeneratedSourceImageManifest,
 } from '@commission-index/domain'
+import type { HOME_DISPLAY_CATALOG_SCHEMA_VERSION } from '../src/lib/home/listingDisplayModel'
 import { Buffer } from 'node:buffer'
 import fs from 'node:fs/promises'
 import path from 'node:path'
@@ -14,6 +15,10 @@ import { validateGeneratedFactSourceSnapshot } from '../data/generatedFactSource
 import { collectStaticModuleImports } from '../server/modulePreload'
 import { DEFAULT_WEB_LOCALE, WEB_LOCALES } from '../src/config/locales'
 import { contentHash } from '../src/lib/utils/contentHash'
+
+// Type-locked to `@lib/home/listingDisplayModel` without runtime-importing `@features/*` aliases so
+// `node --import tsx apps/web/scripts/verifyDistInvariants.ts` runs cleanly from repo root or apps/web.
+const SUPPORTED_CATALOG_SCHEMA_VERSION: typeof HOME_DISPLAY_CATALOG_SCHEMA_VERSION = 1
 
 export type HomeRouteViewMode = 'character' | 'timeline'
 
@@ -1174,6 +1179,24 @@ export async function verifyDistInvariants(
       ].some(v => !v)
       ? [...distinctCatalogSchemas][0]!
       : null
+    let parsedHtmlCatalogSchemaVersion: number | null = null
+    if (htmlCatalogSchemaVersion !== null) {
+      if (!/^[1-9]\d*$/.test(htmlCatalogSchemaVersion)) {
+        failures.push({
+          code: 'CATALOG_SCHEMA_VERSION_UNSUPPORTED',
+          message: `HTML data-catalog-schema-version "${htmlCatalogSchemaVersion}" must be a strict positive integer matching ${SUPPORTED_CATALOG_SCHEMA_VERSION}`,
+        })
+      }
+      else {
+        parsedHtmlCatalogSchemaVersion = Number(htmlCatalogSchemaVersion)
+        if (parsedHtmlCatalogSchemaVersion !== SUPPORTED_CATALOG_SCHEMA_VERSION) {
+          failures.push({
+            code: 'CATALOG_SCHEMA_VERSION_UNSUPPORTED',
+            message: `HTML data-catalog-schema-version "${htmlCatalogSchemaVersion}" does not match supported schema version ${SUPPORTED_CATALOG_SCHEMA_VERSION}`,
+          })
+        }
+      }
+    }
 
     const unversionedCatalogPath = path.join(catalogDir, 'home-display-catalog.json')
     if (await pathExists(unversionedCatalogPath)) {
@@ -1257,21 +1280,29 @@ export async function verifyDistInvariants(
             }
 
             const rawSchemaVersion = parsedCatalog.schemaVersion
-            const hasValidSchemaVersion
-              = (typeof rawSchemaVersion === 'number' && Number.isSafeInteger(rawSchemaVersion) && rawSchemaVersion > 0)
-                || (typeof rawSchemaVersion === 'string' && rawSchemaVersion.trim().length > 0)
-            if (!hasValidSchemaVersion) {
+            if (rawSchemaVersion === undefined || rawSchemaVersion === null || rawSchemaVersion === '') {
               failures.push({
                 code: 'CATALOG_SCHEMA_VERSION_MISSING',
                 file: catalogRelPath,
-                message: `Display catalog /${catalogRelPath} is missing a valid non-empty "schemaVersion" field`,
+                message: `Display catalog /${catalogRelPath} is missing required numeric "schemaVersion" (${SUPPORTED_CATALOG_SCHEMA_VERSION})`,
               })
             }
-            else if (htmlCatalogSchemaVersion && String(rawSchemaVersion) !== htmlCatalogSchemaVersion) {
+            else if (
+              typeof rawSchemaVersion !== 'number'
+              || !Number.isSafeInteger(rawSchemaVersion)
+              || rawSchemaVersion !== SUPPORTED_CATALOG_SCHEMA_VERSION
+            ) {
+              failures.push({
+                code: 'CATALOG_SCHEMA_VERSION_UNSUPPORTED',
+                file: catalogRelPath,
+                message: `Display catalog /${catalogRelPath} has invalid or unsupported schemaVersion ${JSON.stringify(rawSchemaVersion)} (expected numeric ${SUPPORTED_CATALOG_SCHEMA_VERSION})`,
+              })
+            }
+            else if (parsedHtmlCatalogSchemaVersion !== null && rawSchemaVersion !== parsedHtmlCatalogSchemaVersion) {
               failures.push({
                 code: 'CATALOG_SCHEMA_VERSION_MISMATCH',
                 file: catalogRelPath,
-                message: `Display catalog schemaVersion "${String(rawSchemaVersion)}" does not match HTML data-catalog-schema-version "${htmlCatalogSchemaVersion}"`,
+                message: `Display catalog schemaVersion ${rawSchemaVersion} does not match HTML data-catalog-schema-version ${parsedHtmlCatalogSchemaVersion}`,
               })
             }
 

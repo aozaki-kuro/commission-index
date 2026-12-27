@@ -548,4 +548,40 @@ test.describe('production dist routing, 7-anchor matrix, races, storage-blocked,
     expect(layoutCheck.invisibleLoadedCount).toBe(0)
     expect(errors.pageErrors).toEqual([])
   })
+
+  test('reloading at top (y === 0) does not hide the listing with data-home-scroll-restoring or opacity 0', async ({ page }) => {
+    const errors = attachRuntimeErrorCollector(page)
+
+    await page.goto('/')
+    await expect(page.locator('#--------Commissions--------')).toHaveAttribute('data-commission-list-hydrated', 'true')
+    await waitForIdleHydration(page)
+
+    await page.evaluate(() => window.scrollTo(0, 0))
+    await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => resolve())))
+    expect(await page.evaluate(() => window.scrollY)).toBe(0)
+
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    const immediateState = await page.evaluate(() => {
+      const shell = document.querySelector<HTMLElement>('[data-home-scroll-restore-shell="true"]')
+      return {
+        restoring: document.documentElement.dataset.homeScrollRestoring ?? null,
+        shellOpacity: shell
+          ? Number.parseFloat(getComputedStyle(shell).opacity)
+          : null,
+      }
+    })
+    expect(immediateState.restoring).not.toBe('true')
+    expect(immediateState.shellOpacity).toBe(1)
+
+    await expect(page.locator('#--------Commissions--------')).toHaveAttribute('data-commission-list-hydrated', 'true')
+    await waitForIdleHydration(page)
+    const settledOpacity = await page.evaluate(() => {
+      const shell = document.querySelector<HTMLElement>('[data-home-scroll-restore-shell="true"]')
+      return shell
+        ? Number.parseFloat(getComputedStyle(shell).opacity)
+        : null
+    })
+    expect(settledOpacity).toBe(1)
+    expect(errors.pageErrors).toEqual([])
+  })
 })

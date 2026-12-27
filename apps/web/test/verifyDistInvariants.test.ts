@@ -435,6 +435,45 @@ describe('verifyDistInvariants', () => {
     expect(tamperedReport.failures.map(f => f.code)).toContain('CATALOG_CONTENT_HASH_MISMATCH')
   })
 
+  it('rejects string schemaVersion "1", unsupported numeric schemaVersion 2, and non-integer HTML schema attributes', async () => {
+    const stringSchemaDist = await createSyntheticValidDist({
+      overrideCatalogBody: {
+        schemaVersion: '1',
+        commissions: [],
+        projection: {},
+      },
+    })
+    const stringSchemaReport = await verifyDistInvariants({
+      distDir: stringSchemaDist.distDir,
+    })
+    expect(stringSchemaReport.ok).toBe(false)
+    expect(stringSchemaReport.failures.map(f => f.code)).toContain('CATALOG_SCHEMA_VERSION_UNSUPPORTED')
+
+    const unsupportedNumberDist = await createSyntheticValidDist({
+      overrideCatalogBody: {
+        schemaVersion: 2,
+        commissions: [],
+        projection: {},
+      },
+      mutateHtml: (_route, html) => html.replace('data-catalog-schema-version="1"', 'data-catalog-schema-version="2"'),
+    })
+    const unsupportedNumberReport = await verifyDistInvariants({
+      distDir: unsupportedNumberDist.distDir,
+    })
+    expect(unsupportedNumberReport.ok).toBe(false)
+    const unsupportedCodes = unsupportedNumberReport.failures.filter(f => f.code === 'CATALOG_SCHEMA_VERSION_UNSUPPORTED')
+    expect(unsupportedCodes.length).toBeGreaterThanOrEqual(2)
+
+    const malformedHtmlAttrDist = await createSyntheticValidDist({
+      mutateHtml: (_route, html) => html.replace('data-catalog-schema-version="1"', 'data-catalog-schema-version="01"'),
+    })
+    const malformedHtmlReport = await verifyDistInvariants({
+      distDir: malformedHtmlAttrDist.distDir,
+    })
+    expect(malformedHtmlReport.ok).toBe(false)
+    expect(malformedHtmlReport.failures.map(f => f.code)).toContain('CATALOG_SCHEMA_VERSION_UNSUPPORTED')
+  })
+
   it('parses Cloudflare Pages _headers rules accurately', () => {
     const rules = parseCloudflareHeaders(VALID_HEADERS)
     expect(matchHeadersForPath(rules, '/_astro/app.123.js')['cache-control']).toContain('immutable')
