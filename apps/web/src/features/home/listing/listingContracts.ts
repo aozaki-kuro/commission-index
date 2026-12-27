@@ -1,6 +1,6 @@
 import type { WebLocale } from '@config/locales'
 import type { HomeLocaleMessages } from '@features/home/i18n/homeLocale'
-import type { HomeUiState, HomeViewMode } from '@features/home/store/homeUiStoreCore'
+import type { HomeUiState, HomeUiStore, HomeViewMode } from '@features/home/store/homeUiStoreCore'
 import type {
   DerivedCommissionPresentation,
   ListingViewMode,
@@ -33,6 +33,30 @@ export type CommissionPresentation = DerivedCommissionPresentation
 export const COMMISSION_LIST_ROOT_ID = '--------Commissions--------'
 export const COMMISSION_LIST_ROOT_SELECTOR = `#${COMMISSION_LIST_ROOT_ID}`
 export const COMMISSION_LIST_HYDRATED_ATTR = 'data-commission-list-hydrated'
+export const COMMISSION_LIST_COMMITTED_EVENT = 'home:commission-list-committed'
+
+export type ListHydrationStatus = 'idle' | 'loading' | 'ready' | 'failed'
+
+export interface CommissionListCommittedDetail {
+  readonly viewMode: ListingViewMode
+  readonly archivedVisible: boolean
+  readonly hasActiveSearch: boolean
+  readonly locale: WebLocale
+}
+
+export function syncStoreListHydrationStatus(
+  store: HomeUiStore,
+  status: ListHydrationStatus,
+): void {
+  const storeWithSetter = store as HomeUiStore & {
+    setListHydrationStatus?: (next: ListHydrationStatus) => void
+  }
+  if (typeof storeWithSetter.setListHydrationStatus === 'function') {
+    storeWithSetter.setListHydrationStatus(status)
+    return
+  }
+  store.patch({ listHydrationStatus: status } as Partial<HomeUiState>)
+}
 
 export interface HomeUiListingSlice {
   readonly locale: WebLocale

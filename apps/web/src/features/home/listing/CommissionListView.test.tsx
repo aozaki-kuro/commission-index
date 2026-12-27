@@ -18,13 +18,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CommissionListView } from './CommissionListView'
 import { UNPUBLISHED_INTEREST_STORAGE_PREFIX } from './interestStore'
 import {
+  COMMISSION_LIST_COMMITTED_EVENT,
   COMMISSION_LIST_HYDRATED_ATTR,
   COMMISSION_LIST_ROOT_ID,
   HOME_DISPLAY_CATALOG_SCHEMA_VERSION,
   indexCommissionsByPublicId,
   resolveListingAnchor,
 } from './listingContracts'
-import { mountCommissionListHydration } from './mountCommissionListHydration'
+import {
+  getActiveCatalogPublicIds,
+  mountCommissionListHydration,
+  retryCommissionListHydration,
+} from './mountCommissionListHydration'
 import { renderCommissionListServer } from './renderCommissionListServer'
 
 const CATALOG_VERSION = 'v1-abc12345'
@@ -1008,5 +1013,307 @@ describe('commissionListView SSR & zero-mismatch hydration', () => {
     const abortedResult = await hydrationPromise
     expect(abortedResult.hydrated).toBe(false)
     expect(abortedResult.reason).toBe('aborted')
+  })
+
+  it('dispatches COMMISSION_LIST_COMMITTED_EVENT strictly after DOM commits viewMode, archivedVisible, and search filter changes (P1-1/P1-2)', async () => {
+    const catalog = createTestCatalog()
+    const container = mountSsrContainer({ catalog, locale: 'en', viewMode: 'character' })
+    const store = createHomeUiStore()
+
+    const committedSnapshots: Array<{
+      viewMode: string
+      archivedVisible: boolean
+      hasActiveSearch: boolean
+      hasTimelinePanelInDom: boolean
+      archivedContainerHidden: boolean | null
+      secondCardHidden: boolean | null
+    }> = []
+
+    const onCommitted = (event: Event) => {
+      const detail = (event as CustomEvent<{
+        viewMode: string
+        archivedVisible: boolean
+        hasActiveSearch: boolean
+      }>).detail
+      committedSnapshots.push({
+        viewMode: detail.viewMode,
+        archivedVisible: detail.archivedVisible,
+        hasActiveSearch: detail.hasActiveSearch,
+        hasTimelinePanelInDom: container.querySelector('[data-commission-view-panel="timeline"]') !== null,
+        archivedContainerHidden: container.querySelector('[data-archived-sections-container="true"]')?.classList.contains('hidden') ?? null,
+        secondCardHidden: container.querySelector('#alice-2222222')?.classList.contains('hidden') ?? null,
+      })
+    }
+
+    window.addEventListener(COMMISSION_LIST_COMMITTED_EVENT, onCommitted)
+
+    const handle = await hydrateInAct({
+      container,
+      store,
+      fetchImpl: createCatalogFetchMock(catalog),
+    })
+
+    expect(committedSnapshots.at(-1)).toEqual({
+      viewMode: 'character',
+      archivedVisible: false,
+      hasActiveSearch: false,
+      hasTimelinePanelInDom: false,
+      archivedContainerHidden: true,
+      secondCardHidden: false,
+    })
+
+    // 1. Expanding archived commits DOM before COMMISSION_LIST_COMMITTED_EVENT fires.
+    await act(async () => {
+      store.setArchivedVisible(true)
+    })
+    expect(committedSnapshots.at(-1)).toEqual({
+      viewMode: 'character',
+      archivedVisible: true,
+      hasActiveSearch: false,
+      hasTimelinePanelInDom: false,
+      archivedContainerHidden: false,
+      secondCardHidden: false,
+    })
+
+    // 2. Applying search filter commits `.hidden` classes before COMMISSION_LIST_COMMITTED_EVENT fires.
+    await act(async () => {
+      store.patch({
+        searchQuery: 'alice',
+        hasActiveSearch: true,
+        matchedPublicIds: new Set(['11111111-1111-4111-8111-111111111111']),
+        visibleSectionIds: new Set(['alice']),
+        hiddenArchivedMatchedCount: 0,
+      } as Partial<HomeUiState>)
+    })
+    expect(committedSnapshots.at(-1)).toEqual({
+      viewMode: 'character',
+      archivedVisible: true,
+      hasActiveSearch: true,
+      hasTimelinePanelInDom: false,
+      archivedContainerHidden: false,
+      secondCardHidden: true,
+    })
+
+    // 3. Switching view commits the Timeline panel to DOM before COMMISSION_LIST_COMMITTED_EVENT fires.
+    await act(async () => {
+      store.setViewMode('date')
+    })
+    expect(committedSnapshots.at(-1)).toEqual({
+      viewMode: 'timeline',
+      archivedVisible: true,
+      hasActiveSearch: true,
+      hasTimelinePanelInDom: true,
+      archivedContainerHidden: null,
+      secondCardHidden: true,
+    })
+
+    window.removeEventListener(COMMISSION_LIST_COMMITTED_EVENT, onCommitted)
+    await act(async () => {
+      handle.dispose()
+    })
+  })
+
+  it('rejects corrupted catalogs safely without touching SSR DOM and recovers via retryCommissionListHydration (P1-5/P1-8)', async () => {
+    const validCatalog = createTestCatalog()
+    const corruptedCatalog = structuredClone(validCatalog) as unknown as Record<string, unknown>
+    const corruptedCommissions = corruptedCatalog.commissions as Array<Record<string, unknown>>
+    corruptedCommissions[0].links = null
+
+    const container = mountSsrContainer({ catalog: validCatalog, locale: 'en', viewMode: 'character' })
+    const initialSsrHtml = container.innerHTML
+    const store = createHomeUiStore()
+    const disposeFadeSpy = vi.fn()
+
+    // Corrupted catalog must fail validation before hydrateRoot touches SSR DOM.
+    const corruptedResult = await mountCommissionListHydration({
+      container,
+      store,
+      fetchImpl: createCatalogFetchMock(corruptedCatalog, 200),
+      disposeImageFadeIn: disposeFadeSpy,
+    })
+
+    expect(corruptedResult.hydrated).toBe(false)
+    expect(corruptedResult.reason).toBe('catalog-version-mismatch')
+    expect(container.getAttribute(COMMISSION_LIST_HYDRATED_ATTR)).toBe('failed')
+    expect((store.getSnapshot() as HomeUiState & { listHydrationStatus?: string }).listHydrationStatus).toBe('failed')
+    expect(container.innerHTML).toBe(initialSsrHtml)
+    expect(disposeFadeSpy).not.toHaveBeenCalled()
+    expect(getActiveCatalogPublicIds(container)).toBeNull()
+
+    // Retrying with a valid catalog recovers cleanly and exposes active publicIds.
+    let retryHandle!: CommissionListHydrationHandle
+    await act(async () => {
+      retryHandle = await retryCommissionListHydration({
+        container,
+        fetchImpl: createCatalogFetchMock(validCatalog, 200),
+      })
+    })
+
+    expect(retryHandle.hydrated).toBe(true)
+    expect(container.getAttribute(COMMISSION_LIST_HYDRATED_ATTR)).toBe('true')
+    expect((store.getSnapshot() as HomeUiState & { listHydrationStatus?: string }).listHydrationStatus).toBe('ready')
+    expect(disposeFadeSpy).toHaveBeenCalledTimes(1)
+    expect(getActiveCatalogPublicIds(container)?.size).toBe(4)
+
+    await act(async () => {
+      retryHandle.dispose()
+    })
+    expect(getActiveCatalogPublicIds(container)).toBeNull()
+  })
+
+  it('eliminates the pre-hydration archived event handoff gap by marking ready only after React listeners attach (P2-1)', async () => {
+    const catalog = createTestCatalog()
+    const container = mountSsrContainer({ catalog, locale: 'en', viewMode: 'character' })
+    const store = createHomeUiStore()
+
+    // Simulate HomePage.astro's pre-hydration archived-show listener that bails once data-commission-list-hydrated === 'true'.
+    let preHydrationHandled = 0
+    const onPreHydrationShow = () => {
+      if (container.dataset.commissionListHydrated === 'true') {
+        window.removeEventListener(ARCHIVED_CHARACTERS_SHOW_REQUEST_EVENT, onPreHydrationShow)
+        return
+      }
+      preHydrationHandled += 1
+      const panel = container.querySelector<HTMLElement>('[data-commission-view-panel="character"]')
+      panel?.querySelector('[data-archived-sections-container="true"]')?.classList.remove('hidden')
+      panel?.querySelector('[data-archived-divider="true"]')?.classList.remove('hidden')
+      panel?.querySelector('[data-archived-sections-placeholder="true"]')?.classList.add('hidden')
+      if (panel)
+        panel.dataset.archivedVisibility = 'visible'
+    }
+    window.addEventListener(ARCHIVED_CHARACTERS_SHOW_REQUEST_EVENT, onPreHydrationShow)
+
+    // Spy on window.addEventListener to assert that React attaches ARCHIVED_CHARACTERS_SHOW_REQUEST_EVENT
+    // BEFORE data-commission-list-hydrated becomes 'true'.
+    let hydratedAttrWhenReactListenerAttached: string | null = null
+    const originalAddEventListener = window.addEventListener.bind(window)
+    const addListenerSpy = vi.spyOn(window, 'addEventListener').mockImplementation((type, listener, options) => {
+      if (type === ARCHIVED_CHARACTERS_SHOW_REQUEST_EVENT && hydratedAttrWhenReactListenerAttached === null) {
+        hydratedAttrWhenReactListenerAttached = container.getAttribute(COMMISSION_LIST_HYDRATED_ATTR)
+      }
+      return originalAddEventListener(type, listener, options)
+    })
+
+    const handle = await hydrateInAct({
+      container,
+      store,
+      fetchImpl: createCatalogFetchMock(catalog),
+    })
+
+    addListenerSpy.mockRestore()
+    expect(hydratedAttrWhenReactListenerAttached).not.toBe('true')
+    expect(container.getAttribute(COMMISSION_LIST_HYDRATED_ATTR)).toBe('true')
+    expect(preHydrationHandled).toBe(0)
+
+    // Dispatching archived-show right after commit is handled by React's already-attached listener.
+    await act(async () => {
+      window.dispatchEvent(new Event(ARCHIVED_CHARACTERS_SHOW_REQUEST_EVENT))
+    })
+    expect(store.getSnapshot().archivedVisible).toBe(true)
+    expect(container.querySelector('[data-archived-sections-container="true"]')?.classList.contains('hidden')).toBe(false)
+    expect(preHydrationHandled).toBe(0)
+
+    window.removeEventListener(ARCHIVED_CHARACTERS_SHOW_REQUEST_EVENT, onPreHydrationShow)
+    await act(async () => {
+      handle.dispose()
+    })
+  })
+
+  it('tracks pre-hydration interest clicks once even when HomePage.astro already persisted them to localStorage (P2-2)', async () => {
+    const catalog = createTestCatalog()
+    const key2 = '22222222-2222-4222-8222-222222222222'
+    const key3 = '33333333-3333-4333-8333-333333333333'
+
+    // key3 was voted in a previous session (persisted in localStorage, no data-pending-interest).
+    window.localStorage.setItem(`${UNPUBLISHED_INTEREST_STORAGE_PREFIX}${key3}`, '1')
+
+    const container = mountSsrContainer({ catalog, locale: 'en', viewMode: 'character' })
+    const btn2 = container.querySelector<HTMLButtonElement>(`[data-commission-interest-key="${key2}"]`)!
+
+    // Simulate HomePage.astro persisting key2 to localStorage IMMEDIATELY on early click AND setting data-pending-interest="true".
+    window.localStorage.setItem(`${UNPUBLISHED_INTEREST_STORAGE_PREFIX}${key2}`, '1')
+    btn2.dataset.pendingInterest = 'true'
+
+    const trackSpy = vi.fn()
+    const handle = await hydrateInAct({
+      container,
+      store: createHomeUiStore(),
+      fetchImpl: createCatalogFetchMock(catalog),
+      trackInterestEvent: trackSpy,
+    })
+
+    // key2 MUST still be tracked once despite localStorage already holding '1'; key3 MUST NOT be tracked.
+    expect(btn2.disabled).toBe(true)
+    expect(trackSpy).toHaveBeenCalledTimes(1)
+    expect(trackSpy).toHaveBeenCalledWith({ commission: key2 })
+
+    // Subsequent clicks remain no-ops.
+    await act(async () => {
+      btn2.click()
+    })
+    expect(trackSpy).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      handle.dispose()
+    })
+  })
+
+  it('cancels in-flight hydration cleanly via external AbortSignal without mutating a connected SSR container (P2-3)', async () => {
+    const catalog = createTestCatalog()
+    const container = mountSsrContainer({ catalog, locale: 'en', viewMode: 'character' })
+    const ssrHtml = container.innerHTML
+    const store = createHomeUiStore()
+    const disposeFadeSpy = vi.fn()
+
+    // 1. Pre-aborted signal returns immediately without fetching or marking failed.
+    const preAborted = new AbortController()
+    preAborted.abort()
+    const neverFetch = vi.fn() as unknown as typeof fetch
+    const preAbortedResult = await mountCommissionListHydration({
+      container,
+      store,
+      fetchImpl: neverFetch,
+      signal: preAborted.signal,
+      disposeImageFadeIn: disposeFadeSpy,
+    })
+    expect(preAbortedResult.hydrated).toBe(false)
+    expect(preAbortedResult.reason).toBe('aborted')
+    expect(neverFetch).not.toHaveBeenCalled()
+    expect(container.getAttribute(COMMISSION_LIST_HYDRATED_ATTR)).toBeNull()
+    expect(container.innerHTML).toBe(ssrHtml)
+
+    // 2. Abort mid-fetch leaves connected SSR container intact and does not dispose imageFadeIn or mark failed.
+    const midAbort = new AbortController()
+    let capturedSignal: AbortSignal | undefined
+    let resolveFetch!: (value: Response) => void
+    const pendingFetch = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+      capturedSignal = init?.signal ?? undefined
+      return new Promise<Response>((resolve) => {
+        resolveFetch = resolve
+      })
+    }) as unknown as typeof fetch
+
+    const promise = mountCommissionListHydration({
+      container,
+      store,
+      fetchImpl: pendingFetch,
+      signal: midAbort.signal,
+      disposeImageFadeIn: disposeFadeSpy,
+    })
+
+    midAbort.abort()
+    expect(capturedSignal?.aborted).toBe(true)
+    resolveFetch({
+      ok: true,
+      status: 200,
+      json: async () => catalog,
+    } as Response)
+
+    const midAbortedResult = await promise
+    expect(midAbortedResult.hydrated).toBe(false)
+    expect(midAbortedResult.reason).toBe('aborted')
+    expect(container.getAttribute(COMMISSION_LIST_HYDRATED_ATTR)).toBeNull()
+    expect(container.innerHTML).toBe(ssrHtml)
+    expect(disposeFadeSpy).not.toHaveBeenCalled()
   })
 })

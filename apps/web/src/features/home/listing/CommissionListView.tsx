@@ -2,7 +2,7 @@ import type { WebLocale } from '@config/locales'
 import type { HomeLocaleMessages } from '@features/home/i18n/homeLocale'
 import type { HomeUiState, HomeUiStore } from '@features/home/store/homeUiStoreCore'
 import type { UnpublishedInterestTrackProperties } from './interestStore'
-import type { HomeDisplayCatalog, ListingViewMode } from './listingContracts'
+import type { CommissionListCommittedDetail, HomeDisplayCatalog, ListingViewMode } from './listingContracts'
 import {
   ARCHIVED_CHARACTERS_COLLAPSE_REQUEST_EVENT,
   ARCHIVED_CHARACTERS_COLLAPSED_EVENT,
@@ -16,6 +16,7 @@ import { ArchivedDisclosure } from './ArchivedDisclosure'
 import { CommissionSection } from './CommissionSection'
 import { createUnpublishedInterestStore, UnpublishedInterestContext } from './interestStore'
 import {
+  COMMISSION_LIST_COMMITTED_EVENT,
   COMMISSION_LIST_ROOT_ID,
   deriveListingResult,
   getHiddenHashNoticeCopy,
@@ -60,6 +61,8 @@ export interface CommissionListViewProps {
   readonly trackInterestEvent?: (properties: UnpublishedInterestTrackProperties) => void
   readonly onClearSearchFilter?: () => void
   readonly onArchivedVisibilityChange?: (visible: boolean) => void
+  /** Invoked inside post-commit `useLayoutEffect` right after React attaches its event listeners. */
+  readonly onHydrationCommitted?: () => void
 }
 
 function buildRouteServerSnapshot(
@@ -93,6 +96,7 @@ export function CommissionListView({
   trackInterestEvent,
   onClearSearchFilter,
   onArchivedVisibilityChange,
+  onHydrationCommitted,
 }: CommissionListViewProps) {
   const resolvedInitialMessages = useMemo(
     () => initialLocaleMessages ?? getHomeLocaleMessages(initialLocale),
@@ -250,6 +254,37 @@ export function CommissionListView({
     }
   }, [resolvedWindow, effectiveHasActiveSearch])
 
+  const didCommitHydrationRef = useRef(false)
+  const onHydrationCommittedRef = useRef(onHydrationCommitted)
+  onHydrationCommittedRef.current = onHydrationCommitted
+
+  // Install archived request listeners BEFORE signaling hydration takeover (`onHydrationCommitted`)
+  // so there is zero gap where pre-hydration listeners bail out before React listeners are active.
+  useIsomorphicLayoutEffect(() => {
+    if (!hasHydrated || !resolvedWindow)
+      return
+
+    const handleShowRequest = () => store.setArchivedVisible(true)
+    const handleCollapseRequest = () => store.setArchivedVisible(false)
+
+    resolvedWindow.addEventListener(ARCHIVED_CHARACTERS_SHOW_REQUEST_EVENT, handleShowRequest)
+    resolvedWindow.addEventListener(ARCHIVED_CHARACTERS_COLLAPSE_REQUEST_EVENT, handleCollapseRequest)
+
+    if (!didCommitHydrationRef.current) {
+      didCommitHydrationRef.current = true
+      const characterPanel = resolvedWindow.document.querySelector<HTMLElement>('[data-commission-view-panel="character"]')
+      if (characterPanel?.dataset.archivedVisibility === 'visible' && !store.getSnapshot().archivedVisible) {
+        store.setArchivedVisible(true)
+      }
+      onHydrationCommittedRef.current?.()
+    }
+
+    return () => {
+      resolvedWindow.removeEventListener(ARCHIVED_CHARACTERS_SHOW_REQUEST_EVENT, handleShowRequest)
+      resolvedWindow.removeEventListener(ARCHIVED_CHARACTERS_COLLAPSE_REQUEST_EVENT, handleCollapseRequest)
+    }
+  }, [hasHydrated, resolvedWindow, store])
+
   const prevArchivedVisibleRef = useRef<boolean>(initialArchivedVisible)
 
   // Fire archived visibility change events AFTER React commits the DOM update so listeners
@@ -286,21 +321,31 @@ export function CommissionListView({
     onArchivedVisibilityChange,
   ])
 
-  // Bridge legacy/nav/hash archived show & collapse request events directly into the store.
-  useEffect(() => {
-    if (!resolvedWindow)
+  // Notify hash/scroll-restore controllers AFTER React commits viewMode, archivedVisible, or search
+  // filter changes to the DOM so target lookups and `scrollIntoView()` never race pre-commit DOM.
+  useIsomorphicLayoutEffect(() => {
+    if (!hasHydrated || !resolvedWindow)
       return
 
-    const handleShowRequest = () => store.setArchivedVisible(true)
-    const handleCollapseRequest = () => store.setArchivedVisible(false)
-
-    resolvedWindow.addEventListener(ARCHIVED_CHARACTERS_SHOW_REQUEST_EVENT, handleShowRequest)
-    resolvedWindow.addEventListener(ARCHIVED_CHARACTERS_COLLAPSE_REQUEST_EVENT, handleCollapseRequest)
-    return () => {
-      resolvedWindow.removeEventListener(ARCHIVED_CHARACTERS_SHOW_REQUEST_EVENT, handleShowRequest)
-      resolvedWindow.removeEventListener(ARCHIVED_CHARACTERS_COLLAPSE_REQUEST_EVENT, handleCollapseRequest)
-    }
-  }, [resolvedWindow, store])
+    resolvedWindow.dispatchEvent(
+      new CustomEvent<CommissionListCommittedDetail>(COMMISSION_LIST_COMMITTED_EVENT, {
+        detail: {
+          viewMode: effectiveViewMode,
+          archivedVisible: effectiveArchivedVisible,
+          hasActiveSearch: effectiveHasActiveSearch,
+          locale: effectiveLocale,
+        },
+      }),
+    )
+  }, [
+    hasHydrated,
+    effectiveViewMode,
+    effectiveArchivedVisible,
+    effectiveHasActiveSearch,
+    effectiveMatchedPublicIds,
+    effectiveLocale,
+    resolvedWindow,
+  ])
 
   const handleShowArchived = useCallback(() => {
     store.setArchivedVisible(true)
