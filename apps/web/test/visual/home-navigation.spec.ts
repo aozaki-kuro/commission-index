@@ -513,3 +513,143 @@ test.describe('mobile navigation and restore', () => {
     expect(Math.abs((await page.evaluate(() => window.scrollY)) - scrollBefore)).toBeLessThanOrEqual(4)
   })
 })
+
+test.describe('age gate first-visit handoff', () => {
+  test('adopts the frame-0 shield once without re-animating or stacking backdrops', async ({ browser }) => {
+    const context = await browser.newContext({
+      viewport: { width: 1440, height: 900 },
+      colorScheme: 'light',
+      locale: 'en-US',
+    })
+    const page = await context.newPage()
+
+    try {
+      await page.addInitScript(() => {
+        const win = window as unknown as {
+          __ageGateTransitions: string[]
+          __ageGateGlitches: string[]
+          __ageGateShieldRect: { x: number, y: number, w: number, h: number } | null
+        }
+        win.__ageGateTransitions = []
+        win.__ageGateGlitches = []
+        win.__ageGateShieldRect = null
+
+        let hasSeenVisibleGate = false
+        let observingHandoff = true
+
+        const recordState = () => {
+          if (!observingHandoff)
+            return
+          const shield = document.querySelector<HTMLElement>('[data-age-gate-shield]')
+          const shieldPanel = shield?.querySelector<HTMLElement>('[data-age-gate-panel]')
+          const root = document.querySelector<HTMLElement>('[data-age-gate-root]')
+          const backdrop = document.querySelector<HTMLElement>('[data-slot="alert-dialog-backdrop"]')
+
+          const shieldVisible = Boolean(shield && getComputedStyle(shield).display !== 'none')
+          if (shieldVisible && shieldPanel && !win.__ageGateShieldRect) {
+            const rect = shieldPanel.getBoundingClientRect()
+            if (rect.width > 0 && rect.height > 0) {
+              win.__ageGateShieldRect = {
+                x: Math.round(rect.x),
+                y: Math.round(rect.y),
+                w: Math.round(rect.width),
+                h: Math.round(rect.height),
+              }
+            }
+          }
+
+          const rootVisible = Boolean(root && getComputedStyle(root).display !== 'none' && Number(getComputedStyle(root).opacity) > 0)
+          if (shieldVisible || rootVisible) {
+            hasSeenVisibleGate = true
+          }
+          else if (hasSeenVisibleGate) {
+            win.__ageGateGlitches.push('neither-visible')
+          }
+          if (shieldVisible && rootVisible) {
+            win.__ageGateGlitches.push('both-visible')
+          }
+          if (root && Number(getComputedStyle(root).opacity) < 1) {
+            win.__ageGateGlitches.push(`root-opacity:${getComputedStyle(root).opacity}`)
+          }
+          if (backdrop && Number(getComputedStyle(backdrop).opacity) < 1) {
+            win.__ageGateGlitches.push(`backdrop-opacity:${getComputedStyle(backdrop).opacity}`)
+          }
+        }
+
+        const observer = new MutationObserver(recordState)
+        observer.observe(document, { attributes: true, childList: true, subtree: true })
+        document.addEventListener('DOMContentLoaded', recordState)
+
+        const sampleFrame = () => {
+          if (!observingHandoff)
+            return
+          recordState()
+          requestAnimationFrame(sampleFrame)
+        }
+        requestAnimationFrame(sampleFrame)
+
+        document.addEventListener('click', (event) => {
+          const target = event.target
+          if (target instanceof Element && target.closest('[data-age-gate-confirm]')) {
+            observingHandoff = false
+          }
+        }, true)
+
+        document.addEventListener('transitionstart', (event) => {
+          const target = event.target
+          if (target instanceof Element && target.matches('[data-age-gate-root], [data-slot="alert-dialog-backdrop"]')) {
+            win.__ageGateTransitions.push(`${target.getAttribute('data-slot')}:${event.propertyName}`)
+          }
+        }, true)
+      })
+
+      await page.goto('/')
+      await expect(page.locator('[data-age-gate-root]')).toBeVisible()
+      // Wait for Base UI's post-mount rAF (`data-starting-style` removal) and any erroneous transition.
+      await expect.poll(() =>
+        page.evaluate(() => document.querySelector('[data-age-gate-root]')?.hasAttribute('data-starting-style') ?? true),
+      ).toBe(false)
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(undefined)))))
+
+      const handoff = await page.evaluate(() => {
+        const win = window as unknown as {
+          __ageGateTransitions: string[]
+          __ageGateGlitches: string[]
+          __ageGateShieldRect: { x: number, y: number, w: number, h: number } | null
+        }
+        const root = document.querySelector<HTMLElement>('[data-age-gate-root]')!
+        const rect = root.getBoundingClientRect()
+        return {
+          transitions: win.__ageGateTransitions,
+          glitches: win.__ageGateGlitches,
+          shieldRect: win.__ageGateShieldRect,
+          rootRect: {
+            x: Math.round(rect.x),
+            y: Math.round(rect.y),
+            w: Math.round(rect.width),
+            h: Math.round(rect.height),
+          },
+          initial: document.documentElement.dataset.ageGateInitial ?? null,
+          adopted: document.documentElement.dataset.ageGateAdopted ?? null,
+          shieldDisplay: getComputedStyle(document.querySelector('[data-age-gate-shield]')!).display,
+        }
+      })
+
+      expect(handoff.transitions).toEqual([])
+      expect(handoff.glitches).toEqual([])
+      expect(handoff.initial).toBeNull()
+      expect(handoff.adopted).toBe('true')
+      expect(handoff.shieldDisplay).toBe('none')
+      expect(handoff.shieldRect).not.toBeNull()
+      expect(handoff.rootRect).toEqual(handoff.shieldRect)
+
+      await page.locator('[data-age-gate-root] [data-age-gate-confirm]').click()
+      await expect(page.locator('[data-age-gate-root]')).toHaveCount(0)
+      expect(await page.evaluate(() => document.documentElement.dataset.ageGateAdopted ?? null)).toBeNull()
+      expect(await page.evaluate(() => document.documentElement.dataset.ageGateOpen ?? null)).toBe('false')
+    }
+    finally {
+      await context.close()
+    }
+  })
+})

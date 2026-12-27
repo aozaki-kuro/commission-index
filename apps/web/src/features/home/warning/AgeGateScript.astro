@@ -49,13 +49,13 @@ const messages = getHomeLocaleMessages(normalizeHomeLocale(locale))
       <h2
         id="age-gate-shield-title"
         data-i18n="warning.title"
-        class="text-center text-lg/6 font-bold text-gray-900 select-none dark:text-gray-100"
+        class="text-center text-lg/6 font-bold tracking-tight text-gray-900 select-none dark:text-gray-100"
       >
         {messages.warning.title}
       </h2>
       <p
         id="age-gate-shield-description"
-        class="text-center text-sm text-gray-500 select-none dark:text-gray-400"
+        class="text-center text-sm [overflow-wrap:anywhere] text-gray-500 select-none dark:text-gray-400"
       >
         <span class="sr-only" data-i18n="warning.srDescription">{messages.warning.srDescription}</span>
         <span data-i18n="warning.contentLine1">{messages.warning.contentLine1}</span>
@@ -112,16 +112,18 @@ const messages = getHomeLocaleMessages(normalizeHomeLocale(locale))
 <style is:global>
   /* Pre-paint state: the inline script in HomePage.astro sets the attribute before first paint so
      the static shield is already opaque in frame 0 until AgeGateDialog adopts state on idle.
-     While adopting, suppress the Base UI portal enter transition so handoff has zero flicker. */
+     While adopting, neutralize Base UI's initial `data-starting-style` enter styles so the handoff
+     has zero flicker or double-popup while keeping `data-ending-style` close transitions intact. */
   html[data-age-gate-initial='open'] [data-age-gate-shield='true'] {
     display: flex;
   }
 
-  html[data-age-gate-initial='open'] [data-age-gate-root],
-  html[data-age-gate-initial='open'] [data-slot='alert-dialog-backdrop'] {
-    transition: none;
+  html[data-age-gate-initial='open'] [data-age-gate-root][data-starting-style],
+  html[data-age-gate-initial='open'] [data-slot='alert-dialog-backdrop'][data-starting-style],
+  html[data-age-gate-adopted='true'] [data-age-gate-root][data-starting-style],
+  html[data-age-gate-adopted='true'] [data-slot='alert-dialog-backdrop'][data-starting-style] {
     opacity: 1;
-    scale: 1;
+    scale: none;
   }
 
   /* Keep mobile floating roots hidden while the age gate is shown, including before deferred mounts hydrate. */
