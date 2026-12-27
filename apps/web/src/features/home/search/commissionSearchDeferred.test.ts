@@ -198,4 +198,78 @@ describe('commissionSearchDeferred', () => {
     const cachedResult = await loadHomeSearchEntriesSafe()
     expect(cachedResult).toEqual({ status: 'ready', entries: a })
   })
+
+  it('rejects 404 fallback entries whose publicId set does not match the active catalog instead of mixing releases', async () => {
+    document.body.innerHTML = '<div id="--------Commissions--------" data-search-index-version="v1"></div>'
+    const expectedCatalogPublicIds = new Set([PUBLIC_ID_1])
+
+    let useMatchingPayload = false
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url.endsWith('v1.json')) {
+        return { ok: false, status: 404 }
+      }
+      if (url.endsWith('/home-search-version.json')) {
+        return {
+          ok: true,
+          json: async () => ({ v: 'v2' }),
+        }
+      }
+      return {
+        ok: true,
+        json: async () => useMatchingPayload
+          ? [
+              {
+                publicId: PUBLIC_ID_1,
+                domKey: `alpha::${PUBLIC_ID_1}`,
+                sectionId: 'alpha',
+                status: 'active',
+                yearKey: '2025',
+                searchText: 'Alpha',
+              },
+            ]
+          : [
+              {
+                publicId: PUBLIC_ID_1,
+                domKey: `alpha::${PUBLIC_ID_1}`,
+                sectionId: 'alpha',
+                status: 'active',
+                yearKey: '2025',
+                searchText: 'Alpha',
+              },
+              {
+                publicId: PUBLIC_ID_2,
+                domKey: `beta::${PUBLIC_ID_2}`,
+                sectionId: 'beta',
+                status: 'archived',
+                yearKey: '2024',
+                searchText: 'Beta from newer deploy',
+              },
+            ],
+      }
+    }))
+
+    // Mismatched v2 entries must fail with a recoverable version-mismatch error and NOT be cached.
+    const mismatchResult = await loadHomeSearchEntriesSafe({
+      expectedPublicIds: expectedCatalogPublicIds,
+    })
+    expect(mismatchResult.status).toBe('error')
+    if (mismatchResult.status === 'error') {
+      expect(mismatchResult.kind).toBe('version-mismatch')
+      expect(mismatchResult.retryable).toBe(true)
+    }
+    expect(getCachedHomeSearchEntries()).toBeNull()
+    expect(getHomeSearchIndexError()?.name).toBe('SearchIndexVersionMismatchError')
+
+    // Retrying once matching entries are available succeeds cleanly.
+    useMatchingPayload = true
+    const recoveredResult = await retryHomeSearchEntries({
+      expectedPublicIds: expectedCatalogPublicIds,
+    })
+    expect(recoveredResult.status).toBe('ready')
+    if (recoveredResult.status === 'ready') {
+      expect(recoveredResult.entries).toHaveLength(1)
+      expect(recoveredResult.entries[0].publicId).toBe(PUBLIC_ID_1)
+    }
+    expect(getCachedHomeSearchEntries()).toHaveLength(1)
+  })
 })

@@ -26,6 +26,7 @@ import {
   setHomeLocale,
   setHomeUiServerSnapshot,
   setHomeViewMode,
+  setListHydrationStatus,
   setMobileMenuOpen,
   setSearchIndexStatus,
   setSearchOpen,
@@ -97,6 +98,7 @@ describe('homeUiStore', () => {
       visibleSectionIds: null,
       hasActiveSearch: false,
       searchIndexStatus: 'idle',
+      listHydrationStatus: 'idle',
       hiddenArchivedMatchedCount: 0,
     })
 
@@ -115,6 +117,8 @@ describe('homeUiStore', () => {
     setAgeGateOpen(true)
     setFloatingSearchVisible(true)
     setSearchIndexStatus('ready')
+    setListHydrationStatus('loading')
+    setListHydrationStatus('ready')
 
     const matchedIds = new Set(['00000000-0000-4000-8000-000000000001'])
     const sectionIds = new Set(['alpha'])
@@ -140,9 +144,10 @@ describe('homeUiStore', () => {
       visibleSectionIds: sectionIds,
       hasActiveSearch: true,
       searchIndexStatus: 'ready',
+      listHydrationStatus: 'ready',
       hiddenArchivedMatchedCount: 2,
     })
-    expect(snapshots).toHaveLength(10)
+    expect(snapshots).toHaveLength(12)
 
     // Equivalent Sets must not notify subscribers or replace Set references.
     setSearchProjection({
@@ -154,7 +159,7 @@ describe('homeUiStore', () => {
     expect(getHomeUiState()).toBe(afterProjection)
     expect(getHomeUiState().matchedPublicIds).toBe(matchedIds)
     expect(getHomeUiState().visibleSectionIds).toBe(sectionIds)
-    expect(snapshots).toHaveLength(10)
+    expect(snapshots).toHaveLength(12)
 
     clearSearchProjection()
     expect(getHomeUiState()).toMatchObject({
@@ -179,6 +184,7 @@ describe('homeUiStore', () => {
       visibleSectionIds: null,
       hasActiveSearch: false,
       searchIndexStatus: 'ready',
+      listHydrationStatus: 'ready',
       hiddenArchivedMatchedCount: 0,
     })
 
@@ -271,7 +277,7 @@ describe('homeUiStore', () => {
 
   it('bridges window events and both canonical /timeline/ and legacy ?view=timeline URLs into homeUiStore', () => {
     window.history.replaceState(null, '', '/zh-tw/timeline/?q=alice')
-    document.body.innerHTML = '<div data-commission-view-panel="character" data-archived-visibility="visible"></div>'
+    document.body.innerHTML = '<div id="--------Commissions--------" data-commission-list-hydrated="failed"><div data-commission-view-panel="character" data-archived-visibility="visible"></div></div>'
     document.documentElement.dataset.ageGateOpen = 'true'
 
     const cleanup = mountHomeUiStoreBridge()
@@ -282,6 +288,7 @@ describe('homeUiStore', () => {
       archivedVisible: true,
       searchQuery: 'alice',
       ageGateOpen: true,
+      listHydrationStatus: 'failed',
     })
 
     // Legacy ?view=timeline on character pathname still resolves cleanly.

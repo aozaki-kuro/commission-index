@@ -5,6 +5,7 @@ import type {
   HomeUiState,
   HomeUiStore,
   HomeViewMode,
+  ListHydrationStatus,
   SearchIndexStatus,
 } from './homeUiStoreCore'
 import { createContext, createElement, use, useSyncExternalStore } from 'react'
@@ -16,6 +17,7 @@ export type {
   HomeUiState,
   HomeUiStore,
   HomeViewMode,
+  ListHydrationStatus,
   SearchIndexStatus,
 }
 
@@ -33,6 +35,7 @@ export {
   setHomeLocale,
   setHomeUiServerSnapshot,
   setHomeViewMode,
+  setListHydrationStatus,
   setMobileMenuOpen,
   setSearchIndexStatus,
   setSearchOpen,

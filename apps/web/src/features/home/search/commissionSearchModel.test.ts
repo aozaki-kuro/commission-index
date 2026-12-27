@@ -141,6 +141,9 @@ describe('pure commissionSearchIndex and commissionSearchModel', () => {
     expect(urlArchived.shouldAutoShowArchived).toBe(true)
 
     // Once archived is expanded, archived entries count as visible (not hidden).
+    // Crucially, autoShownArchivedQuery MUST NOT be reset just because visibleMatchedCount > 0,
+    // so manually collapsing archived for the same query ("nayuta" / "Winter") stays collapsed.
+    let recordedAutoShown: string | null = normalizeAutoShownArchivedQuery('Winter')
     const expandedArchived = computeSearchModel({
       query: 'Winter',
       mode: 'character',
@@ -149,6 +152,7 @@ describe('pure commissionSearchIndex and commissionSearchModel', () => {
       indexStatus: 'ready',
       shouldWarmFuse: false,
       isSuggestionPanelDismissed: false,
+      autoShownArchivedQuery: recordedAutoShown,
       controls,
       suggestionAliasGroups: [],
       querySource: 'input',
@@ -156,7 +160,136 @@ describe('pure commissionSearchIndex and commissionSearchModel', () => {
     expect(expandedArchived.visibleEntriesCount).toBe(3)
     expect(expandedArchived.visibleMatchedCount).toBe(1)
     expect(expandedArchived.hiddenArchivedMatchedCount).toBe(0)
-    expect(expandedArchived.shouldResetAutoShownArchived).toBe(true)
+    expect(expandedArchived.shouldResetAutoShownArchived).toBe(false)
+
+    // User manually collapses archived while still searching the exact same query: must stay collapsed!
+    if (expandedArchived.shouldResetAutoShownArchived) {
+      recordedAutoShown = null
+    }
+    const afterManualCollapsePostExpand = computeSearchModel({
+      query: 'Winter',
+      mode: 'character',
+      panelState: { archivedVisible: false },
+      externalEntries: FIXTURE_ENTRIES,
+      indexStatus: 'ready',
+      shouldWarmFuse: false,
+      isSuggestionPanelDismissed: false,
+      autoShownArchivedQuery: recordedAutoShown,
+      controls,
+      suggestionAliasGroups: [],
+      querySource: 'input',
+    })
+    expect(afterManualCollapsePostExpand.shouldAutoShowArchived).toBe(false)
+    expect(afterManualCollapsePostExpand.shouldResetAutoShownArchived).toBe(false)
+
+    // Changing to a different query or clearing resets the guard cleanly.
+    const changedQuery = computeSearchModel({
+      query: 'Summer',
+      mode: 'character',
+      panelState: { archivedVisible: false },
+      externalEntries: FIXTURE_ENTRIES,
+      indexStatus: 'ready',
+      shouldWarmFuse: false,
+      isSuggestionPanelDismissed: false,
+      autoShownArchivedQuery: recordedAutoShown,
+      controls,
+      suggestionAliasGroups: [],
+      querySource: 'input',
+    })
+    expect(changedQuery.shouldResetAutoShownArchived).toBe(true)
+
+    const clearedQuery = computeSearchModel({
+      query: '',
+      mode: 'character',
+      panelState: { archivedVisible: false },
+      externalEntries: FIXTURE_ENTRIES,
+      indexStatus: 'ready',
+      shouldWarmFuse: false,
+      isSuggestionPanelDismissed: false,
+      autoShownArchivedQuery: recordedAutoShown,
+      controls,
+      suggestionAliasGroups: [],
+      querySource: 'input',
+    })
+    expect(clearedQuery.shouldResetAutoShownArchived).toBe(true)
+  })
+
+  it('keeps archived collapsed after manual collapse following nayuta auto-expand (P1-6)', () => {
+    const nayutaPublicId = '00000000-0000-4000-8000-000000000009'
+    const entries: CommissionSearchEntrySource[] = [
+      ...FIXTURE_ENTRIES,
+      {
+        id: 3,
+        publicId: nayutaPublicId,
+        domKey: `n-yuta::${nayutaPublicId}`,
+        sectionId: 'n-yuta',
+        status: 'archived',
+        yearKey: '2024',
+        searchText: 'n*yuta moonlit portrait',
+        searchSuggest: 'Character\tN*yuta\nKeyword\tMoonlit',
+      },
+    ]
+
+    let autoShownArchivedQuery: string | null = null
+
+    // Step 1: Searching "nayuta" matches archived masked character "N*yuta" and requests auto-expand.
+    const step1 = computeSearchModel({
+      query: 'nayuta',
+      mode: 'character',
+      panelState: { archivedVisible: false },
+      externalEntries: entries,
+      indexStatus: 'ready',
+      shouldWarmFuse: false,
+      isSuggestionPanelDismissed: false,
+      autoShownArchivedQuery,
+      controls,
+      suggestionAliasGroups: [],
+      querySource: 'input',
+    })
+    expect(step1.visibleMatchedCount).toBe(0)
+    expect(step1.hiddenArchivedMatchedCount).toBe(1)
+    expect(step1.shouldAutoShowArchived).toBe(true)
+    autoShownArchivedQuery = normalizeAutoShownArchivedQuery('nayuta')
+
+    // Step 2: Archived expands -> visibleMatchedCount becomes 1, but guard MUST NOT be reset.
+    const step2 = computeSearchModel({
+      query: 'nayuta',
+      mode: 'character',
+      panelState: { archivedVisible: true },
+      externalEntries: entries,
+      indexStatus: 'ready',
+      shouldWarmFuse: false,
+      isSuggestionPanelDismissed: false,
+      autoShownArchivedQuery,
+      controls,
+      suggestionAliasGroups: [],
+      querySource: 'input',
+    })
+    expect(step2.visibleMatchedCount).toBe(1)
+    expect(step2.hiddenArchivedMatchedCount).toBe(0)
+    expect(step2.shouldResetAutoShownArchived).toBe(false)
+    if (step2.shouldResetAutoShownArchived) {
+      autoShownArchivedQuery = null
+    }
+
+    // Step 3: User manually collapses archived while query is still "nayuta" -> must stay collapsed.
+    const step3 = computeSearchModel({
+      query: 'nayuta',
+      mode: 'character',
+      panelState: { archivedVisible: false },
+      externalEntries: entries,
+      indexStatus: 'ready',
+      shouldWarmFuse: false,
+      isSuggestionPanelDismissed: false,
+      autoShownArchivedQuery,
+      controls,
+      suggestionAliasGroups: [],
+      querySource: 'input',
+    })
+    expect(step3.visibleMatchedCount).toBe(0)
+    expect(step3.hiddenArchivedMatchedCount).toBe(1)
+    expect(step3.shouldAutoShowArchived).toBe(false)
+    expect(step3.shouldResetAutoShownArchived).toBe(false)
   })
 
   it('excludes undated entries in timeline mode and projects timeline-year-YYYY visibleSectionIds', () => {
@@ -305,7 +438,7 @@ describe('pure commissionSearchIndex and commissionSearchModel', () => {
     expect(onHydrated).not.toHaveBeenCalled()
     expect(onError).toHaveBeenCalledWith(expect.objectContaining({ message: 'offline chunk 404' }))
 
-    // When Fuse is in error state, strict search still works and exposes recoverable retry flag.
+    // When Fuse is in error state, strict ASCII search still works without degraded 0-result state.
     const degradedModel = computeSearchModel({
       query: 'summer',
       mode: 'character',
@@ -320,10 +453,39 @@ describe('pure commissionSearchIndex and commissionSearchModel', () => {
       querySource: 'keyword',
     })
     expect(degradedModel.visibleMatchedCount).toBe(1)
+    expect(degradedModel.hasActiveSearch).toBe(true)
     expect(degradedModel.hasFuseError).toBe(true)
+    expect(degradedModel.isDegradedFuseResult).toBe(false)
     expect(degradedModel.canRetryFuse).toBe(true)
     expect(degradedModel.shouldHydrateFuse).toBe(false)
     expect(degradedModel.shouldTrackSearchUsage).toBe(true)
+
+    // When a Fuse-dependent query (CJK/quoted/punctuated) returns 0 strict matches under fuseStatus='error',
+    // never publish a fake 0-result filter: keep showing the current list and expose retryable degraded state.
+    for (const fuseDependentQuery of ['夏休み', '"alpha winter"', 're:zero']) {
+      const degradedFuseFallback = computeSearchModel({
+        query: fuseDependentQuery,
+        mode: 'character',
+        panelState: { archivedVisible: false },
+        searchIndex: beforeFuse.resolvedIndex,
+        indexStatus: 'ready',
+        fuseStatus: 'error',
+        shouldWarmFuse: true,
+        isSuggestionPanelDismissed: false,
+        controls,
+        suggestionAliasGroups: [],
+        querySource: 'input',
+      })
+      expect(degradedFuseFallback.hasQuery).toBe(true)
+      expect(degradedFuseFallback.hasFuseError).toBe(true)
+      expect(degradedFuseFallback.isDegradedFuseResult).toBe(true)
+      expect(degradedFuseFallback.canRetryFuse).toBe(true)
+      expect(degradedFuseFallback.hasActiveSearch).toBe(false)
+      expect(degradedFuseFallback.matchedPublicIds).toBeNull()
+      expect(degradedFuseFallback.visibleSectionIds).toBeNull()
+      expect(degradedFuseFallback.visibleStatusMessage).toBe('')
+      expect(degradedFuseFallback.shouldTrackSearchUsage).toBe(false)
+    }
 
     // Explicit retry succeeds and hydrates Fuse cleanly.
     const fakeFuse = {} as NonNullable<ReturnType<typeof buildSearchIndex>['fuse']>

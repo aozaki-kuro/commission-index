@@ -5,6 +5,7 @@ import { DEFAULT_WEB_LOCALE, resolveWebLocaleFromPathname } from '@config/locale
 
 export type HomeViewMode = 'character' | 'date'
 export type SearchIndexStatus = 'idle' | 'loading' | 'ready' | 'error'
+export type ListHydrationStatus = 'idle' | 'loading' | 'ready' | 'failed'
 
 export interface HomeSearchProjection {
   readonly matchedPublicIds: ReadonlySet<string> | null
@@ -24,6 +25,7 @@ export interface HomeUiState extends HomeSearchProjection {
   readonly ageGateOpen: boolean
   readonly floatingSearchVisible: boolean
   readonly searchIndexStatus: SearchIndexStatus
+  readonly listHydrationStatus: ListHydrationStatus
 }
 
 export type HomeUiInitialSnapshotInput = Partial<HomeUiState>
@@ -50,6 +52,7 @@ const DEFAULT_HOME_UI_STATE: HomeUiState = Object.freeze({
   floatingSearchVisible: false,
   ...EMPTY_SEARCH_PROJECTION,
   searchIndexStatus: 'idle',
+  listHydrationStatus: 'idle',
 })
 
 const TRANSIENT_OVERLAY_RESET: Pick<HomeUiState, 'searchOpen' | 'mobileMenuOpen' | 'ageGateOpen'> = {
@@ -156,6 +159,7 @@ export interface HomeUiStore {
   setSearchProjection: (projection: HomeSearchProjection) => void
   clearSearchProjection: () => void
   setSearchIndexStatus: (searchIndexStatus: SearchIndexStatus) => void
+  setListHydrationStatus: (listHydrationStatus: ListHydrationStatus) => void
   resetTransientOverlays: () => void
   reset: () => void
 }
@@ -206,6 +210,7 @@ export function createHomeUiStore(initial?: HomeUiInitialSnapshotInput): HomeUiS
     setSearchProjection: projection => patch(projection),
     clearSearchProjection: () => patch(EMPTY_SEARCH_PROJECTION),
     setSearchIndexStatus: searchIndexStatus => patch({ searchIndexStatus }),
+    setListHydrationStatus: listHydrationStatus => patch({ listHydrationStatus }),
     resetTransientOverlays: () => patch(TRANSIENT_OVERLAY_RESET),
     reset: () => {
       serverSnapshot = initialSnapshot
@@ -272,6 +277,10 @@ export function setSearchIndexStatus(status: SearchIndexStatus): void {
   homeUiStore.setSearchIndexStatus(status)
 }
 
+export function setListHydrationStatus(status: ListHydrationStatus): void {
+  homeUiStore.setListHydrationStatus(status)
+}
+
 export function resetTransientHomeOverlays(): void {
   homeUiStore.resetTransientOverlays()
 }
@@ -300,6 +309,13 @@ export function mountHomeUiStoreBridge({
     const archivedVisible = characterPanel?.dataset.archivedVisibility === 'visible'
     const ageGateOpen = doc.documentElement.dataset.ageGateOpen === 'true'
       || doc.documentElement.dataset.ageGateInitial === 'open'
+    const listingRoot = doc.getElementById('--------Commissions--------')
+    const hydratedAttr = listingRoot?.dataset.commissionListHydrated
+    const listHydrationStatus: ListHydrationStatus | undefined = hydratedAttr === 'true'
+      ? 'ready'
+      : hydratedAttr === 'failed'
+        ? 'failed'
+        : undefined
 
     store.patch({
       locale,
@@ -307,6 +323,9 @@ export function mountHomeUiStoreBridge({
       archivedVisible,
       searchQuery,
       ageGateOpen,
+      ...(listHydrationStatus !== undefined
+        ? { listHydrationStatus }
+        : {}),
     })
   }
 

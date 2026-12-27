@@ -20,9 +20,34 @@ export interface HomeSearchEntryPayload {
   searchSuggest?: string
 }
 
+export type SearchIndexLoadErrorKind = 'network' | 'version-mismatch' | 'invalid-payload'
+
+export interface LoadHomeSearchEntriesOptions {
+  /**
+   * Public IDs belonging to the active display catalog / SSR document.
+   * When provided and non-empty, entries fetched via 404 version-pointer fallback (or cache)
+   * must match this exact set of `publicId`s before being adopted, preventing cross-release skew.
+   */
+  expectedPublicIds?: ReadonlySet<string> | null
+}
+
 export type SearchIndexLoadResult
   = | { readonly status: 'ready', readonly entries: CommissionSearchEntrySource[] }
-    | { readonly status: 'error', readonly error: Error, readonly retryable: true }
+    | {
+      readonly status: 'error'
+      readonly error: Error
+      readonly kind: SearchIndexLoadErrorKind
+      readonly retryable: true
+    }
+
+export class SearchIndexVersionMismatchError extends Error {
+  readonly kind: SearchIndexLoadErrorKind = 'version-mismatch'
+
+  constructor(message = 'Search index entries do not match the active catalog version.') {
+    super(message)
+    this.name = 'SearchIndexVersionMismatchError'
+  }
+}
 
 function readHomeSearchIndexVersion(doc?: Document): string | null {
   const resolvedDocument = doc ?? (typeof document !== 'undefined'
@@ -54,8 +79,13 @@ function buildHomeSearchIndexUrl(version: string | null = readHomeSearchIndexVer
 }
 
 let cachedHomeSearchEntries: CommissionSearchEntrySource[] | null = null
-let homeSearchEntriesPromise: Promise<CommissionSearchEntrySource[]> | null = null
+let homeSearchEntriesPromise: Promise<LoadedSearchEntries> | null = null
 let lastHomeSearchIndexError: Error | null = null
+
+interface LoadedSearchEntries {
+  entries: CommissionSearchEntrySource[]
+  fromFallback: boolean
+}
 
 function isValidStatus(value: unknown): value is SearchEntryStatus {
   return value === 'active' || value === 'archived'
@@ -63,6 +93,22 @@ function isValidStatus(value: unknown): value is SearchEntryStatus {
 
 function isValidYearKey(value: unknown): value is string | null {
   return value === null || (typeof value === 'string' && YEAR_KEY_PATTERN.test(value))
+}
+
+export function entriesMatchExpectedPublicIds(
+  entries: readonly CommissionSearchEntrySource[],
+  expectedPublicIds: ReadonlySet<string>,
+): boolean {
+  if (entries.length !== expectedPublicIds.size)
+    return false
+
+  const seen = new Set<string>()
+  for (const entry of entries) {
+    if (!expectedPublicIds.has(entry.publicId) || seen.has(entry.publicId))
+      return false
+    seen.add(entry.publicId)
+  }
+  return seen.size === expectedPublicIds.size
 }
 
 export function parseHomeSearchEntries(value: unknown): CommissionSearchEntrySource[] {
@@ -119,14 +165,36 @@ export function resetHomeSearchEntriesCache(): void {
   lastHomeSearchIndexError = null
 }
 
+function classifyLoadError(error: Error): SearchIndexLoadErrorKind {
+  if (error instanceof SearchIndexVersionMismatchError)
+    return 'version-mismatch'
+  if (error instanceof TypeError && error.message.startsWith('Search index has an invalid'))
+    return 'invalid-payload'
+  return 'network'
+}
+
+function assertExpectedPublicIdsCompatibility(
+  entries: readonly CommissionSearchEntrySource[],
+  expectedPublicIds?: ReadonlySet<string> | null,
+): void {
+  if (!expectedPublicIds || expectedPublicIds.size === 0)
+    return
+  if (!entriesMatchExpectedPublicIds(entries, expectedPublicIds)) {
+    throw new SearchIndexVersionMismatchError()
+  }
+}
+
 /**
  * Stale HTML names a hashed search-index file that a deploy replaced. On 404, fetch the current
  * version and retry once rather than failing the search index permanently.
  */
-async function loadHomeSearchEntries(): Promise<CommissionSearchEntrySource[]> {
+async function loadHomeSearchEntries(): Promise<LoadedSearchEntries> {
   const response = await fetch(buildHomeSearchIndexUrl())
   if (response.ok) {
-    return parseHomeSearchEntries(await response.json())
+    return {
+      entries: parseHomeSearchEntries(await response.json()),
+      fromFallback: false,
+    }
   }
   if (response.status !== 404) {
     throw new Error(`Failed to load search index: ${response.status}`)
@@ -141,22 +209,34 @@ async function loadHomeSearchEntries(): Promise<CommissionSearchEntrySource[]> {
   if (!retryResponse.ok) {
     throw new Error(`Failed to load search index: ${retryResponse.status}`)
   }
-  return parseHomeSearchEntries(await retryResponse.json())
+  return {
+    entries: parseHomeSearchEntries(await retryResponse.json()),
+    fromFallback: true,
+  }
 }
 
-export function ensureHomeSearchEntriesPromise(): Promise<CommissionSearchEntrySource[]> {
+export function ensureHomeSearchEntriesPromise(
+  options?: LoadHomeSearchEntriesOptions,
+): Promise<CommissionSearchEntrySource[]> {
+  const expectedPublicIds = options?.expectedPublicIds
+
   if (cachedHomeSearchEntries) {
+    try {
+      assertExpectedPublicIdsCompatibility(cachedHomeSearchEntries, expectedPublicIds)
+    }
+    catch (rawError: unknown) {
+      const error = rawError instanceof Error
+        ? rawError
+        : new Error(String(rawError))
+      lastHomeSearchIndexError = error
+      return Promise.reject(error)
+    }
     return Promise.resolve(cachedHomeSearchEntries)
   }
 
   if (!homeSearchEntriesPromise) {
     lastHomeSearchIndexError = null
     homeSearchEntriesPromise = loadHomeSearchEntries()
-      .then((entries) => {
-        cachedHomeSearchEntries = entries
-        lastHomeSearchIndexError = null
-        return entries
-      })
       .catch((rawError: unknown) => {
         const error = rawError instanceof Error
           ? rawError
@@ -167,16 +247,37 @@ export function ensureHomeSearchEntriesPromise(): Promise<CommissionSearchEntryS
       })
   }
 
-  return homeSearchEntriesPromise
+  return homeSearchEntriesPromise.then(({ entries, fromFallback }) => {
+    try {
+      if (fromFallback || (expectedPublicIds && expectedPublicIds.size > 0)) {
+        assertExpectedPublicIdsCompatibility(entries, expectedPublicIds)
+      }
+    }
+    catch (rawError: unknown) {
+      const error = rawError instanceof Error
+        ? rawError
+        : new Error(String(rawError))
+      homeSearchEntriesPromise = null
+      lastHomeSearchIndexError = error
+      throw error
+    }
+
+    cachedHomeSearchEntries = entries
+    lastHomeSearchIndexError = null
+    return entries
+  })
 }
 
 /**
  * Loads the production search index without throwing unhandled rejections, returning a clean
- * recoverable error result when offline or when 404 recovery fails.
+ * recoverable error result when offline, when 404 recovery fails, or when a 404 fallback
+ * returns entries from a different release than the active catalog.
  */
-export async function loadHomeSearchEntriesSafe(): Promise<SearchIndexLoadResult> {
+export async function loadHomeSearchEntriesSafe(
+  options?: LoadHomeSearchEntriesOptions,
+): Promise<SearchIndexLoadResult> {
   try {
-    const entries = await ensureHomeSearchEntriesPromise()
+    const entries = await ensureHomeSearchEntriesPromise(options)
     return { status: 'ready', entries }
   }
   catch (rawError: unknown) {
@@ -184,19 +285,26 @@ export async function loadHomeSearchEntriesSafe(): Promise<SearchIndexLoadResult
       ? rawError
       : new Error(String(rawError))
     lastHomeSearchIndexError = error
-    return { status: 'error', error, retryable: true }
+    return {
+      status: 'error',
+      error,
+      kind: classifyLoadError(error),
+      retryable: true,
+    }
   }
 }
 
 /**
  * Clears any previous load failure and triggers a fresh search-index fetch.
  */
-export function retryHomeSearchEntries(): Promise<SearchIndexLoadResult> {
+export function retryHomeSearchEntries(
+  options?: LoadHomeSearchEntriesOptions,
+): Promise<SearchIndexLoadResult> {
   if (!cachedHomeSearchEntries) {
     homeSearchEntriesPromise = null
     lastHomeSearchIndexError = null
   }
-  return loadHomeSearchEntriesSafe()
+  return loadHomeSearchEntriesSafe(options)
 }
 
 export function buildPopularKeywordPoolFromEntries(entries: readonly CommissionSearchEntrySource[]): string[] {

@@ -42,7 +42,92 @@ export function normalizeAutoShownArchivedQuery(query: string): string {
 const MIN_TRACK_QUERY_LENGTH = 2
 const EMPTY_MATCHED_IDS = new Set<number>()
 const EMPTY_RELATED_SUGGESTION_TERMS_MAP = new Map<string, string[]>()
+const QUERY_TOKEN_PATTERN = /!?"[^"]*"|\S+/g
+const PLAIN_ASCII_INDEXED_TERM_PATTERN = /^[a-z0-9_]+$/
+const DATE_INDEX_TOKEN_PATTERN = /^date_ym?_\d{4}(?:_\d{2})?$/
+const NUMERIC_DATE_QUERY_PATTERN = /^(\d{4})(?:[./-](\d{1,2}))?$/
 const suggestionSourceLabelsCache = new WeakMap<SearchControls, Record<SuggestionSource, string>>()
+
+function toDateIndexTokenIfApplicable(rawTerm: string): string | null {
+  if (DATE_INDEX_TOKEN_PATTERN.test(rawTerm))
+    return rawTerm
+  const match = rawTerm.match(NUMERIC_DATE_QUERY_PATTERN)
+  if (!match)
+    return null
+  const year = match[1]
+  const rawMonth = match[2]
+  if (!rawMonth)
+    return `date_y_${year}`
+  const monthNum = Number(rawMonth)
+  if (!Number.isInteger(monthNum) || monthNum < 1 || monthNum > 12)
+    return null
+  return `date_ym_${year}_${String(monthNum).padStart(2, '0')}`
+}
+
+/**
+ * Mirrors `@commission-index/domain`'s `canFuseMatchTokens` rule: pure ASCII word tokens are
+ * already resolved by strict + Damerau-Levenshtein matching, so Fuse fallback is relied upon
+ * only when at least one viable OR-group has a non-ASCII/CJK, quoted, or punctuated token.
+ */
+function queryReliesOnFuseFallback(normalizedQuery: string, index: SearchIndex): boolean {
+  if (!normalizedQuery)
+    return false
+
+  const hasWordIndex = Boolean(
+    (index.strictTermIndex && index.strictTermIndex.size > 0)
+    || (index.maskedTermIndex && index.maskedTermIndex.size > 0),
+  )
+  if (!hasWordIndex)
+    return true
+
+  const tokens = normalizedQuery.match(QUERY_TOKEN_PATTERN) ?? []
+  if (tokens.length === 0)
+    return false
+
+  let groupHasTerms = false
+  let groupHasMissingDate = false
+  let groupNeedsFuse = false
+
+  for (const token of tokens) {
+    if (token === '|') {
+      if (groupHasTerms && !groupHasMissingDate && groupNeedsFuse)
+        return true
+      groupHasTerms = false
+      groupHasMissingDate = false
+      groupNeedsFuse = false
+      continue
+    }
+
+    const isNegated = token.startsWith('!')
+    const unnegated = isNegated
+      ? token.slice(1)
+      : token
+    const isQuoted = unnegated.length >= 2 && unnegated.startsWith('"') && unnegated.endsWith('"')
+    const rawTerm = (isQuoted
+      ? unnegated.slice(1, -1)
+      : unnegated).trim()
+    if (!rawTerm)
+      continue
+
+    groupHasTerms = true
+    if (isNegated)
+      continue
+
+    const dateToken = toDateIndexTokenIfApplicable(rawTerm)
+    if (dateToken) {
+      if (!index.strictTermIndex?.has(dateToken)) {
+        groupHasMissingDate = true
+      }
+      continue
+    }
+
+    if (isQuoted || !PLAIN_ASCII_INDEXED_TERM_PATTERN.test(rawTerm)) {
+      groupNeedsFuse = true
+    }
+  }
+
+  return groupHasTerms && !groupHasMissingDate && groupNeedsFuse
+}
 
 function getSuggestionSourceLabels(controls: SearchControls): Record<SuggestionSource, string> {
   const cached = suggestionSourceLabelsCache.get(controls)
@@ -108,6 +193,8 @@ export interface SearchModelOutput {
   readonly fuseStatus: FuseHydrationStatus
   readonly hasIndexError: boolean
   readonly hasFuseError: boolean
+  /** True when `fuseStatus === 'error'` prevented Fuse fallback for a CJK/quoted/punctuated query. */
+  readonly isDegradedFuseResult: boolean
   readonly canRetryIndex: boolean
   readonly canRetryFuse: boolean
   /** True when caller should invoke `startSearchIndexFuseHydration(resolvedIndex, ...)`. */
@@ -178,6 +265,7 @@ export function computeSearchModel(input: SearchModelInput): SearchModelOutput {
       fuseStatus,
       hasIndexError: indexStatus === 'error',
       hasFuseError: fuseStatus === 'error',
+      isDegradedFuseResult: false,
       canRetryIndex: indexStatus === 'error',
       canRetryFuse: fuseStatus === 'error',
       shouldHydrateFuse: false,
@@ -203,21 +291,43 @@ export function computeSearchModel(input: SearchModelInput): SearchModelOutput {
     : fuseStatus
 
   const matchedIds = getMatchedEntryIds(query, resolvedIndex)
-  const {
-    matchedPublicIds,
-    visibleSectionIds,
-    visibleEntriesCount,
-    visibleMatchedCount,
-    hiddenArchivedMatchedCount,
-  } = deriveSearchProjection({
+  const isDegradedFuseResult
+    = hasQuery
+      && effectiveFuseStatus === 'error'
+      && !resolvedIndex.fuse
+      && matchedIds.size === 0
+      && queryReliesOnFuseFallback(normalizedQuery, resolvedIndex)
+
+  const rawProjection = deriveSearchProjection({
     searchIndex: resolvedIndex,
     matchedIds,
     hasQuery,
     mode,
     archivedVisible,
   })
+  const matchedPublicIds = isDegradedFuseResult
+    ? null
+    : rawProjection.matchedPublicIds
+  const visibleSectionIds = isDegradedFuseResult
+    ? null
+    : rawProjection.visibleSectionIds
+  const visibleEntriesCount = rawProjection.visibleEntriesCount
+  const visibleMatchedCount = isDegradedFuseResult
+    ? visibleEntriesCount
+    : rawProjection.visibleMatchedCount
+  const hiddenArchivedMatchedCount = isDegradedFuseResult
+    ? 0
+    : rawProjection.hiddenArchivedMatchedCount
 
-  const shouldResetAutoShownArchived = !hasQuery || visibleMatchedCount > 0
+  const normalizedAutoShown = autoShownArchivedQuery
+    ? normalizeQuery(autoShownArchivedQuery)
+    : null
+  // Only reset the auto-show guard when search is cleared or the user changed to a different query.
+  // Never reset just because `visibleMatchedCount > 0`, otherwise auto-expanding archived immediately
+  // clears the guard and makes a subsequent manual collapse bounce back open.
+  const shouldResetAutoShownArchived
+    = !hasQuery
+      || (normalizedAutoShown !== null && normalizedQuery !== normalizedAutoShown)
 
   const suggestionContextMatchedIds = resolveSuggestionContextMatchedIds({
     rawQuery: query,
@@ -246,12 +356,9 @@ export function computeSearchModel(input: SearchModelInput): SearchModelOutput {
       || querySource === 'url_query'
       || filteredSuggestions.some(s => isExactSuggestionMatch(s.term, normalizedQuery))
 
-  const normalizedAutoShown = autoShownArchivedQuery
-    ? normalizeQuery(autoShownArchivedQuery)
-    : null
-
   const shouldAutoShowArchived
-    = normalizedAutoShown !== normalizedQuery
+    = !isDegradedFuseResult
+      && normalizedAutoShown !== normalizedQuery
       && mode === 'character'
       && !archivedVisible
       && hasQuery
@@ -272,18 +379,20 @@ export function computeSearchModel(input: SearchModelInput): SearchModelOutput {
     relatedTerms: relatedSuggestionTermsMap.get(suggestion.term.trim().toLowerCase()) ?? [],
   }))
 
-  const shouldShowHiddenArchivedNotice = hiddenArchivedMatchedCount > 0
+  const shouldShowHiddenArchivedNotice = !isDegradedFuseResult && hiddenArchivedMatchedCount > 0
   const shouldShowSuggestionPanel
     = !isSuggestionPanelDismissed
       && hasQuery
       && (suggestionViewModels.length > 0 || shouldShowHiddenArchivedNotice)
 
-  const visibleStatusMessage = hasQuery
-    ? controls.formatSearchResultsStatus(visibleMatchedCount, visibleEntriesCount)
-    : controls.formatSearchClearedStatus(visibleEntriesCount)
-  const hiddenArchivedNoticeMessage = controls.formatHiddenArchivedResultsNotice(
-    hiddenArchivedMatchedCount,
-  )
+  const visibleStatusMessage = isDegradedFuseResult
+    ? ''
+    : hasQuery
+      ? controls.formatSearchResultsStatus(visibleMatchedCount, visibleEntriesCount)
+      : controls.formatSearchClearedStatus(visibleEntriesCount)
+  const hiddenArchivedNoticeMessage = isDegradedFuseResult
+    ? ''
+    : controls.formatHiddenArchivedResultsNotice(hiddenArchivedMatchedCount)
 
   const shouldHydrateFuse
     = (shouldWarmFuse || hasQuery)
@@ -292,7 +401,8 @@ export function computeSearchModel(input: SearchModelInput): SearchModelOutput {
       && effectiveFuseStatus === 'idle'
 
   const shouldTrackSearchUsage
-    = normalizedQuery.length >= MIN_TRACK_QUERY_LENGTH
+    = !isDegradedFuseResult
+      && normalizedQuery.length >= MIN_TRACK_QUERY_LENGTH
       && (
         resolvedIndex.entries.length === 0
         || Boolean(resolvedIndex.fuse)
@@ -305,11 +415,12 @@ export function computeSearchModel(input: SearchModelInput): SearchModelOutput {
     matchedPublicIds,
     visibleSectionIds,
     hasQuery,
-    hasActiveSearch: hasQuery,
+    hasActiveSearch: hasQuery && !isDegradedFuseResult,
     indexStatus,
     fuseStatus: effectiveFuseStatus,
     hasIndexError: false,
     hasFuseError: effectiveFuseStatus === 'error',
+    isDegradedFuseResult,
     canRetryIndex: false,
     canRetryFuse: effectiveFuseStatus === 'error',
     shouldHydrateFuse,
