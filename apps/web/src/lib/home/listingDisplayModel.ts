@@ -731,6 +731,9 @@ function isValidCommissionDisplayModel(value: unknown): value is CommissionDispl
   const validPartNumber = value.partNumber === null
     || (typeof value.partNumber === 'number' && Number.isFinite(value.partNumber))
   const validImage = value.image === null || isValidOptimizedImageDescriptor(value.image)
+  const validDateYearPair = value.commissionDate === null
+    ? value.yearKey === null
+    : (isNonEmptyString(value.commissionDate) && isNonEmptyString(value.yearKey))
 
   return (
     isNonEmptyString(value.publicId)
@@ -740,8 +743,7 @@ function isValidCommissionDisplayModel(value: unknown): value is CommissionDispl
     && isNonEmptyString(value.elementId)
     && isNonEmptyString(value.searchKey)
     && isNullableString(value.legacyDateAnchorId)
-    && isNullableString(value.commissionDate)
-    && isNullableString(value.yearKey)
+    && validDateYearPair
     && typeof value.creatorName === 'string'
     && validPartNumber
     && typeof value.description === 'string'
@@ -754,7 +756,7 @@ function isValidSectionProjection(
   value: unknown,
   expectedKind: ListingViewMode,
   expectedStatus: CharacterStatus | undefined,
-  knownPublicIds: ReadonlySet<string>,
+  commissionsById: ReadonlyMap<string, CommissionDisplayModel>,
 ): value is ListingSectionProjection {
   if (!isRecord(value))
     return false
@@ -784,7 +786,7 @@ function isValidSectionProjection(
   }
 
   for (const publicId of value.commissionPublicIds) {
-    if (!isNonEmptyString(publicId) || !knownPublicIds.has(publicId))
+    if (!isNonEmptyString(publicId) || !commissionsById.has(publicId))
       return false
   }
 
@@ -793,14 +795,14 @@ function isValidSectionProjection(
 
 function isViewPriority(
   value: unknown,
-  knownPublicIds: ReadonlySet<string>,
+  commissionsById: ReadonlyMap<string, CommissionDisplayModel>,
 ): value is ListingViewImagePriority {
   if (!isRecord(value))
     return false
   const validPriority = value.priorityPublicId === null
-    || (isNonEmptyString(value.priorityPublicId) && knownPublicIds.has(value.priorityPublicId))
+    || (isNonEmptyString(value.priorityPublicId) && commissionsById.has(value.priorityPublicId))
   const validEager = value.eagerPublicId === null
-    || (isNonEmptyString(value.eagerPublicId) && knownPublicIds.has(value.eagerPublicId))
+    || (isNonEmptyString(value.eagerPublicId) && commissionsById.has(value.eagerPublicId))
   return validPriority && validEager
 }
 
@@ -823,13 +825,22 @@ export function isValidHomeDisplayCatalog(
   if (!Array.isArray(value.commissions))
     return false
 
-  const seenPublicIds = new Set<string>()
+  const commissionsById = new Map<string, CommissionDisplayModel>()
+  let expectedArchivedCommissionCount = 0
+  let expectedDatedCommissionCount = 0
+
   for (const item of value.commissions) {
     if (!isValidCommissionDisplayModel(item))
       return false
-    if (seenPublicIds.has(item.publicId))
+    if (commissionsById.has(item.publicId))
       return false
-    seenPublicIds.add(item.publicId)
+    commissionsById.set(item.publicId, item)
+    if (item.characterStatus === 'archived') {
+      expectedArchivedCommissionCount += 1
+    }
+    if (item.commissionDate !== null) {
+      expectedDatedCommissionCount += 1
+    }
   }
 
   if (!isRecord(value.projection))
@@ -844,25 +855,81 @@ export function isValidHomeDisplayCatalog(
     || !isNonNegativeInteger(projection.archivedCommissionCount)
     || !isNonNegativeInteger(projection.totalPublicCommissions)
     || !isNonNegativeInteger(projection.totalDatedCommissions)
+    || projection.archivedCharacterCount !== projection.archivedCharacterSections.length
+    || projection.archivedCommissionCount !== expectedArchivedCommissionCount
+    || projection.totalPublicCommissions !== commissionsById.size
+    || projection.totalDatedCommissions !== expectedDatedCommissionCount
     || !isRecord(projection.imagePriority)
-    || !isViewPriority(projection.imagePriority.character, seenPublicIds)
-    || !isViewPriority(projection.imagePriority.timeline, seenPublicIds)
+    || !isViewPriority(projection.imagePriority.character, commissionsById)
+    || !isViewPriority(projection.imagePriority.timeline, commissionsById)
   ) {
     return false
   }
 
-  for (const section of projection.activeCharacterSections) {
-    if (!isValidSectionProjection(section, 'character', 'active', seenPublicIds))
-      return false
+  const seenCharacterSectionIds = new Set<string>()
+  const coveredCharacterPublicIds = new Set<string>()
+  const validateCharacterSections = (
+    sections: readonly unknown[],
+    expectedStatus: CharacterStatus,
+  ): boolean => {
+    for (const section of sections) {
+      if (!isValidSectionProjection(section, 'character', expectedStatus, commissionsById))
+        return false
+      if (seenCharacterSectionIds.has(section.sectionId))
+        return false
+      seenCharacterSectionIds.add(section.sectionId)
+
+      for (const publicId of section.commissionPublicIds) {
+        if (coveredCharacterPublicIds.has(publicId))
+          return false
+        const commission = commissionsById.get(publicId)
+        if (
+          !commission
+          || commission.characterStatus !== expectedStatus
+          || commission.characterSectionId !== section.sectionId
+        ) {
+          return false
+        }
+        coveredCharacterPublicIds.add(publicId)
+      }
+    }
+    return true
   }
-  for (const section of projection.archivedCharacterSections) {
-    if (!isValidSectionProjection(section, 'character', 'archived', seenPublicIds))
-      return false
+
+  if (
+    !validateCharacterSections(projection.activeCharacterSections, 'active')
+    || !validateCharacterSections(projection.archivedCharacterSections, 'archived')
+    || coveredCharacterPublicIds.size !== commissionsById.size
+  ) {
+    return false
   }
+
+  const seenTimelineSectionIds = new Set<string>()
+  const coveredTimelinePublicIds = new Set<string>()
   for (const section of projection.timelineSections) {
-    if (!isValidSectionProjection(section, 'timeline', undefined, seenPublicIds))
+    if (!isValidSectionProjection(section, 'timeline', undefined, commissionsById))
       return false
+    if (seenTimelineSectionIds.has(section.sectionId))
+      return false
+    seenTimelineSectionIds.add(section.sectionId)
+
+    for (const publicId of section.commissionPublicIds) {
+      if (coveredTimelinePublicIds.has(publicId))
+        return false
+      const commission = commissionsById.get(publicId)
+      if (
+        !commission
+        || commission.commissionDate === null
+        || commission.yearKey !== section.yearKey
+      ) {
+        return false
+      }
+      coveredTimelinePublicIds.add(publicId)
+    }
   }
+
+  if (coveredTimelinePublicIds.size !== expectedDatedCommissionCount)
+    return false
 
   return true
 }

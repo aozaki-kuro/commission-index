@@ -567,5 +567,179 @@ describe('listingDisplayModel', () => {
         },
       }),
     ).toBe(false)
+
+    // Empty character sections while commissions is non-empty (must never wipe SSR list)
+    expect(
+      isValidHomeDisplayCatalog({
+        ...validCatalog,
+        projection: {
+          ...projection,
+          activeCharacterSections: [],
+          archivedCharacterSections: [],
+          archivedCharacterCount: 0,
+        },
+      }),
+    ).toBe(false)
+
+    // Character projection missing 1 commission
+    expect(
+      isValidHomeDisplayCatalog({
+        ...validCatalog,
+        projection: {
+          ...projection,
+          activeCharacterSections: projection.activeCharacterSections.map(section =>
+            section.sectionId === 'alice'
+              ? {
+                  ...section,
+                  commissionPublicIds: [commissions[0].publicId],
+                  totalCommissions: 1,
+                }
+              : section,
+          ),
+        },
+      }),
+    ).toBe(false)
+
+    // Duplicate commission reference across character sections
+    expect(
+      isValidHomeDisplayCatalog({
+        ...validCatalog,
+        projection: {
+          ...projection,
+          activeCharacterSections: projection.activeCharacterSections.map(section =>
+            section.sectionId === 'bob'
+              ? {
+                  ...section,
+                  commissionPublicIds: [commissions[2].publicId, commissions[0].publicId],
+                  totalCommissions: 2,
+                }
+              : section,
+          ),
+        },
+      }),
+    ).toBe(false)
+
+    // Character section status mismatch (archived commission placed in active section)
+    expect(
+      isValidHomeDisplayCatalog({
+        ...validCatalog,
+        projection: {
+          ...projection,
+          activeCharacterSections: [
+            ...projection.activeCharacterSections,
+            {
+              ...projection.archivedCharacterSections[0],
+              status: 'active',
+            },
+          ],
+          archivedCharacterSections: [],
+          archivedCharacterCount: 0,
+        },
+      }),
+    ).toBe(false)
+
+    // Character sectionId mismatch (active commission placed under wrong character sectionId)
+    expect(
+      isValidHomeDisplayCatalog({
+        ...validCatalog,
+        projection: {
+          ...projection,
+          activeCharacterSections: projection.activeCharacterSections.map((section) => {
+            if (section.sectionId === 'alice') {
+              return {
+                ...section,
+                commissionPublicIds: [commissions[0].publicId],
+                totalCommissions: 1,
+              }
+            }
+            if (section.sectionId === 'bob') {
+              return {
+                ...section,
+                commissionPublicIds: [commissions[2].publicId, commissions[1].publicId],
+                totalCommissions: 2,
+              }
+            }
+            return section
+          }),
+        },
+      }),
+    ).toBe(false)
+
+    // Timeline projection missing a dated commission
+    expect(
+      isValidHomeDisplayCatalog({
+        ...validCatalog,
+        projection: {
+          ...projection,
+          timelineSections: [projection.timelineSections[0]],
+        },
+      }),
+    ).toBe(false)
+
+    // Timeline projection containing an undated commission
+    expect(
+      isValidHomeDisplayCatalog({
+        ...validCatalog,
+        projection: {
+          ...projection,
+          timelineSections: [
+            {
+              ...projection.timelineSections[0],
+              commissionPublicIds: [commissions[0].publicId, commissions[1].publicId, commissions[2].publicId],
+              totalCommissions: 3,
+            },
+            projection.timelineSections[1],
+          ],
+        },
+      }),
+    ).toBe(false)
+
+    // Timeline projection yearKey mismatch
+    expect(
+      isValidHomeDisplayCatalog({
+        ...validCatalog,
+        projection: {
+          ...projection,
+          timelineSections: [
+            {
+              ...projection.timelineSections[0],
+              commissionPublicIds: [commissions[0].publicId, commissions[1].publicId, commissions[3].publicId],
+              totalCommissions: 3,
+            },
+          ],
+        },
+      }),
+    ).toBe(false)
+
+    // Projection count mismatches
+    expect(
+      isValidHomeDisplayCatalog({
+        ...validCatalog,
+        projection: {
+          ...projection,
+          totalPublicCommissions: commissions.length - 1,
+        },
+      }),
+    ).toBe(false)
+
+    expect(
+      isValidHomeDisplayCatalog({
+        ...validCatalog,
+        projection: {
+          ...projection,
+          archivedCommissionCount: 0,
+        },
+      }),
+    ).toBe(false)
+
+    expect(
+      isValidHomeDisplayCatalog({
+        ...validCatalog,
+        projection: {
+          ...projection,
+          totalDatedCommissions: 99,
+        },
+      }),
+    ).toBe(false)
   })
 })
