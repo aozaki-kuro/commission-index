@@ -886,7 +886,8 @@ describe('commissionListView SSR & zero-mismatch hydration', () => {
     })
     expect(resolveListingAnchor(catalog.projection, byId, 'character', '#alice-20250501')).toMatchObject({
       kind: 'commission',
-      elementId: 'alice-20250501',
+      elementId: 'alice-1111111',
+      legacyDateAnchorId: 'alice-20250501',
       publicId: '11111111-1111-4111-8111-111111111111',
     })
     expect(resolveListingAnchor(catalog.projection, byId, 'timeline', '#timeline-year-2025')).toMatchObject({
