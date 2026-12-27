@@ -345,6 +345,36 @@ test.describe('desktop deep links and sidebar', () => {
     await expect.poll(async () => Math.abs((await page.evaluate(() => window.scrollY)) - scrollBeforeReload)).toBeLessThanOrEqual(40)
     expect(await page.evaluate(() => window.sessionStorage.getItem('home:view-switch-scroll-intent'))).toBeNull()
   })
+
+  test('preserves ?q= on pre-hydration desktop sidebar click even when sessionStorage.setItem throws', async ({ page }) => {
+    let blockSidebarJs = true
+    await page.route('**/*DesktopSidebarNavIsland*', route =>
+      blockSidebarJs
+        ? route.abort()
+        : route.continue())
+
+    await page.addInitScript(() => {
+      const origSetItem = Storage.prototype.setItem
+      Storage.prototype.setItem = function setItem(this: Storage, key: string, value: string) {
+        if (this === window.sessionStorage) {
+          throw new DOMException('Blocked', 'SecurityError')
+        }
+        return origSetItem.call(this, key, value)
+      }
+    })
+
+    await page.goto('/?q=test')
+    await expectFixtureData(page)
+    await expect(page.locator('#home-controls')).not.toHaveAttribute('data-sidebar-nav-ready', 'true')
+
+    blockSidebarJs = false
+    const dateToggle = page.locator('#home-controls a[data-sidebar-view-mode-toggle="true"][data-view-mode="timeline"]')
+    await Promise.all([
+      page.waitForURL(url => url.pathname === '/timeline/' && url.search === '?q=test'),
+      dateToggle.click(),
+    ])
+    await expect(page.locator('[data-commission-view-panel="timeline"]')).toBeVisible()
+  })
 })
 
 test.describe('mobile navigation and restore', () => {
