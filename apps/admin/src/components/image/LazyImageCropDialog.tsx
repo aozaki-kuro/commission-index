@@ -1,70 +1,33 @@
 import type { ComponentProps } from 'react'
 import type { ImageCropDialog as ImageCropDialogComponent } from './ImageCropDialog'
-import { useEffect, useState } from 'react'
+import { createLazyComponentLoader, useLazyComponent } from '../../lib/lazyComponent'
 import { FloatingNotice } from '../FloatingNotice'
 
 type ImageCropDialogProps = ComponentProps<typeof ImageCropDialogComponent>
 
-let cropDialogModule: Promise<typeof ImageCropDialogComponent> | null = null
-// Kept outside React state: components must not be stored in state (react/static-components).
-let loadedCropDialog: typeof ImageCropDialogComponent | null = null
-
-// The cropper bundle is only needed once a file is picked. Cache success only:
-// a failed chunk fetch must stay retryable on the next pick, not poison the session.
-function loadImageCropDialog() {
-  cropDialogModule ??= import('./ImageCropDialog').then(
-    (module) => {
-      loadedCropDialog = module.ImageCropDialog
-      return module.ImageCropDialog
-    },
-    (error: unknown) => {
-      cropDialogModule = null
-      throw error
-    },
-  )
-  return cropDialogModule
-}
+const imageCropDialogLoader = createLazyComponentLoader(() =>
+  import('./ImageCropDialog').then(module => module.ImageCropDialog),
+)
 
 // Shows a notice (not a Dialog) while loading, so the form layout never shifts.
 export function LazyImageCropDialog(props: ImageCropDialogProps) {
-  const [isLoaded, setIsLoaded] = useState(loadedCropDialog !== null)
-  const [loadError, setLoadError] = useState<string | null>(null)
+  const { error, isLoaded } = useLazyComponent(imageCropDialogLoader, true)
 
-  useEffect(() => {
-    let active = true
-
-    loadImageCropDialog().then(
-      () => {
-        if (active)
-          setIsLoaded(true)
-      },
-      (error: unknown) => {
-        console.error('[image-crop] failed to load image editor', error)
-        if (active) {
-          setLoadError(error instanceof Error
-            ? error.message
-            : String(error))
-        }
-      },
-    )
-
-    return () => {
-      active = false
-    }
-  }, [])
-
-  if (loadError) {
+  if (error) {
+    const message = error instanceof Error
+      ? error.message
+      : String(error)
     return (
       <FloatingNotice tone="error" onDismiss={props.onCancel}>
-        {`Image editor failed to load (${loadError}). Dismiss and choose the image again.`}
+        {`Image editor failed to load (${message}). Dismiss and choose the image again.`}
       </FloatingNotice>
     )
   }
 
-  if (!isLoaded || !loadedCropDialog) {
+  const CropDialog = imageCropDialogLoader.cache.Component
+  if (!isLoaded || !CropDialog) {
     return <FloatingNotice>Loading image editor…</FloatingNotice>
   }
 
-  const CropDialog = loadedCropDialog
   return <CropDialog {...props} />
 }

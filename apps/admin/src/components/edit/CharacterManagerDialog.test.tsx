@@ -113,7 +113,7 @@ describe('character manager dialog', () => {
     ].find(item => item.textContent?.trim() === itemLabel)!.click())
   }
 
-  it('auto-focuses create input when requested, creates a character, locks dismissal while pending, and stays open', async () => {
+  it('auto-focuses create input, creates with pending lock, keeps error draft, and exposes archived markers/counts', async () => {
     let finishCreate!: (result: { status: 'success', message: string }) => void
     actions.addCharacterAction.mockImplementationOnce(() => new Promise((resolve) => {
       finishCreate = resolve
@@ -124,6 +124,25 @@ describe('character manager dialog', () => {
     const dialog = getDialog()!
     const nameInput = dialog.querySelector<HTMLInputElement>('#manage-character-name')!
     await vi.waitFor(() => expect(document.activeElement).toBe(nameInput))
+
+    // Archived-only visual/accessible status markers and footer counts.
+    const firstRow = dialog.querySelector('#admin-character-manage-1')!
+    const archivedRow = dialog.querySelector('#admin-character-manage-3')!
+    expect(dialog.querySelector('[role="list"][aria-label="Characters"]')).not.toBeNull()
+    expect(firstRow.getAttribute('role')).toBe('listitem')
+    expect(firstRow.getAttribute('aria-label')).toBe('First')
+    expect(firstRow.getAttribute('aria-describedby')).toBe('admin-character-manage-1-status')
+    expect(firstRow.getAttribute('data-character-manage-id')).toBe('1')
+    expect(firstRow.getAttribute('data-character-status')).toBe('active')
+    expect(firstRow.querySelector('[data-character-status-icon="true"]')).toBeNull()
+    expect(firstRow.querySelector('[data-character-status-label="true"]')?.textContent).toBe('Active')
+    expect(archivedRow.getAttribute('aria-describedby')).toBe('admin-character-manage-3-status')
+    expect(archivedRow.getAttribute('data-character-status')).toBe('archived')
+    expect(archivedRow.querySelector('[data-character-status-icon="true"]')).not.toBeNull()
+    expect(archivedRow.querySelector('[data-character-status-label="true"]')?.textContent).toBe('Archived')
+    expect(dialog.querySelector('[data-stale-divider="true"]')?.parentElement?.getAttribute('aria-hidden')).toBe('true')
+    expect(dialog.querySelector('[data-stale-divider="true"]')?.textContent).toContain('Archived (1)')
+    expect(dialog.querySelector('[data-slot="dialog-footer"]')?.textContent).toContain('2 active · 1 archived')
 
     await setInputValue(nameInput, 'Lucia')
     const form = dialog.querySelector('form')!
@@ -146,57 +165,22 @@ describe('character manager dialog', () => {
     expect(nameInput.value).toBe('')
     expect(onDataChanged).toHaveBeenCalledTimes(1)
     expect(document.querySelector('[data-notice-viewport="toast"]')?.textContent).toContain('Lucia added.')
-  })
 
-  it('renders create errors inside DialogNoticeSlot and keeps the typed draft for retry', async () => {
+    // Create failure renders inside DialogNoticeSlot and keeps the typed draft for retry.
     actions.addCharacterAction.mockResolvedValueOnce({ status: 'error', message: 'Duplicate character name' })
-    await dom.render(<DialogHarness />)
-
-    const dialog = getDialog()!
-    const nameInput = dialog.querySelector<HTMLInputElement>('#manage-character-name')!
     await setInputValue(nameInput, 'First')
     await act(async () => {
-      dialog.querySelector('form')!.requestSubmit()
+      form.requestSubmit()
     })
-
     expect(nameInput.value).toBe('First')
     expect(dialog.querySelector('[data-notice-viewport="dialog"]')?.textContent).toContain('Duplicate character name')
-
     await act(async () => {
       dialog.querySelector<HTMLButtonElement>('[aria-label="Dismiss notification"]')!.click()
     })
     expect(dialog.querySelector('[data-notice-viewport="dialog"]')?.textContent).toBe('')
   })
 
-  it('marks only archived rows, exposes sr-only status labels, and shows footer counts', async () => {
-    await dom.render(<DialogHarness />)
-    const dialog = getDialog()!
-
-    const list = dialog.querySelector('[role="list"][aria-label="Characters"]')
-    expect(list).not.toBeNull()
-
-    const firstRow = dialog.querySelector('#admin-character-manage-1')!
-    const archivedRow = dialog.querySelector('#admin-character-manage-3')!
-    expect(firstRow.getAttribute('role')).toBe('listitem')
-    expect(firstRow.getAttribute('aria-label')).toBe('First')
-    expect(firstRow.getAttribute('aria-describedby')).toBe('admin-character-manage-1-status')
-    expect(firstRow.getAttribute('data-character-manage-id')).toBe('1')
-    expect(firstRow.getAttribute('data-character-status')).toBe('active')
-    expect(firstRow.querySelector('[data-character-status-icon="true"]')).toBeNull()
-    expect(firstRow.querySelector('[data-character-status-label="true"]')?.textContent).toBe('Active')
-
-    expect(archivedRow.getAttribute('role')).toBe('listitem')
-    expect(archivedRow.getAttribute('aria-describedby')).toBe('admin-character-manage-3-status')
-    expect(archivedRow.getAttribute('data-character-status')).toBe('archived')
-    expect(archivedRow.querySelector('[data-character-status-icon="true"]')).not.toBeNull()
-    expect(archivedRow.querySelector('[data-character-status-label="true"]')?.textContent).toBe('Archived')
-
-    expect(dialog.querySelector('[data-stale-divider="true"]')?.parentElement?.getAttribute('aria-hidden')).toBe('true')
-    expect(dialog.querySelector('[data-stale-divider="true"]')?.textContent).toContain('Archived (1)')
-    expect(dialog.querySelector('[data-slot="dialog-footer"]')?.textContent).toContain('2 active · 1 archived')
-  })
-
-  it('reorders across the divider with focus retention and polite announcements', async () => {
+  it('reorders across the divider with focus/announcements and surfaces closed-dialog reorder errors via toast', async () => {
     await dom.render(<DialogHarness characters={initialCharacters.slice(0, 2)} />)
     const dialog = getDialog()!
     const control = (label: string) => dialog.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!
@@ -224,6 +208,25 @@ describe('character manager dialog', () => {
     await press('Move First up')
     expect(dialog.querySelector('#admin-character-manage-1')?.getAttribute('data-character-status')).toBe('active')
     expect(announcement()).toBe('First moved to position 2 of 2, active')
+
+    // Closing before a reorder settles routes errors to toast and never leaks stale feedback on reopen.
+    let finishOrder!: (result: { status: 'error', message: string }) => void
+    actions.saveCharacterOrder.mockImplementationOnce(() => new Promise((resolve) => {
+      finishOrder = resolve
+    }))
+    await act(async () => control('Move First down').click())
+    await act(async () => [
+      ...dialog.querySelectorAll<HTMLButtonElement>('button'),
+    ].find(button => button.textContent === 'Done')!.click())
+    expect(getDialog()).toBeNull()
+
+    await act(async () => finishOrder({ status: 'error', message: 'Order sync failed' }))
+    expect(document.querySelector('[data-notice-viewport="toast"]')?.textContent).toContain('Order sync failed')
+
+    await act(async () => {
+      document.querySelector<HTMLButtonElement>('[aria-label="Open character manager"]')!.click()
+    })
+    expect(getDialog()!.querySelector('[data-notice-viewport="dialog"]')?.textContent).toBe('')
   })
 
   it('handles inline rename via action menu, Escape cancellation without closing dialog, cancel pointerdown, and blur submit', async () => {
@@ -308,18 +311,71 @@ describe('character manager dialog', () => {
     expect(document.activeElement).toBe(createInput)
     await act(async () => finishSlowRename({ status: 'success', message: 'Saved.' }))
     expect(document.activeElement).toBe(createInput)
+
+    // Same-frame blur -> click Done locks dismissal and preserves draft + error on rename failure.
+    let finishFailedRename!: (result: { status: 'error', message: string }) => void
+    actions.renameCharacter.mockClear().mockImplementationOnce(() => new Promise((resolve) => {
+      finishFailedRename = resolve
+    }))
+    const doneButton = () => [
+      ...dialog.querySelectorAll<HTMLButtonElement>('button'),
+    ].find(button => button.textContent === 'Done')!
+    await clickMenuItem('[aria-label="More actions for First final"]', 'Rename')
+    await setInputValue(dialog.querySelector<HTMLInputElement>('[aria-label="Name for First final"]')!, 'Conflicting Name')
+    await act(async () => {
+      const done = doneButton()
+      done.focus()
+      done.click()
+    })
+    expect(actions.renameCharacter).toHaveBeenCalledExactlyOnceWith({
+      id: 1,
+      name: 'Conflicting Name',
+      status: 'active',
+    })
+    expect(getDialog()).toBe(dialog)
+    expect(doneButton().disabled).toBe(true)
+    expect(dialog.querySelector<HTMLButtonElement>('[aria-label="Close"]')!.disabled).toBe(true)
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    })
+    expect(getDialog()).toBe(dialog)
+    await act(async () => finishFailedRename({ status: 'error', message: 'Character name already exists' }))
+    expect(dialog.querySelector('[data-notice-viewport="dialog"]')?.textContent).toContain('Character name already exists')
+    expect(dialog.querySelector<HTMLInputElement>('[aria-label="Name for First final"]')?.value).toBe('Conflicting Name')
+    expect(doneButton().disabled).toBe(false)
   })
 
-  it('confirms deletion in nested alert dialog, restores focus on cancel, and deletes on confirm', async () => {
+  it('confirms deletion in nested alert dialog, locks mutations when stale, and deletes on confirm', async () => {
+    const onRetryRefresh = vi.fn()
     let finishDelete!: (result: { status: 'success', message: string }) => void
     actions.deleteCharacterAction.mockImplementationOnce(() => new Promise((resolve) => {
       finishDelete = resolve
     }))
 
-    await dom.render(<DialogHarness onDataChanged={onDataChanged} />)
+    // Stale lock disables all controls, shows retry notice, and closes uncommitted delete confirmations.
+    await dom.render(<DialogHarness isDataStale onDataChanged={onDataChanged} onRetryRefresh={onRetryRefresh} />)
     const dialog = getDialog()!
-    const moreButton = dialog.querySelector<HTMLButtonElement>('[aria-label="More actions for First"]')!
+    expect(dialog.querySelector<HTMLInputElement>('#manage-character-name')!.disabled).toBe(true)
+    expect(dialog.querySelector<HTMLButtonElement>('[aria-label="Move First down"]')!.disabled).toBe(true)
+    expect(dialog.querySelector<HTMLButtonElement>('[aria-label="Move Second up"]')!.disabled).toBe(true)
+    expect(dialog.querySelector<HTMLButtonElement>('[aria-label="More actions for First"]')!.disabled).toBe(true)
+    expect(dialog.querySelector<HTMLButtonElement>('[aria-label="Drag First"]')!.disabled).toBe(true)
+    const staleNotice = dialog.querySelector('[data-notice-viewport="dialog"]')!
+    expect(staleNotice.textContent).toContain('Character list is out of date. Refresh before making changes.')
+    await act(async () => [
+      ...staleNotice.querySelectorAll<HTMLButtonElement>('button'),
+    ].find(button => button.textContent === 'Retry refresh')!.click())
+    expect(onRetryRefresh).toHaveBeenCalledTimes(1)
 
+    await dom.render(<DialogHarness isDataStale={false} onDataChanged={onDataChanged} onRetryRefresh={onRetryRefresh} />)
+    await clickMenuItem('[aria-label="More actions for First"]', 'Delete')
+    expect(document.querySelector('[role="alertdialog"]')).not.toBeNull()
+    await dom.render(<DialogHarness isDataStale onDataChanged={onDataChanged} onRetryRefresh={onRetryRefresh} />)
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull()
+    await dom.render(<DialogHarness isDataStale={false} onDataChanged={onDataChanged} onRetryRefresh={onRetryRefresh} />)
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull()
+
+    const moreButton = dialog.querySelector<HTMLButtonElement>('[aria-label="More actions for First"]')!
     await clickMenuItem('[aria-label="More actions for First"]', 'Delete')
     const alertDialog = document.querySelector<HTMLElement>('[role="alertdialog"]')!
     expect(alertDialog.textContent).toContain('Delete character?')
@@ -351,107 +407,6 @@ describe('character manager dialog', () => {
       expect(document.activeElement).toBe(dialog.querySelector('#manage-character-name'))
     })
     expect(onDataChanged).toHaveBeenCalledTimes(1)
-  })
-
-  it('locks dismissal synchronously on same-frame blur -> Done click and preserves draft + error on rename failure', async () => {
-    let finishRename!: (result: { status: 'error', message: string }) => void
-    actions.renameCharacter.mockImplementationOnce(() => new Promise((resolve) => {
-      finishRename = resolve
-    }))
-
-    await dom.render(<DialogHarness />)
-    const dialog = getDialog()!
-    const doneButton = () => [
-      ...dialog.querySelectorAll<HTMLButtonElement>('button'),
-    ].find(button => button.textContent === 'Done')!
-
-    await clickMenuItem('[aria-label="More actions for First"]', 'Rename')
-    const input = dialog.querySelector<HTMLInputElement>('[aria-label="Name for First"]')!
-    await setInputValue(input, 'Conflicting Name')
-
-    // Same-frame blur -> click Done before React re-renders disabled must still lock dismissal.
-    await act(async () => {
-      const done = doneButton()
-      done.focus()
-      done.click()
-    })
-    expect(actions.renameCharacter).toHaveBeenCalledExactlyOnceWith({
-      id: 1,
-      name: 'Conflicting Name',
-      status: 'active',
-    })
-    expect(getDialog()).toBe(dialog)
-    expect(doneButton().disabled).toBe(true)
-    expect(dialog.querySelector<HTMLButtonElement>('[aria-label="Close"]')!.disabled).toBe(true)
-
-    await act(async () => {
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
-    })
-    expect(getDialog()).toBe(dialog)
-
-    await act(async () => finishRename({ status: 'error', message: 'Character name already exists' }))
-    expect(getDialog()).toBe(dialog)
-    expect(dialog.querySelector('[data-notice-viewport="dialog"]')?.textContent).toContain('Character name already exists')
-    expect(dialog.querySelector<HTMLInputElement>('[aria-label="Name for First"]')?.value).toBe('Conflicting Name')
-    expect(doneButton().disabled).toBe(false)
-  })
-
-  it('surfaces reorder errors via toast when dialog closes before failure and does not leak stale error on reopen', async () => {
-    let finishOrder!: (result: { status: 'error', message: string }) => void
-    actions.saveCharacterOrder.mockImplementationOnce(() => new Promise((resolve) => {
-      finishOrder = resolve
-    }))
-
-    await dom.render(<DialogHarness />)
-    const dialog = getDialog()!
-    await act(async () => {
-      dialog.querySelector<HTMLButtonElement>('[aria-label="Move First down"]')!.click()
-    })
-    await act(async () => [
-      ...dialog.querySelectorAll<HTMLButtonElement>('button'),
-    ].find(button => button.textContent === 'Done')!.click())
-    expect(getDialog()).toBeNull()
-
-    await act(async () => finishOrder({ status: 'error', message: 'Order sync failed' }))
-    expect(document.querySelector('[data-notice-viewport="toast"]')?.textContent).toContain('Order sync failed')
-
-    await act(async () => {
-      document.querySelector<HTMLButtonElement>('[aria-label="Open character manager"]')!.click()
-    })
-    const reopened = getDialog()!
-    expect(reopened.querySelector('[data-notice-viewport="dialog"]')?.textContent).toBe('')
-  })
-
-  it('locks all character mutations when isDataStale is true and surfaces a retryable notice in DialogNoticeSlot', async () => {
-    const onRetryRefresh = vi.fn()
-    await dom.render(<DialogHarness isDataStale onRetryRefresh={onRetryRefresh} />)
-    const dialog = getDialog()!
-
-    expect(dialog.querySelector<HTMLInputElement>('#manage-character-name')!.disabled).toBe(true)
-    expect(dialog.querySelector<HTMLButtonElement>('[aria-label="Move First down"]')!.disabled).toBe(true)
-    expect(dialog.querySelector<HTMLButtonElement>('[aria-label="Move Second up"]')!.disabled).toBe(true)
-    expect(dialog.querySelector<HTMLButtonElement>('[aria-label="More actions for First"]')!.disabled).toBe(true)
-    expect(dialog.querySelector<HTMLButtonElement>('[aria-label="Drag First"]')!.disabled).toBe(true)
-
-    const notice = dialog.querySelector('[data-notice-viewport="dialog"]')!
-    expect(notice.textContent).toContain('Character list is out of date. Refresh before making changes.')
-
-    const retryButton = [
-      ...notice.querySelectorAll<HTMLButtonElement>('button'),
-    ].find(button => button.textContent === 'Retry refresh')!
-    await act(async () => retryButton.click())
-    expect(onRetryRefresh).toHaveBeenCalledTimes(1)
-
-    // Opening delete confirmation and then becoming stale closes the uncommitted alert dialog immediately.
-    await dom.render(<DialogHarness isDataStale={false} onRetryRefresh={onRetryRefresh} />)
-    await clickMenuItem('[aria-label="More actions for First"]', 'Delete')
-    expect(document.querySelector('[role="alertdialog"]')).not.toBeNull()
-
-    await dom.render(<DialogHarness isDataStale onRetryRefresh={onRetryRefresh} />)
-    expect(document.querySelector('[role="alertdialog"]')).toBeNull()
-
-    await dom.render(<DialogHarness isDataStale={false} onRetryRefresh={onRetryRefresh} />)
-    expect(document.querySelector('[role="alertdialog"]')).toBeNull()
   })
 
   it('restores focus to returnFocusRef on close, falls back when primary trigger unmounts, and handles empty list', async () => {

@@ -11,6 +11,7 @@ import {
   DialogViewport,
 } from '@commission-index/ui/dialog'
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
+import { isToastInteraction } from '../../hooks/useToast'
 import { FloatingNoticeProvider } from '../FloatingNotice'
 import { ConfirmAlertDialog } from './ConfirmAlertDialog'
 
@@ -33,10 +34,6 @@ interface CommissionSheetDrawerProps {
 }
 
 type DialogOpenChangeHandler = NonNullable<DialogProps['onOpenChange']>
-
-function isToastInteraction(target: EventTarget | null) {
-  return target instanceof Element && target.closest('[data-notice-viewport="toast"]') !== null
-}
 
 export function CommissionSheetDrawer({
   children,

@@ -27,8 +27,8 @@ import {
 import { notifyDataUpdate } from '../../lib/dataUpdateSignal'
 import { findDuplicateCommissionHints } from '../../lib/duplicateCommissionHints'
 import { INITIAL_FORM_STATE } from '../../lib/formState'
-import { setFileInputValue } from '../../lib/imageCrop'
 import { markPendingRebuild } from '../../lib/pendingRebuildSignal'
+import { setFileInputValue } from '../../lib/sourceImagePassthrough'
 import { DialogNoticeSlot, FloatingNotice } from '../FloatingNotice'
 import { FormStatusIndicator } from '../FormStatusIndicator'
 import { LazyImageCropDialog } from '../image/LazyImageCropDialog'
@@ -210,6 +210,9 @@ export function AddCommissionForm({
   )
 
   async function saveCommission(previous: FormState, payload: FormData): Promise<FormState> {
+    if (bootstrapState !== 'ready' || isInspectingImage) {
+      return previous
+    }
     const submittedCharacterId = Number(payload.get('characterId'))
     const result = await addCommissionAction(previous, payload)
     if (result.status !== 'success') {
@@ -217,11 +220,7 @@ export function AddCommissionForm({
     }
 
     const hasValidCharacterId = Number.isInteger(submittedCharacterId) && submittedCharacterId > 0
-    notifyDataUpdate(hasValidCharacterId
-      ? {
-          characterIds: [submittedCharacterId],
-        }
-      : undefined)
+    notifyDataUpdate()
     markPendingRebuild()
     toast.push({
       id: 'create-commission-success',
@@ -414,7 +413,7 @@ export function AddCommissionForm({
     dragDepthRef.current = 0
     setIsDropTarget(false)
     const file = event.dataTransfer.files[0]
-    if (!file || pendingCropFile)
+    if (!file || pendingCropFile || isSaving || isInspectingImage)
       return
     processPickedSourceImage(file)
   }

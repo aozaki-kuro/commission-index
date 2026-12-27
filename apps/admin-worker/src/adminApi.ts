@@ -1,4 +1,4 @@
-import type { AliasSuggestionKind, CharacterStatus } from '../../../packages/domain/src/index'
+import type { AliasSuggestionKind, CharacterStatus } from '@commission-index/domain'
 import type { AliasSuggestionEnv } from './adminAliasSuggestions'
 import type { D1DatabaseLike } from './adminPersistence'
 import {
@@ -6,7 +6,7 @@ import {
   normalizeCreatorName,
   normalizeKeywordAliasKey,
   normalizeKeywordBaseTerm,
-} from '../../../packages/domain/src/index'
+} from '@commission-index/domain'
 import { MAX_SUGGEST_ITEMS, suggestAliases } from './adminAliasSuggestions'
 import { failure, failureFrom, handleAdminReadRequest, json, missingDbBinding, parsePositiveId, success } from './adminData'
 import { INTEREST_SINCE, loadInterestCounts, loadLinkClicks } from './adminInterest'
@@ -275,6 +275,25 @@ function getUploadedSourceImage(formData: FormData) {
   return entry
 }
 
+type FormDataReadResult
+  = | { ok: true, formData: FormData }
+    | { ok: false, response: Response }
+
+async function readFormData(request: Request): Promise<FormDataReadResult> {
+  try {
+    return { ok: true, formData: await request.formData() }
+  }
+  catch (error) {
+    if (error instanceof TypeError) {
+      return {
+        ok: false,
+        response: failure('Request body is not valid multipart/form-data.', 400),
+      }
+    }
+    throw error
+  }
+}
+
 type JsonBodyReadResult
   = | { ok: true, body: Record<string, unknown> }
     | { ok: false, response: Response }
@@ -519,14 +538,17 @@ async function handleCrudRequest(request: Request, env: Env, pathname: string) {
     if (exceedsUploadBodyLimit(request)) {
       return failure(UPLOAD_TOO_LARGE_MESSAGE)
     }
-    const formData = await request.formData()
-    const fields = parseCommissionFieldsFromForm(formData)
+    const formDataResult = await readFormData(request)
+    if (!formDataResult.ok) {
+      return formDataResult.response
+    }
+    const fields = parseCommissionFieldsFromForm(formDataResult.formData)
     const validation = validateCommissionFields(fields)
     if (validation) {
       return failure(validation)
     }
 
-    const sourceImage = getUploadedSourceImage(formData)
+    const sourceImage = getUploadedSourceImage(formDataResult.formData)
     if (!sourceImage) {
       return failure('Source image is required for new commission entries.')
     }
@@ -620,8 +642,11 @@ async function handleCrudRequest(request: Request, env: Env, pathname: string) {
     if (exceedsUploadBodyLimit(request)) {
       return failure(UPLOAD_TOO_LARGE_MESSAGE)
     }
-    const formData = await request.formData()
-    const sourceImage = getUploadedSourceImage(formData)
+    const formDataResult = await readFormData(request)
+    if (!formDataResult.ok) {
+      return formDataResult.response
+    }
+    const sourceImage = getUploadedSourceImage(formDataResult.formData)
     if (!sourceImage) {
       return failure('Source image is required.')
     }

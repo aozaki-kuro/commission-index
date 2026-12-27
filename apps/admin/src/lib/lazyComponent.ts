@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 export interface LazyComponentLoader<TProps extends object = Record<string, never>> {
   cache: { Component: ComponentType<TProps> | null }
   load: () => Promise<ComponentType<TProps>>
+  resetForTest: (nextImporter?: () => Promise<ComponentType<TProps>>) => void
   subscribe: (listener: () => void) => () => void
 }
 
@@ -17,10 +18,11 @@ export interface LazyComponentLoader<TProps extends object = Record<string, neve
  * resolves between render and commit. Failed fetches are never cached so retries always re-fetch.
  */
 export function createLazyComponentLoader<TProps extends object = Record<string, never>>(
-  importer: () => Promise<ComponentType<TProps>>,
+  defaultImporter: () => Promise<ComponentType<TProps>>,
 ): LazyComponentLoader<TProps> {
   const cache: { Component: ComponentType<TProps> | null } = { Component: null }
   const listeners = new Set<() => void>()
+  let importer = defaultImporter
   let pending: Promise<ComponentType<TProps>> | null = null
 
   const notify = () => {
@@ -61,7 +63,14 @@ export function createLazyComponentLoader<TProps extends object = Record<string,
     return pending
   }
 
-  return { cache, load, subscribe }
+  const resetForTest = (nextImporter: () => Promise<ComponentType<TProps>> = defaultImporter) => {
+    importer = nextImporter
+    pending = null
+    cache.Component = null
+    notify()
+  }
+
+  return { cache, load, resetForTest, subscribe }
 }
 
 /**

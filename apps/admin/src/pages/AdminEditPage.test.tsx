@@ -10,7 +10,7 @@ import { AdminEditPage } from './AdminEditPage'
 const api = vi.hoisted(() => ({
   fetchAdminJsonWithRetry: vi.fn(),
   readCachedAdminJson: vi.fn(),
-  dataUpdate: null as null | ((scope?: { characterIds: number[] }) => void),
+  dataUpdate: null as null | (() => void),
   ensureFreshBootstrap: null as null | ((force?: boolean) => Promise<AdminBootstrapData | null> | null),
   isCharacterDataStale: false,
   isRefreshing: false,
@@ -134,9 +134,7 @@ describe('admin edit page lifecycle and cross-tab signals', () => {
 
     // Trigger refresh #1, then supersede with refresh #2; waiters receive the latest payload.
     await act(async () => {
-      api.dataUpdate!({
-        characterIds: [1],
-      })
+      api.dataUpdate!()
     })
     expect(api.isRefreshing).toBe(true)
     expect(api.isCharacterDataStale).toBe(true)
@@ -228,30 +226,16 @@ describe('admin edit page lifecycle and cross-tab signals', () => {
       at: Date.now(),
       sessionId: 'other-tab',
       type: 'updated',
-      characterIds: [2, 7],
-    })
-    otherTab.postMessage({
-      at: Date.now(),
-      sessionId: 'other-tab',
-      type: 'updated',
-      characterIds: ['x', -1],
     })
     otherTab.close()
-    await vi.waitFor(() => expect(listener).toHaveBeenCalledTimes(2))
-    expect(listener).toHaveBeenNthCalledWith(1, {
-      characterIds: [2, 7],
-    })
-    expect(listener).toHaveBeenNthCalledWith(2, undefined)
+    await vi.waitFor(() => expect(listener).toHaveBeenCalledTimes(1))
 
-    realSignal.notifyDataUpdate({
-      characterIds: [9],
-    })
+    realSignal.notifyDataUpdate()
     await Promise.resolve()
-    expect(listener).toHaveBeenCalledTimes(2)
+    expect(listener).toHaveBeenCalledTimes(1)
 
     window.dispatchEvent(new StorageEvent('storage', { key: 'commission-updated-at' }))
-    expect(listener).toHaveBeenCalledTimes(3)
-    expect(listener).toHaveBeenLastCalledWith()
+    expect(listener).toHaveBeenCalledTimes(2)
     unsubscribe()
   })
 

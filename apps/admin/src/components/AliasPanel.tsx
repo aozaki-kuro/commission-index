@@ -6,7 +6,7 @@ import { Input } from '@commission-index/ui/input'
 import { Skeleton } from '@commission-index/ui/skeleton'
 import { tabsListVariants, tabsTriggerVariants } from '@commission-index/ui/tabs'
 import { IconSparkles } from '@tabler/icons-react'
-import { useActionState, useDeferredValue, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useActionState, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useHasOpened } from '../hooks/useHasOpened'
 import { useToast } from '../hooks/useToast'
 import { suggestAdminAliases } from '../lib/adminApi'
@@ -117,6 +117,10 @@ export function AliasPanel({
     ...baseline,
     ...drafts,
   }), [baseline, drafts])
+  const valuesRef = useRef(values)
+  useLayoutEffect(() => {
+    valuesRef.current = values
+  }, [values])
   const changedRows = useMemo(
     () => rows.filter(row => values[row.key] !== baseline[row.key]),
     [rows, values, baseline],
@@ -212,6 +216,9 @@ export function AliasPanel({
 
     try {
       const response = await suggestAdminAliases(suggestionKind, [rowKey], controller.signal)
+      if (controller.signal.aborted) {
+        return
+      }
       const matched = response.suggestions.find(item => item.term === rowKey) ?? response.suggestions[0]
       if (!matched) {
         return
@@ -236,7 +243,7 @@ export function AliasPanel({
         return
       }
 
-      if (!hasNewSuggestedAliases(values[rowKey] ?? '', matched.aliases, suggestionKind)) {
+      if (!hasNewSuggestedAliases(valuesRef.current[rowKey] ?? '', matched.aliases, suggestionKind)) {
         setSuggestions((current) => {
           const next = { ...current }
           delete next[rowKey]
@@ -272,11 +279,13 @@ export function AliasPanel({
     }
     finally {
       activeControllersRef.current.delete(controller)
-      setSuggestingKeys((current) => {
-        const next = { ...current }
-        delete next[rowKey]
-        return next
-      })
+      if (!controller.signal.aborted) {
+        setSuggestingKeys((current) => {
+          const next = { ...current }
+          delete next[rowKey]
+          return next
+        })
+      }
     }
   }
 

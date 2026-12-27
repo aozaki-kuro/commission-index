@@ -1,14 +1,11 @@
 import { expect, test } from '@playwright/test'
 import {
-  ADMIN_PROJECT_NAME,
   getAdminPageContainer,
   mockAdminApi,
   prepareStablePage,
-  skipUnlessProject,
 } from './helpers'
 
-test('edit page stays visually stable', async ({ page }, testInfo) => {
-  skipUnlessProject(testInfo, ADMIN_PROJECT_NAME)
+test('edit page stays visually stable', async ({ page }) => {
   await mockAdminApi(page)
   await page.goto('/edit')
   await page.getByRole('heading', { level: 1, name: 'Create & Edit' }).waitFor()

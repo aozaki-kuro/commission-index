@@ -18,31 +18,12 @@ function sendStoragePing() {
   }
 }
 
-/**
- * Subscribers refetch only these characters. Omit the scope whenever the caller cannot name every affected
- * character: absent means "everything may have changed", which is also all the storage-ping fallback can say.
- */
-export interface DataUpdateScope { characterIds: number[] }
-
-function readScope(data: unknown): DataUpdateScope | undefined {
-  const ids = (data as { characterIds?: unknown } | null)?.characterIds
-  // A malformed scope must widen to a full refresh, never narrow to nothing.
-  return Array.isArray(ids) && ids.length > 0 && ids.every(id => Number.isInteger(id) && id > 0)
-    ? { characterIds: ids as number[] }
-    : undefined
-}
-
-export function notifyDataUpdate(scope?: DataUpdateScope) {
+export function notifyDataUpdate() {
   try {
     if (typeof BroadcastChannel !== 'undefined') {
       const channel = new BroadcastChannel(channelName)
       channel.postMessage({
         at: Date.now(),
-        ...(scope && {
-          characterIds: [
-            ...new Set(scope.characterIds),
-          ],
-        }),
         sessionId: tabSessionId,
         type: 'updated',
       })
@@ -57,7 +38,7 @@ export function notifyDataUpdate(scope?: DataUpdateScope) {
   sendStoragePing()
 }
 
-export function subscribeToDataUpdates(onUpdate: (scope?: DataUpdateScope) => void) {
+export function subscribeToDataUpdates(onUpdate: () => void) {
   let channel: BroadcastChannel | null = null
 
   try {
@@ -66,7 +47,7 @@ export function subscribeToDataUpdates(onUpdate: (scope?: DataUpdateScope) => vo
       channel.onmessage = (event) => {
         // Ignore our own broadcasts — local state is updated in-place instead.
         if (event.data?.sessionId !== tabSessionId) {
-          onUpdate(readScope(event.data))
+          onUpdate()
         }
       }
     }

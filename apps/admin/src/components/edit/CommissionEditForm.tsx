@@ -155,6 +155,9 @@ export function CommissionEditForm({
   )
 
   async function saveCommission(previous: FormState, payload: FormData): Promise<FormState> {
+    if (isDeleting || isUploading || isInspectingImage) {
+      return previous
+    }
     // 回调只反映本次提交；等待响应期间继续输入的草稿不应冒充已保存数据。
     const field = (name: string) => payload.get(name)?.toString().trim() ?? ''
     const requestedGroupId = field('workGroupId')
@@ -163,9 +166,6 @@ export function CommissionEditForm({
       : requestedGroupId
     payload.set('workGroupId', savedGroupId)
     const characterId = Number(field('characterId'))
-    // A move changes both groups; capture the origin before awaiting because the prop may update meanwhile.
-    // Limit: a stale tab's origin can miss the group another tab moved the work into; that group refreshes on the next unscoped refresh.
-    const affectedCharacterIds = [commission.characterId, characterId]
     const updated: CommissionRow = {
       ...commission,
       characterId,
@@ -193,7 +193,7 @@ export function CommissionEditForm({
       setWorkGroupId(current => current === requestedGroupId
         ? savedGroupId
         : current)
-      notifyDataUpdate({ characterIds: affectedCharacterIds })
+      notifyDataUpdate()
       markPendingRebuild()
       setSavedSnapshot(buildCommissionDraftSnapshot({
         characterId: updated.characterId,
@@ -213,13 +213,12 @@ export function CommissionEditForm({
   }
 
   const handleConfirmDelete = () => {
-    const characterIds = [commission.characterId]
     setDeleteError(null)
     startDelete(() => {
       return deleteCommissionAction(commission.id)
         .then((result) => {
           if (result.status === 'success') {
-            notifyDataUpdate({ characterIds })
+            notifyDataUpdate()
             markPendingRebuild()
             toast.push({
               id: `delete-commission:${commission.id}`,
@@ -251,7 +250,6 @@ export function CommissionEditForm({
     const payload = new FormData()
     payload.set('id', String(commission.id))
     payload.set('sourceImage', file)
-    const characterIds = [commission.characterId]
     setUploadError(null)
 
     startUpload(() => {
@@ -259,7 +257,7 @@ export function CommissionEditForm({
         .then((result) => {
           if (result.status === 'success') {
             const nextVersion = Date.now()
-            notifyDataUpdate({ characterIds })
+            notifyDataUpdate()
             markPendingRebuild()
             toast.push({
               id: `replace-source-image:${commission.id}`,

@@ -3,9 +3,11 @@ const STORAGE_KEY = 'pending-rebuild'
 type Listener = (pending: boolean) => void
 const listeners = new Set<Listener>()
 
-let pending = typeof sessionStorage !== 'undefined'
-  ? sessionStorage.getItem(STORAGE_KEY) === '1'
-  : false
+let pending = false
+try {
+  pending = typeof sessionStorage !== 'undefined' && sessionStorage.getItem(STORAGE_KEY) === '1'
+}
+catch {}
 let revision = 0
 
 function notify() {

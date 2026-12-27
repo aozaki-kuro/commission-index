@@ -3,7 +3,7 @@ import type { CharacterRow, CommissionRow } from '@commission-index/domain'
 import type { DiscardGuard } from './CommissionSheetDrawer'
 import { act, useRef } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { tryDirectPassthroughSourceImage } from '../../lib/imageCrop'
+import { tryDirectPassthroughSourceImage } from '../../lib/sourceImagePassthrough'
 import { createDomHarness, setInputValue } from '../../test/domHarness'
 import { FloatingNoticeProvider } from '../FloatingNotice'
 import { CommissionEditDrawer } from './CommissionEditDrawer'
@@ -34,13 +34,19 @@ vi.mock('../image/ImageCropDialog', () => ({
     <button type="button" onClick={() => onConfirm(file)}>Confirm crop</button>
   ),
 }))
-vi.mock('../../lib/imageCrop', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../lib/imageCrop')>()
+vi.mock('../../lib/sourceImagePassthrough', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../lib/sourceImagePassthrough')>()
   return {
     ...actual,
     tryDirectPassthroughSourceImage: vi.fn(actual.tryDirectPassthroughSourceImage),
   }
 })
+
+async function flushAnimationFrames() {
+  await act(async () => {
+    await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+  })
+}
 
 const characters: CharacterRow[] = [
   {
@@ -149,7 +155,11 @@ describe('commission edit form and drawer lifecycle', () => {
         new File(['image'], 'art.png', { type: 'image/png' }),
       ],
     })
-    await act(async () => input.dispatchEvent(new Event('change', { bubbles: true })))
+    vi.mocked(tryDirectPassthroughSourceImage).mockResolvedValueOnce(null)
+    await act(async () => {
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+      await Promise.resolve()
+    })
     expect(unloadPrevented()).toBe(true)
   })
 
@@ -159,8 +169,9 @@ describe('commission edit form and drawer lifecycle', () => {
       finish = resolve
     }))
     await act(async () => btn('Delete').click())
+    await flushAnimationFrames()
     const dialog = document.querySelector('[role="alertdialog"]')!
-    await vi.waitFor(() => expect(document.activeElement?.textContent).toBe('Cancel'))
+    expect(document.activeElement?.textContent).toBe('Cancel')
     await act(async () => [
       ...dialog.querySelectorAll('button'),
     ].find(el => el.textContent === 'Delete')!.click())
@@ -196,7 +207,11 @@ describe('commission edit form and drawer lifecycle', () => {
       get: () => files,
     })
 
-    await act(async () => input.dispatchEvent(new Event('change', { bubbles: true })))
+    vi.mocked(tryDirectPassthroughSourceImage).mockResolvedValueOnce(null)
+    await act(async () => {
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+      await Promise.resolve()
+    })
     await vi.waitFor(() => expect(btn('Confirm crop')).toBeTruthy())
     await act(async () => btn('Confirm crop').click())
     expect(btn('Save changes').disabled).toBe(true)
@@ -209,7 +224,10 @@ describe('commission edit form and drawer lifecycle', () => {
     files = [exact]
     vi.mocked(tryDirectPassthroughSourceImage).mockResolvedValueOnce(exact)
     api.upload.mockResolvedValueOnce({ status: 'success', message: 'Replaced.' })
-    await act(async () => input.dispatchEvent(new Event('change', { bubbles: true })))
+    await act(async () => {
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+      await Promise.resolve()
+    })
     await vi.waitFor(() => expect(api.upload).toHaveBeenCalledTimes(2))
     expect(document.body.textContent).not.toContain('Confirm crop')
     expect(document.querySelector('[data-notice-viewport="toast"]')?.textContent).toContain('Replaced.')
@@ -234,8 +252,9 @@ describe('commission edit form and drawer lifecycle', () => {
     // Dirty Esc prompts with Keep editing focused.
     await typeCreator('Dirty')
     await act(async () => (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
+    await flushAnimationFrames()
     expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain('Discard unsaved changes?')
-    await vi.waitFor(() => expect(document.activeElement?.textContent).toBe('Keep editing'))
+    expect(document.activeElement?.textContent).toBe('Keep editing')
     await act(async () => btn('Keep editing').click())
     expect(document.querySelector('[role="alertdialog"]')).toBeNull()
 
@@ -303,7 +322,10 @@ describe('commission edit form and drawer lifecycle', () => {
 
     // 1. Read rejection unlocks the form and reports a clear error.
     vi.mocked(tryDirectPassthroughSourceImage).mockRejectedValueOnce(new Error('File unreadable'))
-    await act(async () => input.dispatchEvent(new Event('change', { bubbles: true })))
+    await act(async () => {
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+      await Promise.resolve()
+    })
     await vi.waitFor(() => expect(dom.container.textContent).toContain('Could not read the selected image.'))
     expect(btn('Save changes').disabled).toBe(false)
     expect(unloadPrevented()).toBe(false)
@@ -323,7 +345,10 @@ describe('commission edit form and drawer lifecycle', () => {
     files = [fresh]
     vi.mocked(tryDirectPassthroughSourceImage).mockResolvedValueOnce(fresh)
     api.upload.mockResolvedValueOnce({ status: 'success', message: 'Fresh uploaded.' })
-    await act(async () => input.dispatchEvent(new Event('change', { bubbles: true })))
+    await act(async () => {
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+      await Promise.resolve()
+    })
     await vi.waitFor(() => expect(api.upload).toHaveBeenCalledTimes(1))
 
     await act(async () => {

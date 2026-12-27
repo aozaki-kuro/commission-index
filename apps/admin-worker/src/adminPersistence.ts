@@ -1,4 +1,4 @@
-import type { CharacterStatus } from '../../../packages/domain/src/index'
+import type { CharacterStatus } from '@commission-index/domain'
 import {
   dedupeKeywords,
   MAX_FEATURED_KEYWORDS,
@@ -12,7 +12,7 @@ import {
   normalizeKeywordBaseTerm,
   parseCharacterAliasesJson,
   splitKeywordTerms,
-} from '../../../packages/domain/src/index'
+} from '@commission-index/domain'
 import { validateCommissionDate, validateCommissionWorkGroup } from './commissionValidation'
 
 interface D1ResultLike {
@@ -272,6 +272,9 @@ export async function queryBatch(
 
   if (db.batch) {
     const results = await db.batch(statements)
+    if (results.some(result => result?.success === false)) {
+      throw new Error('D1 read operation failed.')
+    }
     return results.map(result => (
       Array.isArray(result?.results)
         ? result.results

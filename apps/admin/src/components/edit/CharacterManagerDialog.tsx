@@ -39,17 +39,14 @@ import {
   IconTrash,
   IconX,
 } from '@tabler/icons-react'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { useCharacterManager } from '../../hooks/useCharacterManager'
 import { arrayMove, useNativeDragReorder } from '../../hooks/useNativeDragReorder'
+import { isToastInteraction } from '../../hooks/useToast'
 import { DropIndicator } from '../DropIndicator'
 import { DialogNoticeSlot, FloatingNotice, FloatingNoticeProvider } from '../FloatingNotice'
-import { CharacterDeleteDialog } from './CharacterDeleteDialog'
+import { ConfirmAlertDialog } from './ConfirmAlertDialog'
 import { SortableDivider } from './SortableDivider'
-
-const useSafeLayoutEffect = typeof window === 'undefined'
-  ? useEffect
-  : useLayoutEffect
 
 type MoveDirection = 'down' | 'up'
 type DialogOpenChangeHandler = NonNullable<DialogProps['onOpenChange']>
@@ -58,10 +55,6 @@ const statusOptions: Array<{ label: string, value: CharacterStatus }> = [
   { label: 'Active', value: 'active' },
   { label: 'Archived', value: 'archived' },
 ]
-
-function isToastInteraction(target: EventTarget | null) {
-  return target instanceof Element && target.closest('[data-notice-viewport="toast"]') !== null
-}
 
 function CharacterRowActionMenu({
   characterName,
@@ -233,7 +226,7 @@ export function CharacterManagerDialog({
   }
 
   // React re-orders the moved row or disables the pressed boundary control; restore focus before paint.
-  useSafeLayoutEffect(() => {
+  useLayoutEffect(() => {
     if (!lastMove) {
       return
     }
@@ -250,7 +243,7 @@ export function CharacterManagerDialog({
 
   // Restore focus to the row's action trigger when inline rename exits via in-row save/cancel/Escape,
   // unless focus already moved to another control outside that row.
-  useSafeLayoutEffect(() => {
+  useLayoutEffect(() => {
     if (editing !== null || !open || pendingRenameReturnFocusIdRef.current === null) {
       return
     }
@@ -673,9 +666,6 @@ export function CharacterManagerDialog({
                 )}
                 {feedback && (
                   <FloatingNotice
-                    placement={feedback.type === 'success'
-                      ? 'toast'
-                      : 'default'}
                     tone={feedback.type}
                     onDismiss={dismissFeedback}
                   >
@@ -709,14 +699,27 @@ export function CharacterManagerDialog({
         </DialogPortal>
       </Dialog>
 
-      <CharacterDeleteDialog
-        isOpen={Boolean(confirmingCharacter)}
-        characterName={confirmingCharacter?.name ?? ''}
-        commissionCount={confirmingCharacter?.commissionCount ?? 0}
+      <ConfirmAlertDialog
+        open={Boolean(confirmingCharacter)}
+        title="Delete character?"
+        description="This will remove the character and all associated commissions. This action cannot be undone."
+        detail={confirmingCharacter
+          ? (
+              <p className="text-sm text-gray-700 [overflow-wrap:anywhere] dark:text-gray-200">
+                <span className="font-semibold [overflow-wrap:anywhere]">{confirmingCharacter.name}</span>
+                {' has '}
+                <span className="tabular-nums">{confirmingCharacter.commissionCount}</span>
+                {confirmingCharacter.commissionCount === 1
+                  ? ' entry.'
+                  : ' entries.'}
+              </p>
+            )
+          : undefined}
+        confirmLabel="Delete"
+        pending={isDeletePending}
         fallbackReturnFocusRef={createNameInputRef}
         returnFocusRef={deleteReturnFocusRef}
-        isDeletePending={isDeletePending}
-        onClose={closeConfirmDialog}
+        onCancel={closeConfirmDialog}
         onConfirm={() => {
           if (confirmingCharacter) {
             performDeleteCharacter(confirmingCharacter)

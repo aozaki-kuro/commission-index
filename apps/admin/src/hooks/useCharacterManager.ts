@@ -3,7 +3,6 @@ import type {
   CharacterStatus,
 } from '@commission-index/domain'
 import type { FormState } from '../lib/formState'
-import type { StatusMessage } from './useAutoClearSuccess'
 import {
   useCallback,
   useEffect,
@@ -22,13 +21,8 @@ import {
 import { notifyDataUpdate } from '../lib/dataUpdateSignal'
 import { INITIAL_FORM_STATE } from '../lib/formState'
 import { markPendingRebuild } from '../lib/pendingRebuildSignal'
-import { useAutoClearSuccess } from './useAutoClearSuccess'
 import { arrayMove } from './useNativeDragReorder'
 import { useToast } from './useToast'
-
-const useSafeLayoutEffect = typeof window === 'undefined'
-  ? useEffect
-  : useLayoutEffect
 
 const DIVIDER_ID = 'divider'
 
@@ -39,7 +33,7 @@ export type CharacterListItem
 export type CharacterFeedbackSource = 'create' | 'delete' | 'order' | 'rename'
 
 type CharacterItem = Extract<CharacterListItem, { type: 'character' }>
-type FormFeedback = (StatusMessage & { source?: CharacterFeedbackSource }) | null
+type FormFeedback = { source?: CharacterFeedbackSource, text: string, type: 'error' } | null
 type EditingState = { id: number, value: string } | null
 
 interface CharacterOrderPayload {
@@ -303,11 +297,11 @@ export function useCharacterManager({
     }
   }, [])
 
-  useSafeLayoutEffect(() => {
+  useLayoutEffect(() => {
     isOpenRef.current = isOpen
   }, [isOpen])
 
-  useSafeLayoutEffect(() => {
+  useLayoutEffect(() => {
     onDataChangedRef.current = onDataChanged
   }, [onDataChanged])
 
@@ -350,14 +344,12 @@ export function useCharacterManager({
     dispatchList({ type: 'replace', value: nextList, preserveOrder: pendingOrderRef.current })
   }, [])
 
-  useSafeLayoutEffect(() => {
+  useLayoutEffect(() => {
     replaceList(initialList)
   }, [initialList, replaceList])
 
   const dismissFeedback = useCallback(() => setFeedback(null), [])
   const closeConfirmDialog = useCallback(() => setConfirmingCharacter(null), [])
-
-  useAutoClearSuccess(feedback, dismissFeedback, 2000)
 
   const createCharacter = useCallback(async (
     name: string,
