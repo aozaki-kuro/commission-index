@@ -50,24 +50,12 @@ const socialImageUrl = new URL(SiteMeta.socialImage, SiteMeta.canonicalUrl).toSt
       )
 : null
     }
-    {/* Preload only the 3 first-viewport weights (68.5 KB total) AFTER the LCP image preload:
-        with client:home eliminating JS contention and content-visibility keeping 600 unrequested,
-        these 3 fonts always load at VeryHigh priority anyway, so preloading removes the visible
-        swap flash while keeping <head> inside TCP IW10. */}
-    <Font
-      cssVariable="--font-ibm-plex-sans"
-      preload={[
-        // 600 is intentionally excluded: not used in the initial viewport and skipped via content-visibility.
-        { weight: 400, style: 'normal' },
-        { weight: 700, style: 'normal' },
-      ]}
-    />
-    <Font
-      cssVariable="--font-berkeley-mono"
-      preload={[
-        { weight: 400, style: 'normal' },
-      ]}
-    />
+    {/* Do not preload web fonts: `<link rel="preload" as="font">` triggers Chromium's FontPreloadManager
+        render-blocking hold (120–170ms cold-start blank-screen hitch). Combined with `font-display: optional`
+        in astro.config.ts, cold starts paint immediately with metric-adjusted fallback faces and zero mid-read
+        swap while caching the immutable woff2 files in the background so repeat views render the webfonts on frame 0. */}
+    <Font cssVariable="--font-ibm-plex-sans" preload={false} />
+    <Font cssVariable="--font-berkeley-mono" preload={false} />
     <meta name="robots" content="noindex" />
     <meta name="application-name" content={SiteMeta.site} />
     <meta name="description" content={description} />
