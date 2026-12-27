@@ -671,14 +671,136 @@ export function getHomeDisplayCatalogPath(catalogVersion: string): string {
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-function isViewPriority(value: unknown): value is ListingViewImagePriority {
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0
+}
+
+function isNullableString(value: unknown): value is string | null {
+  return value === null || typeof value === 'string'
+}
+
+function isNonNegativeInteger(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0
+}
+
+function isValidCharacterStatus(value: unknown): value is CharacterStatus {
+  return value === 'active' || value === 'archived'
+}
+
+function isValidDisplayLink(value: unknown): value is CommissionDisplayLink {
   if (!isRecord(value))
     return false
-  const validPriority = value.priorityPublicId === null || typeof value.priorityPublicId === 'string'
-  const validEager = value.eagerPublicId === null || typeof value.eagerPublicId === 'string'
+  return isNonEmptyString(value.type) && isNonEmptyString(value.url)
+}
+
+function isValidDisplayLinks(value: unknown): value is CommissionDisplayLinks {
+  if (!isRecord(value))
+    return false
+  if (!Array.isArray(value.mainLinks) || !value.mainLinks.every(isValidDisplayLink))
+    return false
+  if (!isNullableString(value.designLink))
+    return false
+  if (typeof value.hasPublishedLinks !== 'boolean')
+    return false
+  return true
+}
+
+function isValidOptimizedImageDescriptor(value: unknown): value is OptimizedImageDescriptor {
+  if (!isRecord(value))
+    return false
+  return (
+    isNonEmptyString(value.src)
+    && typeof value.srcSet === 'string'
+    && typeof value.sizes === 'string'
+    && typeof value.width === 'number'
+    && Number.isFinite(value.width)
+    && value.width > 0
+    && typeof value.height === 'number'
+    && Number.isFinite(value.height)
+    && value.height > 0
+  )
+}
+
+function isValidCommissionDisplayModel(value: unknown): value is CommissionDisplayModel {
+  if (!isRecord(value))
+    return false
+
+  const validPartNumber = value.partNumber === null
+    || (typeof value.partNumber === 'number' && Number.isFinite(value.partNumber))
+  const validImage = value.image === null || isValidOptimizedImageDescriptor(value.image)
+
+  return (
+    isNonEmptyString(value.publicId)
+    && isNonEmptyString(value.characterName)
+    && isValidCharacterStatus(value.characterStatus)
+    && isNonEmptyString(value.characterSectionId)
+    && isNonEmptyString(value.elementId)
+    && isNonEmptyString(value.searchKey)
+    && isNullableString(value.legacyDateAnchorId)
+    && isNullableString(value.commissionDate)
+    && isNullableString(value.yearKey)
+    && typeof value.creatorName === 'string'
+    && validPartNumber
+    && typeof value.description === 'string'
+    && isValidDisplayLinks(value.links)
+    && validImage
+  )
+}
+
+function isValidSectionProjection(
+  value: unknown,
+  expectedKind: ListingViewMode,
+  expectedStatus: CharacterStatus | undefined,
+  knownPublicIds: ReadonlySet<string>,
+): value is ListingSectionProjection {
+  if (!isRecord(value))
+    return false
+
+  if (value.kind !== expectedKind)
+    return false
+
+  if (expectedKind === 'character') {
+    if (value.status !== expectedStatus)
+      return false
+  }
+  else if (!isNonEmptyString(value.yearKey)) {
+    return false
+  }
+
+  if (
+    !isNonEmptyString(value.sectionId)
+    || !isNonEmptyString(value.titleId)
+    || !isNonEmptyString(value.sectionHash)
+    || !isNonEmptyString(value.titleHash)
+    || !isNonEmptyString(value.displayName)
+    || !Array.isArray(value.commissionPublicIds)
+    || !isNonNegativeInteger(value.totalCommissions)
+    || value.totalCommissions !== value.commissionPublicIds.length
+  ) {
+    return false
+  }
+
+  for (const publicId of value.commissionPublicIds) {
+    if (!isNonEmptyString(publicId) || !knownPublicIds.has(publicId))
+      return false
+  }
+
+  return true
+}
+
+function isViewPriority(
+  value: unknown,
+  knownPublicIds: ReadonlySet<string>,
+): value is ListingViewImagePriority {
+  if (!isRecord(value))
+    return false
+  const validPriority = value.priorityPublicId === null
+    || (isNonEmptyString(value.priorityPublicId) && knownPublicIds.has(value.priorityPublicId))
+  const validEager = value.eagerPublicId === null
+    || (isNonEmptyString(value.eagerPublicId) && knownPublicIds.has(value.eagerPublicId))
   return validPriority && validEager
 }
 
@@ -692,7 +814,7 @@ export function isValidHomeDisplayCatalog(
   if (value.schemaVersion !== HOME_DISPLAY_CATALOG_SCHEMA_VERSION)
     return false
 
-  if (typeof value.catalogVersion !== 'string' || value.catalogVersion.length === 0)
+  if (!isNonEmptyString(value.catalogVersion))
     return false
 
   if (expectedVersion !== undefined && value.catalogVersion !== expectedVersion)
@@ -700,6 +822,15 @@ export function isValidHomeDisplayCatalog(
 
   if (!Array.isArray(value.commissions))
     return false
+
+  const seenPublicIds = new Set<string>()
+  for (const item of value.commissions) {
+    if (!isValidCommissionDisplayModel(item))
+      return false
+    if (seenPublicIds.has(item.publicId))
+      return false
+    seenPublicIds.add(item.publicId)
+  }
 
   if (!isRecord(value.projection))
     return false
@@ -709,11 +840,28 @@ export function isValidHomeDisplayCatalog(
     !Array.isArray(projection.activeCharacterSections)
     || !Array.isArray(projection.archivedCharacterSections)
     || !Array.isArray(projection.timelineSections)
+    || !isNonNegativeInteger(projection.archivedCharacterCount)
+    || !isNonNegativeInteger(projection.archivedCommissionCount)
+    || !isNonNegativeInteger(projection.totalPublicCommissions)
+    || !isNonNegativeInteger(projection.totalDatedCommissions)
     || !isRecord(projection.imagePriority)
-    || !isViewPriority(projection.imagePriority.character)
-    || !isViewPriority(projection.imagePriority.timeline)
+    || !isViewPriority(projection.imagePriority.character, seenPublicIds)
+    || !isViewPriority(projection.imagePriority.timeline, seenPublicIds)
   ) {
     return false
+  }
+
+  for (const section of projection.activeCharacterSections) {
+    if (!isValidSectionProjection(section, 'character', 'active', seenPublicIds))
+      return false
+  }
+  for (const section of projection.archivedCharacterSections) {
+    if (!isValidSectionProjection(section, 'character', 'archived', seenPublicIds))
+      return false
+  }
+  for (const section of projection.timelineSections) {
+    if (!isValidSectionProjection(section, 'timeline', undefined, seenPublicIds))
+      return false
   }
 
   return true

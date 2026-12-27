@@ -1192,7 +1192,13 @@ export function buildStrictTermIndex<T extends SearchEntryLike>(entries: T[]) {
 
 async function loadFuseModule() {
   if (!fuseModulePromise) {
-    fuseModulePromise = import('fuse.js')
+    const pending = import('fuse.js').catch((error) => {
+      if (fuseModulePromise === pending) {
+        fuseModulePromise = null
+      }
+      throw error
+    })
+    fuseModulePromise = pending
   }
 
   return fuseModulePromise

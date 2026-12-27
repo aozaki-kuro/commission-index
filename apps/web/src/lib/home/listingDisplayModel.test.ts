@@ -487,5 +487,85 @@ describe('listingDisplayModel', () => {
     expect(isValidHomeDisplayCatalog(validCatalog, 'different999')).toBe(false)
     expect(isValidHomeDisplayCatalog({ ...validCatalog, schemaVersion: 999 })).toBe(false)
     expect(isValidHomeDisplayCatalog(null)).toBe(false)
+
+    // Corrupted commission nested fields
+    expect(
+      isValidHomeDisplayCatalog({
+        ...validCatalog,
+        commissions: [
+          { ...commissions[0], links: null },
+          ...commissions.slice(1),
+        ],
+      }),
+    ).toBe(false)
+
+    expect(
+      isValidHomeDisplayCatalog({
+        ...validCatalog,
+        commissions: [
+          { ...commissions[0], characterStatus: 'unknown' },
+          ...commissions.slice(1),
+        ],
+      }),
+    ).toBe(false)
+
+    expect(
+      isValidHomeDisplayCatalog({
+        ...validCatalog,
+        commissions: [
+          {
+            ...commissions[0],
+            image: { ...SAMPLE_IMAGE, width: 0 },
+          },
+          ...commissions.slice(1),
+        ],
+      }),
+    ).toBe(false)
+
+    // Duplicate publicIds
+    expect(
+      isValidHomeDisplayCatalog({
+        ...validCatalog,
+        commissions: [
+          commissions[0],
+          commissions[0],
+          ...commissions.slice(1),
+        ],
+      }),
+    ).toBe(false)
+
+    // Broken section -> commission referential integrity
+    expect(
+      isValidHomeDisplayCatalog({
+        ...validCatalog,
+        projection: {
+          ...projection,
+          timelineSections: [
+            {
+              ...projection.timelineSections[0],
+              commissionPublicIds: ['missing-public-id'],
+              totalCommissions: 1,
+            },
+          ],
+        },
+      }),
+    ).toBe(false)
+
+    // Broken imagePriority referential integrity
+    expect(
+      isValidHomeDisplayCatalog({
+        ...validCatalog,
+        projection: {
+          ...projection,
+          imagePriority: {
+            ...projection.imagePriority,
+            timeline: {
+              priorityPublicId: 'nonexistent-priority-id',
+              eagerPublicId: null,
+            },
+          },
+        },
+      }),
+    ).toBe(false)
   })
 })
