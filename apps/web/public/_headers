@@ -20,17 +20,29 @@
 /search/home-search-version.json
   Cache-Control: no-cache
 
+/catalog/home-display-catalog.*.json
+  Cache-Control: public, max-age=31536000, immutable
+
 /*.html
   Cache-Control: no-cache
 
 /
   Cache-Control: no-cache
 
+/timeline/
+  Cache-Control: no-cache
+
 # Non-default locale homepages: one rule per WEB_LOCALES entry in src/config/locales.ts (keep in sync).
 /zh-tw/
   Cache-Control: no-cache
 
+/zh-tw/timeline/
+  Cache-Control: no-cache
+
 /ja/
+  Cache-Control: no-cache
+
+/ja/timeline/
   Cache-Control: no-cache
 
 /rss.xml

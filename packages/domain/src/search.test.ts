@@ -631,4 +631,36 @@ describe('search suggestions and date helpers', () => {
     expect(normalizeDateQueryToken('2024')).toBe('date_y_2024')
     expect(normalizeDateQueryToken('invalid')).toBeNull()
   })
+
+  it('clears cached Fuse loader promise on rejection so retrying re-attempts import', async () => {
+    vi.resetModules()
+    const realFuseModule = await vi.importActual<typeof import('fuse.js')>('fuse.js')
+    let attempts = 0
+
+    vi.doMock('fuse.js', () => {
+      attempts += 1
+      if (attempts === 1) {
+        throw new Error('transient fuse chunk failure')
+      }
+      return realFuseModule
+    })
+
+    try {
+      const searchModule = await import('./search')
+      const index = searchModule.createSearchIndex([
+        { id: 1, searchText: 'character alpha artist beta' },
+      ])
+
+      await expect(searchModule.hydrateSearchIndexFuse(index)).rejects.toThrow()
+      expect(attempts).toBe(1)
+
+      const hydrated = await searchModule.hydrateSearchIndexFuse(index)
+      expect(attempts).toBe(2)
+      expect(hydrated.fuse).not.toBeNull()
+    }
+    finally {
+      vi.doUnmock('fuse.js')
+      vi.resetModules()
+    }
+  })
 })

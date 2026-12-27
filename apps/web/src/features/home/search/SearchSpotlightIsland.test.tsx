@@ -5,16 +5,20 @@ import {
   ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT,
 } from '@features/home/commission/archivedCharactersState'
 import { COMMISSION_VIEW_MODE_CHANGE_EVENT } from '@features/home/events'
+import * as homeScrollRestore from '@features/home/homeScrollRestore'
 import { getHomeLocaleMessages } from '@features/home/i18n/homeLocale'
+import { COMMISSION_LIST_RETRY_EVENT } from '@features/home/listing/listingContracts'
 import {
   getHomeUiState,
   homeUiStore,
   mountHomeUiStoreBridge,
   setAgeGateOpen,
   setHomeLocale,
+  setListHydrationStatus,
   setMobileMenuOpen,
   setSearchOpen,
 } from '@features/home/store/homeUiStore'
+import { getHomeNavigationTransaction, resetHomeNavigationTransaction } from '@lib/navigation/homeNavigationTransaction'
 import { openCommissionSearchPanel } from '@lib/navigation/jumpToCommissionSearch'
 import { act } from 'react'
 import { createRoot, hydrateRoot } from 'react-dom/client'
@@ -32,18 +36,27 @@ const fixtureEntriesPayload = [
   {
     publicId: PUBLIC_ID_1,
     domKey: 'k1',
+    sectionId: 'alpha',
+    status: 'active',
+    yearKey: '2026',
     searchText: 'alpha summer artist',
     searchSuggest: 'Character\tAlpha\nKeyword\tSummer\nCreator\tArtist',
   },
   {
     publicId: PUBLIC_ID_2,
     domKey: 'k2',
+    sectionId: 'alpha',
+    status: 'active',
+    yearKey: '2025',
     searchText: 'alpha snow',
     searchSuggest: 'Character\tAlpha\nKeyword\tSnow',
   },
   {
     publicId: PUBLIC_ID_3,
     domKey: 'k3',
+    sectionId: 'beta',
+    status: 'archived',
+    yearKey: '2024',
     searchText: 'beta rain',
     searchSuggest: 'Character\tBeta\nKeyword\tRain',
   },
@@ -196,6 +209,7 @@ describe('searchSpotlightIsland', () => {
     vi.useFakeTimers()
     resetHomeSearchEntriesCache()
     homeUiStore.reset()
+    resetHomeNavigationTransaction()
     history.replaceState(null, '', '/')
     delete document.documentElement.dataset.ageGateOpen
     delete document.documentElement.dataset.searchPanelOpen
@@ -228,6 +242,7 @@ describe('searchSpotlightIsland', () => {
       delete document.documentElement.dataset.searchPanelOpen
     }
     homeUiStore.reset()
+    resetHomeNavigationTransaction()
     resetHomeSearchEntriesCache()
     Reflect.deleteProperty(HTMLElement.prototype, 'animate')
     vi.useRealTimers()
@@ -275,8 +290,10 @@ describe('searchSpotlightIsland', () => {
     expect(activeBar.classList.contains('hidden')).toBe(false)
     expect(document.getElementById('search-active-query-text')?.textContent).toBe('Summer')
     expect(document.getElementById('search-active-count')?.textContent).toBe('1 match')
-    expect(document.getElementById('c1')?.classList.contains('hidden')).toBe(false)
-    expect(document.getElementById('c2')?.classList.contains('hidden')).toBe(true)
+    expect(getHomeUiState().hasActiveSearch).toBe(true)
+    expect(getHomeUiState().matchedPublicIds?.has(PUBLIC_ID_1)).toBe(true)
+    expect(getHomeUiState().matchedPublicIds?.has(PUBLIC_ID_2)).toBe(false)
+    expect(getHomeUiState().visibleSectionIds?.has('alpha')).toBe(true)
     expect(getHomeUiState().searchQuery).toBe('Summer ')
     expect(new URLSearchParams(window.location.search).get('q')).toBe('Summer ')
 
@@ -303,7 +320,8 @@ describe('searchSpotlightIsland', () => {
 
     expect(popularRow.classList.contains('hidden')).toBe(false)
     expect(activeBar.classList.contains('hidden')).toBe(true)
-    expect(document.getElementById('c2')?.classList.contains('hidden')).toBe(false)
+    expect(getHomeUiState().hasActiveSearch).toBe(false)
+    expect(getHomeUiState().matchedPublicIds).toBeNull()
     expect(getHomeUiState().searchQuery).toBe('')
     expect(window.location.search).toBe('')
   })
@@ -896,20 +914,21 @@ describe('searchSpotlightIsland', () => {
     })
     await flushFrames()
 
-    // Click featured chip -> strip expand queued (pendingStripAnimRef), so frame 1 must NOT hide c2 yet
+    // Click featured chip -> strip expand queued (pendingStripAnimRef), so frame 1 must NOT filter yet
     await act(async () => {
       summerChip.click()
     })
     await act(async () => {
       await vi.advanceTimersByTimeAsync(16)
     })
-    expect(document.getElementById('c2')?.classList.contains('hidden')).toBe(false)
+    expect(getHomeUiState().hasActiveSearch).toBe(false)
 
-    // Frame 2 commits DOM filtering cleanly after frame 0 of the strip expansion
+    // Frame 2 commits search projection cleanly after frame 0 of the strip expansion
     await act(async () => {
       await vi.advanceTimersByTimeAsync(20)
     })
-    expect(document.getElementById('c2')?.classList.contains('hidden')).toBe(true)
+    expect(getHomeUiState().hasActiveSearch).toBe(true)
+    expect(getHomeUiState().matchedPublicIds?.has(PUBLIC_ID_2)).toBe(false)
   })
 
   it('auto-expands archived only for complete archived-only queries, toggles data-search-active, and preserves ?q= across timeline switches', async () => {
@@ -928,7 +947,7 @@ describe('searchSpotlightIsland', () => {
     await dom.render(<SearchSpotlightIsland {...DEFAULT_PROPS} />)
     await flushFrames()
 
-    expect(listing.dataset.searchActive).toBeUndefined()
+    expect(getHomeUiState().hasActiveSearch).toBe(false)
 
     // Open Spotlight and type partial archived-only query -> must NOT auto-expand archived or scroll page
     await act(async () => {
@@ -943,7 +962,8 @@ describe('searchSpotlightIsland', () => {
 
     expect(showArchivedSpy).not.toHaveBeenCalled()
     expect(scrollToSpy).not.toHaveBeenCalled()
-    expect(listing.dataset.searchActive).toBe('true')
+    expect(getHomeUiState().hasActiveSearch).toBe(true)
+    expect(getHomeUiState().hiddenArchivedMatchedCount).toBe(1)
 
     // Complete exact archived-only query reveals archived without scrolling the page
     await act(async () => {
@@ -963,31 +983,33 @@ describe('searchSpotlightIsland', () => {
     await flushFrames()
     expect(scrollToSpy).not.toHaveBeenCalled()
 
-    // Clearing removes data-search-active
+    // Clearing removes active search state
     await act(async () => {
       document.getElementById('search-panel-clear')!.click()
     })
     await flushFrames()
-    expect(listing.dataset.searchActive).toBeUndefined()
+    expect(getHomeUiState().hasActiveSearch).toBe(false)
 
-    // Fresh mount with initial ?q=Summer auto-jumps once and preserves query across timeline view switch
+    // Fresh mount with initial ?q=Summer delegates scroll focus to homeScrollRestore coordinator (P1-3)
+    // and preserves query across timeline view switch.
     await dom.unmount()
-    scrollToSpy.mockClear()
+    const notifySpy = vi.spyOn(homeScrollRestore, 'notifyInitialSearchQueryReady').mockReturnValue(true)
     history.replaceState(null, '', '/?q=Summer')
     await dom.render(<SearchSpotlightIsland {...DEFAULT_PROPS} />)
     await flushFrames()
 
-    expect(scrollToSpy).toHaveBeenCalledTimes(1)
+    expect(notifySpy).toHaveBeenCalledTimes(1)
+    expect(notifySpy).toHaveBeenCalledWith(expect.objectContaining({ query: 'Summer' }))
     expect(document.getElementById('search-active-query-text')?.textContent).toBe('Summer')
+    notifySpy.mockRestore()
 
-    history.replaceState(null, '', '/?view=timeline&q=Summer')
-    document.querySelector('[data-commission-view-panel="character"]')?.setAttribute('data-commission-view-active', 'false')
-    timelinePanel.setAttribute('data-commission-view-active', 'true')
+    history.replaceState(null, '', '/timeline/?q=Summer')
     await act(async () => {
       window.dispatchEvent(new Event(COMMISSION_VIEW_MODE_CHANGE_EVENT))
     })
     await flushFrames()
-    expect(document.getElementById('t1')?.classList.contains('hidden')).toBe(false)
+    expect(getHomeUiState().matchedPublicIds?.has(PUBLIC_ID_1)).toBe(true)
+    expect(getHomeUiState().visibleSectionIds?.has('timeline-year-2026')).toBe(true)
     expect(getHomeUiState().searchQuery).toBe('Summer')
   })
 
@@ -1010,7 +1032,7 @@ describe('searchSpotlightIsland', () => {
       setNativeInputValue(input, 'Sum\'m')
     })
     await flushFrames()
-    expect(document.getElementById('c2')?.classList.contains('hidden')).toBe(false)
+    expect(getHomeUiState().hasActiveSearch).toBe(false)
     expect(window.location.search).toBe('')
 
     // Composing Enter & Escape must not submit or close Spotlight
@@ -1041,7 +1063,8 @@ describe('searchSpotlightIsland', () => {
       input.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: 'Sum' }))
     })
     await flushFrames()
-    expect(document.getElementById('c2')?.classList.contains('hidden')).toBe(true)
+    expect(getHomeUiState().hasActiveSearch).toBe(true)
+    expect(getHomeUiState().matchedPublicIds?.has(PUBLIC_ID_2)).toBe(false)
     expect(new URLSearchParams(window.location.search).get('q')).toBe('Sum')
 
     // Safari keyCode 229 & same-turn Enter right after compositionend must not submit
@@ -1093,5 +1116,372 @@ describe('searchSpotlightIsland', () => {
     expect(document.getElementById('commission-search')?.dataset.locale).toBe('ja')
     expect(document.getElementById('search-active-count')?.textContent).toBe('1件')
     expect(document.getElementById('search-live-region')?.textContent).toContain('検索結果')
+  })
+
+  it('keeps the full list visible and offers a retry button when the search index fails to load', async () => {
+    mountCommissionsListingDom()
+    const fetchMock = vi.fn().mockResolvedValue({ ok: false, status: 503 })
+    vi.stubGlobal('fetch', fetchMock)
+
+    await dom.render(<SearchSpotlightIsland {...DEFAULT_PROPS} />)
+    await flushFrames()
+
+    await act(async () => {
+      document.getElementById('search-browse-trigger')!.click()
+    })
+    await flushFrames()
+
+    expect(getHomeUiState().searchIndexStatus).toBe('error')
+    expect(getHomeUiState().hasActiveSearch).toBe(false)
+    expect(getHomeUiState().matchedPublicIds).toBeNull()
+    const retryBtn = document.querySelector<HTMLButtonElement>('[data-search-index-retry="true"]')
+    expect(retryBtn).not.toBeNull()
+
+    fetchMock.mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => fixtureEntriesPayload,
+    })
+
+    await act(async () => {
+      retryBtn!.click()
+    })
+    await flushFrames()
+
+    expect(getHomeUiState().searchIndexStatus).toBe('ready')
+    expect(document.querySelector('[data-search-index-error="true"]')).toBeNull()
+  })
+
+  it('preserves uncommitted input on hash-only popstate after debounced ?q= sync and tracks archived collapse accurately', async () => {
+    mountCommissionsListingDom()
+    await dom.render(<SearchSpotlightIsland {...DEFAULT_PROPS} />)
+    await flushFrames()
+
+    await act(async () => {
+      document.getElementById('search-browse-trigger')!.click()
+    })
+    await flushFrames()
+
+    const input = document.getElementById('commission-search-input') as HTMLInputElement
+    // 1. Type 'Sum' and wait for debounced ?q=Sum to commit to URL.
+    await act(async () => {
+      setNativeInputValue(input, 'Sum')
+    })
+    await flushFrames()
+    expect(new URLSearchParams(window.location.search).get('q')).toBe('Sum')
+
+    // 2. Type uncommitted 'Summer' (before debounce commits to URL), then receive a hash-only popstate.
+    await act(async () => {
+      setNativeInputValue(input, 'Summer')
+    })
+    window.history.replaceState(null, '', '/?q=Sum#alpha')
+    await act(async () => {
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    })
+    await flushFrames()
+    // Uncommitted 'Summer' must survive the hash-only popstate instead of reverting to 'Sum'.
+    expect(input.value).toBe('Summer')
+
+    // 3. Collapsing archived via event updates panelState even before store updates.
+    document.querySelector<HTMLElement>('[data-commission-view-panel="character"]')!.dataset.archivedVisibility = 'hidden'
+    await act(async () => {
+      setNativeInputValue(input, 'Rai')
+      window.dispatchEvent(new CustomEvent(ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT, {
+        detail: { visibility: 'hidden' },
+      }))
+    })
+    await flushFrames()
+    expect(getHomeUiState().hiddenArchivedMatchedCount).toBe(1)
+  })
+
+  it('cancels debounced ?q= on 300ms bounce back to original query and flushes edits made while search index is loading (P1-4)', async () => {
+    mountCommissionsListingDom()
+    history.replaceState(null, '', '/?q=Summer')
+    await dom.render(<SearchSpotlightIsland {...DEFAULT_PROPS} />)
+    await flushFrames()
+
+    await act(async () => {
+      document.getElementById('search-active-edit')!.click()
+    })
+    await flushFrames()
+
+    const input = document.getElementById('commission-search-input') as HTMLInputElement
+    // Bounce: `?q=Summer` -> type `Rain` -> revert to `Summer` within 300ms.
+    await act(async () => {
+      setNativeInputValue(input, 'Rain')
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(120)
+    })
+    await act(async () => {
+      setNativeInputValue(input, 'Summer')
+    })
+    // Cancels pending timer cleanly instead of scheduling another write.
+    expect(getHomeNavigationTransaction().hasPendingSearchQuery()).toBe(false)
+    await flushFrames()
+    expect(new URLSearchParams(window.location.search).get('q')).toBe('Summer')
+
+    // Unmount cancels any pending debounced query timer without overwriting subsequent URL changes.
+    await act(async () => {
+      setNativeInputValue(input, 'Rain')
+    })
+    expect(getHomeNavigationTransaction().hasPendingSearchQuery()).toBe(true)
+    await dom.unmount()
+    expect(getHomeNavigationTransaction().hasPendingSearchQuery()).toBe(false)
+    window.history.replaceState(null, '', '/?q=External')
+    await flushFrames()
+    expect(new URLSearchParams(window.location.search).get('q')).toBe('External')
+
+    // Mid-load edit flush: start with unresolved search index fetch, type a query, then switch view.
+    await dom.unmount()
+    resetHomeSearchEntriesCache()
+    resetHomeNavigationTransaction()
+    homeUiStore.reset()
+    history.replaceState(null, '', '/')
+
+    let resolveFetch!: (value: unknown) => void
+    vi.stubGlobal('fetch', vi.fn(() => new Promise((res) => {
+      resolveFetch = res
+    })))
+
+    await dom.render(<SearchSpotlightIsland {...DEFAULT_PROPS} />)
+    await flushFrames()
+    await act(async () => {
+      document.getElementById('search-browse-trigger')!.click()
+    })
+    await flushFrames()
+
+    const input2 = document.getElementById('commission-search-input') as HTMLInputElement
+    await act(async () => {
+      setNativeInputValue(input2, 'Snow')
+    })
+    // Even while search index fetch is still pending, nav transaction knows about the pending query and flushes it on view switch.
+    expect(getHomeNavigationTransaction().hasPendingSearchQuery()).toBe(true)
+    getHomeNavigationTransaction().commitViewSwitch('timeline')
+    expect(window.location.pathname).toBe('/timeline/')
+    expect(new URLSearchParams(window.location.search).get('q')).toBe('Snow')
+
+    resolveFetch({
+      ok: true,
+      status: 200,
+      json: async () => fixtureEntriesPayload,
+    })
+    await flushFrames()
+  })
+
+  it('keeps archived collapsed after manual collapse on archived-only query (P1-6) and shows degraded notice when list hydration fails (P1-5)', async () => {
+    mountCommissionsListingDom()
+    await dom.render(<SearchSpotlightIsland {...DEFAULT_PROPS} />)
+    await flushFrames()
+
+    // P1-6: Search 'Rain' (archived-only) -> auto-expands archived once -> manual collapse stays collapsed.
+    await act(async () => {
+      document.getElementById('search-browse-trigger')!.click()
+    })
+    await flushFrames()
+    const input = document.getElementById('commission-search-input') as HTMLInputElement
+    await act(async () => {
+      setNativeInputValue(input, 'Rain')
+    })
+    await flushFrames()
+    expect(showArchivedSpy).toHaveBeenCalledTimes(1)
+
+    // Simulate archived expanded then manually collapsed by user.
+    const charPanel = document.querySelector<HTMLElement>('[data-commission-view-panel="character"]')!
+    charPanel.dataset.archivedVisibility = 'visible'
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent(ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT, {
+        detail: { visibility: 'visible' },
+      }))
+    })
+    await flushFrames()
+
+    showArchivedSpy.mockClear()
+    charPanel.dataset.archivedVisibility = 'hidden'
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent(ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT, {
+        detail: { visibility: 'hidden' },
+      }))
+    })
+    await flushFrames()
+    // Must NOT immediately re-expand archived on manual collapse!
+    expect(showArchivedSpy).not.toHaveBeenCalled()
+
+    // P1-5: When listHydrationStatus === 'failed', clear search projection so nav links stay enabled,
+    // keep typed query intact, suppress BOTH bar & panel match counts, dispatch retry event, and
+    // automatically re-run filtering once Retry succeeds (listHydrationStatus -> 'ready').
+    await act(async () => {
+      setListHydrationStatus('failed')
+    })
+    await flushFrames()
+    expect(getHomeUiState().hasActiveSearch).toBe(false)
+    expect(getHomeUiState().visibleSectionIds).toBeNull()
+    expect(getHomeUiState().matchedPublicIds).toBeNull()
+    expect(getHomeUiState().searchQuery).toBe('Rain')
+    expect(input.value).toBe('Rain')
+    expect(document.querySelector('[data-search-list-hydration-error="true"]')).not.toBeNull()
+    expect(document.getElementById('search-active-count')?.textContent).toBe('')
+    expect(document.getElementById('search-panel-count')?.classList.contains('hidden')).toBe(true)
+
+    const retryEventSpy = vi.fn()
+    window.addEventListener(COMMISSION_LIST_RETRY_EVENT, retryEventSpy)
+    const retryBtn = document.querySelector<HTMLButtonElement>('[data-search-list-hydration-retry="true"]')!
+    expect(retryBtn).not.toBeNull()
+    await act(async () => {
+      retryBtn.click()
+    })
+    expect(retryEventSpy).toHaveBeenCalledOnce()
+    window.removeEventListener(COMMISSION_LIST_RETRY_EVENT, retryEventSpy)
+
+    // Once list hydration succeeds ('ready'), filtering re-runs automatically with the preserved query.
+    charPanel.dataset.archivedVisibility = 'visible'
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent(ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT, {
+        detail: { visibility: 'visible' },
+      }))
+      setListHydrationStatus('ready')
+    })
+    await flushFrames()
+    expect(getHomeUiState().hasActiveSearch).toBe(true)
+    expect(getHomeUiState().matchedPublicIds?.has(PUBLIC_ID_3)).toBe(true)
+    expect(document.getElementById('search-active-count')?.textContent).toBe('1 match')
+  })
+
+  it('unconditionally reverts uncommitted input on cross-view popstate even when target ?q= matches lastAddressQuery (R2 P1-3)', async () => {
+    mountCommissionsListingDom()
+    history.replaceState(null, '', '/?q=Summer')
+    const unmountNavTx = getHomeNavigationTransaction().mount()
+
+    await dom.render(<SearchSpotlightIsland {...DEFAULT_PROPS} />)
+    await flushFrames()
+
+    // Switch view to /timeline/?q=Summer (same ?q=Summer, different route).
+    await act(async () => {
+      getHomeNavigationTransaction().commitViewSwitch('timeline')
+    })
+    await flushFrames()
+    expect(window.location.pathname).toBe('/timeline/')
+    expect(new URLSearchParams(window.location.search).get('q')).toBe('Summer')
+
+    // Open Spotlight and type uncommitted 'Rain' within the 300ms debounce window.
+    await act(async () => {
+      document.getElementById('search-active-edit')!.click()
+    })
+    await flushFrames()
+    const input = document.getElementById('commission-search-input') as HTMLInputElement
+    await act(async () => {
+      setNativeInputValue(input, 'Rain')
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100)
+    })
+    expect(getHomeNavigationTransaction().hasPendingSearchQuery()).toBe(true)
+    expect(input.value).toBe('Rain')
+
+    // Navigate Back to /?q=Summer within 300ms: even though target ?q= ('Summer') equals lastAddressQueryRef,
+    // uncommitted 'Rain' MUST revert cleanly to 'Summer' and cancel the pending search timer.
+    window.history.replaceState(null, '', '/?q=Summer')
+    await act(async () => {
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    })
+    await flushFrames()
+
+    expect(getHomeNavigationTransaction().hasPendingSearchQuery()).toBe(false)
+    expect(input.value).toBe('Summer')
+    expect(document.getElementById('search-active-query-text')?.textContent).toBe('Summer')
+    expect(getHomeUiState().searchQuery).toBe('Summer')
+    expect(new URLSearchParams(window.location.search).get('q')).toBe('Summer')
+
+    unmountNavTx()
+  })
+
+  it('holds unverified 404 fallback while catalog is loading and surfaces mismatch error on listHydrationStatus ready (R2 P1-2)', async () => {
+    const listing = mountCommissionsListingDom()
+    listing.dataset.catalogVersion = 'v1'
+    setListHydrationStatus('loading')
+
+    // Versioned search index v1 returns 404, version pointer advertises v2, and v2 returns entries
+    // whose public IDs do not match the hydrated catalog.
+    const CATALOG_PUBLIC_ID = '00000000-0000-4000-8000-000000000099'
+    let retryReturnsMatchingEntries = false
+    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      const url = typeof input === 'string'
+        ? input
+        : input instanceof URL
+          ? input.href
+          : input.url
+      if (url.includes('home-search-entries.v1.json')) {
+        return { ok: false, status: 404 }
+      }
+      if (url.includes('home-search-version.json')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ v: 'v2' }),
+        }
+      }
+      if (url.includes('home-search-entries.v2.json')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => retryReturnsMatchingEntries
+            ? [
+                {
+                  ...fixtureEntriesPayload[0],
+                  publicId: CATALOG_PUBLIC_ID,
+                },
+              ]
+            : fixtureEntriesPayload,
+        }
+      }
+      return { ok: false, status: 404 }
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const mountMod = await import('@features/home/listing/mountCommissionListHydration')
+    const catalogIdsSpy = vi.spyOn(
+      mountMod,
+      'getActiveCatalogPublicIds',
+    ).mockReturnValue(new Set([CATALOG_PUBLIC_ID]))
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    history.replaceState(null, '', '/?q=Summer')
+    await dom.render(<SearchSpotlightIsland {...DEFAULT_PROPS} />)
+    await flushFrames()
+
+    // While catalog is still loading, unverified 404 fallback MUST NOT be applied.
+    expect(getHomeUiState().searchIndexStatus).toBe('loading')
+    expect(getHomeUiState().hasActiveSearch).toBe(false)
+
+    // Once catalog finishes hydrating ('ready'), revalidation detects mismatch, clears projection, and shows Retry.
+    await act(async () => {
+      setListHydrationStatus('ready')
+    })
+    await flushFrames()
+
+    expect(getHomeUiState().searchIndexStatus).toBe('error')
+    expect(getHomeUiState().hasActiveSearch).toBe(false)
+    expect(getHomeUiState().matchedPublicIds).toBeNull()
+
+    await act(async () => {
+      document.getElementById('search-active-edit')!.click()
+    })
+    await flushFrames()
+    expect(document.querySelector('[data-search-index-error="true"]')).not.toBeNull()
+    const retryBtn = document.querySelector<HTMLButtonElement>('[data-search-index-retry="true"]')
+    expect(retryBtn).not.toBeNull()
+
+    // Clicking Retry clears cache and succeeds once fetched entries match the active catalog public IDs.
+    retryReturnsMatchingEntries = true
+    await act(async () => {
+      retryBtn!.click()
+    })
+    await flushFrames()
+    expect(getHomeUiState().searchIndexStatus).toBe('ready')
+    expect(getHomeUiState().hasActiveSearch).toBe(true)
+    expect(getHomeUiState().matchedPublicIds?.has(CATALOG_PUBLIC_ID)).toBe(true)
+
+    catalogIdsSpy.mockRestore()
+    consoleErrorSpy.mockRestore()
   })
 })

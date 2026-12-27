@@ -324,6 +324,15 @@ export function getHomeLocaleMessages(locale?: string | null) {
   return HOME_LOCALE_MESSAGES[normalizeHomeLocale(locale)]
 }
 
+export function getHomePageTitle(
+  messages: HomeLocaleMessages,
+  viewMode: 'character' | 'timeline',
+): string {
+  return viewMode === 'timeline'
+    ? `${messages.controls.timelineTitle} | ${messages.meta.title}`
+    : messages.meta.title
+}
+
 export const HOME_LOCALE_SWITCH_ITEMS = WEB_LOCALES.map(locale => ({
   locale,
   label: HOME_LOCALE_MESSAGES[locale].localeLabel,

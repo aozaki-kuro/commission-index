@@ -1,4 +1,5 @@
 import type { ArchivedCharactersVisibility } from '@features/home/commission/archivedCharactersState'
+import type { CommissionViewMode } from '@features/home/commission/viewModeState'
 import type { HomeLocaleMessages, HomeLocaleOption } from '@features/home/i18n/homeLocale'
 import type { CharacterNavItem } from '@lib/characters/nav'
 import type { CSSProperties, MouseEvent as ReactMouseEvent } from 'react'
@@ -6,9 +7,8 @@ import type { CharacterSectionFlipController, CharacterSectionKey } from './mobi
 import { cn } from '@commission-index/ui/cn'
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from '@commission-index/ui/collapsible'
 import { Dialog, DialogContent } from '@commission-index/ui/dialog'
-import { DEFAULT_WEB_LOCALE, normalizeWebLocale } from '@config/locales'
+import { normalizeWebLocale } from '@config/locales'
 import {
-  ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT,
   isArchivedCharactersVisible,
   requestArchivedCharactersVisibility,
 } from '@features/home/commission/archivedCharactersState'
@@ -21,9 +21,17 @@ import {
 import { preloadHomeLocaleSwitch, switchHomeLocale } from '@features/home/i18n/localeSwitchTrigger'
 import { MENU_TRANSITION_MS, STYLES } from '@features/home/nav/hamburger/constants'
 import { mountFloatingButtonsAutoHide } from '@features/home/nav/hamburger/floatingButtonsAutoHide'
-import { handleHomeNavCharacterLinkClick, handleViewModeToggleClick, trackHomeNavUsed } from '@features/home/nav/homeNavClick'
+import {
+  buildNavLocaleSwitchHref,
+  buildNavViewSwitchHref,
+  DISABLED_SECTION_LINK_CLASS,
+  handleHomeNavCharacterLinkClick,
+  handleViewModeLinkClick,
+  trackHomeNavUsed,
+} from '@features/home/nav/homeNavClick'
 import {
   setAgeGateOpen,
+  setArchivedVisible,
   setHomeViewMode,
   setMobileMenuOpen,
   setSearchOpen,
@@ -34,9 +42,9 @@ import {
 import { AGE_GATE_STATE_EVENT, isAgeGateOpen } from '@features/home/warning/ageGate'
 import { trackRybbitEvent } from '@lib/analytics/track'
 import { getHashTarget, isUnmodifiedPrimaryClick, scrollToHashTargetFromHrefWithoutHash } from '@lib/navigation/hashAnchor'
+import { getHomeRoutePathname } from '@lib/navigation/homeLocation'
+import { getHomeNavigationTransaction } from '@lib/navigation/homeNavigationTransaction'
 import { jumpToCommissionSearch, openCommissionSearchPanel } from '@lib/navigation/jumpToCommissionSearch'
-import { SIDEBAR_SEARCH_STATE_EVENT } from '@lib/navigation/sidebarSearchState'
-import { syncHiddenSectionLinkAvailability } from '@lib/navigation/syncHiddenSectionLinkAvailability'
 import {
   IconArrowBadgeLeftFilled,
   IconChevronDown,
@@ -53,7 +61,6 @@ import {
 import './mobileNavCapsuleAndMenu.css'
 
 const INLINE_TOGGLE_SELECTOR = '[data-mobile-hamburger-inline-toggle="true"]'
-const NAV_LINK_SELECTOR = '[data-mobile-nav-link="true"]'
 const PANEL_FOCUSABLE_SELECTOR = 'a[href]:not([aria-disabled="true"]), button:not([disabled])'
 const DESKTOP_MEDIA_QUERY = '(min-width: 64rem)'
 
@@ -69,7 +76,6 @@ export interface MobileNavCapsuleDeps {
   trackEvent: typeof trackRybbitEvent
   jumpToSearch: typeof jumpToCommissionSearch
   openSearchPanel: typeof openCommissionSearchPanel
-  syncLinkAvailability: typeof syncHiddenSectionLinkAvailability
   scrollToHashWithoutWrite: typeof scrollToHashTargetFromHrefWithoutHash
   requestArchivedVisibility: (win: Window, visibility: ArchivedCharactersVisibility) => void
 }
@@ -80,8 +86,10 @@ export interface MobileNavCapsuleAndMenuProps {
   monthNavItems: CharacterNavItem[]
   controls: HomeLocaleMessages['controls']
   locale: string
+  viewMode?: CommissionViewMode
   localeOptions: HomeLocaleOption[]
   localeSwitcherLabel: string
+  emptySectionIds?: string[]
   deps?: Partial<MobileNavCapsuleDeps>
 }
 
@@ -89,7 +97,6 @@ const defaultDeps: MobileNavCapsuleDeps = {
   trackEvent: trackRybbitEvent,
   jumpToSearch: jumpToCommissionSearch,
   openSearchPanel: openCommissionSearchPanel,
-  syncLinkAvailability: syncHiddenSectionLinkAvailability,
   scrollToHashWithoutWrite: scrollToHashTargetFromHrefWithoutHash,
   requestArchivedVisibility: requestArchivedCharactersVisibility,
 }
@@ -122,8 +129,10 @@ export function MobileNavCapsuleAndMenu({
   monthNavItems,
   controls,
   locale,
+  viewMode: initialViewMode = 'character',
   localeOptions,
   localeSwitcherLabel,
+  emptySectionIds,
   deps: depsOverrides,
 }: MobileNavCapsuleAndMenuProps) {
   const isClient = useIsClient()
@@ -131,16 +140,26 @@ export function MobileNavCapsuleAndMenu({
   const ageGateOpen = useHomeUiState(state => state.ageGateOpen)
   const searchOpen = useHomeUiState(state => state.searchOpen)
   const storeMobileMenuOpen = useHomeUiState(state => state.mobileMenuOpen)
-  const archivedVisible = useHomeUiState(state => state.archivedVisible)
   const storeLocale = useHomeUiState(state => state.locale)
   const storeMessages = useHomeUiState(state => state.localeMessages)
-  const commissionViewMode = toCommissionViewMode(storeViewMode)
+  const storeSearchQuery = useHomeUiState(state => state.searchQuery)
+  const visibleSectionIds = useHomeUiState(state => state.visibleSectionIds)
+  const hasActiveSearch = useHomeUiState(state => state.hasActiveSearch)
+  const listHydrationStatus = useHomeUiState(state => state.listHydrationStatus)
+
+  const commissionViewMode: CommissionViewMode = isClient
+    ? toCommissionViewMode(storeViewMode)
+    : initialViewMode
   const activeLocale = storeMessages
     ? storeLocale
     : locale
   const activeControls = storeMessages?.controls ?? controls
   const activeLocaleSwitcherLabel = storeMessages?.localeSwitcherLabel ?? localeSwitcherLabel
+  const activeQueryForHref = isClient
+    ? storeSearchQuery
+    : ''
 
+  const [locationTick, setLocationTick] = useState(0)
   const [mounted, setMounted] = useState(false)
   const [open, setOpen] = useState(false)
   const [panelNode, setPanelNode] = useState<HTMLDivElement | null>(null)
@@ -177,10 +196,56 @@ export function MobileNavCapsuleAndMenu({
     ...depsOverrides,
   }), [depsOverrides])
 
+  const emptySectionIdSet = useMemo(
+    () => new Set(emptySectionIds ?? []),
+    [emptySectionIds],
+  )
+  const knownSectionIdSet = useMemo(
+    () => new Set([
+      ...activeNavItems,
+      ...archivedNavItems,
+      ...monthNavItems,
+    ].map(item => item.sectionId)),
+    [activeNavItems, archivedNavItems, monthNavItems],
+  )
+
+  const isSectionDisabled = useCallback((sectionId: string): boolean => {
+    if (emptySectionIdSet.has(sectionId))
+      return true
+    if (listHydrationStatus === 'failed')
+      return false
+    if (hasActiveSearch && visibleSectionIds !== null)
+      return !visibleSectionIds.has(sectionId)
+    return false
+  }, [
+    emptySectionIdSet,
+    hasActiveSearch,
+    listHydrationStatus,
+    visibleSectionIds,
+  ])
+
   const resolvedLocale = normalizeWebLocale(activeLocale)
-  const localeBasePath = resolvedLocale === DEFAULT_WEB_LOCALE
-    ? '/'
-    : `/${resolvedLocale}/`
+  const timelineBasePath = getHomeRoutePathname(resolvedLocale, 'timeline')
+  const win = typeof window !== 'undefined'
+    ? window
+    : null
+  void locationTick
+  const characterViewHref = buildNavViewSwitchHref({
+    isHydrated: isClient,
+    locale: resolvedLocale,
+    targetViewMode: 'character',
+    searchQuery: activeQueryForHref,
+    knownSectionIds: knownSectionIdSet,
+    win,
+  })
+  const timelineViewHref = buildNavViewSwitchHref({
+    isHydrated: isClient,
+    locale: resolvedLocale,
+    targetViewMode: 'timeline',
+    searchQuery: activeQueryForHref,
+    knownSectionIds: knownSectionIdSet,
+    win,
+  })
   const archivedToggleRow = 4 + activeNavItems.length
   const languageRow = archivedToggleRow + 1
 
@@ -269,24 +334,6 @@ export function MobileNavCapsuleAndMenu({
     flipControllerRef.current = controller
     return controller
   }, [])
-
-  const syncLinkAvailability = useCallback(() => {
-    const navRoot = navRootRef.current
-    if (!navRoot || typeof window === 'undefined')
-      return
-    const mode = readCommissionViewMode(window)
-    const activePanel = mode === 'timeline'
-      ? timelinePanelRef.current
-      : characterPanelRef.current
-    const availabilityRoot: ParentNode = activePanel?.querySelector(NAV_LINK_SELECTOR)
-      ? activePanel
-      : navRoot
-    resolvedDeps.syncLinkAvailability({
-      root: availabilityRoot,
-      linkSelector: NAV_LINK_SELECTOR,
-      getSectionId: link => link.dataset.mobileNavSectionId ?? null,
-    })
-  }, [resolvedDeps])
 
   const focusFirstPanelControl = useCallback(() => {
     const panel = panelRef.current
@@ -381,7 +428,6 @@ export function MobileNavCapsuleAndMenu({
       const secondId = window.requestAnimationFrame(() => {
         openRafIdsRef.current = []
         commitOpen(true)
-        syncLinkAvailability()
       })
       openRafIdsRef.current = [secondId]
     })
@@ -391,7 +437,6 @@ export function MobileNavCapsuleAndMenu({
     clearOpenRaf,
     commitMounted,
     commitOpen,
-    syncLinkAvailability,
   ])
 
   const toggleMenu = useCallback((opener?: HTMLButtonElement | null) => {
@@ -425,7 +470,6 @@ export function MobileNavCapsuleAndMenu({
   const closeMenuRef = useRef(closeMenu)
   const forceCloseImmediateRef = useRef(forceCloseImmediate)
   const syncInlineToggleDomRef = useRef(syncInlineToggleDom)
-  const syncLinkAvailabilityRef = useRef(syncLinkAvailability)
 
   useEffect(() => {
     toggleMenuRef.current = toggleMenu
@@ -433,7 +477,6 @@ export function MobileNavCapsuleAndMenu({
     closeMenuRef.current = closeMenu
     forceCloseImmediateRef.current = forceCloseImmediate
     syncInlineToggleDomRef.current = syncInlineToggleDom
-    syncLinkAvailabilityRef.current = syncLinkAvailability
   })
 
   // Sync age-gate flag ref and force-close immediately when age gate opens.
@@ -521,21 +564,8 @@ export function MobileNavCapsuleAndMenu({
     open,
   ])
 
-  // Keep link availability synchronized with view mode / archived visibility / open state.
-  useEffect(() => {
-    if (!isClient)
-      return
-    syncLinkAvailability()
-  }, [
-    isClient,
-    storeViewMode,
-    archivedVisible,
-    open,
-    syncLinkAvailability,
-  ])
-
   // Main client lifecycle: floating auto-hide, inline masthead trigger + pre-hydration replay,
-  // lg breakpoint auto-close, age-gate DOM event bridge, and search/archived link sync.
+  // lg breakpoint auto-close, and age-gate DOM event bridge.
   useEffect(() => {
     if (!isClient || typeof window === 'undefined' || typeof document === 'undefined')
       return
@@ -583,11 +613,6 @@ export function MobileNavCapsuleAndMenu({
     const onViewModeSync = () => {
       setHomeViewMode(toStoreViewMode(readCommissionViewMode(window)))
       flipControllerRef.current?.settle()
-      syncLinkAvailabilityRef.current()
-    }
-
-    const onLinkAvailabilityEvent = () => {
-      syncLinkAvailabilityRef.current()
     }
 
     const desktopMedia = typeof window.matchMedia === 'function'
@@ -606,13 +631,16 @@ export function MobileNavCapsuleAndMenu({
         closeMenuRef.current({ restoreFocus: true })
     }
 
+    const bumpLocation = () => setLocationTick(tick => tick + 1)
+    const unsubNav = getHomeNavigationTransaction().subscribe(bumpLocation)
+
     inlineToggle?.addEventListener('click', onInlineToggleClick)
     document.addEventListener('keydown', onDocumentKeyDown)
     desktopMedia?.addEventListener?.('change', onDesktopMediaChange)
     window.addEventListener(COMMISSION_VIEW_MODE_CHANGE_EVENT, onViewModeSync)
     window.addEventListener('popstate', onViewModeSync)
-    window.addEventListener(SIDEBAR_SEARCH_STATE_EVENT, onLinkAvailabilityEvent)
-    window.addEventListener(ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT, onLinkAvailabilityEvent)
+    window.addEventListener('popstate', bumpLocation)
+    window.addEventListener('hashchange', bumpLocation)
     window.addEventListener(AGE_GATE_STATE_EVENT, onAgeGateStateChanged)
 
     const cleanupAutoHide = mountFloatingButtonsAutoHide({ win: window, doc: document })
@@ -627,11 +655,10 @@ export function MobileNavCapsuleAndMenu({
       openMenuRef.current(toggleRef.current)
     }
 
-    syncLinkAvailabilityRef.current()
-
     return () => {
       abortController.abort()
       abortControllerRef.current = null
+      unsubNav()
       cleanupAutoHide()
       forceCloseImmediateRef.current()
       flipControllerRef.current = null
@@ -645,8 +672,8 @@ export function MobileNavCapsuleAndMenu({
       desktopMedia?.removeEventListener?.('change', onDesktopMediaChange)
       window.removeEventListener(COMMISSION_VIEW_MODE_CHANGE_EVENT, onViewModeSync)
       window.removeEventListener('popstate', onViewModeSync)
-      window.removeEventListener(SIDEBAR_SEARCH_STATE_EVENT, onLinkAvailabilityEvent)
-      window.removeEventListener(ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT, onLinkAvailabilityEvent)
+      window.removeEventListener('popstate', bumpLocation)
+      window.removeEventListener('hashchange', bumpLocation)
       window.removeEventListener(AGE_GATE_STATE_EVENT, onAgeGateStateChanged)
     }
   }, [isClient])
@@ -684,14 +711,29 @@ export function MobileNavCapsuleAndMenu({
     closeMenu({ restoreFocus: false })
   }, [closeMenu, resolvedDeps])
 
-  const handleViewModeClick = useCallback((event: ReactMouseEvent<HTMLButtonElement>) => {
+  const handleViewModeClick = useCallback((
+    event: ReactMouseEvent<HTMLAnchorElement>,
+    nextMode: CommissionViewMode,
+  ) => {
     if (typeof window === 'undefined')
       return
-    handleViewModeToggleClick(window, event.currentTarget, () => {
-      flipControllerRef.current?.settle()
-      syncLinkAvailability()
+    const outcome = handleViewModeLinkClick({
+      event: event.nativeEvent,
+      nextMode,
+      knownSectionIds: knownSectionIdSet,
+      win: window,
+      doc: document,
+      onSameMode: () => {
+        flipControllerRef.current?.settle()
+      },
+      onSwitched: () => {
+        flipControllerRef.current?.settle()
+      },
     })
-  }, [syncLinkAvailability])
+    if (outcome !== 'native') {
+      event.preventDefault()
+    }
+  }, [knownSectionIdSet])
 
   const handleSectionToggle = useCallback((sectionKey: CharacterSectionKey) => {
     if (typeof window === 'undefined' || typeof document === 'undefined')
@@ -712,6 +754,7 @@ export function MobileNavCapsuleAndMenu({
       ? previousExpanded
       : null)
     if (nextExpanded === 'archived' && !isArchivedCharactersVisible(document)) {
+      setArchivedVisible(true)
       resolvedDeps.requestArchivedVisibility(window, 'visible')
     }
   }, [ensureFlipController, resolvedDeps])
@@ -731,7 +774,7 @@ export function MobileNavCapsuleAndMenu({
       win: window,
       doc: document,
       deps: resolvedDeps,
-      onArchivedVisible: syncLinkAvailability,
+      onArchivedVisible: () => {},
       signal: abortControllerRef.current?.signal,
     })
     if (event.nativeEvent.defaultPrevented)
@@ -744,7 +787,7 @@ export function MobileNavCapsuleAndMenu({
         : null
       closeMenu({ restoreFocus: false, focusTarget: targetElement })
     }
-  }, [closeMenu, resolvedDeps, syncLinkAvailability])
+  }, [closeMenu, resolvedDeps])
 
   const handleLocaleLinkClick = useCallback((event: ReactMouseEvent<HTMLAnchorElement>, targetLocale: string) => {
     if (!isUnmodifiedPrimaryClick(event.nativeEvent))
@@ -777,7 +820,6 @@ export function MobileNavCapsuleAndMenu({
         ? 'true'
         : undefined}
       data-floating-search-visible=""
-      suppressHydrationWarning
       className={cn(
         'group pointer-events-none fixed inset-x-0 bottom-[max(1.25rem,env(safe-area-inset-bottom))] z-80 flex justify-center lg:hidden',
         rootOpacityClass,
@@ -965,20 +1007,27 @@ export function MobileNavCapsuleAndMenu({
                 </button>
               </li>
 
-              <li data-mobile-hamburger-row="" style={rowStyle(1)}>
-                <button
-                  type="button"
+              <li
+                data-mobile-hamburger-row=""
+                style={rowStyle(1)}
+                className={
+                  commissionViewMode === 'character'
+                    ? 'text-gray-900 dark:text-white'
+                    : 'text-gray-800 dark:text-gray-100'
+                }
+              >
+                <a
+                  href={characterViewHref}
                   data-mobile-hamburger-view-mode-toggle="true"
                   data-link-style="true"
                   data-view-mode="character"
-                  aria-pressed={commissionViewMode === 'character'}
-                  onClick={handleViewModeClick}
+                  aria-current={commissionViewMode === 'character'
+                    ? 'page'
+                    : undefined}
+                  onClick={event => handleViewModeClick(event, 'character')}
                   className={cn(
                     UTILITY_ACTION_BUTTON_CLASS,
-                    'appearance-none border-0 bg-transparent px-0 text-left no-underline',
-                    commissionViewMode === 'character'
-                      ? 'text-gray-900 dark:text-white'
-                      : 'text-gray-800 dark:text-gray-100',
+                    'px-0 text-left no-underline',
                   )}
                 >
                   <span className={UTILITY_ACTION_TEXT_CLASS}>{activeControls.byCharacter}</span>
@@ -992,23 +1041,30 @@ export function MobileNavCapsuleAndMenu({
                     )}
                     aria-hidden="true"
                   />
-                </button>
+                </a>
               </li>
 
-              <li data-mobile-hamburger-row="" style={rowStyle(2)}>
-                <button
-                  type="button"
+              <li
+                data-mobile-hamburger-row=""
+                style={rowStyle(2)}
+                className={
+                  commissionViewMode === 'timeline'
+                    ? 'text-gray-900 dark:text-white'
+                    : 'text-gray-800 dark:text-gray-100'
+                }
+              >
+                <a
+                  href={timelineViewHref}
                   data-mobile-hamburger-view-mode-toggle="true"
                   data-link-style="true"
                   data-view-mode="timeline"
-                  aria-pressed={commissionViewMode === 'timeline'}
-                  onClick={handleViewModeClick}
+                  aria-current={commissionViewMode === 'timeline'
+                    ? 'page'
+                    : undefined}
+                  onClick={event => handleViewModeClick(event, 'timeline')}
                   className={cn(
                     UTILITY_ACTION_BUTTON_CLASS,
-                    'appearance-none border-0 bg-transparent px-0 text-left no-underline',
-                    commissionViewMode === 'timeline'
-                      ? 'text-gray-900 dark:text-white'
-                      : 'text-gray-800 dark:text-gray-100',
+                    'px-0 text-left no-underline',
                   )}
                 >
                   <span className={UTILITY_ACTION_TEXT_CLASS}>{activeControls.byDate}</span>
@@ -1022,7 +1078,7 @@ export function MobileNavCapsuleAndMenu({
                     )}
                     aria-hidden="true"
                   />
-                </button>
+                </a>
               </li>
             </ul>
 
@@ -1077,25 +1133,37 @@ export function MobileNavCapsuleAndMenu({
                         {activeNavItems.length > 0
                           ? (
                               <ul>
-                                {activeNavItems.map((item, index) => (
-                                  <li
-                                    key={item.sectionId}
-                                    className="relative"
-                                    data-mobile-hamburger-row=""
-                                    style={rowStyle(4 + index)}
-                                  >
-                                    <a
-                                      href={item.sectionHash}
-                                      data-mobile-nav-link="true"
-                                      data-mobile-nav-character-status="active"
-                                      data-mobile-nav-section-id={item.sectionId}
-                                      onClick={handleNavLinkClick}
-                                      className={STYLES.listItem}
+                                {activeNavItems.map((item, index) => {
+                                  const disabled = isSectionDisabled(item.sectionId)
+                                  return (
+                                    <li
+                                      key={item.sectionId}
+                                      className="relative"
+                                      data-mobile-hamburger-row=""
+                                      style={rowStyle(4 + index)}
                                     >
-                                      {item.displayName}
-                                    </a>
-                                  </li>
-                                ))}
+                                      <a
+                                        href={item.sectionHash}
+                                        data-mobile-nav-link="true"
+                                        data-mobile-nav-character-status="active"
+                                        data-mobile-nav-section-id={item.sectionId}
+                                        aria-disabled={disabled
+                                          ? 'true'
+                                          : undefined}
+                                        tabIndex={disabled
+                                          ? -1
+                                          : undefined}
+                                        onClick={handleNavLinkClick}
+                                        className={cn(
+                                          STYLES.listItem,
+                                          disabled && DISABLED_SECTION_LINK_CLASS,
+                                        )}
+                                      >
+                                        {item.displayName}
+                                      </a>
+                                    </li>
+                                  )
+                                })}
                               </ul>
                             )
                           : (
@@ -1149,20 +1217,32 @@ export function MobileNavCapsuleAndMenu({
                         {archivedNavItems.length > 0
                           ? (
                               <ul>
-                                {archivedNavItems.map(item => (
-                                  <li key={item.sectionId} className="relative">
-                                    <a
-                                      href={item.sectionHash}
-                                      data-mobile-nav-link="true"
-                                      data-mobile-nav-character-status="archived"
-                                      data-mobile-nav-section-id={item.sectionId}
-                                      onClick={handleNavLinkClick}
-                                      className={STYLES.listItem}
-                                    >
-                                      {item.displayName}
-                                    </a>
-                                  </li>
-                                ))}
+                                {archivedNavItems.map((item) => {
+                                  const disabled = isSectionDisabled(item.sectionId)
+                                  return (
+                                    <li key={item.sectionId} className="relative">
+                                      <a
+                                        href={item.sectionHash}
+                                        data-mobile-nav-link="true"
+                                        data-mobile-nav-character-status="archived"
+                                        data-mobile-nav-section-id={item.sectionId}
+                                        aria-disabled={disabled
+                                          ? 'true'
+                                          : undefined}
+                                        tabIndex={disabled
+                                          ? -1
+                                          : undefined}
+                                        onClick={handleNavLinkClick}
+                                        className={cn(
+                                          STYLES.listItem,
+                                          disabled && DISABLED_SECTION_LINK_CLASS,
+                                        )}
+                                      >
+                                        {item.displayName}
+                                      </a>
+                                    </li>
+                                  )
+                                })}
                               </ul>
                             )
                           : (
@@ -1186,24 +1266,36 @@ export function MobileNavCapsuleAndMenu({
                   )}
                 >
                   <ul>
-                    {monthNavItems.map((item, index) => (
-                      <li
-                        key={item.sectionId}
-                        className="relative"
-                        data-mobile-hamburger-row=""
-                        style={rowStyle(3 + index)}
-                      >
-                        <a
-                          href={`${localeBasePath}?view=timeline${item.sectionHash}`}
-                          data-mobile-nav-link="true"
-                          data-mobile-nav-section-id={item.sectionId}
-                          onClick={handleNavLinkClick}
-                          className={STYLES.listItem}
+                    {monthNavItems.map((item, index) => {
+                      const disabled = isSectionDisabled(item.sectionId)
+                      return (
+                        <li
+                          key={item.sectionId}
+                          className="relative"
+                          data-mobile-hamburger-row=""
+                          style={rowStyle(3 + index)}
                         >
-                          {item.displayName}
-                        </a>
-                      </li>
-                    ))}
+                          <a
+                            href={`${timelineBasePath}${item.sectionHash}`}
+                            data-mobile-nav-link="true"
+                            data-mobile-nav-section-id={item.sectionId}
+                            aria-disabled={disabled
+                              ? 'true'
+                              : undefined}
+                            tabIndex={disabled
+                              ? -1
+                              : undefined}
+                            onClick={handleNavLinkClick}
+                            className={cn(
+                              STYLES.listItem,
+                              disabled && DISABLED_SECTION_LINK_CLASS,
+                            )}
+                          >
+                            {item.displayName}
+                          </a>
+                        </li>
+                      )
+                    })}
                   </ul>
                 </div>
               </div>
@@ -1216,10 +1308,19 @@ export function MobileNavCapsuleAndMenu({
               <ul className="flex flex-wrap gap-x-5">
                 {localeOptions.map((option) => {
                   const isActive = option.locale === activeLocale
+                  const optionHref = buildNavLocaleSwitchHref({
+                    isHydrated: isClient,
+                    targetLocale: option.locale,
+                    fallbackHref: option.href,
+                    viewMode: commissionViewMode,
+                    searchQuery: activeQueryForHref,
+                    knownSectionIds: knownSectionIdSet,
+                    win,
+                  })
                   return (
                     <li key={option.locale}>
                       <a
-                        href={option.href}
+                        href={optionHref}
                         aria-current={isActive
                           ? 'page'
                           : undefined}

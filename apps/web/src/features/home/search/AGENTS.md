@@ -4,7 +4,7 @@ React island (`SearchSpotlightIsland.tsx`, wrapped by `CommissionSearchIsland.as
 
 ## Rules
 
-- Pure logic modules must not read `window`/`document`; only the React island (`SearchSpotlightIsland.tsx`), DOM sync (`commissionSearchDomSync.ts`), and transition helpers may.
+- Pure logic modules must not read `window`/`document`; only the React island (`SearchSpotlightIsland.tsx`) and transition helpers may. Search filtering flows declaratively through `homeUiStore` (`matchedPublicIds`, `visibleSectionIds`, `hasActiveSearch`, `searchIndexStatus`, `hiddenArchivedMatchedCount`) to `CommissionListView` and nav islands — never scrape or mutate card DOM nodes directly.
 - Keep one state owner. Island-local search state lives in `SearchSpotlightIsland.tsx` (bridged to `homeUiStore.ts`); query derivation lives in `commissionSearchModel.ts`. Do not add a second store.
 - New pure derivation goes in `commissionSearchIndex.ts`, not in a renderer.
 - Do not duplicate the filter algorithm here; use `@lib/search`.
@@ -39,7 +39,7 @@ React island (`SearchSpotlightIsland.tsx`, wrapped by `CommissionSearchIsland.as
   as lag (apple.com also cascades only on a cold open). The mobile hamburger menu keeps its stagger.
 - Browse popover chip looks and hovers live in the scoped CSS; a color-hover or `transition-colors` utility on these
   buttons overrides it and must stay off.
-- Any suggestion, stale or timeline interaction change needs regression test updates.
+- Production search index load failure (404/offline) or Fuse failure returns a recoverable error state (`loadHomeSearchEntriesSafe`/`retryHomeSearchEntries`, `hasIndexError`/`canRetryIndex`) instead of falling back to DOM scraping or reporting 0 results; the current list remains visible with a localized retry action.
 - Lifecycle: `SearchSpotlightIsland.tsx` cancels every rAF/timer id on unmount and checks `disposedRef` in index `.then`, recompute, and schedulers so an async pass that outlived unmount never filters or `replaceState`s `?q=`.
 - Recompute: immediate requests collapse to one rAF per frame. A request made while a pass runs (a synchronous
   archived reveal notifies the panel-state subscriber mid-pass) reruns it once in the same frame, which is what keeps

@@ -1,9 +1,23 @@
 import type { DeferredMounts } from '@features/home/homePageDeferredMounts'
-import { mountArchivedCharactersToggle } from '@features/home/commission/archivedCharactersToggle'
-import { mountCommissionViewModeDomSync } from '@features/home/commission/commissionViewModeDomSync'
+import type { CommissionViewMode } from '@lib/navigation/homeLocation'
+import { SiteMeta } from '@config/siteMeta'
 import { mountImageFadeIn } from '@features/home/commission/imageFadeIn'
 import { mountHomeHashTarget } from '@features/home/homeHashTarget'
-import { mountHomeScrollRestore, revealRestoringShell } from '@features/home/homeScrollRestore'
+import {
+  mountHomeScrollRestore,
+  restoreHistoryScrollSnapshot,
+  revealRestoringShell,
+} from '@features/home/homeScrollRestore'
+import {
+  COMMISSION_LIST_COMMITTED_EVENT,
+  COMMISSION_LIST_RETRY_EVENT,
+} from '@features/home/listing/listingContracts'
+import { homeUiStore, setListHydrationStatus } from '@features/home/store/homeUiStoreCore'
+import { ANALYTICS_EVENTS } from '@lib/analytics/events'
+import { trackRybbitEvent } from '@lib/analytics/track'
+import { getHomeRoutePathname } from '@lib/navigation/homeLocation'
+import { getHomeNavigationTransaction } from '@lib/navigation/homeNavigationTransaction'
+import { restoreScrollPosition } from '@lib/navigation/restoreScrollPosition'
 
 type Cleanup = () => void
 type Mount = () => Cleanup
@@ -15,26 +29,52 @@ type IdleWindow = Window & {
 
 const HOME_DEFERRED_MOUNT_TIMEOUT_MS = 1200
 const HOME_DEFERRED_MOUNT_FALLBACK_DELAY_MS = 180
-const EARLY_DEFERRED_TRIGGER_SELECTOR
-  = '#home-controls, #character-list, [data-mobile-hamburger], [data-mobile-hamburger-inline-toggle], [data-mobile-view-tabs], [data-commission-interest-key]'
+const EARLY_DEFERRED_TRIGGER_SELECTOR = [
+  '#home-controls',
+  '#character-list',
+  '#commission-search',
+  '[data-mobile-hamburger]',
+  '[data-mobile-hamburger-inline-toggle]',
+  '[data-mobile-view-tabs]',
+  '[data-load-archived-characters]',
+  '[data-commission-interest-key]',
+].join(', ')
 const INLINE_HAMBURGER_TOGGLE_SELECTOR = '[data-mobile-hamburger-inline-toggle="true"]'
+const COMMISSION_LIST_ROOT_ID = '--------Commissions--------'
 
 type DeferredMountName = keyof DeferredMounts
 
 const DEFERRED_MOUNT_ORDER: readonly DeferredMountName[] = [
-  'mountMobileViewModeTabs',
-  'mountUnpublishedInterestButtons',
   'mountFloatingButtonsAutoHide',
 ]
 
+export interface CommissionListHydrationHandleLike {
+  dispose: () => void
+}
+
+export interface CommissionListHydrationRequestOptions {
+  container: HTMLElement
+  signal: AbortSignal
+  disposeImageFadeIn: () => void
+  trackInterestEvent: (properties: { readonly commission: string }) => void
+  onClearSearchFilter: () => void
+}
+
 interface HomePageClientDeps {
-  mountCommissionViewModeDomSync: Mount
-  mountArchivedCharactersToggle: Mount
   mountHomeHashTarget: Mount
   mountHomeScrollRestore: Mount
   mountImageFadeIn: Mount
-  // The deferred group is one dynamic chunk, kept out of the eager entry; a dep given per mount overrides it.
+  restoreScrollPosition: (win: Window, position: { x: number, y: number }) => void
+  restoreHistoryScrollSnapshot: typeof restoreHistoryScrollSnapshot
+  // Dynamic chunk for vanilla deferred mounts (kept out of eager entry).
   loadDeferredMounts: () => Promise<Record<DeferredMountName, Mount>>
+  // Dynamic chunk for React list hydration (kept strictly out of critical modulepreload).
+  loadCommissionListHydration: (
+    options: CommissionListHydrationRequestOptions,
+  ) => Promise<CommissionListHydrationHandleLike | null>
+  retryCommissionListHydration: (
+    options: CommissionListHydrationRequestOptions,
+  ) => Promise<CommissionListHydrationHandleLike | null>
   scheduleDeferredMount: (task: () => void) => Cleanup
 }
 
@@ -42,13 +82,79 @@ interface MountHomePageClientOptions {
   deps?: Partial<HomePageClientDeps & Record<DeferredMountName, Mount>>
 }
 
+function setMetaContent(doc: Document, selector: string, value: string): void {
+  const el = doc.querySelector(selector)
+  if (el instanceof HTMLMetaElement) {
+    el.content = value
+  }
+}
+
+/**
+ * Keeps `<title>`, `canonical`, `og:url`, `og:title`, and `twitter:title` synchronized when
+ * switching between Character and Timeline views in place without statically importing `homeLocale.ts`.
+ */
+function syncHeadMetadataForView(
+  locale: 'en' | 'zh-tw' | 'ja',
+  viewMode: CommissionViewMode,
+  doc: Document = document,
+): void {
+  const canonicalUrl = new URL(getHomeRoutePathname(locale, viewMode), SiteMeta.canonicalUrl).toString()
+  const canonicalLink = doc.querySelector('link[rel="canonical"]')
+  if (canonicalLink instanceof HTMLLinkElement) {
+    canonicalLink.href = canonicalUrl
+  }
+  setMetaContent(doc, 'meta[property="og:url"]', canonicalUrl)
+
+  const listRoot = doc.getElementById(COMMISSION_LIST_ROOT_ID)
+  const nextTitle = viewMode === 'timeline'
+    ? listRoot?.dataset.titleTimeline
+    : listRoot?.dataset.titleCharacter
+  if (nextTitle) {
+    doc.title = nextTitle
+    setMetaContent(doc, 'meta[property="og:title"]', nextTitle)
+    setMetaContent(doc, 'meta[name="twitter:title"]', nextTitle)
+  }
+}
+
 const defaultDeps: HomePageClientDeps = {
-  mountCommissionViewModeDomSync: () => mountCommissionViewModeDomSync(),
-  mountArchivedCharactersToggle: () => mountArchivedCharactersToggle(),
   mountHomeHashTarget: () => mountHomeHashTarget(),
   mountHomeScrollRestore: () => mountHomeScrollRestore(),
   mountImageFadeIn: () => mountImageFadeIn(),
+  restoreScrollPosition,
+  restoreHistoryScrollSnapshot,
   loadDeferredMounts: () => import('@features/home/homePageDeferredMounts').then(module => module.deferredMounts),
+  loadCommissionListHydration: async ({
+    container,
+    signal,
+    disposeImageFadeIn,
+    trackInterestEvent,
+    onClearSearchFilter,
+  }) => {
+    const module = await import('@features/home/listing/mountCommissionListHydration')
+    return module.mountCommissionListHydration({
+      container,
+      signal,
+      disposeImageFadeIn,
+      trackInterestEvent,
+      onClearSearchFilter,
+    })
+  },
+  retryCommissionListHydration: async ({
+    container,
+    signal,
+    disposeImageFadeIn,
+    trackInterestEvent,
+    onClearSearchFilter,
+  }) => {
+    const module = await import('@features/home/listing/mountCommissionListHydration')
+    return module.retryCommissionListHydration({
+      container,
+      signal,
+      disposeImageFadeIn,
+      trackInterestEvent,
+      onClearSearchFilter,
+    })
+  },
   scheduleDeferredMount: (task) => {
     const idleWindow = window as IdleWindow
     if (typeof idleWindow.requestIdleCallback === 'function') {
@@ -72,21 +178,86 @@ export function mountHomePageClient({ deps: depsOverrides }: MountHomePageClient
     ...defaultDeps,
     ...depsOverrides,
   }
-  const criticalMounts: Mount[] = [
-    deps.mountCommissionViewModeDomSync,
-    // The toggle restores saved visibility before the hash target and scroll restore read the layout.
-    deps.mountArchivedCharactersToggle,
-    deps.mountHomeHashTarget,
-    deps.mountHomeScrollRestore,
-    deps.mountImageFadeIn,
-  ]
   const cleanups: Cleanup[] = []
   let cancelDeferredMount: Cleanup | null = null
   let disposed = false
   let deferredLoading = false
   let deferredMounted = false
+  let listHydrationStarted = false
+  let imageFadeInCleanup: Cleanup | null = null
+  let hydrationAbortController: AbortController | null = null
+  let activeHydrationHandle: CommissionListHydrationHandleLike | null = null
+  let hydrationRunId = 0
+  let cancelPendingScroll: Cleanup | null = null
+
+  const cancelPendingViewScroll = () => {
+    const cancel = cancelPendingScroll
+    cancelPendingScroll = null
+    cancel?.()
+  }
+
+  const scheduleViewScrollAfterCommit = (targetY: number) => {
+    cancelPendingViewScroll()
+    const listRoot = document.getElementById(COMMISSION_LIST_ROOT_ID)
+    const isListHydrated = listRoot?.dataset.commissionListHydrated === 'true'
+    let done = false
+    let rafId: number | null = null
+
+    function onListCommitted() {
+      applyScroll()
+    }
+
+    function applyScroll() {
+      if (done || disposed)
+        return
+      done = true
+      window.removeEventListener(COMMISSION_LIST_COMMITTED_EVENT, onListCommitted)
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId)
+        rafId = null
+      }
+      cancelPendingScroll = null
+      deps.restoreScrollPosition(window, { x: window.scrollX, y: targetY })
+    }
+
+    if (isListHydrated) {
+      window.addEventListener(COMMISSION_LIST_COMMITTED_EVENT, onListCommitted, { once: true })
+    }
+
+    // Fallback rAF ensures scroll still restores if the list is unhydrated or already committed.
+    rafId = window.requestAnimationFrame(() => {
+      rafId = null
+      applyScroll()
+    })
+
+    cancelPendingScroll = () => {
+      done = true
+      window.removeEventListener(COMMISSION_LIST_COMMITTED_EVENT, onListCommitted)
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId)
+        rafId = null
+      }
+    }
+  }
+
+  const disposeImageFadeInOnce = () => {
+    const cleanup = imageFadeInCleanup
+    imageFadeInCleanup = null
+    cleanup?.()
+  }
+
+  const disposeActiveHydrationHandle = () => {
+    const handle = activeHydrationHandle
+    activeHydrationHandle = null
+    handle?.dispose()
+  }
 
   const cleanupAll = () => {
+    cancelPendingViewScroll()
+    hydrationAbortController?.abort()
+    hydrationAbortController = null
+    disposeActiveHydrationHandle()
+    disposeImageFadeInOnce()
     while (cleanups.length > 0) {
       cleanups.pop()?.()
     }
@@ -98,8 +269,85 @@ export function mountHomePageClient({ deps: depsOverrides }: MountHomePageClient
     document.removeEventListener('click', onEarlyInlineHamburgerClick, true)
   }
 
+  const runListHydration = (mode: 'mount' | 'retry') => {
+    if (disposed)
+      return
+    if (mode === 'mount' && listHydrationStarted)
+      return
+    const container = document.getElementById(COMMISSION_LIST_ROOT_ID)
+    if (!container || !container.dataset.catalogVersion)
+      return
+    if (
+      mode === 'retry'
+      && (
+        homeUiStore.getSnapshot().listHydrationStatus === 'ready'
+        || container.dataset.commissionListHydrated === 'true'
+      )
+    ) {
+      return
+    }
+
+    listHydrationStarted = true
+    hydrationRunId += 1
+    const runId = hydrationRunId
+
+    hydrationAbortController?.abort()
+    const abortController = new AbortController()
+    hydrationAbortController = abortController
+    setListHydrationStatus('loading')
+
+    const loader = mode === 'retry'
+      ? deps.retryCommissionListHydration
+      : deps.loadCommissionListHydration
+
+    loader({
+      container,
+      signal: abortController.signal,
+      disposeImageFadeIn: disposeImageFadeInOnce,
+      trackInterestEvent: (properties) => {
+        trackRybbitEvent(ANALYTICS_EVENTS.iWantToSeeIt, {
+          commission: properties.commission,
+        })
+      },
+      onClearSearchFilter: () => {
+        homeUiStore.setSearchQuery('')
+        homeUiStore.clearSearchProjection()
+        getHomeNavigationTransaction().clearSearchQuery()
+      },
+    }).then((handle) => {
+      if (!handle)
+        return
+      if (disposed || abortController.signal.aborted || runId !== hydrationRunId) {
+        if (handle !== activeHydrationHandle) {
+          handle.dispose()
+        }
+        return
+      }
+      if (handle === activeHydrationHandle)
+        return
+      disposeActiveHydrationHandle()
+      activeHydrationHandle = handle
+    }, (error: unknown) => {
+      if (disposed || abortController.signal.aborted || runId !== hydrationRunId)
+        return
+      listHydrationStarted = false
+      container.dataset.commissionListHydrated = 'failed'
+      setListHydrationStatus('failed')
+      console.error('[home] commission list hydration failed to load', error)
+    })
+  }
+
+  const startListHydration = () => {
+    runListHydration('mount')
+  }
+
   const startDeferredLoad = () => {
-    if (disposed || deferredLoading || deferredMounted)
+    if (disposed)
+      return
+
+    startListHydration()
+
+    if (deferredLoading || deferredMounted)
       return
     deferredLoading = true
     cancelDeferredMount?.()
@@ -107,7 +355,7 @@ export function mountHomePageClient({ deps: depsOverrides }: MountHomePageClient
 
     deps.loadDeferredMounts().then((loaded) => {
       deferredLoading = false
-      // A soft navigation can tear down while the chunk loads; mounting now would bind to the next page.
+      // A teardown can occur while the chunk loads; mounting now would leak listeners.
       if (disposed || deferredMounted)
         return
       deferredMounted = true
@@ -144,15 +392,85 @@ export function mountHomePageClient({ deps: depsOverrides }: MountHomePageClient
   }
 
   try {
-    for (const mount of criticalMounts) {
-      cleanups.push(mount())
+    cleanups.push(
+      deps.mountHomeHashTarget(),
+      deps.mountHomeScrollRestore(),
+    )
+    imageFadeInCleanup = deps.mountImageFadeIn()
+
+    const onListRetryRequest = () => {
+      runListHydration('retry')
     }
+    window.addEventListener(COMMISSION_LIST_RETRY_EVENT, onListRetryRequest)
+    cleanups.push(() => {
+      window.removeEventListener(COMMISSION_LIST_RETRY_EVENT, onListRetryRequest)
+    })
+
+    // Keep head metadata (<title>, canonical, og:url) accurate and restore per-entry history
+    // snapshots or target view scrollY after React commits DOM (never touching scroll on locale/bfcache).
+    const unsubNavHead = getHomeNavigationTransaction().subscribe((event) => {
+      if (event.viewChanged || event.reason === 'view' || event.reason === 'popstate') {
+        syncHeadMetadataForView(event.location.locale, event.location.viewMode, document)
+      }
+
+      if (event.reason === 'locale' || event.reason === 'bfcache')
+        return
+
+      if (
+        event.reason === 'popstate'
+        && !event.location.hash
+        && event.historyScrollSnapshot !== null
+      ) {
+        cancelPendingViewScroll()
+        const snapshot = event.historyScrollSnapshot
+        const needsArchivedChange = snapshot.view === 'character'
+          && snapshot.archivedVisible
+          && !homeUiStore.getSnapshot().archivedVisible
+        const awaitListCommit = event.viewChanged
+          || event.queryChanged
+          || event.localeChanged
+          || needsArchivedChange
+        cancelPendingScroll = deps.restoreHistoryScrollSnapshot(snapshot, {
+          win: window,
+          doc: document,
+          awaitListCommit,
+          expectedNavSeq: event.seq,
+          expectedState: {
+            viewMode: event.location.viewMode,
+            ...(snapshot.view === 'character' && snapshot.archivedVisible
+              ? { archivedVisible: true }
+              : {}),
+            hasActiveSearch: Boolean(event.location.query.trim()),
+            query: event.location.query,
+          },
+          restoreScrollPosition: deps.restoreScrollPosition,
+        })
+        return
+      }
+
+      if (
+        (event.reason === 'view' || (event.reason === 'popstate' && event.viewChanged))
+        && !event.location.hash
+        && event.restoreScrollY !== null
+      ) {
+        scheduleViewScrollAfterCommit(event.restoreScrollY)
+      }
+      else if (event.reason === 'view' || event.reason === 'popstate') {
+        cancelPendingViewScroll()
+      }
+    })
+    cleanups.push(unsubNavHead)
 
     document.addEventListener('pointerdown', onEarlyInteraction, true)
     document.addEventListener('keydown', onEarlyInteraction, true)
     document.addEventListener('click', onEarlyInlineHamburgerClick, true)
-    // Inline script in Description.astro records taps that happened before mountHomePageClient runs; load immediately instead of waiting for idle.
-    if (document.querySelector<HTMLElement>(INLINE_HAMBURGER_TOGGLE_SELECTOR)?.dataset.pendingOpen === 'true') {
+
+    const hasPendingPreHydrationIntent
+      = document.querySelector<HTMLElement>(INLINE_HAMBURGER_TOGGLE_SELECTOR)?.dataset.pendingOpen === 'true'
+        || Boolean(document.querySelector('[data-commission-interest-key][data-pending-interest="true"]'))
+        || Boolean(document.querySelector('[data-commission-view-panel="character"][data-archived-visibility="visible"]'))
+
+    if (hasPendingPreHydrationIntent) {
       startDeferredLoad()
     }
     else {

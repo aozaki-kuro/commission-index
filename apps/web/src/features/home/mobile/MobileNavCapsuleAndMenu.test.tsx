@@ -3,8 +3,17 @@ import type { HomeLocaleMessages, HomeLocaleOption } from '@features/home/i18n/h
 import type { CharacterNavItem } from '@lib/characters/nav'
 import type { ReactNode } from 'react'
 import { MENU_TRANSITION_MS } from '@features/home/nav/hamburger/constants'
-import { getHomeUiState, homeUiStore, setAgeGateOpen, setSearchOpen } from '@features/home/store/homeUiStore'
+import {
+  getHomeUiState,
+  homeUiStore,
+  setAgeGateOpen,
+  setListHydrationStatus,
+  setSearchOpen,
+  setSearchProjection,
+} from '@features/home/store/homeUiStore'
 import { AGE_GATE_STATE_EVENT } from '@features/home/warning/ageGate'
+import { clearLocationHash } from '@lib/navigation/hashAnchor'
+import { resetHomeNavigationTransaction } from '@lib/navigation/homeNavigationTransaction'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -115,6 +124,7 @@ describe('mobileNavCapsuleAndMenu', () => {
   beforeEach(() => {
     vi.useFakeTimers()
     homeUiStore.reset()
+    resetHomeNavigationTransaction()
     window.history.replaceState(null, '', '/')
     delete document.documentElement.dataset.ageGateOpen
     delete document.documentElement.dataset.ageGateInitial
@@ -576,14 +586,17 @@ describe('mobileNavCapsuleAndMenu', () => {
     const panel = document.querySelector<HTMLElement>('[data-mobile-hamburger-panel="true"]')!
     const viewport = document.querySelector<HTMLElement>('[data-slot="dialog-viewport"]')!
     const searchAction = document.querySelector<HTMLButtonElement>('[data-mobile-hamburger-search-action="true"]')!
-    const viewModeButtons = Array.from(
-      document.querySelectorAll<HTMLButtonElement>('[data-mobile-hamburger-view-mode-toggle="true"]'),
+    const viewModeLinks = Array.from(
+      document.querySelectorAll<HTMLAnchorElement>('[data-mobile-hamburger-view-mode-toggle="true"]'),
     )
+    expect(viewModeLinks).toHaveLength(2)
+    expect(viewModeLinks[0]?.getAttribute('href')).toBe('/')
+    expect(viewModeLinks[1]?.getAttribute('href')).toBe('/timeline/')
 
-    // All three utility buttons must keep py-(--menu-pad) (never stripped by tailwind-merge p-0).
-    for (const button of [searchAction, ...viewModeButtons]) {
-      expect(button.className).toContain('py-(--menu-pad)')
-      expect(button.className).not.toMatch(/\bp-0\b/)
+    // All three utility controls must keep py-(--menu-pad) (never stripped by tailwind-merge p-0).
+    for (const control of [searchAction, ...viewModeLinks]) {
+      expect(control.className).toContain('py-(--menu-pad)')
+      expect(control.className).not.toMatch(/\bp-0\b/)
     }
 
     // Closed state: DialogViewport and DialogPopup are hidden.
@@ -736,5 +749,52 @@ describe('mobileNavCapsuleAndMenu', () => {
       vi.advanceTimersByTime(MENU_TRANSITION_MS)
     })
     expect(root.dataset.mobileHamburgerMounted).toBe('false')
+  })
+
+  it('keeps section links enabled when listHydrationStatus is failed (R2 P1-5) and drops cleared hashes from view/locale hrefs (R2 P2-3)', async () => {
+    await dom.render(
+      <MobileNavCapsuleAndMenu
+        activeNavItems={ACTIVE_NAV_ITEMS}
+        archivedNavItems={ARCHIVED_NAV_ITEMS}
+        monthNavItems={MONTH_NAV_ITEMS}
+        controls={TEST_CONTROLS}
+        locale="en"
+        localeOptions={LOCALE_OPTIONS}
+        localeSwitcherLabel="Language"
+      />,
+    )
+
+    const alphaLink = document.querySelector<HTMLAnchorElement>('[data-mobile-nav-section-id="alpha"]')!
+    await act(async () => {
+      setSearchProjection({
+        matchedPublicIds: new Set(['p-beta']),
+        visibleSectionIds: new Set(['beta']),
+        hasActiveSearch: true,
+        hiddenArchivedMatchedCount: 1,
+      })
+    })
+    expect(alphaLink.getAttribute('aria-disabled')).toBe('true')
+
+    await act(async () => {
+      setListHydrationStatus('failed')
+    })
+    expect(alphaLink.getAttribute('aria-disabled')).toBeNull()
+
+    window.history.replaceState(null, '', '/#alpha-1234567')
+    await act(async () => {
+      window.dispatchEvent(new Event('hashchange'))
+    })
+    const timelineLink = document.querySelector<HTMLAnchorElement>(
+      '[data-mobile-hamburger-view-mode-toggle="true"][data-view-mode="timeline"]',
+    )!
+    const jaLocaleLink = document.querySelector<HTMLAnchorElement>('a[href^="/ja/"]')!
+    expect(timelineLink.getAttribute('href')).toBe('/timeline/#alpha-1234567')
+    expect(jaLocaleLink.getAttribute('href')).toBe('/ja/#alpha-1234567')
+
+    await act(async () => {
+      clearLocationHash(window)
+    })
+    expect(timelineLink.getAttribute('href')).toBe('/timeline/')
+    expect(jaLocaleLink.getAttribute('href')).toBe('/ja/')
   })
 })

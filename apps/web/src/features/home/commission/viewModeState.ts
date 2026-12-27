@@ -1,18 +1,17 @@
+import type { CommissionViewMode } from '@lib/navigation/homeLocation'
+import type { NavigationCommitEvent } from '@lib/navigation/homeNavigationTransaction'
 import { COMMISSION_VIEW_MODE_CHANGE_EVENT } from '@features/home/events'
 import { homeUiStore, toStoreViewMode } from '@features/home/store/homeUiStoreCore'
+import { buildHomeViewSwitchUrl, parseHomeLocation } from '@lib/navigation/homeLocation'
+import {
+  createHomeNavigationTransaction,
+  getHomeNavigationTransaction,
+} from '@lib/navigation/homeNavigationTransaction'
 
-export type CommissionViewMode = 'character' | 'timeline'
-
-const VIEW_MODE_QUERY_PARAM = 'view'
-
-function parseCommissionViewModeFromSearch(search: string): CommissionViewMode {
-  return new URLSearchParams(search).get(VIEW_MODE_QUERY_PARAM) === 'timeline'
-    ? 'timeline'
-    : 'character'
-}
+export type { CommissionViewMode }
 
 export function readCommissionViewMode(win: Window = window): CommissionViewMode {
-  return parseCommissionViewModeFromSearch(win.location.search)
+  return parseHomeLocation(win.location.href).viewMode
 }
 
 export function resolveCommissionViewModeFromElement(target: Element | null): CommissionViewMode | null {
@@ -26,17 +25,27 @@ export function resolveCommissionViewModeFromElement(target: Element | null): Co
 }
 
 export function replaceCommissionViewModeInAddress(win: Window, mode: CommissionViewMode) {
-  const url = new URL(win.location.href)
-  if (mode === 'timeline') {
-    url.searchParams.set('view', 'timeline')
-  }
-  else {
-    url.searchParams.delete('view')
-  }
+  const nextUrl = buildHomeViewSwitchUrl(win.location.href, mode)
+  const currentUrl = `${win.location.pathname}${win.location.search}${win.location.hash}`
 
-  win.history.replaceState(win.history.state, '', `${url.pathname}${url.search}${url.hash}`)
+  if (nextUrl !== currentUrl) {
+    win.history.replaceState(win.history.state, '', nextUrl)
+  }
   homeUiStore.setViewMode(toStoreViewMode(mode))
   win.dispatchEvent(new Event(COMMISSION_VIEW_MODE_CHANGE_EVENT))
+}
+
+export function pushCommissionViewModeInAddress(
+  win: Window,
+  mode: CommissionViewMode,
+): NavigationCommitEvent {
+  const tx = typeof window !== 'undefined' && win === window
+    ? getHomeNavigationTransaction()
+    : createHomeNavigationTransaction({ win })
+  const commit = tx.commitViewSwitch(mode)
+  homeUiStore.setViewMode(toStoreViewMode(mode))
+  win.dispatchEvent(new Event(COMMISSION_VIEW_MODE_CHANGE_EVENT))
+  return commit
 }
 
 export function subscribeCommissionViewMode(

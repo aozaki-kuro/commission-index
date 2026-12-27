@@ -1,9 +1,23 @@
 import {
+  ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT,
   ARCHIVED_CONTAINER_SELECTOR,
   isArchivedCharactersVisible,
   requestArchivedCharactersVisibility,
 } from '@features/home/commission/archivedCharactersState'
-import { getHashTarget, isUnmodifiedPrimaryClick, scrollToHashTargetFromHrefWithoutHash } from '@lib/navigation/hashAnchor'
+import { homeUiStore } from '@features/home/store/homeUiStoreCore'
+import {
+  clearHashIfTargetOffscreen,
+  getHashAnchorLifecycle,
+  getHashTarget,
+  isHashTargetHiddenByFilter,
+  isUnmodifiedPrimaryClick,
+  resetHashAnchorState,
+  scrollToHashTargetFromHrefWithoutHash,
+  setHashAnchorState,
+} from '@lib/navigation/hashAnchor'
+
+const COMMISSION_LIST_COMMITTED_EVENT = 'home:commission-list-committed'
+const COMMISSION_LIST_ROOT_ID = '--------Commissions--------'
 
 interface HomeHashTargetDeps {
   scrollToHashWithoutWrite: typeof scrollToHashTargetFromHrefWithoutHash
@@ -11,6 +25,17 @@ interface HomeHashTargetDeps {
 
 const defaultDeps: HomeHashTargetDeps = {
   scrollToHashWithoutWrite: scrollToHashTargetFromHrefWithoutHash,
+}
+
+function isCommissionListHydrated(doc: Document): boolean {
+  return doc.getElementById(COMMISSION_LIST_ROOT_ID)?.dataset.commissionListHydrated === 'true'
+}
+
+function isTargetInsideCollapsedArchived(target: HTMLElement, doc: Document): boolean {
+  const archivedContainer = target.closest<HTMLElement>(ARCHIVED_CONTAINER_SELECTOR)
+  if (!archivedContainer)
+    return false
+  return archivedContainer.classList.contains('hidden') || !isArchivedCharactersVisible(doc)
 }
 
 export function mountHomeHashTarget({
@@ -27,31 +52,109 @@ export function mountHomeHashTarget({
     ...depsOverrides,
   }
   let rafId: number | null = null
+  let scrollRafId: number | null = null
+  let awaitingDomCommit = false
+  let pendingArchivedHash: string | null = null
+  let lastViewMode = homeUiStore.getSnapshot().viewMode
+  let lastArchivedVisible = homeUiStore.getSnapshot().archivedVisible
+  let lastHasActiveSearch = homeUiStore.getSnapshot().hasActiveSearch
+  let lastMatchedPublicIds = homeUiStore.getSnapshot().matchedPublicIds
 
-  const scrollToTarget = (hash: string, target: HTMLElement) => {
-    if (target.closest(ARCHIVED_CONTAINER_SELECTOR) && !isArchivedCharactersVisible(doc)) {
-      // The toggle answers synchronously, so the target is laid out by the next frame.
+  const cancelPendingScroll = () => {
+    if (rafId !== null) {
+      win.cancelAnimationFrame(rafId)
+      rafId = null
+    }
+  }
+
+  const expandArchivedForTarget = (hash: string) => {
+    if (!isCommissionListHydrated(doc)) {
+      const panel = doc.querySelector<HTMLElement>('[data-commission-view-panel="character"]')
+      const archivedContainer = panel?.querySelector<HTMLElement>(ARCHIVED_CONTAINER_SELECTOR)
+      if (panel && archivedContainer) {
+        archivedContainer.classList.remove('hidden')
+        panel.querySelector('[data-archived-divider="true"]')?.classList.remove('hidden')
+        panel.querySelector('[data-archived-sections-placeholder="true"]')?.classList.add('hidden')
+        panel.dataset.archivedVisibility = 'visible'
+      }
+      homeUiStore.setArchivedVisible(true)
       requestArchivedCharactersVisibility(win, 'visible')
+      return false
     }
 
-    if (rafId !== null)
-      win.cancelAnimationFrame(rafId)
+    // Wait for React's post-commit DOM event before scrolling so the archived container is guaranteed unhidden.
+    pendingArchivedHash = hash
+    awaitingDomCommit = true
+    homeUiStore.setArchivedVisible(true)
+    requestArchivedCharactersVisibility(win, 'visible')
+    return true
+  }
+
+  const scrollToTarget = (hash: string, target: HTMLElement) => {
+    cancelPendingScroll()
+    setHashAnchorState(hash, 'pending', { filteredOut: false })
+
+    if (isTargetInsideCollapsedArchived(target, doc)) {
+      const waitingForReactCommit = expandArchivedForTarget(hash)
+      if (waitingForReactCommit)
+        return
+    }
+
+    if (isHashTargetHiddenByFilter(target)) {
+      pendingArchivedHash = null
+      // Keep the hash intact (failed + filteredOut) so the filter-hidden notice can guide the user
+      // instead of silently dropping the deep link or jumping to the wrong work.
+      setHashAnchorState(hash, 'failed', { filteredOut: true })
+      return
+    }
+
     rafId = win.requestAnimationFrame(() => {
       rafId = null
-      deps.scrollToHashWithoutWrite(hash)
+      if (win.location.hash !== hash)
+        return
+      const latestTarget = getHashTarget(hash, doc)
+      if (!latestTarget) {
+        setHashAnchorState(hash, 'unknown', { filteredOut: false })
+        return
+      }
+      if (isTargetInsideCollapsedArchived(latestTarget, doc)) {
+        expandArchivedForTarget(hash)
+        return
+      }
+      if (isHashTargetHiddenByFilter(latestTarget)) {
+        setHashAnchorState(hash, 'failed', { filteredOut: true })
+        return
+      }
+      const scrolled = deps.scrollToHashWithoutWrite(hash, doc)
+      pendingArchivedHash = null
+      setHashAnchorState(hash, scrolled
+        ? 'resolved'
+        : 'unknown', { filteredOut: false })
     })
   }
 
   const syncHashTarget = () => {
+    cancelPendingScroll()
     const hash = win.location.hash
-    // getHashTarget resolves shared entry ids to the copy in the active view panel.
-    const target = getHashTarget(hash)
-    if (target)
-      scrollToTarget(hash, target)
+    if (!hash) {
+      awaitingDomCommit = false
+      pendingArchivedHash = null
+      resetHashAnchorState()
+      return
+    }
+
+    setHashAnchorState(hash, 'pending', { filteredOut: false })
+    const target = getHashTarget(hash, doc)
+    if (!target) {
+      if (!awaitingDomCommit) {
+        setHashAnchorState(hash, 'unknown', { filteredOut: false })
+      }
+      return
+    }
+    scrollToTarget(hash, target)
   }
 
-  // Re-clicking a link to the current hash fires no hashchange, and the native jump goes to the first id
-  // match, which is the hidden character copy in timeline view. Other hashes stay with the native jump.
+  // Re-clicking a link to the current hash fires no hashchange; resolve and scroll cleanly.
   const onDocumentClick = (event: MouseEvent) => {
     if (
       !isUnmodifiedPrimaryClick(event)
@@ -69,7 +172,7 @@ export function mountHomeHashTarget({
     if (!hash || url.hash !== hash || url.origin !== origin || url.pathname !== pathname || url.search !== search)
       return
 
-    const target = getHashTarget(hash)
+    const target = getHashTarget(hash, doc)
     if (!target)
       return
 
@@ -77,16 +180,85 @@ export function mountHomeHashTarget({
     scrollToTarget(hash, target)
   }
 
+  // Offscreen hash cleanup runs across both mobile and desktop viewports while strictly respecting
+  // the 4-state hash lifecycle (`pending` and `failed` hashes are never stripped).
+  const onWindowScroll = () => {
+    if (!win.location.hash || scrollRafId !== null)
+      return
+    scrollRafId = win.requestAnimationFrame(() => {
+      scrollRafId = null
+      clearHashIfTargetOffscreen(win, doc)
+    })
+  }
+
+  const onListDomCommitted = () => {
+    const hash = win.location.hash
+    if (!hash) {
+      awaitingDomCommit = false
+      pendingArchivedHash = null
+      return
+    }
+
+    const lifecycle = getHashAnchorLifecycle()
+    const shouldReevaluate
+      = awaitingDomCommit
+        || pendingArchivedHash === hash
+        || lifecycle?.hash !== hash
+        || lifecycle.state === 'pending'
+        || lifecycle.filteredOut
+
+    if (!shouldReevaluate)
+      return
+
+    awaitingDomCommit = false
+    syncHashTarget()
+  }
+
+  // Re-evaluate an active hash whenever view mode, archived visibility, or search filtering changes.
+  // When the React list is hydrated, wait for `home:commission-list-committed` instead of reading stale pre-commit DOM.
+  const unsubStore = homeUiStore.subscribe(() => {
+    const next = homeUiStore.getSnapshot()
+    const changed = next.viewMode !== lastViewMode
+      || next.archivedVisible !== lastArchivedVisible
+      || next.hasActiveSearch !== lastHasActiveSearch
+      || next.matchedPublicIds !== lastMatchedPublicIds
+
+    lastViewMode = next.viewMode
+    lastArchivedVisible = next.archivedVisible
+    lastHasActiveSearch = next.hasActiveSearch
+    lastMatchedPublicIds = next.matchedPublicIds
+
+    if (!changed || !win.location.hash)
+      return
+
+    if (isCommissionListHydrated(doc)) {
+      cancelPendingScroll()
+      awaitingDomCommit = true
+      setHashAnchorState(win.location.hash, 'pending', { filteredOut: false })
+      return
+    }
+
+    syncHashTarget()
+  })
+
   win.addEventListener('hashchange', syncHashTarget)
+  win.addEventListener('scroll', onWindowScroll, { passive: true })
+  win.addEventListener(COMMISSION_LIST_COMMITTED_EVENT, onListDomCommitted)
+  win.addEventListener(ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT, onListDomCommitted)
   doc.addEventListener('click', onDocumentClick)
   syncHashTarget()
 
   return () => {
+    unsubStore()
     win.removeEventListener('hashchange', syncHashTarget)
+    win.removeEventListener('scroll', onWindowScroll)
+    win.removeEventListener(COMMISSION_LIST_COMMITTED_EVENT, onListDomCommitted)
+    win.removeEventListener(ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT, onListDomCommitted)
     doc.removeEventListener('click', onDocumentClick)
-    if (rafId !== null) {
-      win.cancelAnimationFrame(rafId)
-      rafId = null
+    cancelPendingScroll()
+    if (scrollRafId !== null) {
+      win.cancelAnimationFrame(scrollRafId)
+      scrollRafId = null
     }
   }
 }

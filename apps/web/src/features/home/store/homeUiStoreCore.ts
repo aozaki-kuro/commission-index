@@ -4,8 +4,17 @@ import type { HomeLocaleMessages } from '@features/home/i18n/homeLocale'
 import { DEFAULT_WEB_LOCALE, resolveWebLocaleFromPathname } from '@config/locales'
 
 export type HomeViewMode = 'character' | 'date'
+export type SearchIndexStatus = 'idle' | 'loading' | 'ready' | 'error'
+export type ListHydrationStatus = 'idle' | 'loading' | 'ready' | 'failed'
 
-export interface HomeUiState {
+export interface HomeSearchProjection {
+  readonly matchedPublicIds: ReadonlySet<string> | null
+  readonly visibleSectionIds: ReadonlySet<string> | null
+  readonly hasActiveSearch: boolean
+  readonly hiddenArchivedMatchedCount: number
+}
+
+export interface HomeUiState extends HomeSearchProjection {
   readonly locale: WebLocale
   readonly localeMessages: HomeLocaleMessages | null
   readonly viewMode: HomeViewMode
@@ -15,10 +24,21 @@ export interface HomeUiState {
   readonly mobileMenuOpen: boolean
   readonly ageGateOpen: boolean
   readonly floatingSearchVisible: boolean
+  readonly searchIndexStatus: SearchIndexStatus
+  readonly listHydrationStatus: ListHydrationStatus
 }
+
+export type HomeUiInitialSnapshotInput = Partial<HomeUiState>
 
 type Listener = () => void
 type Cleanup = () => void
+
+const EMPTY_SEARCH_PROJECTION: HomeSearchProjection = Object.freeze({
+  matchedPublicIds: null,
+  visibleSectionIds: null,
+  hasActiveSearch: false,
+  hiddenArchivedMatchedCount: 0,
+})
 
 const DEFAULT_HOME_UI_STATE: HomeUiState = Object.freeze({
   locale: DEFAULT_WEB_LOCALE,
@@ -30,12 +50,25 @@ const DEFAULT_HOME_UI_STATE: HomeUiState = Object.freeze({
   mobileMenuOpen: false,
   ageGateOpen: false,
   floatingSearchVisible: false,
+  ...EMPTY_SEARCH_PROJECTION,
+  searchIndexStatus: 'idle',
+  listHydrationStatus: 'idle',
 })
 
 const TRANSIENT_OVERLAY_RESET: Pick<HomeUiState, 'searchOpen' | 'mobileMenuOpen' | 'ageGateOpen'> = {
   searchOpen: false,
   mobileMenuOpen: false,
   ageGateOpen: false,
+}
+
+export function createInitialHomeUiSnapshot(initial?: HomeUiInitialSnapshotInput): HomeUiState {
+  if (!initial)
+    return DEFAULT_HOME_UI_STATE
+
+  return Object.freeze({
+    ...DEFAULT_HOME_UI_STATE,
+    ...initial,
+  })
 }
 
 export function toStoreViewMode(mode: CommissionViewMode): HomeViewMode {
@@ -50,18 +83,69 @@ export function toCommissionViewMode(mode: HomeViewMode): CommissionViewMode {
     : 'character'
 }
 
-function hasStateDiff(current: HomeUiState, partial: Partial<HomeUiState>): boolean {
+function areReadonlySetsEqual(
+  left: ReadonlySet<string> | null,
+  right: ReadonlySet<string> | null,
+): boolean {
+  if (left === right)
+    return true
+  if (!left || !right || left.size !== right.size)
+    return false
+  for (const value of left) {
+    if (!right.has(value))
+      return false
+  }
+  return true
+}
+
+function mergeStatePatch(current: HomeUiState, partial: Partial<HomeUiState>): HomeUiState | null {
+  let changed = false
+  const normalizedPartial: Partial<Record<keyof HomeUiState, unknown>> = {}
+
   for (const key of Object.keys(partial) as Array<keyof HomeUiState>) {
-    if (partial[key] !== undefined && !Object.is(current[key], partial[key])) {
-      return true
+    const incoming = partial[key]
+    if (incoming === undefined)
+      continue
+
+    if (key === 'matchedPublicIds' || key === 'visibleSectionIds') {
+      const currentSet = current[key]
+      const incomingSet = incoming as ReadonlySet<string> | null
+      if (!areReadonlySetsEqual(currentSet, incomingSet)) {
+        normalizedPartial[key] = incomingSet
+        changed = true
+      }
+      continue
+    }
+
+    if (!Object.is(current[key], incoming)) {
+      normalizedPartial[key] = incoming
+      changed = true
     }
   }
-  return false
+
+  if (!changed)
+    return null
+
+  return Object.freeze({
+    ...current,
+    ...(normalizedPartial as Partial<HomeUiState>),
+  })
+}
+
+function resolveViewModeFromLocation(location: Pick<Location, 'pathname' | 'search'>): HomeViewMode {
+  const segments = location.pathname.replace(/^\/+|\/+$/g, '').split('/').filter(Boolean)
+  if (segments.includes('timeline'))
+    return 'date'
+
+  return new URLSearchParams(location.search).get('view') === 'timeline'
+    ? 'date'
+    : 'character'
 }
 
 export interface HomeUiStore {
   getSnapshot: () => HomeUiState
   getServerSnapshot: () => HomeUiState
+  setServerSnapshot: (snapshot: HomeUiState | HomeUiInitialSnapshotInput) => HomeUiState
   subscribe: (listener: Listener) => Cleanup
   patch: (partial: Partial<HomeUiState>) => void
   setLocale: (locale: WebLocale, localeMessages: HomeLocaleMessages | null) => void
@@ -72,15 +156,18 @@ export interface HomeUiStore {
   setMobileMenuOpen: (mobileMenuOpen: boolean) => void
   setAgeGateOpen: (ageGateOpen: boolean) => void
   setFloatingSearchVisible: (floatingSearchVisible: boolean) => void
+  setSearchProjection: (projection: HomeSearchProjection) => void
+  clearSearchProjection: () => void
+  setSearchIndexStatus: (searchIndexStatus: SearchIndexStatus) => void
+  setListHydrationStatus: (listHydrationStatus: ListHydrationStatus) => void
   resetTransientOverlays: () => void
   reset: () => void
 }
 
-export function createHomeUiStore(initial?: Partial<HomeUiState>): HomeUiStore {
-  let state: HomeUiState = Object.freeze({
-    ...DEFAULT_HOME_UI_STATE,
-    ...initial,
-  })
+export function createHomeUiStore(initial?: HomeUiInitialSnapshotInput): HomeUiStore {
+  const initialSnapshot = createInitialHomeUiSnapshot(initial)
+  let state: HomeUiState = initialSnapshot
+  let serverSnapshot: HomeUiState = initialSnapshot
   const listeners = new Set<Listener>()
 
   const notify = () => {
@@ -90,18 +177,21 @@ export function createHomeUiStore(initial?: Partial<HomeUiState>): HomeUiStore {
   }
 
   const patch = (partial: Partial<HomeUiState>) => {
-    if (!hasStateDiff(state, partial))
+    const nextState = mergeStatePatch(state, partial)
+    if (!nextState)
       return
-    state = Object.freeze({
-      ...state,
-      ...partial,
-    })
+    state = nextState
     notify()
   }
 
   return {
     getSnapshot: () => state,
-    getServerSnapshot: () => DEFAULT_HOME_UI_STATE,
+    getServerSnapshot: () => serverSnapshot,
+    setServerSnapshot: (snapshot) => {
+      const next = createInitialHomeUiSnapshot(snapshot)
+      serverSnapshot = next
+      return next
+    },
     subscribe: (listener) => {
       listeners.add(listener)
       return () => {
@@ -117,9 +207,14 @@ export function createHomeUiStore(initial?: Partial<HomeUiState>): HomeUiStore {
     setMobileMenuOpen: mobileMenuOpen => patch({ mobileMenuOpen }),
     setAgeGateOpen: ageGateOpen => patch({ ageGateOpen }),
     setFloatingSearchVisible: floatingSearchVisible => patch({ floatingSearchVisible }),
+    setSearchProjection: projection => patch(projection),
+    clearSearchProjection: () => patch(EMPTY_SEARCH_PROJECTION),
+    setSearchIndexStatus: searchIndexStatus => patch({ searchIndexStatus }),
+    setListHydrationStatus: listHydrationStatus => patch({ listHydrationStatus }),
     resetTransientOverlays: () => patch(TRANSIENT_OVERLAY_RESET),
     reset: () => {
-      patch(DEFAULT_HOME_UI_STATE)
+      serverSnapshot = initialSnapshot
+      patch(initialSnapshot)
     },
   }
 }
@@ -132,6 +227,10 @@ export function getHomeUiState(): HomeUiState {
 
 export function subscribeHomeUiState(listener: Listener): Cleanup {
   return homeUiStore.subscribe(listener)
+}
+
+export function setHomeUiServerSnapshot(snapshot: HomeUiState | HomeUiInitialSnapshotInput): HomeUiState {
+  return homeUiStore.setServerSnapshot(snapshot)
 }
 
 export function setHomeLocale(locale: WebLocale, localeMessages: HomeLocaleMessages | null): void {
@@ -166,6 +265,22 @@ export function setFloatingSearchVisible(visible: boolean): void {
   homeUiStore.setFloatingSearchVisible(visible)
 }
 
+export function setSearchProjection(projection: HomeSearchProjection): void {
+  homeUiStore.setSearchProjection(projection)
+}
+
+export function clearSearchProjection(): void {
+  homeUiStore.clearSearchProjection()
+}
+
+export function setSearchIndexStatus(status: SearchIndexStatus): void {
+  homeUiStore.setSearchIndexStatus(status)
+}
+
+export function setListHydrationStatus(status: ListHydrationStatus): void {
+  homeUiStore.setListHydrationStatus(status)
+}
+
 export function resetTransientHomeOverlays(): void {
   homeUiStore.resetTransientOverlays()
 }
@@ -178,7 +293,7 @@ interface HomeUiStoreBridgeOptions {
 
 /**
  * Keeps the browser-scoped `homeUiStore` synchronized with DOM/window events
- * and URL query state (`?view=timeline`, `?q=`, locale pathname).
+ * and URL state (canonical `/timeline/` routes, legacy `?view=timeline`, `?q=`, locale pathname).
  */
 export function mountHomeUiStoreBridge({
   store = homeUiStore,
@@ -188,14 +303,19 @@ export function mountHomeUiStoreBridge({
   const syncFromAddressAndDom = () => {
     const params = new URLSearchParams(win.location.search)
     const locale = resolveWebLocaleFromPathname(win.location.pathname)
-    const viewMode: HomeViewMode = params.get('view') === 'timeline'
-      ? 'date'
-      : 'character'
+    const viewMode = resolveViewModeFromLocation(win.location)
     const searchQuery = params.get('q') ?? ''
     const characterPanel = doc.querySelector<HTMLElement>('[data-commission-view-panel="character"]')
     const archivedVisible = characterPanel?.dataset.archivedVisibility === 'visible'
     const ageGateOpen = doc.documentElement.dataset.ageGateOpen === 'true'
       || doc.documentElement.dataset.ageGateInitial === 'open'
+    const listingRoot = doc.getElementById('--------Commissions--------')
+    const hydratedAttr = listingRoot?.dataset.commissionListHydrated
+    const listHydrationStatus: ListHydrationStatus | undefined = hydratedAttr === 'true'
+      ? 'ready'
+      : hydratedAttr === 'failed'
+        ? 'failed'
+        : undefined
 
     store.patch({
       locale,
@@ -203,14 +323,14 @@ export function mountHomeUiStoreBridge({
       archivedVisible,
       searchQuery,
       ageGateOpen,
+      ...(listHydrationStatus !== undefined
+        ? { listHydrationStatus }
+        : {}),
     })
   }
 
   const syncViewModeFromAddress = () => {
-    const viewMode: HomeViewMode = new URLSearchParams(win.location.search).get('view') === 'timeline'
-      ? 'date'
-      : 'character'
-    store.setViewMode(viewMode)
+    store.setViewMode(resolveViewModeFromLocation(win.location))
   }
 
   const onArchivedStateChange = (event: Event) => {

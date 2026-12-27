@@ -1,12 +1,22 @@
 ---
+import type { CommissionViewMode } from '@features/home/commission/viewModeState'
 import { MobileViewModeTabs as MobileViewModeTabsIsland } from './MobileViewModeTabsIsland'
 
 interface MobileViewModeTabsProps {
+  locale?: string
+  viewMode?: CommissionViewMode
   byCharacterLabel: string
   byDateLabel: string
+  knownSectionIds?: string[]
 }
 
-const { byCharacterLabel, byDateLabel } = Astro.props as MobileViewModeTabsProps
+const {
+  locale = 'en',
+  viewMode = 'character',
+  byCharacterLabel,
+  byDateLabel,
+  knownSectionIds = [],
+} = Astro.props as MobileViewModeTabsProps
 ---
 
 <div
@@ -18,24 +28,18 @@ const { byCharacterLabel, byDateLabel } = Astro.props as MobileViewModeTabsProps
 >
   <MobileViewModeTabsIsland
     client:idle
+    locale={locale}
+    viewMode={viewMode}
     byCharacterLabel={byCharacterLabel}
     byDateLabel={byDateLabel}
+    knownSectionIds={knownSectionIds}
   />
 </div>
-{/* Capture taps before client:idle hydrates MobileViewModeTabs so tapping before hydration switches view mode seamlessly. */}
+{/* Block pre-hydration link taps only while the age-gate shield is open; otherwise real <a href> links navigate natively. */}
 <script is:inline>
 document.querySelector('[data-mobile-view-tabs="true"]')?.addEventListener('click', (event) => {
-  if (document.documentElement.dataset.ageGateOpen === 'true')
-    return
-  const root = event.currentTarget
-  if (!(root instanceof HTMLElement) || root.dataset.mobileViewTabsReady === 'true')
-    return
-  const target = event.target
-  if (!(target instanceof Element))
-    return
-  const button = target.closest('[data-mobile-view-mode-toggle="true"]')
-  const mode = button?.getAttribute('data-view-mode')
-  if (mode === 'character' || mode === 'timeline')
-    root.dataset.pendingViewMode = mode
+  if (document.documentElement.dataset.ageGateOpen === 'true') {
+    event.preventDefault()
+  }
 })
 </script>

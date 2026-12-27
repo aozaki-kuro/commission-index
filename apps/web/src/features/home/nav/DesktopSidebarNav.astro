@@ -1,4 +1,5 @@
 ---
+import type { CommissionViewMode } from '@features/home/commission/viewModeState'
 import type { HomeLocaleMessages, HomeLocaleOption } from '@features/home/i18n/homeLocale'
 import type { CharacterNavItem } from '@lib/characters/nav'
 import { DesktopSidebarNav as DesktopSidebarNavIsland } from './DesktopSidebarNavIsland'
@@ -8,9 +9,11 @@ interface DesktopSidebarNavProps {
   archivedNavItems: CharacterNavItem[]
   monthNavItems: CharacterNavItem[]
   locale: string
+  viewMode?: CommissionViewMode
   localeOptions: HomeLocaleOption[]
   localeSwitcherLabel: string
   controls: HomeLocaleMessages['controls']
+  emptySectionIds?: string[]
 }
 
 const {
@@ -18,9 +21,11 @@ const {
   archivedNavItems,
   monthNavItems,
   locale,
+  viewMode = 'character',
   localeOptions,
   localeSwitcherLabel,
   controls,
+  emptySectionIds = [],
 } = Astro.props as DesktopSidebarNavProps
 
 // Pass only serializable string labels across the Astro -> React island boundary.
@@ -41,9 +46,11 @@ const sidebarControls = {
   archivedNavItems={archivedNavItems}
   monthNavItems={monthNavItems}
   locale={locale}
+  viewMode={viewMode}
   localeOptions={localeOptions}
   localeSwitcherLabel={localeSwitcherLabel}
   controls={sidebarControls}
+  emptySectionIds={emptySectionIds}
 />
 
 <style is:global>
