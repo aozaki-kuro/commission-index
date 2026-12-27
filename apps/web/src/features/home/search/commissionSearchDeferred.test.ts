@@ -418,4 +418,84 @@ describe('commissionSearchDeferred', () => {
     ).rejects.toBeInstanceOf(SearchIndexVersionMismatchError)
     expect(getCachedHomeSearchEntries()).toBeNull()
   })
+
+  it('prevents a slow stale pre-retry request from overwriting a newer retry cache on late resolve or reject (R3 P2-2)', async () => {
+    document.body.innerHTML = '<div id="--------Commissions--------" data-search-index-version="v1"></div>'
+
+    const makeEntries = (count: number) => Array.from({ length: count }, (_, index) => {
+      const suffix = String(index + 1).padStart(12, '0')
+      const publicId = `00000000-0000-4000-8000-${suffix}`
+      return {
+        publicId,
+        domKey: `alpha::${publicId}`,
+        sectionId: 'alpha',
+        status: 'active' as const,
+        yearKey: '2025',
+        searchText: `alpha item ${index + 1}`,
+      }
+    })
+
+    const stale146Payload = makeEntries(146)
+    const fresh147Payload = makeEntries(147)
+
+    let resolveSlowFirstFetch: ((value: unknown) => void) | undefined
+    let rejectSlowSecondFetch: ((reason?: unknown) => void) | undefined
+    let callIndex = 0
+
+    vi.stubGlobal('fetch', vi.fn(() => {
+      callIndex += 1
+      if (callIndex === 1) {
+        return new Promise((resolve) => {
+          resolveSlowFirstFetch = resolve
+        })
+      }
+      if (callIndex === 2) {
+        return Promise.resolve({
+          ok: true,
+          json: async () => fresh147Payload,
+        })
+      }
+      if (callIndex === 3) {
+        return new Promise((_resolve, reject) => {
+          rejectSlowSecondFetch = reject
+        })
+      }
+      return Promise.resolve({
+        ok: true,
+        json: async () => fresh147Payload,
+      })
+    }))
+
+    // 1. Start slow 146-entry request.
+    const slowFirstPromise = loadHomeSearchEntriesSafe()
+
+    // 2. Retry fires before the slow request settles and resolves with 147 entries.
+    const retryResult = await retryHomeSearchEntries()
+    expect(retryResult.status).toBe('ready')
+    if (retryResult.status === 'ready') {
+      expect(retryResult.entries).toHaveLength(147)
+    }
+    expect(getCachedHomeSearchEntries()).toHaveLength(147)
+
+    // 3. Slow stale 146-entry request finally resolves late -> MUST NOT overwrite the 147-entry cache.
+    resolveSlowFirstFetch?.({
+      ok: true,
+      json: async () => stale146Payload,
+    })
+    await slowFirstPromise
+    expect(getCachedHomeSearchEntries()).toHaveLength(147)
+    expect(getHomeSearchIndexError()).toBeNull()
+
+    // 4. Also verify a stale pre-retry rejection settling late does not clobber cache or error state.
+    resetHomeSearchEntriesCache()
+    const slowRejectPromise = loadHomeSearchEntriesSafe()
+    const secondRetryResult = await retryHomeSearchEntries()
+    expect(secondRetryResult.status).toBe('ready')
+    expect(getCachedHomeSearchEntries()).toHaveLength(147)
+
+    rejectSlowSecondFetch?.(new TypeError('Stale offline error'))
+    await slowRejectPromise
+    expect(getCachedHomeSearchEntries()).toHaveLength(147)
+    expect(getHomeSearchIndexError()).toBeNull()
+  })
 })

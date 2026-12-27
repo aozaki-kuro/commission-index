@@ -91,15 +91,19 @@ interface LoadedSearchEntries {
   fromFallback: boolean
 }
 
+let searchEntriesRequestGeneration = 0
 let cachedHomeSearchEntries: CommissionSearchEntrySource[] | null = null
 let cachedFromUnverifiedFallback = false
 let inFlightHomeSearchEntriesPromise: Promise<LoadedSearchEntries> | null = null
+let inFlightHomeSearchEntriesGeneration = 0
 let lastHomeSearchIndexError: Error | null = null
 
 function clearSearchEntriesCacheAndInFlight(): void {
+  searchEntriesRequestGeneration += 1
   cachedHomeSearchEntries = null
   cachedFromUnverifiedFallback = false
   inFlightHomeSearchEntriesPromise = null
+  inFlightHomeSearchEntriesGeneration = 0
 }
 
 function isValidStatus(value: unknown): value is SearchEntryStatus {
@@ -258,9 +262,9 @@ async function loadHomeSearchEntries(): Promise<LoadedSearchEntries> {
   }
 }
 
-export function ensureHomeSearchEntriesPromise(
+function ensureHomeSearchEntriesWithMeta(
   options?: LoadHomeSearchEntriesOptions,
-): Promise<CommissionSearchEntrySource[]> {
+): Promise<{ entries: CommissionSearchEntrySource[], isUnverifiedFallback: boolean }> {
   const expectedPublicIds = options?.expectedPublicIds
 
   if (cachedHomeSearchEntries) {
@@ -278,26 +282,42 @@ export function ensureHomeSearchEntriesPromise(
       lastHomeSearchIndexError = error
       return Promise.reject(error)
     }
-    return Promise.resolve(cachedHomeSearchEntries)
+    return Promise.resolve({
+      entries: cachedHomeSearchEntries,
+      isUnverifiedFallback: cachedFromUnverifiedFallback,
+    })
   }
 
+  let requestGen: number
+  let activePromise: Promise<LoadedSearchEntries>
+
   if (!inFlightHomeSearchEntriesPromise) {
+    searchEntriesRequestGeneration += 1
+    requestGen = searchEntriesRequestGeneration
     lastHomeSearchIndexError = null
     const requestPromise = loadHomeSearchEntries()
       .catch((rawError: unknown) => {
         const error = rawError instanceof Error
           ? rawError
           : new Error(String(rawError))
-        if (inFlightHomeSearchEntriesPromise === requestPromise) {
-          inFlightHomeSearchEntriesPromise = null
+        if (requestGen === searchEntriesRequestGeneration) {
+          if (inFlightHomeSearchEntriesPromise === requestPromise) {
+            inFlightHomeSearchEntriesPromise = null
+            inFlightHomeSearchEntriesGeneration = 0
+          }
+          lastHomeSearchIndexError = error
         }
-        lastHomeSearchIndexError = error
         throw error
       })
     inFlightHomeSearchEntriesPromise = requestPromise
+    inFlightHomeSearchEntriesGeneration = requestGen
+    activePromise = requestPromise
+  }
+  else {
+    requestGen = inFlightHomeSearchEntriesGeneration
+    activePromise = inFlightHomeSearchEntriesPromise
   }
 
-  const activePromise = inFlightHomeSearchEntriesPromise
   return activePromise.then(({ entries, fromFallback }) => {
     let verified = false
     try {
@@ -309,16 +329,31 @@ export function ensureHomeSearchEntriesPromise(
       const error = rawError instanceof Error
         ? rawError
         : new Error(String(rawError))
-      clearSearchEntriesCacheAndInFlight()
-      lastHomeSearchIndexError = error
+      if (requestGen === searchEntriesRequestGeneration) {
+        clearSearchEntriesCacheAndInFlight()
+        lastHomeSearchIndexError = error
+      }
       throw error
     }
 
-    cachedHomeSearchEntries = entries
-    cachedFromUnverifiedFallback = fromFallback && !verified
-    lastHomeSearchIndexError = null
-    return entries
+    const isUnverifiedFallback = fromFallback && !verified
+    if (requestGen === searchEntriesRequestGeneration) {
+      cachedHomeSearchEntries = entries
+      cachedFromUnverifiedFallback = isUnverifiedFallback
+      if (inFlightHomeSearchEntriesPromise === activePromise) {
+        inFlightHomeSearchEntriesPromise = null
+        inFlightHomeSearchEntriesGeneration = 0
+      }
+      lastHomeSearchIndexError = null
+    }
+    return { entries, isUnverifiedFallback }
   })
+}
+
+export function ensureHomeSearchEntriesPromise(
+  options?: LoadHomeSearchEntriesOptions,
+): Promise<CommissionSearchEntrySource[]> {
+  return ensureHomeSearchEntriesWithMeta(options).then(({ entries }) => entries)
 }
 
 /**
@@ -330,18 +365,17 @@ export async function loadHomeSearchEntriesSafe(
   options?: LoadHomeSearchEntriesOptions,
 ): Promise<SearchIndexLoadResult> {
   try {
-    const entries = await ensureHomeSearchEntriesPromise(options)
+    const { entries, isUnverifiedFallback } = await ensureHomeSearchEntriesWithMeta(options)
     return {
       status: 'ready',
       entries,
-      isUnverifiedFallback: cachedFromUnverifiedFallback,
+      isUnverifiedFallback,
     }
   }
   catch (rawError: unknown) {
     const error = rawError instanceof Error
       ? rawError
       : new Error(String(rawError))
-    lastHomeSearchIndexError = error
     return {
       status: 'error',
       error,
