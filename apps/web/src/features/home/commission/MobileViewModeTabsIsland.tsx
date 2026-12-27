@@ -18,6 +18,10 @@ import {
   useIsHydrated,
 } from '@features/home/store/homeUiStore'
 import { getHomeNavigationTransaction } from '@lib/navigation/homeNavigationTransaction'
+import {
+  persistPreHydrationViewSwitchIntent,
+  resolveViewSwitchScrollPlan,
+} from '@lib/navigation/viewSwitchScroll'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 interface MobileViewModeTabsProps {
@@ -118,6 +122,7 @@ export function MobileViewModeTabs({
     const outcome = handleViewModeLinkClick({
       event: event.nativeEvent,
       nextMode,
+      source: 'inline-tabs',
       knownSectionIds: knownSectionIdSet,
       win: window,
       doc: document,
@@ -147,13 +152,28 @@ export function MobileViewModeTabs({
       setHomeViewMode(nextMode)
       return
     }
+    const scrollPlan = resolveViewSwitchScrollPlan({
+      win: window,
+      doc: document,
+      source: 'inline-tabs',
+    })
     if (canSwitchViewInPlace(document)) {
-      commitInPlaceViewSwitch(window, nextCommissionMode, { knownSectionIds: knownSectionIdSet })
+      commitInPlaceViewSwitch(window, nextCommissionMode, {
+        knownSectionIds: knownSectionIdSet,
+        source: 'inline-tabs',
+        scrollPlan,
+      })
     }
     else {
-      window.location.assign(nextCommissionMode === 'timeline'
+      const targetHref = nextCommissionMode === 'timeline'
         ? timelineHref
-        : characterHref)
+        : characterHref
+      persistPreHydrationViewSwitchIntent({
+        targetHref,
+        plan: scrollPlan,
+        win: window,
+      })
+      window.location.assign(targetHref)
     }
   }, [characterHref, knownSectionIdSet, timelineHref])
 

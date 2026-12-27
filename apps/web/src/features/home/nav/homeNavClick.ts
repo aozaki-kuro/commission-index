@@ -3,6 +3,7 @@ import type { ArchivedCharactersVisibility } from '@features/home/commission/arc
 import type { CommissionViewMode } from '@features/home/commission/viewModeState'
 import type { trackRybbitEvent } from '@lib/analytics/track'
 import type { scrollToHashTargetFromHrefWithoutHash } from '@lib/navigation/hashAnchor'
+import type { ViewSwitchScrollPlan, ViewSwitchTriggerSource } from '@lib/navigation/viewSwitchScroll'
 import { isArchivedCharactersVisible } from '@features/home/commission/archivedCharactersState'
 import { readCommissionViewMode } from '@features/home/commission/viewModeState'
 import { COMMISSION_VIEW_MODE_CHANGE_EVENT } from '@features/home/events'
@@ -17,6 +18,10 @@ import {
   parseHomeLocation,
 } from '@lib/navigation/homeLocation'
 import { getHomeNavigationTransaction } from '@lib/navigation/homeNavigationTransaction'
+import {
+  persistPreHydrationViewSwitchIntent,
+  resolveViewSwitchScrollPlan,
+} from '@lib/navigation/viewSwitchScroll'
 import { revealArchivedHomeNavTarget } from './homeNavTargetClient'
 
 // Shared by the desktop sidebar, mobile hamburger, and mobile view tabs; each call site keeps its own
@@ -43,7 +48,11 @@ export function canSwitchViewInPlace(doc: Document = document): boolean {
 export function commitInPlaceViewSwitch(
   win: Window,
   nextMode: CommissionViewMode,
-  options?: { knownSectionIds?: ReadonlySet<string> },
+  options?: {
+    knownSectionIds?: ReadonlySet<string>
+    source?: ViewSwitchTriggerSource
+    scrollPlan?: ViewSwitchScrollPlan
+  },
 ): void {
   getHomeNavigationTransaction().commitViewSwitch(nextMode, options)
   homeUiStore.setViewMode(toStoreViewMode(nextMode))
@@ -140,9 +149,11 @@ export function trackHomeNavUsed(
 interface HandleViewModeLinkClickOptions {
   event: MouseEvent
   nextMode: CommissionViewMode
+  source?: ViewSwitchTriggerSource
   knownSectionIds?: ReadonlySet<string>
   win?: Window
   doc?: Document
+  beforeSwitch?: () => void
   onSameMode?: () => void
   onSwitched?: () => void
 }
@@ -150,14 +161,17 @@ interface HandleViewModeLinkClickOptions {
 /**
  * Intercepts unmodified primary clicks on real `<a href>` view-switch links to switch views in place
  * when React list hydration is active; preserves `Ctrl/Cmd`/middle-click new-tab opens and degrades
- * to native static route navigation whenever catalog hydration is unavailable or failed.
+ * to native static route navigation (carrying a one-shot pre-paint scroll intent) whenever catalog
+ * hydration is unavailable or failed.
  */
 export function handleViewModeLinkClick({
   event,
   nextMode,
+  source = 'unknown',
   knownSectionIds,
   win = window,
   doc = document,
+  beforeSwitch,
   onSameMode,
   onSwitched,
 }: HandleViewModeLinkClickOptions): 'native' | 'same' | 'switched' {
@@ -170,11 +184,32 @@ export function handleViewModeLinkClick({
     return 'same'
   }
 
-  if (!canSwitchViewInPlace(doc))
+  // Capture scroll zone & offset before any caller-side teardown (e.g. unlocking mobile menu scroll).
+  const scrollPlan = resolveViewSwitchScrollPlan({ win, doc, source })
+
+  if (!canSwitchViewInPlace(doc)) {
+    const anchor = event.currentTarget instanceof HTMLAnchorElement
+      ? event.currentTarget
+      : (event.target instanceof Element
+          ? event.target.closest<HTMLAnchorElement>('a[href]')
+          : null)
+    const targetHref = anchor?.getAttribute('href')
+      ?? buildHomeViewSwitchUrl(win.location.href, nextMode, { knownSectionIds })
+    persistPreHydrationViewSwitchIntent({
+      targetHref,
+      plan: scrollPlan,
+      win,
+    })
     return 'native'
+  }
 
   event.preventDefault()
-  commitInPlaceViewSwitch(win, nextMode, { knownSectionIds })
+  beforeSwitch?.()
+  commitInPlaceViewSwitch(win, nextMode, {
+    knownSectionIds,
+    source,
+    scrollPlan,
+  })
   onSwitched?.()
   return 'switched'
 }

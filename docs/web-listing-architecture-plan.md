@@ -125,15 +125,15 @@ Pure listing derivation (zero DOM reads / zero HTMLElement refs)
 
 收口 `viewModeState.ts`、`homeUiStoreCore.ts`、`localeSwitchTrigger.ts`、`SearchSpotlightIsland.tsx`、`MobileNavCapsuleAndMenu.tsx`、`clientLocaleSwitch.ts` 的分散地址读写，统一经 `parseHomeLocation` / `buildHomeLocation` 与单一导航事务处理：
 
-| 用户操作        | History 行为        | 状态与滚动契约                                                                        |
-| --------------- | ------------------- | ------------------------------------------------------------------------------------- |
-| 切换语言        | `pushState`         | 保留当前视图、查询、有效 hash 与滚动位置                                              |
-| 切换视图        | `pushState`         | 先处理未提交的防抖 `?q=` 防止污染新历史项；保存离开视图坐标，恢复目标视图对应查询坐标 |
-| 输入搜索        | 防抖 `replaceState` | 保留 `pathname`、其余参数与 `history.state`                                           |
-| 清空搜索        | 立即 `replaceState` | 取消待执行防抖计时器                                                                  |
-| 仅 `#hash` 变化 | 原生或统一处理      | 保留未提交输入                                                                        |
-| Back / Forward  | 不新增历史项        | URL 决定语言、视图与已变化的 `?q=`                                                    |
-| BFCache 恢复    | 不重复挂载          | 保留现有监听、不重复埋点、不错误覆盖滚动                                              |
+| 用户操作        | History 行为        | 状态与滚动契约                                                                                                                                                                                                   |
+| --------------- | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 切换语言        | `pushState`         | 保留当前视图、查询、有效 hash 与滚动位置                                                                                                                                                                         |
+| 切换视图        | `pushState`         | 先处理未提交的防抖 `?q=` 防止污染新历史项；行内 Tabs 或共享区仍在视口内时保持当前 `scrollY`（0px 漂移），已深入列表时归位到 `#commission-search` 入口；历史项快照仍写入 `history.state` 供 Back/Forward 精确恢复 |
+| 输入搜索        | 防抖 `replaceState` | 保留 `pathname`、其余参数与 `history.state`                                                                                                                                                                      |
+| 清空搜索        | 立即 `replaceState` | 取消待执行防抖计时器                                                                                                                                                                                             |
+| 仅 `#hash` 变化 | 原生或统一处理      | 保留未提交输入                                                                                                                                                                                                   |
+| Back / Forward  | 不新增历史项        | URL 决定语言、视图与已变化的 `?q=`                                                                                                                                                                               |
+| BFCache 恢复    | 不重复挂载          | 保留现有监听、不重复埋点、不错误覆盖滚动                                                                                                                                                                         |
 
 补充约束：
 

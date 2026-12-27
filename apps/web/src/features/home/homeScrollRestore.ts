@@ -73,6 +73,7 @@ export interface RestoreHistoryScrollSnapshotOptions {
 const HOME_SCROLL_STATE_STORAGE_KEY = 'home:scroll-state'
 const HOME_SCROLL_RESTORING_ATTRIBUTE = 'data-home-scroll-restoring'
 const HOME_SCROLL_PREPAINTED_ATTRIBUTE = 'data-home-scroll-prepainted'
+const HOME_VIEW_SWITCH_PREPAINTED_ATTRIBUTE = 'data-home-view-switch-prepainted'
 const HOME_SCROLL_RESTORE_FAILSAFE_MS = 1500
 const PREPAINTED_REFINE_TOLERANCE_PX = 2
 const DEFAULT_COMMIT_FALLBACK_TIMEOUT_MS = 250
@@ -270,6 +271,15 @@ function consumePrepaintedMarker(win: Window): boolean {
   const wasPrepainted = root.getAttribute(HOME_SCROLL_PREPAINTED_ATTRIBUTE) === 'true'
   if (wasPrepainted) {
     root.removeAttribute(HOME_SCROLL_PREPAINTED_ATTRIBUTE)
+  }
+  return wasPrepainted
+}
+
+function consumeViewSwitchPrepaintedMarker(win: Window): boolean {
+  const root = win.document.documentElement
+  const wasPrepainted = root.getAttribute(HOME_VIEW_SWITCH_PREPAINTED_ATTRIBUTE) === 'true'
+  if (wasPrepainted) {
+    root.removeAttribute(HOME_VIEW_SWITCH_PREPAINTED_ATTRIBUTE)
   }
   return wasPrepainted
 }
@@ -917,6 +927,7 @@ export function mountHomeScrollRestore({
   }
 
   const wasPrepainted = consumePrepaintedMarker(win)
+  const wasViewSwitchPrepainted = consumeViewSwitchPrepaintedMarker(win)
   const savedReloadState = readSavedState(win)
   const navigationType = deps.readNavigationType(win)
   const currentLocation = parseHomeLocation(win.location.href)
@@ -1052,10 +1063,13 @@ export function mountHomeScrollRestore({
     }
   }
 
-  // Tier 4: Initial `?q=` search focus (non-back_forward).
-  // Wait for SearchSpotlightIsland to report `notifyInitialSearchQueryReady` after filtering commits,
-  // while immediately cancelling if the user scrolls/interacts beforehand.
-  if (currentLocation.query.trim().length > 0 && navigationType !== 'back_forward') {
+  // Tier 4: Initial `?q=` search focus (non-back_forward, and skipped when a pre-hydration view-switch
+  // intent already positioned the viewport synchronously before first paint).
+  if (
+    !wasViewSwitchPrepainted
+    && currentLocation.query.trim().length > 0
+    && navigationType !== 'back_forward'
+  ) {
     coordinator.tier = 'search-query'
     coordinator.initialSearchEligible = true
     coordinator.pendingQuery = currentLocation.query.trim()

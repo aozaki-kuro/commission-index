@@ -216,37 +216,62 @@ lighthouseToken: LIGHTHOUSE_USER_AGENT_TOKEN,
   </script>
   <script is:inline slot="head">
 try {
-  const rawState = window.sessionStorage.getItem('home:scroll-state')
-  if (!rawState || window.location.hash) {
-    // noop
-  }
-  else {
+  if (!window.location.hash) {
     const navigationEntry = window.performance.getEntriesByType('navigation')[0]
     const navigationType
       = navigationEntry && 'type' in navigationEntry
         ? String(navigationEntry.type)
         : ''
-    const parsedState = JSON.parse(rawState)
 
-    if (
-      navigationType === 'reload'
-      && parsedState
-      && parsedState.pathname === window.location.pathname
-      && parsedState.search === window.location.search
-    ) {
-      const savedX = Number(parsedState.x) || 0
-      const savedY = Number(parsedState.y) || 0
-      // Only guard first paint when restoring a non-zero scroll offset; reloading at the top
-      // must paint immediately at opacity 1 with zero blank pause.
-      if (savedY > 0 || savedX > 0) {
-        document.documentElement.dataset.homeScrollRestoring = 'true'
+    let shouldGuardFirstPaint = false
 
-        try {
-          window.history.scrollRestoration = 'manual'
+    const rawState = window.sessionStorage.getItem('home:scroll-state')
+    if (rawState && navigationType === 'reload') {
+      const parsedState = JSON.parse(rawState)
+      if (
+        parsedState
+        && parsedState.pathname === window.location.pathname
+        && parsedState.search === window.location.search
+      ) {
+        const savedX = Number(parsedState.x) || 0
+        const savedY = Number(parsedState.y) || 0
+        // Only guard first paint when restoring a non-zero scroll offset; reloading at the top
+        // must paint immediately at opacity 1 with zero blank pause.
+        if (savedY > 0 || savedX > 0) {
+          shouldGuardFirstPaint = true
         }
-        catch {
-          // Ignore unsupported browsers.
+      }
+    }
+
+    if (!shouldGuardFirstPaint && navigationType !== 'reload' && navigationType !== 'back_forward') {
+      const rawIntent = window.sessionStorage.getItem('home:view-switch-scroll-intent')
+      if (rawIntent) {
+        const parsedIntent = JSON.parse(rawIntent)
+        const ageMs = Date.now() - Number(parsedIntent?.createdAt || 0)
+        if (
+          parsedIntent
+          && typeof parsedIntent === 'object'
+          && parsedIntent.pathname === window.location.pathname
+          && parsedIntent.search === window.location.search
+          && ageMs >= 0
+          && ageMs <= 10000
+        ) {
+          document.documentElement.dataset.homeViewSwitchIntent = 'true'
+          if (parsedIntent.mode === 'list-entry' || (Number(parsedIntent.y) || 0) > 0) {
+            shouldGuardFirstPaint = true
+          }
         }
+      }
+    }
+
+    if (shouldGuardFirstPaint) {
+      document.documentElement.dataset.homeScrollRestoring = 'true'
+
+      try {
+        window.history.scrollRestoration = 'manual'
+      }
+      catch {
+        // Ignore unsupported browsers.
       }
     }
   }
@@ -420,10 +445,58 @@ catch {
             }
           }
 
+          // Consume one-shot pre-hydration view-switch scroll intent synchronously before first paint
+          // ONLY when <head> validated it for a normal navigation (never overriding Reload / Back-Forward / #hash).
+          let handledViewSwitchIntent = false
+          const shouldApplyViewSwitchIntent = document.documentElement.dataset.homeViewSwitchIntent === 'true'
+          try {
+            const rawViewIntent = window.sessionStorage.getItem('home:view-switch-scroll-intent')
+            if (rawViewIntent) {
+              window.sessionStorage.removeItem('home:view-switch-scroll-intent')
+              if (shouldApplyViewSwitchIntent && !window.location.hash) {
+                const parsedIntent = JSON.parse(rawViewIntent)
+                const ageMs = Date.now() - Number(parsedIntent?.createdAt || 0)
+                if (
+                  parsedIntent
+                  && typeof parsedIntent === 'object'
+                  && parsedIntent.pathname === window.location.pathname
+                  && parsedIntent.search === window.location.search
+                  && ageMs >= 0
+                  && ageMs <= 10000
+                ) {
+                  let targetY = Number(parsedIntent.y)
+                  if (!Number.isFinite(targetY) || targetY < 0)
+                    targetY = 0
+                  if (parsedIntent.mode === 'list-entry') {
+                    const searchEl = document.getElementById('commission-search')
+                    const searchRect = searchEl?.getBoundingClientRect()
+                    if (searchRect && (searchRect.height > 0 || searchRect.top !== 0 || searchRect.bottom !== 0)) {
+                      targetY = Math.max(0, Math.round(window.scrollY + searchRect.top - 24))
+                    }
+                  }
+                  if (parsedIntent.mode === 'list-entry' || targetY > 0) {
+                    window.scrollTo(0, targetY)
+                  }
+                  document.documentElement.dataset.homeViewSwitchPrepainted = 'true'
+                  handledViewSwitchIntent = true
+                }
+              }
+            }
+          }
+          catch {
+            // Ignore malformed or blocked sessionStorage.
+          }
+          finally {
+            delete document.documentElement.dataset.homeViewSwitchIntent
+            if (handledViewSwitchIntent) {
+              delete document.documentElement.dataset.homeScrollRestoring
+            }
+          }
+
           // Synchronously restore reload scroll position right after the SSR listing (and any
           // pre-paint archived expansion) is in the DOM, then immediately reveal the shell so
           // Frame 0 paints at the restored position with zero blank pause.
-          if (document.documentElement.dataset.homeScrollRestoring === 'true') {
+          if (!handledViewSwitchIntent && document.documentElement.dataset.homeScrollRestoring === 'true') {
             try {
               const rawScrollState = window.sessionStorage.getItem('home:scroll-state')
               if (rawScrollState) {

@@ -2,10 +2,11 @@
 import { getHomeUiState, homeUiStore, setSearchQuery } from '@features/home/store/homeUiStore'
 import { createDomHarness } from '@features/home/testUtils'
 import { clearLocationHash } from '@lib/navigation/hashAnchor'
-import { resetHomeNavigationTransaction } from '@lib/navigation/homeNavigationTransaction'
+import { getHomeNavigationTransaction, resetHomeNavigationTransaction } from '@lib/navigation/homeNavigationTransaction'
+import { VIEW_SWITCH_SCROLL_INTENT_STORAGE_KEY } from '@lib/navigation/viewSwitchScroll'
 import { act } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MobileViewModeTabs } from './MobileViewModeTabsIsland'
 
 describe('mobileViewModeTabs', () => {
@@ -23,7 +24,9 @@ describe('mobileViewModeTabs', () => {
     await dom.unmount()
     homeUiStore.reset()
     resetHomeNavigationTransaction()
+    sessionStorage.clear()
     document.body.innerHTML = ''
+    vi.restoreAllMocks()
   })
 
   it('renders Base UI line tabs as real <a href> links, preserves Ctrl/Cmd clicks, and switches to /timeline/ in place', async () => {
@@ -94,7 +97,8 @@ describe('mobileViewModeTabs', () => {
     expect(tabs[1]?.getAttribute('aria-selected')).toBe('true')
   })
 
-  it('degrades to native <a href> navigation when catalog hydration failed', async () => {
+  it('degrades to native <a href> navigation when catalog hydration failed and records a one-shot preserve intent', async () => {
+    vi.stubGlobal('scrollY', 510)
     const listRoot = document.createElement('div')
     listRoot.id = '--------Commissions--------'
     listRoot.dataset.catalogVersion = 'abc123'
@@ -114,6 +118,33 @@ describe('mobileViewModeTabs', () => {
     })
     expect(primaryClick.defaultPrevented).toBe(false)
     expect(window.location.pathname).toBe('/')
+    expect(JSON.parse(sessionStorage.getItem(VIEW_SWITCH_SCROLL_INTENT_STORAGE_KEY)!)).toMatchObject({
+      pathname: '/ja/timeline/',
+      search: '',
+      mode: 'preserve',
+      y: 510,
+    })
+  })
+
+  it('commits inline-tabs view switch with preserve scroll policy (restoreScrollY: null)', async () => {
+    vi.stubGlobal('scrollY', 540)
+    const restoreValues: Array<number | null> = []
+    const unsub = getHomeNavigationTransaction().subscribe((event) => {
+      if (event.reason === 'view') {
+        restoreValues.push(event.restoreScrollY)
+      }
+    })
+
+    await dom.render(
+      <MobileViewModeTabs locale="en" viewMode="character" byCharacterLabel="By Character" byDateLabel="By Date" />,
+    )
+
+    const dateTab = dom.container.querySelector<HTMLAnchorElement>('[data-view-mode="timeline"]')!
+    await act(async () => {
+      dateTab.click()
+    })
+    expect(restoreValues).toEqual([null])
+    unsub()
   })
 
   it('renders zero-CLS SSR markup with real <a href> and route-accurate active tab', () => {

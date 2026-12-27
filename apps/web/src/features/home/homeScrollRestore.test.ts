@@ -300,6 +300,22 @@ describe('mountHomeScrollRestore', () => {
     expect(focusInitialSearch).not.toHaveBeenCalled()
     cleanupCancel()
 
+    // Tier 4 skips auto-jump when a pre-hydration view-switch intent already positioned the viewport.
+    focusInitialSearch.mockClear()
+    document.documentElement.setAttribute('data-home-view-switch-prepainted', 'true')
+    history.replaceState(null, '', '/timeline/?q=alice')
+    const cleanupPrepaintedSwitch = mountHomeScrollRestore({
+      deps: {
+        readNavigationType: () => 'navigate',
+        focusInitialSearch,
+      },
+    })
+    expect(document.documentElement.hasAttribute('data-home-view-switch-prepainted')).toBe(false)
+    expect(getHomeScrollRestoreState().tier).toBe('none')
+    expect(notifyInitialSearchQueryReady({ query: 'alice' })).toBe(false)
+    expect(focusInitialSearch).not.toHaveBeenCalled()
+    cleanupPrepaintedSwitch()
+
     // Tier 5: no hash, no history/reload snapshot, no ?q=, saved view scrollY > 0
     document.body.innerHTML = ''
     history.replaceState(null, '', '/timeline/')

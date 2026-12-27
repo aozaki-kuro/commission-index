@@ -5,6 +5,7 @@ import type {
   HomeScrollSnapshot,
   ParsedHomeLocation,
 } from './homeLocation'
+import type { ViewSwitchScrollPlan, ViewSwitchTriggerSource } from './viewSwitchScroll'
 import {
   ACTIVE_VIEW_PANEL_SELECTOR,
   isEntryVisibleForAnchoring,
@@ -15,6 +16,7 @@ import {
   buildHomeViewSwitchUrl,
   parseHomeLocation,
 } from './homeLocation'
+import { resolveViewSwitchScrollPlan } from './viewSwitchScroll'
 
 export type HomeHistoryScrollSnapshot = HomeScrollSnapshot
 
@@ -60,6 +62,11 @@ export interface HomeNavigationTransactionOptions {
   captureScrollSnapshot?: (win: Window) => HomeScrollSnapshot | null
 }
 
+export interface CommitViewSwitchOptions extends FilterHomeHashOptions {
+  readonly source?: ViewSwitchTriggerSource
+  readonly scrollPlan?: ViewSwitchScrollPlan
+}
+
 export interface HomeNavigationTransaction {
   getSequence: () => number
   beginAsync: () => NavigationToken
@@ -71,7 +78,7 @@ export interface HomeNavigationTransaction {
   ) => NavigationCommitEvent
   commitViewSwitch: (
     nextViewMode: CommissionViewMode,
-    options?: FilterHomeHashOptions,
+    options?: CommitViewSwitchOptions,
   ) => NavigationCommitEvent
   scheduleSearchQuery: (rawQuery: string) => void
   flushPendingSearchQuery: () => boolean
@@ -488,13 +495,19 @@ export function createHomeNavigationTransaction({
 
   const commitViewSwitch = (
     nextViewMode: CommissionViewMode,
-    options?: FilterHomeHashOptions,
+    options?: CommitViewSwitchOptions,
   ): NavigationCommitEvent => {
     const resolvedWin = resolveWindow()
+    const resolvedDoc = doc ?? resolvedWin.document
     // Flush any pending search debounce onto the leaving history entry before pushing the new view entry.
     flushPendingSearchQuery()
 
     const previousLocation = createLocationSnapshot(resolvedWin)
+    const scrollPlan = options?.scrollPlan ?? resolveViewSwitchScrollPlan({
+      win: resolvedWin,
+      doc: resolvedDoc,
+      source: options?.source,
+    })
     saveViewScrollY(previousLocation.viewMode, resolvedWin.scrollY, previousLocation.query)
 
     const currentUrl = getRelativeHref(resolvedWin)
@@ -515,7 +528,9 @@ export function createHomeNavigationTransaction({
     lastLocation = nextLocation
     const restoreScrollY = nextLocation.hash
       ? null
-      : (getSavedViewScrollY(nextLocation.viewMode, nextLocation.query) ?? 0)
+      : scrollPlan.mode === 'list-entry'
+        ? scrollPlan.targetY
+        : null
 
     const event = buildEvent({
       reason: 'view',

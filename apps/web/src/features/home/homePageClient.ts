@@ -1,3 +1,4 @@
+import type { CommissionListCommittedDetail } from '@features/home/listing/listingContracts'
 import type { CommissionViewMode } from '@lib/navigation/homeLocation'
 import { SiteMeta } from '@config/siteMeta'
 import { mountImageFadeIn } from '@features/home/commission/imageFadeIn'
@@ -222,32 +223,65 @@ export function mountHomePageClient({ deps: depsOverrides }: MountHomePageClient
     cancel?.()
   }
 
-  const scheduleViewScrollAfterCommit = (targetY: number) => {
+  const scheduleViewScrollAfterCommit = ({
+    targetY,
+    expectedViewMode,
+    expectedNavSeq,
+  }: {
+    targetY: number
+    expectedViewMode: CommissionViewMode
+    expectedNavSeq: number
+  }) => {
     cancelPendingViewScroll()
     const listRoot = document.getElementById(COMMISSION_LIST_ROOT_ID)
     const isListHydrated = listRoot?.dataset.commissionListHydrated === 'true'
+    const isSeqCurrent = () => getHomeNavigationTransaction().getSequence() === expectedNavSeq
     let done = false
     let rafId: number | null = null
 
-    function onListCommitted() {
-      applyScroll()
-    }
-
-    function applyScroll() {
-      if (done || disposed)
-        return
-      done = true
+    const cleanupListeners = () => {
       window.removeEventListener(COMMISSION_LIST_COMMITTED_EVENT, onListCommitted)
       if (rafId !== null) {
         window.cancelAnimationFrame(rafId)
         rafId = null
       }
       cancelPendingScroll = null
+    }
+
+    function applyScroll() {
+      if (done || disposed)
+        return
+      if (!isSeqCurrent()) {
+        done = true
+        cleanupListeners()
+        return
+      }
+      done = true
+      cleanupListeners()
       deps.restoreScrollPosition(window, { x: window.scrollX, y: targetY })
     }
 
+    function onListCommitted(event: Event) {
+      if (done || disposed)
+        return
+      if (!isSeqCurrent()) {
+        done = true
+        cleanupListeners()
+        return
+      }
+      const detail = (event as CustomEvent<Partial<CommissionListCommittedDetail> | undefined>).detail
+      if (detail?.viewMode && detail.viewMode !== expectedViewMode)
+        return
+      const activePanel = document.querySelector<HTMLElement>(
+        '[data-commission-view-panel][data-commission-view-active="true"]',
+      )
+      if (activePanel?.dataset.commissionViewPanel && activePanel.dataset.commissionViewPanel !== expectedViewMode)
+        return
+      applyScroll()
+    }
+
     if (isListHydrated) {
-      window.addEventListener(COMMISSION_LIST_COMMITTED_EVENT, onListCommitted, { once: true })
+      window.addEventListener(COMMISSION_LIST_COMMITTED_EVENT, onListCommitted)
     }
 
     // Fallback rAF ensures scroll still restores if the list is unhydrated or already committed.
@@ -258,11 +292,7 @@ export function mountHomePageClient({ deps: depsOverrides }: MountHomePageClient
 
     cancelPendingScroll = () => {
       done = true
-      window.removeEventListener(COMMISSION_LIST_COMMITTED_EVENT, onListCommitted)
-      if (rafId !== null) {
-        window.cancelAnimationFrame(rafId)
-        rafId = null
-      }
+      cleanupListeners()
     }
   }
 
@@ -451,7 +481,11 @@ export function mountHomePageClient({ deps: depsOverrides }: MountHomePageClient
         && !event.location.hash
         && event.restoreScrollY !== null
       ) {
-        scheduleViewScrollAfterCommit(event.restoreScrollY)
+        scheduleViewScrollAfterCommit({
+          targetY: event.restoreScrollY,
+          expectedViewMode: event.location.viewMode,
+          expectedNavSeq: event.seq,
+        })
       }
       else if (event.reason === 'view' || event.reason === 'popstate') {
         cancelPendingViewScroll()
