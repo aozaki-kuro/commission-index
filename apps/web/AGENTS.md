@@ -23,35 +23,56 @@ product context is `PRODUCT.md`.
 - Keep `src/content.config.ts` present even when empty (suppresses dev warning)
 - Do not enable CSP (Shiki inline styles conflict; analytics needs `https://sight.crystallize.cc`)
 
-## Home Page Architecture (Astro-first)
+## Home Page Architecture (6 Static Routes + Unified React List)
 
-Static artwork listing markup (`StaticCommissionSections.astro`, `CommissionEntries.astro`, `IllustratorInfo.astro`,
-`ProtectedCommissionImage.astro`) stays pure zero-hydration Astro templates. Interactive UI runs as `@astrojs/react`
-`client:idle` islands over `@commission-index/ui` (`@base-ui/react`) — `AgeGateDialog`, `MobileViewModeTabsIsland`,
+Public listing serves 6 static HTML entrypoints — Character view (`/`, `/zh-tw/`, `/ja/`, SSR all public works with
+archived sections collapsed by default) and Timeline view (`/timeline/`, `/zh-tw/timeline/`, `/ja/timeline/`, SSR all
+dated public works in reverse date order). Every route renders a **single** commission panel with globally unique DOM
+IDs. Legacy `/?view=timeline` URLs redirect before paint via the earliest `<head>` inline script on Character routes
+using `location.replace()` (stripping only `view`, preserving `?q=` / other params and `#hash`, with strict anti-loop
+protection).
+
+The commission list (`apps/web/src/features/home/listing/`) is server-rendered inside `HomePage.astro` via
+`renderCommissionListServer` (`renderToString(<CommissionListView ... />)` over `HomeDisplayCatalog` built by
+`@lib/pipeline/homeDisplayCatalog` using Astro `getImage()` for all public works, stripping React 19's auto-emitted
+`<link rel="preload" as="image">` tags so `BaseLayout.astro` stays the sole `<head>` image preload owner) — never pass
+the full catalog through `<astro-island props>`. Interactive shell islands run as `@astrojs/react` `client:idle`
+islands over `@commission-index/ui` (`@base-ui/react`) — `AgeGateDialog`, `MobileViewModeTabsIsland`,
 `DesktopSidebarNavIsland`, `MobileNavCapsuleAndMenu`, and `SearchSpotlightIsland` — plus `ImageCopyrightNotice`
-(lazy-mounted via `createRoot` on first `contextmenu`), paired with vanilla TS DOM effectors (`HomeClientScript.astro` /
-`homePageClient.ts`). `astro.config.ts` splits React (`vendor-react`) and Base UI/icon/utility packages (`vendor-ui`)
-into dedicated chunks and sets `build.inlineStylesheets: 'always'` to eliminate render-blocking CSS requests.
-`BaseLayout.astro` emits the LCP `<link rel="preload" as="image" ... fetchpriority="high">` immediately after
+(lazy-mounted via `createRoot` on first `contextmenu`), paired with pure vanilla TS critical mounts
+(`HomeClientScript.astro` / `homePageClient.ts`). `mountCommissionListHydration.ts` loads only via dynamic `import()`
+at idle or early intent, fetches the exact immutable `/catalog/home-display-catalog.<v>.json` matching
+`data-catalog-version` / `data-catalog-schema-version` (never mixing v2 catalog onto v1 HTML; on 404/offline it sets
+`data-commission-list-hydrated="failed"` and leaves SSR HTML untouched so real `<a href>` view links degrade cleanly to
+static navigation), snapshots pre-hydration DOM state (`[data-loaded]`, `data-archived-visibility`, early interest
+clicks), disposes vanilla `imageFadeIn` on takeover, and hydrates with `onRecoverableError` logging and zero
+`suppressHydrationWarning`. `astro.config.ts` splits React (`vendor-react`) and Base UI/icon/utility packages
+(`vendor-ui`) into dedicated chunks and sets `build.inlineStylesheets: 'always'` to eliminate render-blocking CSS
+requests. `BaseLayout.astro` emits the per-view LCP `<link rel="preload" as="image" ... fetchpriority="high">`
+(resolved by `@lib/home/homePriorityImage` for `character` and `timeline` separately) immediately after
 `<meta name="viewport">` ahead of `<Font>` preloads, and `server/assetsPipelineAstro.ts` (`server/modulePreload.ts`)
 injects `<link rel="modulepreload">` tags at build time (`astro:build:done`) only for external `/_astro/*.js` entry
-scripts and their static imports (never lazy `import(...)` / `__vite__mapDeps` chunks).
+scripts and their static imports (never lazy `import(...)` / `__vite__mapDeps` chunks, so `vendor-react`, `vendor-ui`,
+`vendor-search`, full `homeLocale`, and list hydration never enter critical `<link rel="modulepreload">`).
 
-- **Island & store boundaries:** `src/features/home/store/homeUiStoreCore.ts` (pure vanilla TS) is split from
-  `homeUiStore.ts` (React `useSyncExternalStore` hook). Vanilla entry scripts (`HomeClientScript.astro`,
-  `homePageClient.ts`, `commissionImageNoticeClient.ts`, DOM effectors) must import only `homeUiStoreCore.ts` so
-  `vendor-react` and `vendor-ui` stay out of `<link rel="modulepreload">` ahead of the LCP image; React islands import
-  `homeUiStore.ts`.
-- **In-place locale switching (no `<ClientRouter />`):** static builds still emit full SSR HTML for `/`, `/zh-tw/`,
-  and `/ja/` (SEO, OG tags, zero-JS links), while client language switches intercept unmodified primary clicks via
-  `i18n/localeSwitchTrigger.ts` (lazy-importing `i18n/clientLocaleSwitch.ts` + `homeLocale.ts` on demand when the
-  language disclosure or mobile menu opens, keeping `homeLocale.ts` out of the initial critical bundle). Switching
-  updates `homeUiStore.setLocale(locale, messages)` for all 5 React islands, patches `[data-i18n]` / part / interest /
-  anonymous-alt static nodes in place without touching the 294 `<img>` elements or scroll position, pushes the locale
-  pathname via `history.pushState` (preserving `?view=timeline`, `?q=`, `#hash`), and handles browser Back/Forward via
-  `mountHomeLocalePopstate()`. `HomeClientScript.astro` mounts once on DOM ready (and preserves listeners across
-  BFCache `pagehide.persisted`). Do not reintroduce `<ClientRouter />`: full-document HTML swaps parse ~675 KB HTML
-  and rebuild ~4k DOM nodes + ~300 images on every switch.
+- **Island & store boundaries:** `src/features/home/store/homeUiStoreCore.ts` (pure vanilla TS, zero React imports) is
+  split from `homeUiStore.ts` (React `useSyncExternalStore` hook + `HomeUiStoreProvider`). Vanilla entry scripts
+  (`HomeClientScript.astro`, `homePageClient.ts`, `commissionImageNoticeClient.ts`, navigation/scroll helpers) must
+  import only `homeUiStoreCore.ts` so `vendor-react` and `vendor-ui` stay out of `<link rel="modulepreload">` ahead of
+  the LCP image; React islands and `CommissionListView` import `homeUiStore.ts` / `homeUiStoreCore.ts` with
+  route-specific immutable SSR initial snapshots (`createInitialHomeUiSnapshot`).
+- **Unified routing, history & in-place switching (no `<ClientRouter />`):** all URL parsing/building flows through
+  `@lib/navigation/homeLocation.ts` (`parseHomeLocation` / `buildHomeLocation`) and single transaction coordinator
+  `@lib/navigation/homeNavigationTransaction.ts` (monotonic async sequence tokens, locale/view `pushState`, debounced
+  search `replaceState`, immediate search-clear `replaceState`, BFCache-safe `pagehide`/`pageshow`). Static builds emit
+  full SSR HTML for all 6 routes (SEO, per-view `canonical`/`og:url`/`<title>`, zero-JS `<a href>` links), while
+  client language switches intercept unmodified primary clicks via `i18n/localeSwitchTrigger.ts` (lazy-importing
+  `i18n/clientLocaleSwitch.ts` + `homeLocale.ts` on demand) and update `homeUiStore.setLocale(locale, messages)` for
+  all React islands and `CommissionListView`, patching only outer chrome/hero/footer `[data-i18n]` nodes in place.
+  Once hydrated (`data-commission-list-hydrated="true"`), view-switch `<a href>` links switch Character ↔ Timeline in
+  place while preserving `?q=`, work-level `#hash` (filtering out section/year hashes across views), and per-view
+  scroll memory. `HomeClientScript.astro` mounts once on DOM ready (preserving listeners across BFCache
+  `pagehide.persisted`). Do not reintroduce `<ClientRouter />`.
 - **No colliding `.astro`/`.tsx` basenames:** never place `.astro` and `.tsx` files with the same basename in the same
   directory (use `*Island.tsx` suffixes such as `MobileViewModeTabsIsland.tsx`, `DesktopSidebarNavIsland.tsx`,
   `SearchSpotlightIsland.tsx`, or distinct names) so Astro/Vite module resolution never collides.
@@ -59,31 +80,30 @@ scripts and their static imports (never lazy `import(...)` / `__vite__mapDeps` c
   declares `@source '../../../../packages/ui/src/**/*.{ts,tsx}';` (4 levels up from `apps/web/src/styles/`) so
   Tailwind v4 emits all utilities used by shared `@commission-index/ui` components. `@commission-index/ui` exposes
   explicit subpath exports only (no barrel `index.ts`); icons use `@tabler/icons-react` with `stroke={1.8}`.
-- **Static listing:** every character and timeline section is server-rendered; there is no deferred batch, manifest
-  or section fetch. Archived sections sit in `[data-archived-sections-container]` (`hidden` until shown).
-  `commission/archivedCharactersToggle.ts` owns show/collapse (class `hidden` on the container, divider and
-  placeholder, `data-archived-visibility` on the character panel, the state-change event and the session
-  persistence pair; state and events in `commission/archivedCharactersState.ts`) and answers show requests
-  synchronously, so callers subscribe before requesting and can scroll in the same frame. It reads the panel
-  attribute on mount: the inline script in `StaticCommissionSections.astro` already expanded archived before paint
-  when the hash (character view) targets an archived entry. `homeHashTarget.ts` owns the URL hash (on
-  load, on `hashchange` and on a re-click of the current hash): it resolves it via `getHashTarget`, expands archived
-  when needed and scrolls; sidebar and hamburger resolve their own clicks through the same helpers. Entry ids are
-  `<sectionId>-<shortHash>` (`getCommissionEntryAnchorId`, 7+ hex chars disambiguated across visible commissions and
-  reserved DOM IDs, with legacy `<sectionId>-commission-<publicId>` fallback via `data-commission-search-key`) and the
-  same id appears in both the character and timeline panels;
-  `getHashTarget` (`lib/navigation/hashAnchor.ts`) picks the copy in the active panel, so never resolve with a
-  bare `getElementById`. The `?view=timeline` pre-paint script there gets the three view-mode toggle class tables
-  from `nav/viewModeToggleClasses.ts` via `define:vars`, the same tables the sidebar, hamburger and mobile-tab mount
-  code toggles; change classes there, never in the script. Search treats entries inside the collapsed container as hidden matches (the "load
-  archived" notice), not visible ones.
-- **Search index file:** `/search/home-search-entries.<hash>.json` is the only hashed artifact. The hash is a truncated
-  SHA-256 (`contentHash`, `lib/utils/contentHash.ts`) over the final serialized payload, so editing one commission, a localized message or an
-  alias changes only the affected filename. Its version `v` is built once by `lib/pipeline/homeSearchEntries.ts`,
-  rendered onto the root `data-search-index-version` and served at `/search/home-search-version.json`
-  (`Cache-Control: no-cache`); they cannot disagree. The entries file is served `Cache-Control: immutable`.
-- **DOM contracts:** `data-*` attributes drive search/nav/hash/locale updates — preserve attribute names.
-  `data-archived-visibility` (on the character panel) = archived group expanded.
+- **Listing, archived sections & 7 anchor formats:** every character section on Character routes and every dated year
+  section on Timeline routes is server-rendered; archived sections sit in `[data-archived-sections-container]`
+  (`hidden` until shown). `CommissionListView.tsx` owns archived visibility via `homeUiStore` (bridging
+  `ARCHIVED_CHARACTERS_*_REQUEST_EVENT` and dispatching `ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT` /
+  `ARCHIVED_CHARACTERS_COLLAPSED_EVENT` in `useLayoutEffect` strictly after React commits `.hidden` /
+  `data-archived-visibility` to the DOM). The inline pre-paint script in `HomePage.astro` expands archived before paint
+  when a Character-route `#hash` targets an archived entry. `homeHashTarget.ts` and `lib/navigation/hashAnchor.ts` own
+  the 4-state hash lifecycle (`pending` | `resolved` | `unknown` | `failed`) across all 7 anchor formats
+  (`#<sectionId>`, `#title-<sectionId>`, `#<sectionId>-<shortHash>`, `#<sectionId>-commission-<uuid>` with rename
+  fallback, `#<sectionId>-YYYYMMDD` sibling `<span>` deduped per character/day, `#timeline-year-YYYY`,
+  `#title-timeline-year-YYYY`): `clearHashIfTargetOffscreen` never strips `pending` or `failed` (search-filtered)
+  hashes, and `CommissionListView` renders an inline localized clear-filter notice when `?q=` hides an explicit `#hash`
+  target. Search filters non-destructively (toggling `.hidden` on mounted cards/sections so typing never unmounts
+  `<img>` nodes) and treats entries inside the collapsed archived container as hidden matches.
+- **Search index & display catalog files:** `/search/home-search-entries.<hash>.json` and
+  `/catalog/home-display-catalog.<hash>.json` are content-hashed (`contentHash`, `lib/utils/contentHash.ts`, served
+  `Cache-Control: public, max-age=31536000, immutable`). Search entries carry `sectionId`, `status`, and `yearKey` (zero
+  `fileName`, zero `Hidden`, zero internal integer `id`) so search projection needs zero DOM queries. The search
+  version `v` is rendered onto `#--------Commissions--------[data-search-index-version]` and served at
+  `/search/home-search-version.json` (`Cache-Control: no-cache`); the catalog version `v` and schema version are
+  rendered onto `data-catalog-version` / `data-catalog-schema-version` and exact-version-locked for hydration.
+- **DOM contracts:** `data-*` attributes drive search/nav/hash/locale/hydration updates — preserve attribute names.
+  `data-archived-visibility` (on the character panel) = archived group expanded; `data-commission-list-hydrated`
+  (`true` | `failed`) signals in-place view switching readiness.
 - **No load or scroll-reveal animations:** the intro block, desktop sidebars and commission entries all render at full opacity and scale with native 1:1 scrolling (hero fade dropped 2026-11-16; entry `.animate-reveal-up` and CSS `animation-timeline: view()` scroll-entry reveals both dropped 2026-12-07 — triggered reveals flashed against fast scrolling and doubled up with image fade-in, while scrubbed `view()` reveals either barely register on compact `2.44:1` strips or leave lower-viewport artwork dimmed when pausing to read). The removed 200ms hero fade never showed on iOS Safari, because WebKit starts a CSS animation's clock when the element is styled during parsing, not at first paint (~190 of 200ms gone by the first frame), while in Chrome it pushed the LCP of the intro paragraph from 1.1 s to 2.0–3.8 s (Chrome counts text fading in from opacity 0 only once the fade ends). Do not reintroduce load-time or scroll-entry animations on the hero or commission entries
 - **Image fade-in:** `commission/imageFadeIn.ts` (mounted in `criticalMounts`) reveals `[data-commission-image] > img` over `340ms var(--ease-enter)` (`opacity: 0 → 1` and `scale(1.015 → 1)` clipped inside `overflow-hidden`, scale disabled under `prefers-reduced-motion`) after `load` + `img.decode()` (so `decoding="async"` bitmaps never pop mid-fade; rejected `decode()` and `error` still mark `data-loaded` so broken images never stay invisible). Fail open: CSS hides images only under `html[data-image-fade=on]`, which the mount sets after marking already-`complete` images `data-loaded`, so no-JS and cached reloads never flash. The LCP image (`priority`) is server-rendered with `data-loaded` and `fetchpriority="high"`: Chrome ignores `opacity: 0` paints for LCP. The second visible entry sets `loading="eager"` (`eager`) without `fetchpriority="high"` so the first scroll past the fold avoids a gray flash. `load`/`error` do not bubble, so the listeners are document-level capture. Dispose removes listeners, guards pending `decode()` callbacks, and leaves `data-image-fade`.
 - **Shared nav clicks:** the sidebar and the hamburger share the view-mode toggle, the character-link click (archived
@@ -91,12 +111,12 @@ scripts and their static imports (never lazy `import(...)` / `__vite__mapDeps` c
   hash-clear frame (sidebar) and `closeMenu()` (hamburger) stay at the call sites.
 - **Generated-data getters:** `data/cachedOutsideDev.ts` is the one "re-read in dev, cache in a build" wrapper; use it
   for a plain getter and keep bespoke caches (per-limit, path/mtime keyed) as they are.
-- **Deferred mounts:** `homePageClient.ts` mounts the critical group statically and loads the deferred vanilla mounts
-  (`mountMobileViewModeTabs`, `mountUnpublishedInterestButtons`, `mountFloatingButtonsAutoHide`)
-  from `homePageDeferredMounts.ts` through one `import()` at idle, so they stay out of the eager entry
-  chunk (`DesktopSidebarNavIsland`, `MobileNavCapsuleAndMenu`, and `SearchSpotlightIsland` hydrate directly via Astro
-  `client:idle`). A teardown before the chunk resolves skips the mounts; order lives in `DEFERRED_MOUNT_ORDER`. Do not
-  import a deferred module statically from a critical one, or the chunk split is lost.
+- **Deferred mounts:** `homePageClient.ts` mounts the critical pure-TS group statically and loads the deferred mounts
+  (`mountCommissionListHydration`, `mountFloatingButtonsAutoHide`) through dynamic `import()` at idle (or immediately
+  on early user intent), so React/Base UI and the display catalog stay out of the eager entry chunk
+  (`DesktopSidebarNavIsland`, `MobileNavCapsuleAndMenu`, `MobileViewModeTabsIsland`, and `SearchSpotlightIsland`
+  hydrate directly via Astro `client:idle`). A teardown before a deferred chunk resolves skips the mount. Do not import
+  a deferred module statically from a critical one, or the chunk split is lost.
 - **Floating buttons auto-hide:** below `lg` the bottom-center dual-slot floating capsule (`[data-mobile-hamburger="true"]` in `MobileHamburgerMenu.astro`, `bottom-[max(1.25rem,env(safe-area-inset-bottom))]`, left `Tags` opening `#search-browse-popover` and right `Menu` opening `#mobile-character-menu`, sharing one single frosted glass shell `[data-mobile-floating-shell="true"]` that contracts `6rem -> 2.5rem` into the centered `×` close button `[data-mobile-hamburger-close="true"]` with asymmetric icon timing so glass rings never stack mid-transition) gets `data-floating-hidden` (`nav/hamburger/floatingButtonsAutoHide.ts`, mounted from `homePageClient.ts`) while scrolling down; never hidden near the top/bottom, while the menu is open, keyboard focus is inside, or the age gate is open. CSS-only hide (no `aria-hidden`/`inert`). The root also sets `data-floating-search-visible` until `#search-browse-trigger` (falling back to `#commission-search`) scrolls past the top edge (`rect.bottom <= 0`, clearing while `data-mobile-hamburger-open="true"` via `HAMBURGER_MENU_OPEN_CHANGE_EVENT`, or when keyboard-focused) so the capsule never collides with the first-screen search/tag/tab rows on any mobile viewport height; on the first screen `<lg`, the masthead inline trigger beside `<h1>` (`[data-mobile-hamburger-inline-toggle="true"]` in `Description.astro`) opens the same menu (an inline script queues pre-mount clicks via `data-pending-open` and `homePageClient.ts` starts deferred loading immediately when set, and `[data-mobile-floating-shell]` stays `2.5rem` while `data-floating-search-visible` + `data-mobile-hamburger-mounted="true"` so first-screen open/close glides as a pure 40px circle without expanding to 96px). Keep auto-hide transforms on `[data-mobile-hamburger-toggle-wrap="true"]`, never on `[data-mobile-hamburger]`, so the `fixed inset-0` panel/backdrop never inherit a transformed containing block; never put `pointer-events-auto` directly on `[data-mobile-floating-capsule]` or its buttons.
   It stays hidden while the reader pauses and returns on ~8px of upward travel, like iOS Safari's toolbar (owner ruled
   2026-11-02): a pause is when the reader is looking at the artwork under it, and scroll-pause-scroll reading would
