@@ -1,19 +1,5 @@
-import type { ComponentProps } from 'react'
 import { Popover as PopoverPrimitive } from '@base-ui/react/popover'
-import { IconX } from '@tabler/icons-react'
-import { cn } from '../lib/cn'
-
-const focusOutlineClass
-  = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gray-500 dark:focus-visible:outline-gray-400'
-
-function mergeClassName<State>(
-  base: string,
-  className?: string | ((state: State) => string | undefined),
-) {
-  return typeof className === 'function'
-    ? (state: State) => cn(base, className(state))
-    : cn(base, className)
-}
+import { cn, focusOutlineClass, mergeClassName } from '../lib/cn'
 
 export type PopoverProps<Payload = unknown> = PopoverPrimitive.Root.Props<Payload>
 
@@ -26,32 +12,6 @@ export function PopoverTrigger({ className, ...props }: PopoverPrimitive.Trigger
     <PopoverPrimitive.Trigger
       data-slot="popover-trigger"
       className={mergeClassName(focusOutlineClass, className)}
-      {...props}
-    />
-  )
-}
-
-export function PopoverPortal(props: PopoverPrimitive.Portal.Props) {
-  return <PopoverPrimitive.Portal {...props} />
-}
-
-export function PopoverPositioner({ className, ...props }: PopoverPrimitive.Positioner.Props) {
-  return (
-    <PopoverPrimitive.Positioner
-      className={mergeClassName(
-        'isolate z-75 data-anchor-hidden:invisible',
-        className,
-      )}
-      {...props}
-    />
-  )
-}
-
-export function PopoverBackdrop({ className, ...props }: PopoverPrimitive.Backdrop.Props) {
-  return (
-    <PopoverPrimitive.Backdrop
-      data-slot="popover-backdrop"
-      className={mergeClassName('fixed inset-0 z-75', className)}
       {...props}
     />
   )
@@ -100,8 +60,8 @@ export function PopoverContent({
   ...props
 }: PopoverContentProps) {
   return (
-    <PopoverPortal keepMounted={keepMounted} container={container}>
-      <PopoverPositioner
+    <PopoverPrimitive.Portal keepMounted={keepMounted} container={container}>
+      <PopoverPrimitive.Positioner
         align={align}
         alignOffset={alignOffset}
         anchor={anchor}
@@ -114,7 +74,10 @@ export function PopoverContent({
         side={side}
         sideOffset={sideOffset}
         sticky={sticky}
-        className={positionerClassName}
+        className={mergeClassName(
+          'isolate z-75 data-anchor-hidden:invisible',
+          positionerClassName,
+        )}
       >
         <PopoverPrimitive.Popup
           data-slot="popover-content"
@@ -128,18 +91,8 @@ export function PopoverContent({
           )}
           {...props}
         />
-      </PopoverPositioner>
-    </PopoverPortal>
-  )
-}
-
-export function PopoverHeader({ className, ...props }: ComponentProps<'div'>) {
-  return (
-    <div
-      data-slot="popover-header"
-      className={cn('flex flex-col gap-1', className)}
-      {...props}
-    />
+      </PopoverPrimitive.Positioner>
+    </PopoverPrimitive.Portal>
   )
 }
 
@@ -151,73 +104,6 @@ export function PopoverTitle({ className, ...props }: PopoverPrimitive.Title.Pro
         'text-sm font-semibold tracking-tight text-gray-950 dark:text-gray-100',
         className,
       )}
-      {...props}
-    />
-  )
-}
-
-export function PopoverDescription({
-  className,
-  ...props
-}: PopoverPrimitive.Description.Props) {
-  return (
-    <PopoverPrimitive.Description
-      data-slot="popover-description"
-      className={mergeClassName(
-        'text-caption/5 text-gray-600 dark:text-gray-300',
-        className,
-      )}
-      {...props}
-    />
-  )
-}
-
-export function PopoverClose({ className, ...props }: PopoverPrimitive.Close.Props) {
-  return (
-    <PopoverPrimitive.Close
-      data-slot="popover-close"
-      className={mergeClassName(focusOutlineClass, className)}
-      {...props}
-    />
-  )
-}
-
-export type PopoverCloseButtonProps = Omit<PopoverPrimitive.Close.Props, 'children'> & {
-  label?: string
-}
-
-export function PopoverCloseButton({
-  className,
-  label = 'Close',
-  ...props
-}: PopoverCloseButtonProps) {
-  return (
-    <PopoverPrimitive.Close
-      data-slot="popover-close-button"
-      aria-label={label}
-      className={mergeClassName(
-        cn(
-          'inline-flex size-7 shrink-0 items-center justify-center rounded-md text-gray-600 transition-colors',
-          'hover:bg-gray-900/6 hover:text-gray-950',
-          'disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50',
-          'pointer-coarse:size-11',
-          'dark:text-gray-300 dark:hover:bg-white/10 dark:hover:text-white',
-          focusOutlineClass,
-        ),
-        className,
-      )}
-      {...props}
-    >
-      <IconX className="size-3.5" stroke={1.8} aria-hidden="true" />
-    </PopoverPrimitive.Close>
-  )
-}
-
-export function PopoverArrow({ className, ...props }: PopoverPrimitive.Arrow.Props) {
-  return (
-    <PopoverPrimitive.Arrow
-      data-slot="popover-arrow"
-      className={mergeClassName('data-uncentered:hidden', className)}
       {...props}
     />
   )

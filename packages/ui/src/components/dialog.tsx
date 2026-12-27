@@ -2,25 +2,13 @@ import type { ComponentProps } from 'react'
 import { Dialog as DialogPrimitive } from '@base-ui/react/dialog'
 import { IconX } from '@tabler/icons-react'
 import { useEffect, useLayoutEffect, useState } from 'react'
-import { cn } from '../lib/cn'
+import { cn, focusOutlineClass, mergeClassName } from '../lib/cn'
 
 const useIsomorphicLayoutEffect = typeof window === 'undefined'
   ? useEffect
   : useLayoutEffect
 
 export type DialogVariant = 'default' | 'spotlight' | 'crop' | 'fullscreen-menu'
-
-const focusOutlineClass
-  = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gray-500 dark:focus-visible:outline-gray-400'
-
-function mergeClassName<State>(
-  base: string,
-  className?: string | ((state: State) => string | undefined),
-) {
-  return typeof className === 'function'
-    ? (state: State) => cn(base, className(state))
-    : cn(base, className)
-}
 
 const backdropVariantClasses: Record<DialogVariant, string> = {
   'default':
@@ -91,16 +79,6 @@ export function Dialog<Payload = unknown>({ open, ...props }: DialogProps<Payloa
   return <DialogPrimitive.Root open={resolvedOpen} {...props} />
 }
 
-export function DialogTrigger({ className, ...props }: DialogPrimitive.Trigger.Props) {
-  return (
-    <DialogPrimitive.Trigger
-      data-slot="dialog-trigger"
-      className={mergeClassName(focusOutlineClass, className)}
-      {...props}
-    />
-  )
-}
-
 export function DialogPortal(props: DialogPrimitive.Portal.Props) {
   return <DialogPrimitive.Portal {...props} />
 }
@@ -134,10 +112,6 @@ export function DialogBackdrop({
       {...props}
     />
   )
-}
-
-export function DialogOverlay(props: DialogBackdropProps) {
-  return <DialogBackdrop {...props} />
 }
 
 export type DialogViewportProps = DialogPrimitive.Viewport.Props & {

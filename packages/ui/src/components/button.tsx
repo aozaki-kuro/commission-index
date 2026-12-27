@@ -1,12 +1,12 @@
 import type { VariantProps } from 'class-variance-authority'
 import { Button as ButtonPrimitive } from '@base-ui/react/button'
 import { cva } from 'class-variance-authority'
-import { cn } from '../lib/cn'
+import { focusOutlineClass, mergeClassName } from '../lib/cn'
 
 export const buttonVariants = cva(
   [
     'inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg border border-transparent font-medium whitespace-nowrap select-none transition-[background-color,border-color,color,opacity,box-shadow]',
-    'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gray-500 dark:focus-visible:outline-gray-400',
+    focusOutlineClass,
     'disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50',
     '[&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*="size-"])]:size-4',
   ],
@@ -56,7 +56,7 @@ export function Button({
   return (
     <ButtonPrimitive
       data-slot="button"
-      className={cn(buttonVariants({ variant, size }), className)}
+      className={mergeClassName(buttonVariants({ variant, size }), className)}
       {...props}
     />
   )

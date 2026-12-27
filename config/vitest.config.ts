@@ -49,6 +49,7 @@ export default defineConfig({
         extends: true,
         test: {
           name: 'ui-tsx',
+          environment: 'jsdom',
           isolate: true,
           include: [
             'packages/ui/{src,test}/**/*.test.tsx',

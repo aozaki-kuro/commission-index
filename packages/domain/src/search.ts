@@ -1215,8 +1215,14 @@ export async function createSearchFuse<T extends SearchEntryLike>(entries: T[]) 
 
 export function createSearchIndex<T extends SearchEntryLike>(entries: T[]): SearchIndexLike<T> {
   const cached = searchIndexCache.get(entries) as SearchIndexLike<T> | undefined
-  if (cached)
-    return cached
+  const hydratedFuse = (hydratedFuseCache.get(entries) as Fuse<T> | undefined) ?? null
+  if (cached) {
+    if (cached.fuse || !hydratedFuse)
+      return cached
+    const upgraded: SearchIndexLike<T> = { ...cached, fuse: hydratedFuse }
+    searchIndexCache.set(entries, upgraded)
+    return upgraded
+  }
 
   const strictTermIndex = buildStrictTermIndex(entries)
   const next: SearchIndexLike<T> = {
@@ -1225,7 +1231,7 @@ export function createSearchIndex<T extends SearchEntryLike>(entries: T[]): Sear
     allIds: new Set(entries.map(entry => entry.id)),
     strictTermIndex,
     maskedTermIndex: maskedTermIndexByStrictIndex.get(strictTermIndex),
-    fuse: (hydratedFuseCache.get(entries) as Fuse<T> | undefined) ?? null,
+    fuse: hydratedFuse,
   }
 
   searchIndexCache.set(entries, next)
@@ -1238,8 +1244,16 @@ export async function hydrateSearchIndexFuse<T extends SearchEntryLike, Extra ex
   if (index.fuse)
     return index
 
+  const syncCachedIndex = (fuse: Fuse<T>) => {
+    const cachedIndex = searchIndexCache.get(index.entries) as SearchIndexLike<T> | undefined
+    if (cachedIndex && !cachedIndex.fuse) {
+      searchIndexCache.set(index.entries, { ...cachedIndex, fuse })
+    }
+  }
+
   const cachedFuse = hydratedFuseCache.get(index.entries) as Fuse<T> | undefined
   if (cachedFuse) {
+    syncCachedIndex(cachedFuse)
     return {
       ...index,
       fuse: cachedFuse,
@@ -1251,6 +1265,7 @@ export async function hydrateSearchIndexFuse<T extends SearchEntryLike, Extra ex
     pending = createSearchFuse(index.entries)
       .then((fuse) => {
         hydratedFuseCache.set(index.entries, fuse)
+        syncCachedIndex(fuse)
         pendingFuseCache.delete(index.entries)
         return fuse
       })
@@ -1262,6 +1277,7 @@ export async function hydrateSearchIndexFuse<T extends SearchEntryLike, Extra ex
   }
 
   const fuse = await pending
+  syncCachedIndex(fuse)
   return {
     ...index,
     fuse,

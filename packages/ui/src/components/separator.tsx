@@ -1,5 +1,5 @@
 import { Separator as SeparatorPrimitive } from '@base-ui/react/separator'
-import { cn } from '../lib/cn'
+import { cn, mergeClassName } from '../lib/cn'
 
 export function Separator({
   className,
@@ -10,11 +10,13 @@ export function Separator({
     <SeparatorPrimitive
       data-slot="separator"
       orientation={orientation}
-      className={cn(
-        'shrink-0 bg-gray-200 dark:bg-gray-800',
-        orientation === 'horizontal'
-          ? 'h-px w-full'
-          : 'h-full w-px',
+      className={mergeClassName(
+        cn(
+          'shrink-0 bg-gray-200 dark:bg-gray-800',
+          orientation === 'horizontal'
+            ? 'h-px w-full'
+            : 'h-full w-px',
+        ),
         className,
       )}
       {...props}

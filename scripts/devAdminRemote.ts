@@ -2,7 +2,22 @@ import { spawn } from 'node:child_process'
 import { createServer } from 'node:net'
 import process from 'node:process'
 
-const workerPort = process.env.WORKER_PORT?.trim() || '8787'
+function parsePort(rawValue: string | undefined, fallback: number, name: string): number {
+  const trimmed = rawValue?.trim()
+  if (!trimmed) {
+    return fallback
+  }
+  if (!/^\d+$/.test(trimmed)) {
+    throw new Error(`[dev:admin] invalid ${name}: "${trimmed}" (expected integer 1-65535).`)
+  }
+  const port = Number(trimmed)
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error(`[dev:admin] invalid ${name}: "${trimmed}" (expected integer 1-65535).`)
+  }
+  return port
+}
+
+const workerPort = parsePort(process.env.WORKER_PORT, 8787, 'WORKER_PORT')
 const adminApiBaseUrl = process.env.ADMIN_API_BASE_URL?.trim() || `http://127.0.0.1:${workerPort}`
 const workerReadyUrl = `${adminApiBaseUrl.replace(/\/+$/, '')}/api/admin/bootstrap`
 const workerReadyTimeoutMs = Number.parseInt(
@@ -13,6 +28,7 @@ const workerReadyPollMs = 400
 // Must match `--port` in apps/admin/package.json `dev`. That script has no --strictPort, so Vite would silently
 // move to another port when 4174 is taken; the up-front port check fails fast instead.
 const adminPort = 4174
+const useProcessGroups = process.platform !== 'win32'
 
 const children = new Set<ReturnType<typeof spawn>>()
 let stopping = false
@@ -21,6 +37,7 @@ function startProcess(name: string, args: string[], extraEnv: Record<string, str
   const child = spawn('pnpm', args, {
     cwd: process.cwd(),
     stdio: 'inherit',
+    detached: useProcessGroups,
     env: {
       ...process.env,
       ...extraEnv,
@@ -133,14 +150,27 @@ async function waitForWorkerReady(url: string, timeoutMs: number) {
   }
 }
 
+function killChildTree(child: ReturnType<typeof spawn>, signal: NodeJS.Signals) {
+  if (useProcessGroups && typeof child.pid === 'number') {
+    try {
+      process.kill(-child.pid, signal)
+      return
+    }
+    catch {
+      // Fall back to direct child signal if the process group already exited.
+    }
+  }
+  child.kill(signal)
+}
+
 function stopAll(exitCode = 0) {
   for (const child of children) {
-    child.kill('SIGTERM')
+    killChildTree(child, 'SIGTERM')
   }
 
   setTimeout(() => {
     for (const child of children) {
-      child.kill('SIGKILL')
+      killChildTree(child, 'SIGKILL')
     }
     process.exit(exitCode)
   }, 1200).unref()
@@ -163,10 +193,16 @@ process.on('SIGTERM', () => {
 })
 
 async function main() {
-  await assertPortAvailable(Number.parseInt(workerPort, 10), 'admin worker')
+  await assertPortAvailable(workerPort, 'admin worker')
   // Check before spawning: a busy 4174 would otherwise only surface after the worker has booted.
   await assertPortAvailable(adminPort, 'admin frontend')
-  startProcess('admin-worker', ['-C', 'apps/admin-worker', 'dev'])
+  startProcess('admin-worker', [
+    '-C',
+    'apps/admin-worker',
+    'dev',
+    '--port',
+    String(workerPort),
+  ])
 
   console.log(`[dev:admin] waiting for worker data readiness at ${workerReadyUrl}`)
   await waitForWorkerReady(workerReadyUrl, workerReadyTimeoutMs)
