@@ -27,6 +27,20 @@ const {
   localeSwitcherLabel,
   emptySectionIds = [],
 } = Astro.props as MobileHamburgerMenuProps
+
+// Pass only the 10 serializable labels used by the mobile capsule and menu island.
+const mobileControls = {
+  search: controls.search,
+  browseKeywordsButton: controls.browseKeywordsButton,
+  byCharacter: controls.byCharacter,
+  byDate: controls.byDate,
+  closeNavigationMenu: controls.closeNavigationMenu,
+  openNavigationMenu: controls.openNavigationMenu,
+  activeCharacters: controls.activeCharacters,
+  archivedCharacters: controls.archivedCharacters,
+  noActiveCharacters: controls.noActiveCharacters,
+  noArchivedCharacters: controls.noArchivedCharacters,
+}
 ---
 
 <MobileNavCapsuleAndMenu
@@ -34,7 +48,7 @@ const {
   activeNavItems={activeNavItems}
   archivedNavItems={archivedNavItems}
   monthNavItems={monthNavItems}
-  controls={controls}
+  controls={mobileControls}
   locale={locale}
   viewMode={viewMode}
   localeOptions={localeOptions}

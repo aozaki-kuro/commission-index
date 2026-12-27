@@ -1,5 +1,5 @@
 import { HAMBURGER_MENU_MOUNTED_CHANGE_EVENT, HAMBURGER_MENU_OPEN_CHANGE_EVENT } from '@features/home/events'
-import { getHomeUiState, setFloatingSearchVisible } from '@features/home/store/homeUiStoreCore'
+import { getHomeUiState } from '@features/home/store/homeUiStoreCore'
 import { isAgeGateOpen } from '@features/home/warning/ageGate'
 
 const HAMBURGER_SELECTOR = '[data-mobile-hamburger="true"]'
@@ -20,11 +20,13 @@ const mountedRoots = new WeakSet<HTMLElement>()
 interface MountFloatingButtonsAutoHideOptions {
   win?: Window
   doc?: Document
+  onSearchVisibleChange?: (visible: boolean) => void
 }
 
 export function mountFloatingButtonsAutoHide({
   win = window,
   doc = document,
+  onSearchVisibleChange,
 }: MountFloatingButtonsAutoHideOptions = {}) {
   const hamburger = doc.querySelector<HTMLElement>(HAMBURGER_SELECTOR)
   const primaryAnchor = doc.querySelector<HTMLElement>(SEARCH_BROWSE_TRIGGER_SELECTOR)
@@ -78,7 +80,7 @@ export function mountFloatingButtonsAutoHide({
     const topVisible = isTopControlNotScrolledPast()
     const nextSearchVisible = topVisible && !isHamburgerOpen() && !hasRootKeyboardFocus(focusTarget)
     hamburger.toggleAttribute(SEARCH_VISIBLE_ATTRIBUTE, nextSearchVisible)
-    setFloatingSearchVisible(nextSearchVisible)
+    onSearchVisibleChange?.(nextSearchVisible)
   }
 
   const setHidden = (hidden: boolean) => {

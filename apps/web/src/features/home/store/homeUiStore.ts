@@ -31,7 +31,6 @@ export {
   resetTransientHomeOverlays,
   setAgeGateOpen,
   setArchivedVisible,
-  setFloatingSearchVisible,
   setHomeLocale,
   setHomeUiServerSnapshot,
   setHomeViewMode,
@@ -48,6 +47,18 @@ export {
 
 const HomeUiStoreContext = createContext<HomeUiStore>(homeUiStore)
 const HomeUiServerSnapshotContext = createContext<HomeUiState | null>(null)
+
+const subscribeNoop = () => () => {}
+const getHydratedClientSnapshot = () => true
+const getHydratedServerSnapshot = () => false
+
+export function useIsHydrated(): boolean {
+  return useSyncExternalStore(
+    subscribeNoop,
+    getHydratedClientSnapshot,
+    getHydratedServerSnapshot,
+  )
+}
 
 export interface HomeUiStoreProviderProps {
   store?: HomeUiStore

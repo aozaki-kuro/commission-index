@@ -1,7 +1,13 @@
 import type { SuggestionTokenOperator } from '@lib/search/index'
-import { applySuggestionToQuery, normalizeQuery } from '@lib/search/index'
+import { applySuggestionToQuery } from '@lib/search/index'
 
 const QUERY_TOKEN_PATTERN = /!?"[^"]+"|\S+/g
+
+// WebKit/Safari fires `compositionend` before the confirming `keydown` (with `isComposing: false`
+// and `keyCode: 229`), so checking `isComposing` alone misses Safari IME commits.
+export function isImeComposingKeyEvent(event: KeyboardEvent): boolean {
+  return event.isComposing || event.keyCode === 229
+}
 
 export function stripWrappingQuotes(token: string) {
   return token.length >= 2 && token.startsWith('"') && token.endsWith('"')
@@ -114,22 +120,4 @@ export function isFocusableVisible(
   if (cs && (cs.display === 'none' || cs.visibility === 'hidden'))
     return false
   return true
-}
-
-export function buildSearchUrl(rawQuery: string, href: string = window.location.href): string {
-  const url = new URL(href)
-  if (normalizeQuery(rawQuery))
-    url.searchParams.set('q', rawQuery)
-  else
-    url.searchParams.delete('q')
-  return url.toString()
-}
-
-// Single writer for `?q=`. replaceState (never pushState) keeps one history entry per page while preserving
-// any existing history.state.
-export function writeSearchQueryToAddress(rawQuery: string, win: Window = window): void {
-  const url = new URL(buildSearchUrl(rawQuery, win.location.href))
-  if (url.search === win.location.search)
-    return
-  win.history.replaceState(win.history.state, '', `${url.pathname}${url.search}${url.hash}`)
 }

@@ -61,7 +61,11 @@ describe('mountHomeScrollRestore', () => {
     expect(restoreScrollPosition).not.toHaveBeenCalled()
     expect(document.documentElement.hasAttribute('data-home-scroll-restoring')).toBe(false)
 
+    const setItemSpy = vi.spyOn(Storage.prototype, 'setItem')
+    window.dispatchEvent(new Event('beforeunload'))
     window.dispatchEvent(new Event('pagehide'))
+    expect(setItemSpy).toHaveBeenCalledTimes(1)
+    setItemSpy.mockRestore()
     firstCleanup()
 
     const persisted = JSON.parse(sessionStorage.getItem('home:scroll-state')!) as HomeScrollSnapshot

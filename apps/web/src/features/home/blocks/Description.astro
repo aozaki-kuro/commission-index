@@ -3,7 +3,6 @@ import type { Props as CommissionData } from '@commission-index/domain'
 import type { HomeUpdateSummary } from '@lib/home/updateSummary'
 import Update from '@features/home/blocks/Update.astro'
 import { getHomeLocaleMessages, normalizeHomeLocale } from '@features/home/i18n/homeLocale'
-import { Icon } from 'astro-icon/components'
 
 interface CommissionDescriptionProps {
   locale?: string
@@ -42,7 +41,16 @@ const introductionTitle = messages.description.introductionTitle
         lg:hidden
       "
     >
-      <Icon name="tabler:menu-2" class="size-5" aria-hidden="true" />
+      <svg viewBox="0 0 24 24" width="1em" height="1em" class="size-5" aria-hidden="true">
+        <path
+          fill="none"
+          stroke="currentColor"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          stroke-width="2"
+          d="M4 6h16M4 12h16M4 18h16"
+        />
+      </svg>
     </button>
   </div>
   {/* Capture taps before DOMContentLoaded mounts HomePageClient so the first tap on slow networks opens the menu. */}

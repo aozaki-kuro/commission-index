@@ -98,7 +98,7 @@ function CommissionSectionBase({
 
       {section.commissionPublicIds.length === 0
         ? (
-            <p className="my-4" data-i18n="listing.toBeAnnounced">
+            <p className="my-4">
               {listingMessages.toBeAnnounced}
             </p>
           )

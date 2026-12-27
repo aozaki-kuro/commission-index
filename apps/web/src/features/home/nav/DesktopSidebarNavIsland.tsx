@@ -12,7 +12,7 @@ import {
   requestArchivedCharactersVisibility,
 } from '@features/home/commission/archivedCharactersState'
 import { readCommissionViewMode } from '@features/home/commission/viewModeState'
-import { COMMISSION_VIEW_MODE_CHANGE_EVENT, COMMISSION_VIEW_PANEL_SHOWN_EVENT } from '@features/home/events'
+import { COMMISSION_VIEW_MODE_CHANGE_EVENT } from '@features/home/events'
 import { preloadHomeLocaleSwitch, switchHomeLocale } from '@features/home/i18n/localeSwitchTrigger'
 import { STYLES } from '@features/home/nav/hamburger/constants'
 import {
@@ -21,6 +21,7 @@ import {
   toCommissionViewMode,
   toStoreViewMode,
   useHomeUiState,
+  useIsHydrated,
 } from '@features/home/store/homeUiStore'
 import { trackRybbitEvent } from '@lib/analytics/track'
 import {
@@ -158,10 +159,62 @@ function createClosingFlagStore(): ClosingFlagStore {
 }
 
 const getServerClosingSnapshot = () => false
-const subscribeNoop = () => () => {}
 
-function useIsHydrated(): boolean {
-  return useSyncExternalStore(subscribeNoop, () => true, () => false)
+interface SidebarNavItemListProps {
+  items: CharacterNavItem[]
+  status: 'active' | 'archived'
+  activeTitleId: string
+  isSectionDisabled: (sectionId: string) => boolean
+  onLinkClick: (event: ReactMouseEvent<HTMLAnchorElement>, isArchivedLink: boolean) => void
+}
+
+function SidebarNavItemList({
+  items,
+  status,
+  activeTitleId,
+  isSectionDisabled,
+  onLinkClick,
+}: SidebarNavItemListProps) {
+  const isArchived = status === 'archived'
+  return items.map(({ displayName, sectionHash, titleId, sectionId }) => {
+    const isActive = activeTitleId === titleId
+    const disabled = isSectionDisabled(sectionId)
+    return (
+      <li key={sectionId} className="text-gray-700 dark:text-gray-200">
+        <a
+          href={sectionHash}
+          data-sidebar-character-link="true"
+          data-sidebar-character-status={status}
+          data-sidebar-title-id={titleId}
+          data-sidebar-section-id={sectionId}
+          aria-disabled={disabled ? 'true' : undefined}
+          tabIndex={
+            disabled
+              ? -1
+              : undefined
+          }
+          onClick={event => onLinkClick(event, isArchived)}
+          className={cn(
+            SIDEBAR_NAV_LINK_CLASS,
+            disabled && DISABLED_SECTION_LINK_CLASS,
+          )}
+        >
+          <span className={SIDEBAR_LEAD_SLOT_CLASS} aria-hidden="true">
+            <span
+              data-sidebar-dot-for={titleId}
+              className={cn(
+                'size-1.5 rounded-full bg-gray-500 transition-[opacity,scale] duration-300 dark:bg-gray-400',
+                isActive
+                  ? 'scale-100 opacity-100'
+                  : 'scale-95 opacity-0',
+              )}
+            />
+          </span>
+          {displayName}
+        </a>
+      </li>
+    )
+  })
 }
 
 interface SidebarDisclosureProps {
@@ -597,7 +650,6 @@ export function DesktopSidebarNav({
     desktopMedia?.addEventListener?.('change', onDesktopMediaChange)
     window.addEventListener(ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT, onArchivedStateChanged)
     window.addEventListener(COMMISSION_VIEW_MODE_CHANGE_EVENT, syncAll)
-    window.addEventListener(COMMISSION_VIEW_PANEL_SHOWN_EVENT, syncAll)
     window.addEventListener('popstate', syncAll)
     window.addEventListener('popstate', bumpLocation)
 
@@ -615,7 +667,6 @@ export function DesktopSidebarNav({
       desktopMedia?.removeEventListener?.('change', onDesktopMediaChange)
       window.removeEventListener(ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT, onArchivedStateChanged)
       window.removeEventListener(COMMISSION_VIEW_MODE_CHANGE_EVENT, syncAll)
-      window.removeEventListener(COMMISSION_VIEW_PANEL_SHOWN_EVENT, syncAll)
       window.removeEventListener('popstate', syncAll)
       window.removeEventListener('popstate', bumpLocation)
       cancelAllTasks()
@@ -807,77 +858,48 @@ export function DesktopSidebarNav({
             </SidebarDisclosure>
 
             <div className="space-y-2">
-              <div
-                className={
-                  commissionViewMode === 'character'
-                    ? 'text-gray-900 dark:text-white'
-                    : 'text-gray-700 dark:text-gray-200'
-                }
-              >
-                <a
-                  href={characterViewHref}
-                  data-sidebar-view-mode-toggle="true"
-                  data-view-mode="character"
-                  aria-current={commissionViewMode === 'character'
-                    ? 'page'
-                    : undefined}
-                  data-link-style="true"
-                  onClick={event => handleViewModeClick(event, 'character')}
-                  className="flex min-h-5 w-full items-center gap-2 rounded-sm p-0 text-left no-underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gray-500 dark:focus-visible:outline-gray-400"
-                >
-                  <span className={SIDEBAR_LEAD_SLOT_CLASS} aria-hidden="true">
-                    <IconArrowBadgeRightFilled
-                      data-sidebar-view-mode-indicator=""
-                      className={cn(
-                        'size-4 text-gray-500 transition-[opacity,scale] duration-300 dark:text-gray-400',
-                        commissionViewMode === 'character'
-                          ? 'scale-100 opacity-100'
-                          : 'scale-95 opacity-0',
-                      )}
-                      aria-hidden="true"
-                    />
-                  </span>
-                  <span className={SIDEBAR_LABEL_CLASS}>
-                    {activeControls.byCharacter}
-                  </span>
-                </a>
-              </div>
-
-              <div
-                className={
-                  commissionViewMode === 'timeline'
-                    ? 'text-gray-900 dark:text-white'
-                    : 'text-gray-700 dark:text-gray-200'
-                }
-              >
-                <a
-                  href={timelineViewHref}
-                  data-sidebar-view-mode-toggle="true"
-                  data-view-mode="timeline"
-                  aria-current={commissionViewMode === 'timeline'
-                    ? 'page'
-                    : undefined}
-                  data-link-style="true"
-                  onClick={event => handleViewModeClick(event, 'timeline')}
-                  className="flex min-h-5 w-full items-center gap-2 rounded-sm p-0 text-left no-underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gray-500 dark:focus-visible:outline-gray-400"
-                >
-                  <span className={SIDEBAR_LEAD_SLOT_CLASS} aria-hidden="true">
-                    <IconArrowBadgeRightFilled
-                      data-sidebar-view-mode-indicator=""
-                      className={cn(
-                        'size-4 text-gray-500 transition-[opacity,scale] duration-300 dark:text-gray-400',
-                        commissionViewMode === 'timeline'
-                          ? 'scale-100 opacity-100'
-                          : 'scale-95 opacity-0',
-                      )}
-                      aria-hidden="true"
-                    />
-                  </span>
-                  <span className={SIDEBAR_LABEL_CLASS}>
-                    {activeControls.byDate}
-                  </span>
-                </a>
-              </div>
+              {(
+                [
+                  { mode: 'character' as const, href: characterViewHref, label: activeControls.byCharacter },
+                  { mode: 'timeline' as const, href: timelineViewHref, label: activeControls.byDate },
+                ]
+              ).map(({ mode, href, label }) => {
+                const isSelected = commissionViewMode === mode
+                return (
+                  <div
+                    key={mode}
+                    className={
+                      isSelected
+                        ? 'text-gray-900 dark:text-white'
+                        : 'text-gray-700 dark:text-gray-200'
+                    }
+                  >
+                    <a
+                      href={href}
+                      data-sidebar-view-mode-toggle="true"
+                      data-view-mode={mode}
+                      aria-current={isSelected ? 'page' : undefined}
+                      data-link-style="true"
+                      onClick={event => handleViewModeClick(event, mode)}
+                      className="flex min-h-5 w-full items-center gap-2 rounded-sm p-0 text-left no-underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gray-500 dark:focus-visible:outline-gray-400"
+                    >
+                      <span className={SIDEBAR_LEAD_SLOT_CLASS} aria-hidden="true">
+                        <IconArrowBadgeRightFilled
+                          data-sidebar-view-mode-indicator=""
+                          className={cn(
+                            'size-4 text-gray-500 transition-[opacity,scale] duration-300 dark:text-gray-400',
+                            isSelected ? 'scale-100 opacity-100' : 'scale-95 opacity-0',
+                          )}
+                          aria-hidden="true"
+                        />
+                      </span>
+                      <span className={SIDEBAR_LABEL_CLASS}>
+                        {label}
+                      </span>
+                    </a>
+                  </div>
+                )
+              })}
             </div>
           </div>
         </div>
@@ -911,45 +933,13 @@ export function DesktopSidebarNav({
                 </li>
               )}
 
-              {activeNavItems.map(({ displayName, sectionHash, titleId, sectionId }) => {
-                const isActive = activeTitleId === titleId
-                const disabled = isSectionDisabled(sectionId)
-                return (
-                  <li key={sectionId} className="text-gray-700 dark:text-gray-200">
-                    <a
-                      href={sectionHash}
-                      data-sidebar-character-link="true"
-                      data-sidebar-character-status="active"
-                      data-sidebar-title-id={titleId}
-                      data-sidebar-section-id={sectionId}
-                      aria-disabled={disabled
-                        ? 'true'
-                        : undefined}
-                      tabIndex={disabled
-                        ? -1
-                        : undefined}
-                      onClick={event => handleCharacterLinkClick(event, false)}
-                      className={cn(
-                        SIDEBAR_NAV_LINK_CLASS,
-                        disabled && DISABLED_SECTION_LINK_CLASS,
-                      )}
-                    >
-                      <span className={SIDEBAR_LEAD_SLOT_CLASS} aria-hidden="true">
-                        <span
-                          data-sidebar-dot-for={titleId}
-                          className={cn(
-                            'size-1.5 rounded-full bg-gray-500 transition-[opacity,scale] duration-300 dark:bg-gray-400',
-                            isActive
-                              ? 'scale-100 opacity-100'
-                              : 'scale-95 opacity-0',
-                          )}
-                        />
-                      </span>
-                      {displayName}
-                    </a>
-                  </li>
-                )
-              })}
+              <SidebarNavItemList
+                items={activeNavItems}
+                status="active"
+                activeTitleId={activeTitleId}
+                isSectionDisabled={isSectionDisabled}
+                onLinkClick={handleCharacterLinkClick}
+              />
 
               {archivedNavItems.length > 0 && (
                 <li className="pt-2">
@@ -960,45 +950,13 @@ export function DesktopSidebarNav({
                     label={activeControls.archivedCharacters}
                   >
                     <ul className="space-y-2 *:first:mt-4">
-                      {archivedNavItems.map(({ displayName, sectionHash, titleId, sectionId }) => {
-                        const isActive = activeTitleId === titleId
-                        const disabled = isSectionDisabled(sectionId)
-                        return (
-                          <li key={sectionId} className="text-gray-700 dark:text-gray-200">
-                            <a
-                              href={sectionHash}
-                              data-sidebar-character-link="true"
-                              data-sidebar-character-status="archived"
-                              data-sidebar-title-id={titleId}
-                              data-sidebar-section-id={sectionId}
-                              aria-disabled={disabled
-                                ? 'true'
-                                : undefined}
-                              tabIndex={disabled
-                                ? -1
-                                : undefined}
-                              onClick={event => handleCharacterLinkClick(event, true)}
-                              className={cn(
-                                SIDEBAR_NAV_LINK_CLASS,
-                                disabled && DISABLED_SECTION_LINK_CLASS,
-                              )}
-                            >
-                              <span className={SIDEBAR_LEAD_SLOT_CLASS} aria-hidden="true">
-                                <span
-                                  data-sidebar-dot-for={titleId}
-                                  className={cn(
-                                    'size-1.5 rounded-full bg-gray-500 transition-[opacity,scale] duration-300 dark:bg-gray-400',
-                                    isActive
-                                      ? 'scale-100 opacity-100'
-                                      : 'scale-95 opacity-0',
-                                  )}
-                                />
-                              </span>
-                              {displayName}
-                            </a>
-                          </li>
-                        )
-                      })}
+                      <SidebarNavItemList
+                        items={archivedNavItems}
+                        status="archived"
+                        activeTitleId={activeTitleId}
+                        isSectionDisabled={isSectionDisabled}
+                        onLinkClick={handleCharacterLinkClick}
+                      />
                     </ul>
                   </SidebarDisclosure>
                 </li>
@@ -1021,45 +979,13 @@ export function DesktopSidebarNav({
                   <span className="text-sm/5 font-bold">{activeControls.timelineTitle}</span>
                 </div>
               </li>
-              {monthNavItems.map(({ displayName, sectionHash, titleId, sectionId }) => {
-                const isActive = activeTitleId === titleId
-                const disabled = isSectionDisabled(sectionId)
-                return (
-                  <li key={sectionId} className="text-gray-700 dark:text-gray-200">
-                    <a
-                      href={sectionHash}
-                      data-sidebar-character-link="true"
-                      data-sidebar-character-status="active"
-                      data-sidebar-title-id={titleId}
-                      data-sidebar-section-id={sectionId}
-                      aria-disabled={disabled
-                        ? 'true'
-                        : undefined}
-                      tabIndex={disabled
-                        ? -1
-                        : undefined}
-                      onClick={event => handleCharacterLinkClick(event, false)}
-                      className={cn(
-                        SIDEBAR_NAV_LINK_CLASS,
-                        disabled && DISABLED_SECTION_LINK_CLASS,
-                      )}
-                    >
-                      <span className={SIDEBAR_LEAD_SLOT_CLASS} aria-hidden="true">
-                        <span
-                          data-sidebar-dot-for={titleId}
-                          className={cn(
-                            'size-1.5 rounded-full bg-gray-500 transition-[opacity,scale] duration-300 dark:bg-gray-400',
-                            isActive
-                              ? 'scale-100 opacity-100'
-                              : 'scale-95 opacity-0',
-                          )}
-                        />
-                      </span>
-                      {displayName}
-                    </a>
-                  </li>
-                )
-              })}
+              <SidebarNavItemList
+                items={monthNavItems}
+                status="active"
+                activeTitleId={activeTitleId}
+                isSectionDisabled={isSectionDisabled}
+                onLinkClick={handleCharacterLinkClick}
+              />
             </ul>
           </nav>
         </div>

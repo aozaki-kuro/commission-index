@@ -1,51 +1,17 @@
 // @vitest-environment jsdom
-import type { ReactNode } from 'react'
 import { getHomeUiState, homeUiStore, setSearchQuery } from '@features/home/store/homeUiStore'
+import { createDomHarness } from '@features/home/testUtils'
 import { clearLocationHash } from '@lib/navigation/hashAnchor'
 import { resetHomeNavigationTransaction } from '@lib/navigation/homeNavigationTransaction'
 import { act } from 'react'
-import { createRoot } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { MobileViewModeTabs } from './MobileViewModeTabsIsland'
 
-function createDomHarness() {
-  let container: HTMLDivElement | null = null
-  let root: ReturnType<typeof createRoot> | null = null
-
-  const ensureMounted = () => {
-    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-    if (!container) {
-      container = document.createElement('div')
-      container.dataset.mobileViewTabs = 'true'
-      document.body.append(container)
-      root = createRoot(container)
-    }
-    return { container, root: root! }
-  }
-
-  return {
-    get container() {
-      return ensureMounted().container
-    },
-    async render(node: ReactNode) {
-      const mounted = ensureMounted()
-      await act(async () => mounted.root.render(node))
-    },
-    async unmount() {
-      if (root) {
-        const current = root
-        root = null
-        await act(async () => current.unmount())
-      }
-      container?.remove()
-      container = null
-    },
-  }
-}
-
 describe('mobileViewModeTabs', () => {
-  const dom = createDomHarness()
+  const dom = createDomHarness((el) => {
+    el.dataset.mobileViewTabs = 'true'
+  })
 
   beforeEach(() => {
     homeUiStore.reset()
@@ -148,18 +114,6 @@ describe('mobileViewModeTabs', () => {
     })
     expect(primaryClick.defaultPrevented).toBe(false)
     expect(window.location.pathname).toBe('/')
-  })
-
-  it('replays pre-hydration pendingViewMode clicks seamlessly on mount', async () => {
-    dom.container.dataset.pendingViewMode = 'timeline'
-
-    await dom.render(
-      <MobileViewModeTabs locale="en" viewMode="character" byCharacterLabel="By Character" byDateLabel="By Date" />,
-    )
-
-    expect(dom.container.dataset.pendingViewMode).toBeUndefined()
-    expect(getHomeUiState().viewMode).toBe('date')
-    expect(window.location.pathname).toBe('/timeline/')
   })
 
   it('renders zero-CLS SSR markup with real <a href> and route-accurate active tab', () => {

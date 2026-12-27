@@ -1,5 +1,6 @@
 import type { WebLocale } from '@config/locales'
 import { normalizeWebLocale } from '@config/locales'
+import { COMMISSION_LIST_ROOT_ID } from '@features/home/listing/listingContracts'
 import { homeUiStore } from '@features/home/store/homeUiStoreCore'
 import { buildHomeLocaleSwitchUrl, parseHomeLocation } from '@lib/navigation/homeLocation'
 import {
@@ -8,8 +9,6 @@ import {
 } from '@lib/navigation/homeNavigationTransaction'
 
 type ClientLocaleSwitchModule = typeof import('./clientLocaleSwitch')
-
-const COMMISSION_LIST_ROOT_ID = '--------Commissions--------'
 
 let cachedModule: ClientLocaleSwitchModule | null = null
 let pendingLoad: Promise<ClientLocaleSwitchModule> | null = null

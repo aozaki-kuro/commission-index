@@ -85,7 +85,6 @@ function CommissionImageBase({
         className="relative"
       >
         <div
-          data-i18n="listing.sourceImageNotFound"
           className="flex aspect-1280/525 items-center justify-center bg-gray-100 text-caption text-gray-600 dark:bg-gray-800 dark:text-gray-300"
         >
           {sourceImageNotFoundLabel}
