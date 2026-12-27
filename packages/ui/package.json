@@ -27,7 +27,10 @@
     "./switch": "./src/components/switch.tsx",
     "./tabs": "./src/components/tabs.tsx",
     "./textarea": "./src/components/textarea.tsx",
-    "./toast": "./src/components/toast.tsx"
+    "./toast": "./src/components/toast.tsx",
+    "./toggle": "./src/components/toggle.tsx",
+    "./toggle-group": "./src/components/toggle-group.tsx",
+    "./toolbar": "./src/components/toolbar.tsx"
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json"
