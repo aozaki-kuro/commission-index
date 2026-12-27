@@ -76,6 +76,7 @@ export interface HomeNavigationTransaction {
   ) => NavigationCommitEvent
   scheduleSearchQuery: (rawQuery: string) => void
   flushPendingSearchQuery: () => boolean
+  cancelPendingSearchQuery: () => boolean
   clearSearchQuery: () => NavigationCommitEvent
   hasPendingSearchQuery: () => boolean
   saveViewScrollY: (viewMode: CommissionViewMode, y: number, query?: string) => void
@@ -402,6 +403,13 @@ export function createHomeNavigationTransaction({
     return true
   }
 
+  const cancelPendingSearchQuery = (): boolean => {
+    if (pendingSearchTimer === null && pendingSearchQuery === null)
+      return false
+    cancelPendingSearchTimer()
+    return true
+  }
+
   const scheduleSearchQuery = (rawQuery: string) => {
     const resolvedWin = resolveWindow()
     if (pendingSearchTimer !== null) {
@@ -693,6 +701,7 @@ export function createHomeNavigationTransaction({
     commitViewSwitch,
     scheduleSearchQuery,
     flushPendingSearchQuery,
+    cancelPendingSearchQuery,
     clearSearchQuery,
     hasPendingSearchQuery: () => pendingSearchTimer !== null || pendingSearchQuery !== null,
     saveViewScrollY,

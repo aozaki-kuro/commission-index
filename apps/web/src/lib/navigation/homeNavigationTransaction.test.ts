@@ -148,6 +148,15 @@ describe('homeNavigationTransaction', () => {
     replaceSpy.mockClear()
     vi.advanceTimersByTime(500)
     expect(replaceSpy).not.toHaveBeenCalled()
+
+    // Cancelling a pending search query stops the debounce timer without writing history.
+    expect(tx.cancelPendingSearchQuery()).toBe(false)
+    tx.scheduleSearchQuery('transient')
+    expect(tx.hasPendingSearchQuery()).toBe(true)
+    expect(tx.cancelPendingSearchQuery()).toBe(true)
+    expect(tx.hasPendingSearchQuery()).toBe(false)
+    vi.advanceTimersByTime(500)
+    expect(replaceSpy).not.toHaveBeenCalled()
     tx.dispose()
   })
 
