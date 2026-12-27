@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Guidance for coding agents working in Commission Index (pnpm monorepo: Astro 7 public site, React 19 admin SPA, Cloudflare Worker admin API over remote D1/R2). Nested `AGENTS.md` files add per-directory rules; each directory's `CLAUDE.md` is `@AGENTS.md`.
+Guidance for coding agents working in Commission Index (pnpm monorepo: Astro 7 public site, React 19 admin SPA, Cloudflare Worker admin API over remote D1/R2). Nested `AGENTS.md` files add per-directory rules.
 
 > **Maintenance rule:** update this file, `docs/agent-reference.md`, or nested `AGENTS.md` in the same change when architecture, contracts, or non-obvious behavior change; update `docs/api-reference.md` and `docs/ai-agent-guide.md` on any `/api/admin/*` change. Record only durable mistake-preventing rules (no history narration or separate lessons/todo files).
 
