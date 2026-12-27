@@ -1,4 +1,6 @@
+import type { ComponentProps } from 'react'
 import { Field as FieldPrimitive } from '@base-ui/react/field'
+import { Fieldset as FieldsetPrimitive } from '@base-ui/react/fieldset'
 import { createContext, use } from 'react'
 import { cn, mergeClassName } from '../lib/cn'
 
@@ -7,6 +9,44 @@ const InsideFieldContext = createContext(false)
 const labelBaseClass
   = 'block text-caption font-medium text-gray-700 select-none group-data-[disabled]/field:opacity-50 dark:text-gray-300'
 const descriptionBaseClass = 'text-xs/4 text-gray-500 dark:text-gray-400'
+
+export function FieldGroup({ className, ...props }: ComponentProps<'div'>) {
+  return (
+    <div
+      data-slot="field-group"
+      className={cn('flex min-w-0 flex-col gap-4', className)}
+      {...props}
+    />
+  )
+}
+
+export function FieldSet({
+  className,
+  render = <fieldset />,
+  ...props
+}: FieldsetPrimitive.Root.Props) {
+  return (
+    <FieldsetPrimitive.Root
+      data-slot="fieldset"
+      render={render}
+      className={mergeClassName('flex min-w-0 flex-col gap-4 border-0 p-0', className)}
+      {...props}
+    />
+  )
+}
+
+export function FieldLegend({ className, ...props }: FieldsetPrimitive.Legend.Props) {
+  return (
+    <FieldsetPrimitive.Legend
+      data-slot="field-legend"
+      className={mergeClassName(
+        'text-sm font-semibold text-gray-900 dark:text-gray-100',
+        className,
+      )}
+      {...props}
+    />
+  )
+}
 
 export function Field({ className, children, ...props }: FieldPrimitive.Root.Props) {
   return (
@@ -72,6 +112,16 @@ export function FieldDescription({ className, ...props }: FieldPrimitive.Descrip
         ? undefined
         : style}
       {...descriptionProps}
+    />
+  )
+}
+
+export function FieldError({ className, ...props }: FieldPrimitive.Error.Props) {
+  return (
+    <FieldPrimitive.Error
+      data-slot="field-error"
+      className={mergeClassName('text-xs/4 text-red-600 dark:text-red-400', className)}
+      {...props}
     />
   )
 }

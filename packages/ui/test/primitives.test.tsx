@@ -3,14 +3,31 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { Button } from '../src/components/button'
+import { Button, buttonVariants } from '../src/components/button'
 import { Calendar } from '../src/components/calendar'
 import { Dialog, DialogContent, DialogTitle } from '../src/components/dialog'
-import { Field, FieldDescription, FieldLabel } from '../src/components/field'
+import {
+  Field,
+  FieldDescription,
+  FieldError,
+  FieldGroup,
+  FieldLabel,
+  FieldLegend,
+  FieldSet,
+} from '../src/components/field'
 import { Input } from '../src/components/input'
 import { Separator } from '../src/components/separator'
 import { Switch } from '../src/components/switch'
 import { ToastProvider, useToast } from '../src/components/toast'
+import { Toggle, toggleVariants } from '../src/components/toggle'
+import { ToggleGroup } from '../src/components/toggle-group'
+import {
+  Toolbar,
+  ToolbarButton,
+  ToolbarGroup,
+  ToolbarLink,
+  ToolbarSeparator,
+} from '../src/components/toolbar'
 
 function createDomHarness() {
   let container: HTMLDivElement | null = null
@@ -355,5 +372,151 @@ describe('core ui primitives', () => {
       }
     })
     expect(popup?.hasAttribute('data-starting-style')).toBe(false)
+  })
+
+  it('supports Button variant="unstyled" and size="none" without opinionated classes', async () => {
+    expect(buttonVariants({ variant: 'unstyled', size: 'none' })).toBe('')
+    expect(buttonVariants({ variant: 'default', size: 'none' })).not.toContain('h-9')
+    expect(buttonVariants({ variant: 'default', size: 'none' })).toContain('bg-gray-900')
+
+    await dom.render(
+      <Button
+        variant="unstyled"
+        size="none"
+        className={state => (state.disabled
+          ? 'raw-disabled'
+          : 'raw-btn')}
+      >
+        Raw action
+      </Button>,
+    )
+
+    const button = dom.container.querySelector<HTMLButtonElement>('[data-slot="button"]')!
+    expect(button.className).toBe('raw-btn')
+  })
+
+  it('renders Toggle and ToggleGroup with inherited variants, pressed state, and roving focus', async () => {
+    expect(toggleVariants({ variant: 'unstyled', size: 'sm' })).toBe('')
+    expect(toggleVariants({ variant: 'outline', size: 'none' })).not.toContain('h-9')
+    const allStyledToggleClasses = [
+      toggleVariants({ variant: 'segmented', size: 'default' }),
+      toggleVariants({ variant: 'segmented', size: 'sm' }),
+      toggleVariants({ variant: 'segmented', size: 'xs' }),
+      toggleVariants({ variant: 'ghost', size: 'default' }),
+      toggleVariants({ variant: 'ghost', size: 'sm' }),
+      toggleVariants({ variant: 'ghost', size: 'xs' }),
+      toggleVariants({ variant: 'outline', size: 'default' }),
+      toggleVariants({ variant: 'outline', size: 'sm' }),
+      toggleVariants({ variant: 'outline', size: 'xs' }),
+    ].join(' ')
+    expect(allStyledToggleClasses).not.toMatch(/\b(?:emerald|amber|red)-/)
+
+    const onValueChange = vi.fn()
+    await dom.render(
+      <div>
+        <ToggleGroup
+          variant="segmented"
+          size="sm"
+          defaultValue={['grid']}
+          onValueChange={value => onValueChange(value)}
+          aria-label="Layout"
+        >
+          <Toggle value="grid">Grid</Toggle>
+          <Toggle value="list">List</Toggle>
+        </ToggleGroup>
+        <ToggleGroup variant="plain" aria-label="Filters">
+          <Toggle value="chip" variant="unstyled" className="raw-chip">
+            Chip
+          </Toggle>
+        </ToggleGroup>
+      </div>,
+    )
+
+    const [segmentedGroup, plainGroup] = Array.from(
+      dom.container.querySelectorAll<HTMLElement>('[data-slot="toggle-group"]'),
+    )
+    const [gridToggle, listToggle] = Array.from(
+      segmentedGroup.querySelectorAll<HTMLButtonElement>('[data-slot="toggle"]'),
+    )
+    const chipToggle = plainGroup.querySelector<HTMLButtonElement>('[data-slot="toggle"]')!
+
+    expect(segmentedGroup.getAttribute('data-variant')).toBe('segmented')
+    expect(gridToggle.className).toContain('h-7')
+    expect(gridToggle.getAttribute('aria-pressed')).toBe('true')
+    expect(listToggle.getAttribute('aria-pressed')).toBe('false')
+    expect(chipToggle.className).toBe('raw-chip')
+
+    gridToggle.focus()
+    await act(async () => {
+      gridToggle.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+    })
+    expect(document.activeElement).toBe(listToggle)
+
+    await act(async () => {
+      listToggle.click()
+    })
+    expect(listToggle.getAttribute('aria-pressed')).toBe('true')
+    expect(gridToggle.getAttribute('aria-pressed')).toBe('false')
+    expect(onValueChange).toHaveBeenCalledExactlyOnceWith(['list'])
+  })
+
+  it('renders Toolbar primitives with opposite-orientation separator and roving focus', async () => {
+    await dom.render(
+      <Toolbar aria-label="Formatting" orientation="horizontal">
+        <ToolbarGroup>
+          <ToolbarButton type="button">Bold</ToolbarButton>
+          <ToolbarButton type="button">Italic</ToolbarButton>
+        </ToolbarGroup>
+        <ToolbarSeparator />
+        <ToolbarLink href="#help">Help</ToolbarLink>
+      </Toolbar>,
+    )
+
+    const toolbar = dom.container.querySelector<HTMLElement>('[data-slot="toolbar"]')!
+    const group = dom.container.querySelector<HTMLElement>('[data-slot="toolbar-group"]')!
+    const [boldBtn, italicBtn] = Array.from(
+      dom.container.querySelectorAll<HTMLButtonElement>('[data-slot="toolbar-button"]'),
+    )
+    const separator = dom.container.querySelector<HTMLElement>('[data-slot="toolbar-separator"]')!
+    const link = dom.container.querySelector<HTMLAnchorElement>('[data-slot="toolbar-link"]')!
+
+    expect(toolbar.getAttribute('role')).toBe('toolbar')
+    expect(group).not.toBeNull()
+    expect(separator.getAttribute('data-orientation')).toBe('vertical')
+    expect(link.getAttribute('href')).toBe('#help')
+
+    boldBtn.focus()
+    await act(async () => {
+      boldBtn.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+    })
+    expect(document.activeElement).toBe(italicBtn)
+  })
+
+  it('propagates disabled via FieldSet <fieldset> and renders FieldLegend, FieldGroup, and FieldError', async () => {
+    await dom.render(
+      <FieldSet disabled>
+        <FieldLegend>Visibility</FieldLegend>
+        <FieldGroup>
+          <Field invalid>
+            <FieldLabel>Title</FieldLabel>
+            <Input defaultValue="Draft" />
+            <FieldError match={true}>Title is required.</FieldError>
+          </Field>
+        </FieldGroup>
+      </FieldSet>,
+    )
+
+    const fieldset = dom.container.querySelector<HTMLFieldSetElement>('[data-slot="fieldset"]')!
+    const legend = dom.container.querySelector<HTMLElement>('[data-slot="field-legend"]')!
+    const group = dom.container.querySelector<HTMLElement>('[data-slot="field-group"]')!
+    const input = dom.container.querySelector<HTMLInputElement>('[data-slot="input"]')!
+    const error = dom.container.querySelector<HTMLElement>('[data-slot="field-error"]')!
+
+    expect(fieldset.tagName).toBe('FIELDSET')
+    expect(fieldset.disabled).toBe(true)
+    expect(fieldset.getAttribute('aria-labelledby')).toBe(legend.id)
+    expect(group).not.toBeNull()
+    expect(input.matches(':disabled')).toBe(true)
+    expect(error.textContent).toBe('Title is required.')
   })
 })
