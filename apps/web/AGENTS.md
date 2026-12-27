@@ -75,9 +75,12 @@ importing listing string constants only from `listing/listingConstants.ts` so `l
 lazy hydration chunk, avoiding fragmented `<link rel="modulepreload">` requests) into dedicated chunks and sets
 `build.inlineStylesheets: 'always'` to eliminate render-blocking CSS requests. `BaseLayout.astro` emits the per-view LCP `<link rel="preload" as="image" ... fetchpriority="high">`
 (resolved by `resolvePriorityImageFromCatalog` in `@lib/home/homePriorityImage` from `HomeDisplayCatalog` for `character` and `timeline` separately) immediately after
-`<meta name="viewport">`, and disables `<Font preload={false} />` (keeping `@font-face` `font-display: swap` + Astro's
-metric-adjusted fallback faces so Chromium's `FontPreloadManager` never holds cold-start first paint for 120–170ms and
-cold visits/dev never stay stuck on Arial/Courier New). `server/assetsPipelineAstro.ts` (`server/modulePreload.ts`)
+`<meta name="viewport">`, and disables `<Font preload={false} />` (keeping `@font-face` `font-display: swap`, Astro's
+metric-adjusted `Arial` / `Courier New` fallbacks, and Linux metric-adjusted `@font-face` fallbacks in `globals.css`
+listed before generic `sans-serif` / `ui-monospace` in `astro.config.ts` — keep `'sans-serif'` rather than `'system-ui'`
+as the trailing fallback because Astro's `system-ui` table omits weight `700` — so Chromium's `FontPreloadManager` never
+holds cold-start first paint for 120–170ms, cold visits/dev never stay stuck on fallback fonts, and headless Linux
+environments like PSI stay at ~0 CLS). `server/assetsPipelineAstro.ts` (`server/modulePreload.ts`)
 injects `<link rel="modulepreload">` tags at build time (`astro:build:done`) right after the early `<link rel="preload" as="image">` tag in `<head>` (falling back to before `</head>` when absent) only for external `/_astro/*.js` entry
 scripts and their static imports (never lazy `import(...)` / `__vite__mapDeps` chunks, so `vendor-react`, `vendor-ui`,
 `vendor-search`, full `homeLocale`, and list hydration never enter critical `<link rel="modulepreload">`).

@@ -118,12 +118,14 @@ export default defineConfig({
       cssVariable: '--font-ibm-plex-sans',
       weights: [400, 600, 700],
       styles: ['normal'],
+      fallbacks: ['IBM Plex Sans Linux Fallback', 'IBM Plex Sans DejaVu Fallback', 'sans-serif'],
     },
     {
       provider: fontProviders.local(),
       name: 'Berkeley Mono',
       cssVariable: '--font-berkeley-mono',
       fallbacks: [
+        'Berkeley Mono Linux Fallback',
         'ui-monospace',
         'SFMono-Regular',
         'Menlo',
