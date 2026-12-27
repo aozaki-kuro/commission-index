@@ -1,9 +1,7 @@
 import type { AdminAliasesData, AdminBootstrapData, AdminCommissionSearchRow, CommissionRow, HomeSuggestionAdminData } from '@commission-index/domain'
-import type { Locator, Page, Route, TestInfo } from '@playwright/test'
+import type { Locator, Page, Route } from '@playwright/test'
 import { Buffer } from 'node:buffer'
-import { expect, test } from '@playwright/test'
-
-export const ADMIN_PROJECT_NAME = 'admin'
+import { expect } from '@playwright/test'
 
 export async function createTestSourceImage(
   page: Page,
@@ -95,10 +93,6 @@ export async function rotateCropImage(page: Page, degrees: number) {
     { steps: 8 },
   )
   await page.mouse.up()
-}
-
-export function skipUnlessProject(testInfo: TestInfo, projectName: string) {
-  test.skip(testInfo.project.name !== projectName, `Runs only in the ${projectName} project.`)
 }
 
 export function getAdminPageContainer(page: Page) {
@@ -301,8 +295,6 @@ export interface MockAdminApiOptions {
   bootstrap?: AdminBootstrapData | (() => AdminBootstrapData)
   bootstrapGate?: () => Promise<void>
   buildInfoNow?: boolean
-  characterGate?: () => Promise<void>
-  commissions?: CommissionRow[] | (() => CommissionRow[])
   onRoute?: (route: Route, pathname: string, method: string) => Promise<boolean>
   rebuildGate?: () => Promise<void>
   suggestion?: HomeSuggestionAdminData | (() => HomeSuggestionAdminData)
@@ -398,7 +390,7 @@ export async function mockAdminApi(
       return
     }
     if (method === 'GET') {
-      const characterCommissions = /\/characters\/(\d+)\/commissions$/.exec(pathname)
+      const characterCommissions = /\/characters\/\d+\/commissions$/.exec(pathname)
       if (pathname.endsWith('/health')) {
         await route.fulfill({
           json: { status: 'ok', message: 'Fixture connection ready.' },
@@ -437,13 +429,8 @@ export async function mockAdminApi(
       }
       if (characterCommissions) {
         capture.characterRequests += 1
-        await options.characterGate?.()
-        const characterId = Number(characterCommissions[1])
-        const rows = resolveOption(options.commissions, fixtureCommissions)
         await route.fulfill({
-          json: {
-            commissions: rows.filter(row => row.characterId === characterId),
-          },
+          json: { commissions: [] },
         })
         return
       }

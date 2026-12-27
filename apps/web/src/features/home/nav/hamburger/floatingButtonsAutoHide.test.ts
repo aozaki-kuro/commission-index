@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { HAMBURGER_MENU_MOUNTED_CHANGE_EVENT, HAMBURGER_MENU_OPEN_CHANGE_EVENT } from '@features/home/events'
-import { getHomeUiState, homeUiStore } from '@features/home/store/homeUiStoreCore'
+import { homeUiStore } from '@features/home/store/homeUiStoreCore'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mountFloatingButtonsAutoHide } from './floatingButtonsAutoHide'
 
@@ -249,20 +249,23 @@ describe('floatingButtonsAutoHide', () => {
     dispose()
   })
 
-  it('syncs floatingSearchVisible into homeUiStore and avoids duplicate attachment on the same root', () => {
+  it('notifies onSearchVisibleChange and avoids duplicate attachment on the same root', () => {
     const hamburger = document.querySelector<HTMLElement>('[data-mobile-hamburger="true"]')!
-    const disposeFirst = mountFloatingButtonsAutoHide()
+    const visibilityUpdates: boolean[] = []
+    const disposeFirst = mountFloatingButtonsAutoHide({
+      onSearchVisibleChange: visible => visibilityUpdates.push(visible),
+    })
     const disposeDuplicate = mountFloatingButtonsAutoHide()
 
     expect(hamburger.hasAttribute('data-floating-search-visible')).toBe(true)
-    expect(getHomeUiState().floatingSearchVisible).toBe(true)
+    expect(visibilityUpdates.at(-1)).toBe(true)
 
     triggerTop = -40
     scrollY = 820
     window.dispatchEvent(new Event('scroll'))
     flushRaf()
     expect(hamburger.hasAttribute('data-floating-search-visible')).toBe(false)
-    expect(getHomeUiState().floatingSearchVisible).toBe(false)
+    expect(visibilityUpdates.at(-1)).toBe(false)
 
     // Disposing the duplicate no-op must not tear down the active listener.
     disposeDuplicate()

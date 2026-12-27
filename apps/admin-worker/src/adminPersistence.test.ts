@@ -8,6 +8,7 @@ import {
   createCommission,
   deleteCharacter,
   getCommissionSourceImageTarget,
+  queryBatch,
   saveCharacterAliasesBatch,
   saveCreatorAliasesBatch,
   saveHomeFeaturedSearchKeywords,
@@ -380,6 +381,21 @@ describe('admin persistence and D1 transactions', () => {
     await expect(createCommission(db, commissionInput({ commissionDate: '2025-3-2' }), meta)).rejects.toThrow('Commission date must use YYYY-MM-DD format.')
     await expect(createCommission(db, commissionInput({ workGroupId: 'new' }), meta)).rejects.toThrow('Work group and part number must be set together.')
     expect(database.prepare('SELECT COUNT(*) AS count FROM commissions').get()).toEqual({ count: 0 })
+
+    // queryBatch surfaces D1 statement failures instead of returning empty arrays.
+    const failingBatchDb = {
+      prepare: db.prepare,
+      async batch() {
+        return [
+          { success: true, results: [] },
+          { success: false, results: [] },
+        ]
+      },
+    }
+    await expect(queryBatch(failingBatchDb, [
+      { query: 'SELECT 1' },
+      { query: 'SELECT 2' },
+    ])).rejects.toThrow('D1 read operation failed.')
   })
 
   it('matches runtime source_images DDL to migrations and preserves 0005 public_id/group SQLite triggers', async () => {

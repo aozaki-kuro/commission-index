@@ -5,8 +5,17 @@ import {
   isArchivedCharactersVisible,
   requestArchivedCharactersVisibility,
 } from '@features/home/commission/archivedCharactersState'
+import {
+  COMMISSION_LIST_COMMITTED_EVENT,
+  COMMISSION_LIST_ROOT_ID,
+} from '@features/home/listing/listingContracts'
 import { homeUiStore } from '@features/home/store/homeUiStoreCore'
-import { getHashAnchorLifecycle } from '@lib/navigation/hashAnchor'
+import {
+  ACTIVE_VIEW_PANEL_SELECTOR,
+  escapeAttributeSelectorValue,
+  getHashAnchorLifecycle,
+  isEntryVisibleForAnchoring,
+} from '@lib/navigation/hashAnchor'
 import { parseHomeLocation } from '@lib/navigation/homeLocation'
 import {
   captureHomeScrollSnapshot,
@@ -68,16 +77,8 @@ const HOME_SCROLL_RESTORE_FAILSAFE_MS = 1500
 const PREPAINTED_REFINE_TOLERANCE_PX = 2
 const DEFAULT_COMMIT_FALLBACK_TIMEOUT_MS = 250
 const RELOAD_SEARCH_REALIGN_TIMEOUT_MS = 2500
-const COMMISSION_LIST_COMMITTED_EVENT = 'home:commission-list-committed'
-const COMMISSION_LIST_ROOT_ID = '--------Commissions--------'
-const ACTIVE_VIEW_PANEL_SELECTOR
-  = '[data-commission-view-panel][data-commission-view-active="true"]'
-const INACTIVE_VIEW_PANEL_SELECTOR
-  = '[data-commission-view-panel][data-commission-view-active="false"]'
-const ARCHIVED_COLLAPSED_SELECTOR = '[data-archived-sections-container="true"].hidden'
+const PERSIST_DEDUPE_WINDOW_MS = 500
 const MODIFIER_ONLY_KEYS = new Set(['Shift', 'Control', 'Alt', 'Meta'])
-const BACKSLASH_PATTERN = /\\/g
-const DOUBLE_QUOTE_PATTERN = /"/g
 
 type Cleanup = () => void
 
@@ -98,29 +99,13 @@ export interface MountHomeScrollRestoreOptions {
   doc?: Document
 }
 
-function escapeAttributeValue(value: string): string {
-  return value.replace(BACKSLASH_PATTERN, '\\\\').replace(DOUBLE_QUOTE_PATTERN, '\\"')
-}
-
 function isCommissionListHydrated(doc: Document): boolean {
   return doc.getElementById(COMMISSION_LIST_ROOT_ID)?.dataset.commissionListHydrated === 'true'
 }
 
-function isEntryVisibleForAnchoring(entry: HTMLElement): boolean {
-  if (entry.classList.contains('hidden'))
-    return false
-  if (entry.closest(INACTIVE_VIEW_PANEL_SELECTOR))
-    return false
-  if (entry.closest(ARCHIVED_COLLAPSED_SELECTOR))
-    return false
-  if (entry.closest('[data-character-section="true"].hidden'))
-    return false
-  return true
-}
-
 function findEntryByPublicId(publicId: string, doc: Document): HTMLElement | null {
   const root: ParentNode = doc.querySelector<HTMLElement>(ACTIVE_VIEW_PANEL_SELECTOR) ?? doc
-  const escaped = escapeAttributeValue(publicId)
+  const escaped = escapeAttributeSelectorValue(publicId)
   const target
     = root.querySelector<HTMLElement>(`[data-commission-public-id="${escaped}"]`)
       ?? root.querySelector<HTMLElement>(`[data-commission-search-key$="::${escaped}"]`)
@@ -899,10 +884,22 @@ export function mountHomeScrollRestore({
   coordinator.doc = doc
   coordinator.focusInitialSearch = deps.focusInitialSearch
 
+  let lastPersistKey = ''
+  let lastPersistAt = 0
+
   const persistNow = () => {
+    const now = Date.now()
+    const key = `${win.location.href}|${win.scrollX}|${win.scrollY}`
+    // Avoid scanning entries and writing storage/history twice when `beforeunload` fires right before `pagehide`.
+    if (key === lastPersistKey && now - lastPersistAt < PERSIST_DEDUPE_WINDOW_MS)
+      return
+    lastPersistKey = key
+    lastPersistAt = now
     persistScrollState(win, doc)
   }
   const onPageShow = (event: PageTransitionEvent) => {
+    lastPersistKey = ''
+    lastPersistAt = 0
     if (event.persisted) {
       // BFCache restore: never overwrite browser scroll; ensure shell is visible.
       revealRestoringShell(win)

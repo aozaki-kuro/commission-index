@@ -5,6 +5,7 @@ import type {
   Suggestion,
   SuggestionEntryLike,
 } from '@lib/search/index'
+import { getTimelineYearSectionId } from '@lib/home/listingDisplayModel'
 import {
   buildRelatedSuggestionTermsMap,
   collectSuggestions,
@@ -17,12 +18,6 @@ export { buildRelatedSuggestionTermsMap, computeFeaturedKeywordChips }
 export type { SearchSuggestionAliasGroup }
 
 export type SearchEntryStatus = 'active' | 'archived'
-
-export const TIMELINE_YEAR_SECTION_PREFIX = 'timeline-year-'
-
-export function getTimelineYearSectionId(yearKey: string): string {
-  return `${TIMELINE_YEAR_SECTION_PREFIX}${yearKey}`
-}
 
 export interface CommissionSearchEntrySource {
   readonly id: number
@@ -84,18 +79,6 @@ function getCachedEntries(externalEntries: readonly CommissionSearchEntrySource[
   return nextEntries
 }
 
-export function getEntrySectionIdForMode(
-  entry: Pick<Entry, 'sectionId' | 'yearKey'>,
-  mode: 'character' | 'timeline',
-): string | null {
-  if (mode === 'timeline') {
-    return entry.yearKey
-      ? getTimelineYearSectionId(entry.yearKey)
-      : null
-  }
-  return entry.sectionId || null
-}
-
 export function createEmptySearchIndex(): SearchIndex {
   return {
     entries: [],
@@ -151,15 +134,6 @@ export function buildSearchIndex(externalEntries?: readonly CommissionSearchEntr
 
   searchIndexCache.set(entries, index)
   return index
-}
-
-export function withHydratedSearchFuse(index: SearchIndex, fuse: SearchIndex['fuse']): SearchIndex {
-  if (index.fuse === fuse)
-    return index
-  return {
-    ...index,
-    fuse,
-  }
 }
 
 export function deriveSearchProjection({
@@ -226,38 +200,6 @@ export function deriveSearchProjection({
   return {
     matchedPublicIds,
     visibleSectionIds,
-    visibleEntriesCount,
-    visibleMatchedCount,
-    hiddenArchivedMatchedCount,
-  }
-}
-
-export function getDisplayMetrics({
-  searchIndex,
-  matchedIds,
-  hasQuery,
-  mode,
-  archivedVisible,
-}: {
-  searchIndex: SearchIndex
-  matchedIds: ReadonlySet<number>
-  hasQuery: boolean
-  mode: 'character' | 'timeline'
-  archivedVisible: boolean
-}) {
-  const {
-    visibleEntriesCount,
-    visibleMatchedCount,
-    hiddenArchivedMatchedCount,
-  } = deriveSearchProjection({
-    searchIndex,
-    matchedIds,
-    hasQuery,
-    mode,
-    archivedVisible,
-  })
-
-  return {
     visibleEntriesCount,
     visibleMatchedCount,
     hiddenArchivedMatchedCount,

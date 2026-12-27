@@ -1,6 +1,7 @@
 import type { CommissionRow } from '@commission-index/domain'
 import { Skeleton } from '@commission-index/ui/skeleton'
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
+import { focusOutlineClass } from '../../lib/cn'
 import {
   formatCommissionPublicId,
   getCommissionAccessibleLabel,
@@ -24,48 +25,66 @@ interface CommissionThumbnailGridProps {
   commissions: CommissionRow[]
   selectedCommissionId: number | null
   onSelect: (commission: CommissionRow) => void
-  isExpanded: boolean
 }
 
-// Do not render an image or its src while collapsed or far from the viewport.
+// One shared IntersectionObserver for all thumbnail cards (avoids creating O(N) observers on /edit).
+let sharedNearViewportObserver: IntersectionObserver | null = null
+const nearViewportCallbacks = new WeakMap<Element, () => void>()
+
+function getNearViewportObserver() {
+  if (typeof IntersectionObserver === 'undefined') {
+    return null
+  }
+  sharedNearViewportObserver ??= new IntersectionObserver((entries, observer) => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) {
+        continue
+      }
+      const callback = nearViewportCallbacks.get(entry.target)
+      nearViewportCallbacks.delete(entry.target)
+      observer.unobserve(entry.target)
+      callback?.()
+    }
+  }, { rootMargin: thumbnailViewportMargin })
+  return sharedNearViewportObserver
+}
+
+// Do not render an image or its src while far from the viewport.
 // Environments without IntersectionObserver fall back to native lazy loading.
-function useNearViewport<T extends HTMLElement>(isEnabled: boolean) {
+function useNearViewport<T extends HTMLElement>() {
   const ref = useRef<T | null>(null)
   const [isNear, setIsNear] = useState(() => typeof IntersectionObserver === 'undefined')
 
   useEffect(() => {
+    if (isNear) {
+      return
+    }
     const node = ref.current
-    if (!isEnabled || !node || typeof IntersectionObserver === 'undefined') {
+    const observer = getNearViewportObserver()
+    if (!node || !observer) {
       return
     }
 
-    const observer = new IntersectionObserver((entries) => {
-      if (entries.some(entry => entry.isIntersecting)) {
-        setIsNear(true)
-        observer.disconnect()
-      }
-    }, { rootMargin: thumbnailViewportMargin })
-
+    nearViewportCallbacks.set(node, () => setIsNear(true))
     observer.observe(node)
-    return () => observer.disconnect()
-  }, [isEnabled])
+    return () => {
+      nearViewportCallbacks.delete(node)
+      observer.unobserve(node)
+    }
+  }, [isNear])
 
   return [ref, isNear] as const
 }
 
-/** Lazy source-image box shared by the thumbnail grid and search results. */
-export function CommissionThumbnail({
+function CommissionThumbnail({
   commissionId,
   alt,
-  isEnabled,
   className = '',
   retryKey,
   sourceImageHash,
 }: {
   commissionId: number
   alt: string
-  /** Gates fetching entirely (e.g. while the owning section is collapsed). */
-  isEnabled: boolean
   className?: string
   /** A new value lets a failed placeholder try again; a healthy image is left alone. */
   retryKey?: unknown
@@ -73,7 +92,7 @@ export function CommissionThumbnail({
 }) {
   const [errorSrc, setErrorSrc] = useState<string | null>(null)
   const imageSrc = useMemo(() => getCommissionSourceImageUrl(commissionId, 0, sourceImageHash), [commissionId, sourceImageHash])
-  const [cardRef, isNearViewport] = useNearViewport<HTMLDivElement>(isEnabled)
+  const [cardRef, isNearViewport] = useNearViewport<HTMLDivElement>()
 
   const [imageVersion, setImageVersion] = useState(() => readPreviewImageVersion(commissionId))
 
@@ -94,7 +113,7 @@ export function CommissionThumbnail({
       setRetriedSrc(null)
     }
   }
-  const shouldRenderImage = isEnabled && isNearViewport && errorSrc !== imageSrc
+  const shouldRenderImage = isNearViewport && errorSrc !== imageSrc
   const handleImageError = () => {
     if (retriedSrc !== previewSrc) {
       setRetriedSrc(previewSrc)
@@ -147,20 +166,13 @@ const ThumbnailCard = memo(({
   commission,
   isSelected,
   onSelect,
-  isExpanded,
 }: {
   commission: CommissionRow
   isSelected: boolean
   onSelect: (commission: CommissionRow) => void
-  isExpanded: boolean
 }) => {
   const displayLabel = getCommissionTitle(commission)
   const accessibleLabel = getCommissionAccessibleLabel(commission)
-  const hasBeenExpandedRef = useRef(isExpanded)
-  if (isExpanded) {
-    hasBeenExpandedRef.current = true
-  }
-  const hasBeenExpanded = hasBeenExpandedRef.current
   // No automatic loop: a failed thumbnail retries only on user activation or when its row is refreshed.
   const [activationCount, setActivationCount] = useState(0)
   const retryKey = useMemo(() => ({ activationCount, commission }), [activationCount, commission])
@@ -177,8 +189,7 @@ const ThumbnailCard = memo(({
       title={`Public ID: ${commission.publicId}`}
       className={`
         group min-w-0 overflow-hidden rounded-lg border text-left transition
-        focus-visible:outline-2 focus-visible:outline-offset-2
-        focus-visible:outline-gray-500 dark:focus-visible:outline-gray-400
+        ${focusOutlineClass}
         ${isSelected
       ? `
             border-blue-500 shadow-[0_0_0_1px_var(--color-blue-500)]
@@ -192,7 +203,6 @@ const ThumbnailCard = memo(({
       <CommissionThumbnail
         commissionId={commission.id}
         alt={`Source image for ${accessibleLabel}`}
-        isEnabled={hasBeenExpanded}
         retryKey={retryKey}
         sourceImageHash={commission.sourceImageHash}
       />
@@ -253,7 +263,6 @@ export const CommissionThumbnailGrid = memo(({
   commissions,
   selectedCommissionId,
   onSelect,
-  isExpanded,
 }: CommissionThumbnailGridProps) => {
   if (commissions.length === 0) {
     return (
@@ -275,7 +284,6 @@ export const CommissionThumbnailGrid = memo(({
           commission={commission}
           isSelected={selectedCommissionId === commission.id}
           onSelect={onSelect}
-          isExpanded={isExpanded}
         />
       ))}
     </div>

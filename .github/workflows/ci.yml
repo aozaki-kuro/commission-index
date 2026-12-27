@@ -83,6 +83,11 @@ jobs:
         env:
           FACT_SOURCE_DIR: generated-fixture
         run: pnpm -C apps/web run build
+      - name: Verify web dist invariants
+        if: github.event_name == 'pull_request'
+        env:
+          FACT_SOURCE_DIR: generated-fixture
+        run: pnpm run verify:dist
       # The repo is public and GitHub resolves a commit SHA to it, so the site must never carry one.
       - name: Check web output for commit SHAs
         if: github.event_name == 'pull_request'

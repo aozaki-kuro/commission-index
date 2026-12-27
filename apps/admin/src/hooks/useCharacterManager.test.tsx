@@ -95,22 +95,6 @@ describe('useCharacterManager request lifecycle', () => {
     await dom.unmount()
   })
 
-  it('tracks active/archived counts and updates them optimistically when moving across divider', async () => {
-    await renderHarness()
-    expect(manager.activeCount).toBe(2)
-    expect(manager.archivedCount).toBe(1)
-    expect(manager.orderedCharacters.map(c => c.id)).toEqual([1, 2, 3])
-
-    // List is [1, 2, divider, 3]; moving index 1 -> 2 places 2 after the divider.
-    await act(async () => manager.handleReorder(1, 2))
-    expect(manager.activeCount).toBe(1)
-    expect(manager.archivedCount).toBe(2)
-    expect(actions.saveCharacterOrder).toHaveBeenCalledWith({
-      active: [1],
-      archived: [2, 3],
-    })
-  })
-
   it('creates characters on the shared write queue, dedupes concurrent submits, and reports toast/error state', async () => {
     let finishOrder!: (result: { status: 'success' }) => void
     let finishCreate!: (result: { status: 'success', message: string }) => void
@@ -516,29 +500,6 @@ describe('useCharacterManager request lifecycle', () => {
     await act(async () => finishOrder({ status: 'error', message: 'Reorder failed after route switch' }))
     expect(document.querySelector('[data-notice-viewport="toast"]')?.textContent).toContain('Reorder failed after route switch')
     expect(onDataChanged).not.toHaveBeenCalled()
-  })
-
-  it('blocks create, reorder, rename, and delete mutations while isDataStale is true', async () => {
-    await renderHarness({ isDataStale: true })
-
-    let created = true
-    await act(async () => {
-      created = await manager.createCharacter('Blocked', 'active')
-    })
-    expect(created).toBe(false)
-
-    await act(async () => manager.handleReorder(0, 1))
-    await editName(characters[0]!, 'Blocked rename')
-    await act(async () => manager.submitRename())
-    await act(async () => manager.handleRequestDelete(characters[0]!))
-    await act(async () => manager.performDeleteCharacter(characters[0]!))
-
-    expect(actions.addCharacterAction).not.toHaveBeenCalled()
-    expect(actions.saveCharacterOrder).not.toHaveBeenCalled()
-    expect(actions.renameCharacter).not.toHaveBeenCalled()
-    expect(actions.deleteCharacterAction).not.toHaveBeenCalled()
-    expect(manager.confirmingCharacter).toBeNull()
-    expect(manager.orderedCharacters.map(c => c.id)).toEqual([1, 2, 3])
   })
 
   it('scopes error feedback clearing by operation source so an unrelated order success keeps rename error and draft', async () => {

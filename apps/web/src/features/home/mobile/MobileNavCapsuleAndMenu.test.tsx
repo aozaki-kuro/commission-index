@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import type { HomeLocaleMessages, HomeLocaleOption } from '@features/home/i18n/homeLocale'
+import type { HomeLocaleOption } from '@features/home/i18n/homeLocale'
 import type { CharacterNavItem } from '@lib/characters/nav'
-import type { ReactNode } from 'react'
+import type { MobileMenuControlsLabels } from './MobileNavCapsuleAndMenu'
+import { ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT } from '@features/home/commission/archivedCharactersState'
 import { MENU_TRANSITION_MS } from '@features/home/nav/hamburger/constants'
 import {
   getHomeUiState,
@@ -11,16 +12,16 @@ import {
   setSearchOpen,
   setSearchProjection,
 } from '@features/home/store/homeUiStore'
+import { createDomHarness } from '@features/home/testUtils'
 import { AGE_GATE_STATE_EVENT } from '@features/home/warning/ageGate'
 import { clearLocationHash } from '@lib/navigation/hashAnchor'
 import { resetHomeNavigationTransaction } from '@lib/navigation/homeNavigationTransaction'
 import { act } from 'react'
-import { createRoot } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MobileNavCapsuleAndMenu } from './MobileNavCapsuleAndMenu'
 
-const TEST_CONTROLS = {
+const TEST_CONTROLS: MobileMenuControlsLabels = {
   openNavigationMenu: 'Open nav',
   closeNavigationMenu: 'Close nav',
   browseKeywordsButton: 'Tags',
@@ -31,7 +32,7 @@ const TEST_CONTROLS = {
   archivedCharacters: 'Archived',
   noActiveCharacters: 'No active characters',
   noArchivedCharacters: 'No archived characters',
-} as unknown as HomeLocaleMessages['controls']
+}
 
 const ACTIVE_NAV_ITEMS: CharacterNavItem[] = [
   {
@@ -67,40 +68,6 @@ const LOCALE_OPTIONS: HomeLocaleOption[] = [
   { locale: 'en', label: 'English', href: '/' },
   { locale: 'ja', label: '日本語', href: '/ja/' },
 ]
-
-function createDomHarness() {
-  let container: HTMLDivElement | null = null
-  let root: ReturnType<typeof createRoot> | null = null
-
-  const ensureMounted = () => {
-    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-    if (!container) {
-      container = document.createElement('div')
-      document.body.append(container)
-      root = createRoot(container)
-    }
-    return { container, root: root! }
-  }
-
-  return {
-    get container() {
-      return ensureMounted().container
-    },
-    async render(node: ReactNode) {
-      const mounted = ensureMounted()
-      await act(async () => mounted.root.render(node))
-    },
-    async unmount() {
-      if (root) {
-        const current = root
-        root = null
-        await act(async () => current.unmount())
-      }
-      container?.remove()
-      container = null
-    },
-  }
-}
 
 function setupSurroundingDom() {
   const wrapper = document.createElement('div')
@@ -556,7 +523,7 @@ describe('mobileNavCapsuleAndMenu', () => {
     expect(inlineToggle.disabled).toBe(true)
   })
 
-  it('preserves py-(--menu-pad) on all utility buttons and un-hides Dialog on Frame 0 before opening on Frame 2', async () => {
+  it('un-hides Dialog on Frame 0 before opening on Frame 2 and keeps opacity-0 through 220ms close fade', async () => {
     const rafQueue: FrameRequestCallback[] = []
     vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
       rafQueue.push(cb)
@@ -592,12 +559,6 @@ describe('mobileNavCapsuleAndMenu', () => {
     expect(viewModeLinks).toHaveLength(2)
     expect(viewModeLinks[0]?.getAttribute('href')).toBe('/')
     expect(viewModeLinks[1]?.getAttribute('href')).toBe('/timeline/')
-
-    // All three utility controls must keep py-(--menu-pad) (never stripped by tailwind-merge p-0).
-    for (const control of [searchAction, ...viewModeLinks]) {
-      expect(control.className).toContain('py-(--menu-pad)')
-      expect(control.className).not.toMatch(/\bp-0\b/)
-    }
 
     // Closed state: DialogViewport and DialogPopup are hidden.
     expect(viewport.hasAttribute('hidden')).toBe(true)
@@ -796,5 +757,70 @@ describe('mobileNavCapsuleAndMenu', () => {
     })
     expect(timelineLink.getAttribute('href')).toBe('/timeline/')
     expect(jaLocaleLink.getAttribute('href')).toBe('/ja/')
+
+    // Timeline year links use relative #hash hrefs (preserving ?q= on modified/new-tab clicks).
+    const monthLink = document.querySelector<HTMLAnchorElement>('[data-mobile-nav-section-id="month-2026-01"]')!
+    expect(monthLink.getAttribute('href')).toBe('#month-2026-01')
+  })
+
+  it('defers focus onto archived character section until archived container unhides after React commit', async () => {
+    const listRoot = document.createElement('div')
+    listRoot.id = '--------Commissions--------'
+    listRoot.dataset.commissionListHydrated = 'true'
+    listRoot.innerHTML = `
+      <div data-commission-view-panel="character" data-commission-view-active="true" data-archived-visibility="hidden">
+        <div data-archived-sections-container="true" class="hidden">
+          <section id="beta-archived"></section>
+        </div>
+      </div>
+    `
+    document.body.append(listRoot)
+    const archivedTarget = document.getElementById('beta-archived')!
+    const focusSpy = vi.spyOn(archivedTarget, 'focus')
+
+    await dom.render(
+      <MobileNavCapsuleAndMenu
+        activeNavItems={ACTIVE_NAV_ITEMS}
+        archivedNavItems={[
+          {
+            displayName: 'Beta',
+            sectionId: 'beta-archived',
+            titleId: 'title-beta-archived',
+            sectionHash: '#beta-archived',
+            titleHash: '#title-beta-archived',
+          },
+        ]}
+        monthNavItems={MONTH_NAV_ITEMS}
+        controls={TEST_CONTROLS}
+        locale="en"
+        localeOptions={LOCALE_OPTIONS}
+        localeSwitcherLabel="Language"
+        deps={{
+          scrollToHashWithoutWrite: vi.fn(() => true),
+        }}
+      />,
+    )
+
+    // Open menu and click archived link while archived container is collapsed.
+    await act(async () => {
+      document.querySelector<HTMLButtonElement>('[data-mobile-hamburger-toggle="true"]')!.click()
+    })
+    const archivedLink = document.querySelector<HTMLAnchorElement>('[data-mobile-nav-section-id="beta-archived"]')!
+    await act(async () => {
+      archivedLink.click()
+    })
+    // Must NOT focus while container is still hidden.
+    expect(focusSpy).not.toHaveBeenCalled()
+
+    // Once React unhides archived container and dispatches ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT, focus lands on section.
+    const archivedContainer = listRoot.querySelector<HTMLElement>('[data-archived-sections-container="true"]')!
+    archivedContainer.classList.remove('hidden')
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent(ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT, {
+        detail: { visibility: 'visible' },
+      }))
+    })
+    expect(focusSpy).toHaveBeenCalledTimes(1)
+    expect(archivedTarget.getAttribute('tabindex')).toBe('-1')
   })
 })

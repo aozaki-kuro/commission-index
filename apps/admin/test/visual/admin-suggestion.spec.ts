@@ -1,8 +1,7 @@
 import { expect, test } from '@playwright/test'
-import { ADMIN_PROJECT_NAME, mockAdminApi, prepareStablePage, skipUnlessProject } from './helpers'
+import { mockAdminApi, prepareStablePage } from './helpers'
 
-test('featured keyword editor stays visually stable', async ({ page }, testInfo) => {
-  skipUnlessProject(testInfo, ADMIN_PROJECT_NAME)
+test('featured keyword editor stays visually stable', async ({ page }) => {
   await mockAdminApi(page)
   await page.goto('/suggestion')
   await page.locator('form').waitFor()

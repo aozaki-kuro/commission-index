@@ -1,7 +1,7 @@
 import type { ComponentProps, KeyboardEvent } from 'react'
 import { IconChevronLeft, IconChevronRight } from '@tabler/icons-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { cn } from '../lib/cn'
+import { cn, focusOutlineClass } from '../lib/cn'
 import { Button } from './button'
 
 const WEEKDAY_LABELS_MONDAY = [
@@ -233,9 +233,12 @@ export function Calendar({
       return
     }
     lastHandledFocusSeqRef.current = focusRequest.seq
-    rootRef.current
-      ?.querySelector<HTMLButtonElement>(`[data-calendar-date="${focusRequest.date}"]`)
-      ?.focus()
+    const targetButton = rootRef.current?.querySelector<HTMLButtonElement>(
+      `[data-calendar-date="${focusRequest.date}"]`,
+    )
+    if (targetButton && !targetButton.disabled) {
+      targetButton.focus()
+    }
   }, [focusRequest])
 
   const updateVisibleMonth = (nextMonth: Date) => {
@@ -244,6 +247,47 @@ export function Calendar({
       setUncontrolledMonth(normalized)
     }
     onMonthChange?.(normalized)
+  }
+
+  const isDateDisabled = (date: Date) => disabledDate?.(formatIsoDate(date)) ?? false
+
+  const findNextEnabledDateByStep = (start: Date, stepDays: number, maxSteps = 366): Date | null => {
+    let candidate = start
+    for (let step = 0; step < maxSteps; step += 1) {
+      if (!isDateDisabled(candidate)) {
+        return candidate
+      }
+      candidate = addDays(candidate, stepDays)
+    }
+    return null
+  }
+
+  const findNearestEnabledInMonth = (targetDate: Date): Date | null => {
+    const monthStart = getMonthStart(targetDate)
+    const year = monthStart.getUTCFullYear()
+    const monthIndex = monthStart.getUTCMonth()
+    const daysInMonth = new Date(Date.UTC(year, monthIndex + 1, 0)).getUTCDate()
+    const anchorDay = targetDate.getUTCDate()
+
+    for (let offset = 0; offset < daysInMonth; offset += 1) {
+      const before = anchorDay - offset
+      if (before >= 1) {
+        const candidate = new Date(Date.UTC(year, monthIndex, before))
+        if (!isDateDisabled(candidate)) {
+          return candidate
+        }
+      }
+      if (offset > 0) {
+        const after = anchorDay + offset
+        if (after <= daysInMonth) {
+          const candidate = new Date(Date.UTC(year, monthIndex, after))
+          if (!isDateDisabled(candidate)) {
+            return candidate
+          }
+        }
+      }
+    }
+    return null
   }
 
   const moveFocusToDate = (targetDate: Date) => {
@@ -259,47 +303,52 @@ export function Calendar({
     let nextDate: Date | null = null
 
     if (event.key === 'ArrowLeft') {
-      nextDate = addDays(date, -1)
+      nextDate = findNextEnabledDateByStep(addDays(date, -1), -1)
     }
     else if (event.key === 'ArrowRight') {
-      nextDate = addDays(date, 1)
+      nextDate = findNextEnabledDateByStep(addDays(date, 1), 1)
     }
     else if (event.key === 'ArrowUp') {
-      nextDate = addDays(date, -7)
+      nextDate = findNextEnabledDateByStep(addDays(date, -7), -7)
     }
     else if (event.key === 'ArrowDown') {
-      nextDate = addDays(date, 7)
+      nextDate = findNextEnabledDateByStep(addDays(date, 7), 7)
     }
     else if (event.key === 'Home') {
       const dayOfWeek = weekStartsOn === 1
         ? (date.getUTCDay() + 6) % 7
         : date.getUTCDay()
-      nextDate = addDays(date, -dayOfWeek)
+      const rowStart = addDays(date, -dayOfWeek)
+      nextDate = findNextEnabledDateByStep(rowStart, 1, dayOfWeek + 1)
     }
     else if (event.key === 'End') {
       const dayOfWeek = weekStartsOn === 1
         ? (date.getUTCDay() + 6) % 7
         : date.getUTCDay()
-      nextDate = addDays(date, 6 - dayOfWeek)
+      const rowEnd = addDays(date, 6 - dayOfWeek)
+      nextDate = findNextEnabledDateByStep(rowEnd, -1, 7 - dayOfWeek)
     }
-    else if (event.key === 'PageUp') {
-      const monthDelta = event.shiftKey
-        ? -12
-        : -1
-      nextDate = addMonthsClamped(date, monthDelta)
+    else if (event.key === 'PageUp' || event.key === 'PageDown') {
+      const monthDelta = event.key === 'PageUp'
+        ? (event.shiftKey
+            ? -12
+            : -1)
+        : (event.shiftKey
+            ? 12
+            : 1)
+      const targetMonthDate = addMonthsClamped(date, monthDelta)
+      nextDate = isDateDisabled(targetMonthDate)
+        ? findNearestEnabledInMonth(targetMonthDate)
+        : targetMonthDate
     }
-    else if (event.key === 'PageDown') {
-      const monthDelta = event.shiftKey
-        ? 12
-        : 1
-      nextDate = addMonthsClamped(date, monthDelta)
-    }
-
-    if (!nextDate) {
+    else {
       return
     }
 
     event.preventDefault()
+    if (!nextDate) {
+      return
+    }
     moveFocusToDate(nextDate)
   }
 
@@ -427,7 +476,7 @@ export function Calendar({
                     onKeyDown={event => handleDayKeyDown(event, date)}
                     className={cn(
                       'flex h-9 w-full max-w-9 items-center justify-center rounded-full text-sm tabular-nums transition-[background-color,color] pointer-coarse:min-h-11 pointer-coarse:max-w-11',
-                      'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gray-500 dark:focus-visible:outline-gray-400',
+                      focusOutlineClass,
                       'disabled:pointer-events-none disabled:opacity-40',
                       isCurrentMonth
                         ? 'text-gray-800 dark:text-gray-100'

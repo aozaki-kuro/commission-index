@@ -12,6 +12,31 @@ const reuseExistingServer = !process.env.CI
 const fixtureEnv = 'FACT_SOURCE_DIR=generated-fixture'
 const offlineVisual = process.env.VISUAL_OFFLINE === '1'
 
+function parseRequestedProjects(argv: string[]): Set<string> {
+  const requested = new Set<string>()
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i]
+    if (arg === '--project' && argv[i + 1]) {
+      requested.add(argv[i + 1])
+      i += 1
+    }
+    else if (arg.startsWith('--project=')) {
+      const value = arg.slice('--project='.length)
+      if (value) {
+        requested.add(value)
+      }
+    }
+  }
+  return requested
+}
+
+const requestedProjects = parseRequestedProjects(process.argv.slice(2))
+const needsWebServer = offlineVisual
+  || requestedProjects.size === 0
+  || requestedProjects.has('web')
+const needsAdminServer = !offlineVisual
+  && (requestedProjects.size === 0 || requestedProjects.has('admin'))
+
 const webProject = {
   name: 'web',
   testDir: resolve(rootDir, 'apps/web/test/visual'),
@@ -76,7 +101,12 @@ export default defineConfig({
   projects: offlineVisual
     ? [webProject]
     : [webProject, adminProject],
-  webServer: offlineVisual
-    ? [webServer]
-    : [webServer, ...adminServers],
+  webServer: [
+    ...(needsWebServer
+      ? [webServer]
+      : []),
+    ...(needsAdminServer
+      ? adminServers
+      : []),
+  ],
 })

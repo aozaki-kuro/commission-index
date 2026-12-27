@@ -30,7 +30,11 @@ export function AdminInternalLink({
       className={className}
       onMouseEnter={() => preloadAdminRouteChunk(href)}
       onFocus={() => preloadAdminRouteChunk(href)}
-      onPointerDown={() => preloadAdminRoute(href)}
+      onPointerDown={(event) => {
+        if (event.button === 0) {
+          preloadAdminRoute(href)
+        }
+      }}
       onClick={handleClick}
     >
       {children}

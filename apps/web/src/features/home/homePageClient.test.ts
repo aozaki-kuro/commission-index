@@ -20,9 +20,6 @@ function createMockMounts() {
     order.push(name)
     return () => cleanups.push(name)
   })
-  const deferredMounts = {
-    mountFloatingButtonsAutoHide: make('floatingHide'),
-  }
   const restoreHistoryScrollSnapshot = vi.fn(() => vi.fn())
   const loadCommissionListHydration = vi.fn(async ({ disposeImageFadeIn }: { disposeImageFadeIn: () => void, signal: AbortSignal }) => {
     order.push('listHydration')
@@ -48,8 +45,6 @@ function createMockMounts() {
       restoreHistoryScrollSnapshot,
       loadCommissionListHydration,
       retryCommissionListHydration,
-      ...deferredMounts,
-      deferredMounts,
     },
   }
 }
@@ -68,17 +63,15 @@ describe('mountHomePageClient', () => {
     resetHomeNavigationTransaction()
   })
 
-  it('mounts critical modules in order and loads deferred + list hydration once when scheduled', async () => {
+  it('mounts critical modules in order and loads list hydration once when scheduled', async () => {
     document.body.innerHTML = '<div id="--------Commissions--------" data-catalog-version="v1"></div>'
     const { order, cleanups, deps } = createMockMounts()
     let runDeferred: (() => void) | null = null
     const cancelDeferred = vi.fn()
-    const loadDeferredMounts = vi.fn(async () => deps.deferredMounts)
 
     const cleanup = mountHomePageClient({
       deps: {
         ...deps,
-        loadDeferredMounts,
         scheduleDeferredMount: (task) => {
           runDeferred = task
           return cancelDeferred
@@ -91,38 +84,32 @@ describe('mountHomePageClient', () => {
       'scrollRestore',
       'imageFadeIn',
     ])
-    expect(loadDeferredMounts).not.toHaveBeenCalled()
     expect(deps.loadCommissionListHydration).not.toHaveBeenCalled()
 
     runDeferred!()
     await vi.waitFor(() => {
-      expect(order).toContain('floatingHide')
       expect(order).toContain('listHydration')
     })
-    expect(loadDeferredMounts).toHaveBeenCalledOnce()
     expect(deps.loadCommissionListHydration).toHaveBeenCalledOnce()
     // Vanilla imageFadeIn listener was disposed right on React takeover.
     expect(cleanups).toContain('imageFadeIn')
 
     cleanup()
-    expect(cleanups).toContain('floatingHide')
     expect(cleanups).toContain('listHydration')
     expect(cleanups).toContain('hashTarget')
   })
 
-  it('triggers deferred loading and list hydration immediately on early interaction inside home triggers', async () => {
+  it('triggers list hydration immediately on early interaction inside home triggers', async () => {
     document.body.innerHTML = `
       <div id="home-controls"><button id="btn">Click</button></div>
       <div id="--------Commissions--------" data-catalog-version="v1"></div>
     `
     const { order, deps } = createMockMounts()
     const cancelDeferred = vi.fn()
-    const loadDeferredMounts = vi.fn(async () => deps.deferredMounts)
 
     const cleanup = mountHomePageClient({
       deps: {
         ...deps,
-        loadDeferredMounts,
         scheduleDeferredMount: () => cancelDeferred,
       },
     })
@@ -130,7 +117,6 @@ describe('mountHomePageClient', () => {
     document.getElementById('btn')!.dispatchEvent(new Event('pointerdown', { bubbles: true }))
     expect(cancelDeferred).toHaveBeenCalledOnce()
     await vi.waitFor(() => {
-      expect(order).toContain('floatingHide')
       expect(order).toContain('listHydration')
     })
     cleanup()
@@ -155,7 +141,6 @@ describe('mountHomePageClient', () => {
     const cleanup = mountHomePageClient({
       deps: {
         ...deps,
-        loadDeferredMounts: vi.fn(async () => deps.deferredMounts),
         scheduleDeferredMount: () => () => {},
       },
     })
@@ -184,7 +169,6 @@ describe('mountHomePageClient', () => {
       deps: {
         ...deps,
         restoreScrollPosition: restoreScrollSpy,
-        loadDeferredMounts: vi.fn(async () => deps.deferredMounts),
         scheduleDeferredMount: () => () => {},
       },
     })
@@ -282,7 +266,6 @@ describe('mountHomePageClient', () => {
     const cleanup = mountHomePageClient({
       deps: {
         ...deps,
-        loadDeferredMounts: vi.fn(async () => deps.deferredMounts),
         loadCommissionListHydration: vi.fn(({ signal }) => {
           signals.push(signal)
           return firstAttempt.promise
@@ -341,7 +324,6 @@ describe('mountHomePageClient', () => {
     const cleanup = mountHomePageClient({
       deps: {
         ...deps,
-        loadDeferredMounts: vi.fn(async () => deps.deferredMounts),
         loadCommissionListHydration,
         retryCommissionListHydration,
         scheduleDeferredMount: (task) => {
@@ -396,7 +378,6 @@ describe('mountHomePageClient', () => {
     const cleanup1 = mountHomePageClient({
       deps: {
         ...deps,
-        loadDeferredMounts: vi.fn(async () => deps.deferredMounts),
         loadCommissionListHydration: vi.fn(({ signal }) => {
           capturedSignal = signal
           return pendingHydration.promise
@@ -422,7 +403,6 @@ describe('mountHomePageClient', () => {
     const cleanup2 = mountHomePageClient({
       deps: {
         ...deps,
-        loadDeferredMounts: vi.fn(async () => deps.deferredMounts),
         loadCommissionListHydration: vi.fn(async () => {
           throw new Error('chunk load failed')
         }),
@@ -444,13 +424,15 @@ describe('mountHomePageClient', () => {
   })
 
   it('queues early inline hamburger clicks and skips idle delay when pre-mount pendingOpen is already set', async () => {
-    document.body.innerHTML = '<button id="inline-menu" data-mobile-hamburger-inline-toggle="true" type="button">Menu</button>'
+    document.body.innerHTML = `
+      <button id="inline-menu" data-mobile-hamburger-inline-toggle="true" type="button">Menu</button>
+      <div id="--------Commissions--------" data-catalog-version="v1"></div>
+    `
     const first = createMockMounts()
     const cancelDeferred = vi.fn()
     const cleanupFirst = mountHomePageClient({
       deps: {
         ...first.deps,
-        loadDeferredMounts: vi.fn(async () => first.deps.deferredMounts),
         scheduleDeferredMount: () => cancelDeferred,
       },
     })
@@ -460,7 +442,7 @@ describe('mountHomePageClient', () => {
     expect(inlineMenu.dataset.pendingOpen).toBe('true')
     expect(cancelDeferred).toHaveBeenCalledOnce()
     await vi.waitFor(() => {
-      expect(first.order).toContain('floatingHide')
+      expect(first.order).toContain('listHydration')
     })
     cleanupFirst()
 
@@ -471,42 +453,13 @@ describe('mountHomePageClient', () => {
     const cleanupSecond = mountHomePageClient({
       deps: {
         ...second.deps,
-        loadDeferredMounts: vi.fn(async () => second.deps.deferredMounts),
         scheduleDeferredMount,
       },
     })
     expect(scheduleDeferredMount).not.toHaveBeenCalled()
     await vi.waitFor(() => {
-      expect(second.order).toContain('floatingHide')
+      expect(second.order).toContain('listHydration')
     })
     cleanupSecond()
-  })
-
-  it('ignores late deferred chunk resolution after cleanup', async () => {
-    const { order, deps } = createMockMounts()
-    const deferredLoad = createDeferred<typeof deps.deferredMounts>()
-    let runDeferred: (() => void) | null = null
-
-    const cleanup = mountHomePageClient({
-      deps: {
-        ...deps,
-        loadDeferredMounts: () => deferredLoad.promise,
-        scheduleDeferredMount: (task) => {
-          runDeferred = task
-          return () => {}
-        },
-      },
-    })
-
-    runDeferred!()
-    cleanup()
-    deferredLoad.resolve(deps.deferredMounts)
-    await Promise.resolve()
-
-    expect(order).toEqual([
-      'hashTarget',
-      'scrollRestore',
-      'imageFadeIn',
-    ])
   })
 })

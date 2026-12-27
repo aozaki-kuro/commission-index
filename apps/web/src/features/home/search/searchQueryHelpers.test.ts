@@ -1,17 +1,16 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
-  buildSearchUrl,
   extractActivePositiveTerms,
   formatBrowseChipQuery,
   isAppleDesktopPlatform,
   isEditableElement,
   isFocusableVisible,
+  isImeComposingKeyEvent,
   resolveOperatorBadge,
   shouldUseTapLikeFocus,
   stripWrappingQuotes,
   toggleBrowseChipInQuery,
-  writeSearchQueryToAddress,
 } from './searchQueryHelpers'
 
 describe('searchQueryHelpers', () => {
@@ -206,34 +205,11 @@ describe('searchQueryHelpers', () => {
     })
   })
 
-  describe('buildSearchUrl & writeSearchQueryToAddress', () => {
-    it('adds, updates, and removes ?q= while preserving other params and hash', () => {
-      expect(buildSearchUrl('Summer', 'https://crystallize.cc/?view=timeline#alpha')).toBe(
-        'https://crystallize.cc/?view=timeline&q=Summer#alpha',
-      )
-      expect(buildSearchUrl('   ', 'https://crystallize.cc/?view=timeline&q=Summer#alpha')).toBe(
-        'https://crystallize.cc/?view=timeline#alpha',
-      )
-    })
-
-    it('uses replaceState preserving existing history.state and skips unchanged queries', () => {
-      const clientRouterState = { index: 2, scrollX: 0, scrollY: 420 }
-      window.history.replaceState(clientRouterState, '', '/?view=timeline#alpha')
-      const replaceSpy = vi.spyOn(window.history, 'replaceState')
-
-      writeSearchQueryToAddress('Summer', window)
-      expect(replaceSpy).toHaveBeenCalledTimes(1)
-      expect(replaceSpy).toHaveBeenCalledWith(clientRouterState, '', '/?view=timeline&q=Summer#alpha')
-      expect(window.location.search).toBe('?view=timeline&q=Summer')
-
-      // Writing the exact same query is a no-op.
-      writeSearchQueryToAddress('Summer', window)
-      expect(replaceSpy).toHaveBeenCalledTimes(1)
-
-      // Clearing removes ?q= while keeping view=timeline and hash.
-      writeSearchQueryToAddress('', window)
-      expect(replaceSpy).toHaveBeenCalledTimes(2)
-      expect(replaceSpy).toHaveBeenLastCalledWith(clientRouterState, '', '/?view=timeline#alpha')
+  describe('isImeComposingKeyEvent', () => {
+    it('detects both standard isComposing and WebKit keyCode 229 IME commits', () => {
+      expect(isImeComposingKeyEvent({ isComposing: true, keyCode: 13 } as KeyboardEvent)).toBe(true)
+      expect(isImeComposingKeyEvent({ isComposing: false, keyCode: 229 } as KeyboardEvent)).toBe(true)
+      expect(isImeComposingKeyEvent({ isComposing: false, keyCode: 13 } as KeyboardEvent)).toBe(false)
     })
   })
 })

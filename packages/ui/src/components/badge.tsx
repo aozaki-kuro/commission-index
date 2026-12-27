@@ -2,12 +2,12 @@ import type { VariantProps } from 'class-variance-authority'
 import { mergeProps } from '@base-ui/react/merge-props'
 import { useRender } from '@base-ui/react/use-render'
 import { cva } from 'class-variance-authority'
-import { cn } from '../lib/cn'
+import { cn, focusOutlineClass } from '../lib/cn'
 
 export const badgeVariants = cva(
   [
     'inline-flex shrink-0 items-center justify-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-medium whitespace-nowrap transition-[background-color,border-color,color]',
-    'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gray-500 dark:focus-visible:outline-gray-400',
+    focusOutlineClass,
     '[&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*="size-"])]:size-3',
   ],
   {

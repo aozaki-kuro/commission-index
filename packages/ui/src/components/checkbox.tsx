@@ -1,16 +1,6 @@
 import { Checkbox as CheckboxPrimitive } from '@base-ui/react/checkbox'
 import { IconCheck, IconMinus } from '@tabler/icons-react'
-import { cn } from '../lib/cn'
-
-function mergeClassName<State>(
-  base: string,
-  className: string | ((state: State) => string | undefined) | undefined,
-): string | ((state: State) => string) {
-  if (typeof className === 'function') {
-    return (state: State) => cn(base, className(state))
-  }
-  return cn(base, className)
-}
+import { focusOutlineClass, mergeClassName } from '../lib/cn'
 
 export type CheckboxProps = CheckboxPrimitive.Root.Props
 
@@ -25,9 +15,8 @@ export function Checkbox({
         [
           'group/checkbox inline-flex size-4 shrink-0 items-center justify-center rounded-[4px] transition-colors select-none',
           'pointer-coarse:size-11 pointer-coarse:rounded-lg',
-          'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gray-500',
+          focusOutlineClass,
           'disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50',
-          'dark:focus-visible:outline-gray-400',
         ].join(' '),
         className,
       )}

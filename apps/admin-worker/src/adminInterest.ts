@@ -1,4 +1,4 @@
-import { CANONICAL_UUID_PATTERN } from '../../../packages/domain/src/index'
+import { CANONICAL_UUID_PATTERN } from '@commission-index/domain'
 
 const RYBBIT_ORIGIN = 'https://sight.aozaki.cc'
 const RYBBIT_SITE_ID = 3

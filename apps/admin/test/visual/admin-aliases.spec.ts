@@ -1,14 +1,11 @@
 import { test } from '@playwright/test'
 import {
-  ADMIN_PROJECT_NAME,
   expectUnionToMatchSnapshot,
   mockAdminApi,
   prepareStablePage,
-  skipUnlessProject,
 } from './helpers'
 
-test('aliases dashboard stays visually stable', async ({ page }, testInfo) => {
-  skipUnlessProject(testInfo, ADMIN_PROJECT_NAME)
+test('aliases dashboard stays visually stable', async ({ page }) => {
   await mockAdminApi(page)
   await page.goto('/aliases')
   await page.getByRole('heading', { level: 1, name: 'Aliases' }).waitFor()

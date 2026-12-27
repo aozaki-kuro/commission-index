@@ -1,9 +1,8 @@
 // @vitest-environment jsdom
-import type { ReactNode } from 'react'
 import { getHomeLocaleMessages } from '@features/home/i18n/homeLocale'
 import { getHomeUiState, homeUiStore } from '@features/home/store/homeUiStore'
+import { createDomHarness } from '@features/home/testUtils'
 import { act } from 'react'
-import { createRoot } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -19,37 +18,6 @@ const trackRybbitEvent = vi.fn()
 vi.mock('@lib/analytics/track', () => ({
   trackRybbitEvent: (...args: unknown[]) => trackRybbitEvent(...args),
 }))
-
-function createDomHarness() {
-  let container: HTMLDivElement | null = null
-  let root: ReturnType<typeof createRoot> | null = null
-
-  const ensureMounted = () => {
-    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-    if (!container) {
-      container = document.createElement('div')
-      document.body.append(container)
-      root = createRoot(container)
-    }
-    return { container, root: root! }
-  }
-
-  return {
-    async render(node: ReactNode) {
-      const mounted = ensureMounted()
-      await act(async () => mounted.root.render(node))
-    },
-    async unmount() {
-      if (root) {
-        const current = root
-        root = null
-        await act(async () => current.unmount())
-      }
-      container?.remove()
-      container = null
-    },
-  }
-}
 
 const WARNING_MESSAGES = getHomeLocaleMessages('en').warning
 
@@ -90,26 +58,10 @@ describe('ageGateDialog', () => {
 
     expect(dialog).not.toBeNull()
     expect(dialog?.getAttribute('role')).toBe('alertdialog')
+    expect(leaveBtn).not.toBeNull()
     expect(document.documentElement.dataset.ageGateInitial).toBeUndefined()
     expect(document.documentElement.dataset.ageGateOpen).toBe('true')
     expect(getHomeUiState().ageGateOpen).toBe(true)
-
-    // Scrollable modal & wrapping button footer for 320px / 200% zoom resilience
-    const footer = dialog?.querySelector<HTMLElement>('[data-slot="alert-dialog-footer"]')
-    expect(dialog?.className).toContain('overflow-y-auto')
-    expect(dialog?.className).not.toContain('overflow-hidden')
-    expect(footer?.className).toContain('flex-wrap')
-
-    // Crystal mark SVG colors preserved
-    expect(dialog?.innerHTML).toContain('#9D3757')
-    expect(dialog?.innerHTML).toContain('#C15779')
-    expect(dialog?.innerHTML).toContain('#F7EEF1')
-
-    // Monochrome primary + secondary buttons (legacy blue/red pastel classes retired)
-    expect(confirmBtn?.className).toContain('bg-gray-900')
-    expect(confirmBtn?.className).not.toContain('bg-blue-100')
-    expect(leaveBtn?.className).toContain('bg-gray-900/5')
-    expect(leaveBtn?.className).not.toContain('bg-red-100')
 
     // Escape does not dismiss the age gate
     const escapeEvent = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })

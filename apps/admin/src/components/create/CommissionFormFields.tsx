@@ -27,7 +27,7 @@ import {
 import { Switch } from '@commission-index/ui/switch'
 import { Textarea } from '@commission-index/ui/textarea'
 import { IconCalendar } from '@tabler/icons-react'
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { getDefaultPartNumber } from '../../lib/commissionWorkGroups'
 
 // Mirrors the worker rule so the error shows before submit; the worker stays authoritative.
@@ -138,9 +138,21 @@ export function CommissionDateField({
   onChange,
 }: ControlledTextFieldProps) {
   const dateInputRef = useRef<HTMLInputElement>(null)
+  const previousValueRef = useRef(value)
+
+  // Keep customValidity in sync when value changes programmatically (e.g. filename date auto-fill),
+  // without pre-validating an untouched initial value on mount.
+  useEffect(() => {
+    if (previousValueRef.current === value) {
+      return
+    }
+    previousValueRef.current = value
+    dateInputRef.current?.setCustomValidity(getCommissionDateValidityMessage(value))
+  }, [value])
 
   const handleDateInput = (event: ChangeEvent<HTMLInputElement>) => {
     const nextValue = event.target.value
+    previousValueRef.current = nextValue
     event.target.setCustomValidity(getCommissionDateValidityMessage(nextValue))
     onChange(nextValue)
   }

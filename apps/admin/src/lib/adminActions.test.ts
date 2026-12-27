@@ -132,13 +132,18 @@ describe('commission admin actions and API boundary', () => {
     await expect(fetchAdminJsonWithRetry('/api/admin/suggestion', { preferPreloaded: false })).resolves.toEqual({ ok: true })
     expect(fetchMock).toHaveBeenCalledTimes(2)
 
+    // Non-429 4xx responses fail fast without retrying 4x.
+    fetchMock.mockResolvedValueOnce(new Response('Forbidden', { status: 403 }))
+    await expect(fetchAdminJsonWithRetry('/api/admin/forbidden')).rejects.toThrow('Failed to load /api/admin/forbidden: 403')
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+
     preloadAdminAnalytics('/api/admin/interest')
     await expect(fetchAdminInterest({ preferPreloaded: true })).resolves.toEqual({
       since: '2026-10-31',
       counts: { a: 1 },
     })
-    expect(fetchMock).toHaveBeenCalledTimes(3)
-    expect(fetchMock.mock.calls[2]![1]).not.toHaveProperty('cache')
+    expect(fetchMock).toHaveBeenCalledTimes(4)
+    expect(fetchMock.mock.calls[3]![1]).not.toHaveProperty('cache')
 
     fetchMock
       .mockResolvedValueOnce(new Response(JSON.stringify({ message: 'upstream error' }), { status: 502 }))
@@ -152,9 +157,9 @@ describe('commission admin actions and API boundary', () => {
       since: '2026-10-31',
       counts: { a: 2 },
     })
-    expect(fetchMock).toHaveBeenCalledTimes(5)
-    expect(fetchMock.mock.calls[3]![1]).toMatchObject({ cache: 'no-store' })
+    expect(fetchMock).toHaveBeenCalledTimes(6)
     expect(fetchMock.mock.calls[4]![1]).toMatchObject({ cache: 'no-store' })
+    expect(fetchMock.mock.calls[5]![1]).toMatchObject({ cache: 'no-store' })
   })
 
   it('waits for bootstrap to settle via onPartial before rejecting when another overview feed fails first', async () => {

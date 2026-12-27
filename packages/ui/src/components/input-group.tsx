@@ -1,9 +1,7 @@
 import type { ComponentProps } from 'react'
 import type { InputProps } from './input'
-import type { TextareaProps } from './textarea'
 import { cn } from '../lib/cn'
 import { Input } from './input'
-import { Textarea } from './textarea'
 
 export type InputGroupProps = ComponentProps<'div'>
 
@@ -32,21 +30,6 @@ export function InputGroupInput({ className, ...props }: InputGroupInputProps) {
       data-slot="input-group-control"
       className={cn(
         'h-auto min-h-0 flex-1 rounded-lg border-0 bg-transparent py-1 shadow-none pointer-coarse:min-h-0 focus-visible:outline-0 focus-visible:outline-hidden disabled:opacity-100 dark:bg-transparent',
-        className,
-      )}
-      {...props}
-    />
-  )
-}
-
-export type InputGroupTextareaProps = TextareaProps
-
-export function InputGroupTextarea({ className, ...props }: InputGroupTextareaProps) {
-  return (
-    <Textarea
-      data-slot="input-group-control"
-      className={cn(
-        'h-auto flex-1 rounded-lg border-0 bg-transparent shadow-none pointer-coarse:min-h-20 focus-visible:outline-0 focus-visible:outline-hidden disabled:opacity-100 dark:bg-transparent',
         className,
       )}
       {...props}

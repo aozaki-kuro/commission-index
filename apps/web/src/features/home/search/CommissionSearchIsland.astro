@@ -46,23 +46,26 @@ const {
     return
 
   const keywordList = document.getElementById('search-keyword-list')
+  const htmlDataset = document.documentElement.dataset
   const queueOpen = (detail) => {
     if (root.dataset.searchHydrated === 'true')
       return
-    root.dataset.pendingOpen = JSON.stringify(detail || {})
+    htmlDataset.searchPendingOpen = JSON.stringify(detail || {})
   }
 
   keywordList?.addEventListener('click', (event) => {
-    if (root.dataset.searchHydrated === 'true')
+    if (root.dataset.searchHydrated === 'true' || htmlDataset.ageGateOpen === 'true')
       return
     const chip = event.target instanceof Element
       ? event.target.closest('[data-keyword]')
       : null
     if (chip instanceof HTMLElement && chip.dataset.keyword)
-      keywordList.dataset.pendingKeyword = chip.dataset.keyword
+      htmlDataset.searchPendingKeyword = chip.dataset.keyword
   })
 
   root.querySelector('#search-browse-trigger')?.addEventListener('click', () => {
+    if (document.documentElement.dataset.ageGateOpen === 'true')
+      return
     queueOpen({ toggle: false })
   })
 
@@ -71,6 +74,8 @@ const {
       document.removeEventListener('click', onEarlyDocClick)
       return
     }
+    if (document.documentElement.dataset.ageGateOpen === 'true')
+      return
     const trigger = event.target instanceof Element
       ? event.target.closest('[data-mobile-keyword-trigger="true"]')
       : null

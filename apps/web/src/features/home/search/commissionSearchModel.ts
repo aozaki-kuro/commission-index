@@ -1,7 +1,7 @@
 import type { CommissionViewMode } from '@features/home/commission/viewModeState'
-import type { SuggestionViewModel } from '@features/home/search/commissionSearchDropdownRenderer'
 import type {
   CommissionSearchEntrySource,
+  Entry,
   SearchIndex,
   SearchSuggestionAliasGroup,
 } from '@features/home/search/commissionSearchIndex'
@@ -25,6 +25,15 @@ import {
   resolveSuggestionContextMatchedIds,
 } from '@lib/search/index'
 
+export const LOAD_ARCHIVED_COMMAND_VALUE = '__load-archived__'
+
+export interface SuggestionViewModel {
+  term: string
+  matchCountLabel: string
+  sourcesLabel: string
+  relatedTerms: string[]
+}
+
 // ==================== URL query snapshot ====================
 
 export function getUrlQuerySnapshot(): string {
@@ -47,6 +56,27 @@ const PLAIN_ASCII_INDEXED_TERM_PATTERN = /^[a-z0-9_]+$/
 const DATE_INDEX_TOKEN_PATTERN = /^date_ym?_\d{4}(?:_\d{2})?$/
 const NUMERIC_DATE_QUERY_PATTERN = /^(\d{4})(?:[./-](\d{1,2}))?$/
 const suggestionSourceLabelsCache = new WeakMap<SearchControls, Record<SuggestionSource, string>>()
+const relatedSuggestionTermsCache = new WeakMap<
+  Entry[],
+  WeakMap<SearchSuggestionAliasGroup[], Map<string, string[]>>
+>()
+
+function getCachedRelatedSuggestionTermsMap(
+  entries: Entry[],
+  aliasGroups: SearchSuggestionAliasGroup[],
+): Map<string, string[]> {
+  let byAliasGroups = relatedSuggestionTermsCache.get(entries)
+  if (!byAliasGroups) {
+    byAliasGroups = new WeakMap()
+    relatedSuggestionTermsCache.set(entries, byAliasGroups)
+  }
+  const cached = byAliasGroups.get(aliasGroups)
+  if (cached)
+    return cached
+  const computed = buildRelatedSuggestionTermsMap(entries, aliasGroups)
+  byAliasGroups.set(aliasGroups, computed)
+  return computed
+}
 
 function toDateIndexTokenIfApplicable(rawTerm: string): string | null {
   if (DATE_INDEX_TOKEN_PATTERN.test(rawTerm))
@@ -369,7 +399,7 @@ export function computeSearchModel(input: SearchModelInput): SearchModelOutput {
   const suggestionSourceLabels = getSuggestionSourceLabels(controls)
   const hasSuggestionResults = filteredSuggestions.length > 0
   const relatedSuggestionTermsMap = hasSuggestionResults
-    ? buildRelatedSuggestionTermsMap(resolvedIndex.entries, suggestionAliasGroups)
+    ? getCachedRelatedSuggestionTermsMap(resolvedIndex.entries, suggestionAliasGroups)
     : EMPTY_RELATED_SUGGESTION_TERMS_MAP
 
   const suggestionViewModels: SuggestionViewModel[] = filteredSuggestions.map(suggestion => ({

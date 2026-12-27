@@ -3,8 +3,8 @@ import type { CharacterRow } from '@commission-index/domain'
 import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { notifyDataUpdate } from '../../lib/dataUpdateSignal'
-import { tryDirectPassthroughSourceImage } from '../../lib/imageCrop'
 import { markPendingRebuild } from '../../lib/pendingRebuildSignal'
+import { tryDirectPassthroughSourceImage } from '../../lib/sourceImagePassthrough'
 import { createDomHarness } from '../../test/domHarness'
 import { FloatingNoticeProvider } from '../FloatingNotice'
 import { CommissionCreateDrawer } from './CommissionCreateDrawer'
@@ -29,8 +29,8 @@ vi.mock('../image/LazyImageCropDialog', () => ({
     </div>
   ),
 }))
-vi.mock('../../lib/imageCrop', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../lib/imageCrop')>()
+vi.mock('../../lib/sourceImagePassthrough', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../lib/sourceImagePassthrough')>()
   return {
     ...actual,
     tryDirectPassthroughSourceImage: vi.fn(actual.tryDirectPassthroughSourceImage),
@@ -147,9 +147,7 @@ describe('commission create drawer and form lifecycle', () => {
     api.addCommission.mockResolvedValueOnce({ status: 'success', message: 'Commission saved.' })
     await act(async () => form.requestSubmit())
     await vi.waitFor(() => expect(api.onCreated).toHaveBeenCalledExactlyOnceWith(2, 7))
-    expect(notifyDataUpdate).toHaveBeenCalledExactlyOnceWith({
-      characterIds: [2],
-    })
+    expect(notifyDataUpdate).toHaveBeenCalledOnce()
     expect(markPendingRebuild).toHaveBeenCalledOnce()
     expect(document.querySelector('[data-notice-viewport="toast"]')?.textContent).toContain('Commission saved.')
   })

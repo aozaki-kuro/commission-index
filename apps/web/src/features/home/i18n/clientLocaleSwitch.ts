@@ -2,6 +2,7 @@ import type { WebLocale } from '@config/locales'
 import type { CommissionViewMode } from '@lib/navigation/homeLocation'
 import type { HomeLocaleMessages } from './homeLocale'
 import { SiteMeta } from '@config/siteMeta'
+import { COMMISSION_LIST_ROOT_ID } from '@features/home/listing/listingContracts'
 import { homeUiStore, toCommissionViewMode } from '@features/home/store/homeUiStoreCore'
 import { getHomeRoutePathname, parseHomeLocation } from '@lib/navigation/homeLocation'
 import { getHomeLocaleMessages, getHomePageTitle } from './homeLocale'
@@ -77,7 +78,7 @@ function updateDocumentHeadMetadata(
   doc.documentElement.lang = messages.lang
   doc.title = pageTitle
 
-  const listRoot = doc.getElementById('--------Commissions--------')
+  const listRoot = doc.getElementById(COMMISSION_LIST_ROOT_ID)
   if (listRoot) {
     listRoot.dataset.titleCharacter = characterTitle
     listRoot.dataset.titleTimeline = timelineTitle

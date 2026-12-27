@@ -40,16 +40,8 @@ export function jumpToCommissionSearch({
 
   if (focusMode !== 'none') {
     // Omit explicit focusInput so desktop auto-focuses while mobile/touch keeps the chip wall unobstructed.
-    const handled = openCommissionSearchPanel()
-    if (handled)
+    if (openCommissionSearchPanel())
       return
-
-    const popover = document.getElementById('search-browse-popover')
-    if (popover && typeof popover.showPopover === 'function') {
-      if (!popover.matches(':popover-open'))
-        popover.showPopover()
-      return
-    }
   }
 
   const reducedMotion = typeof window !== 'undefined' && prefersReducedMotion(window)

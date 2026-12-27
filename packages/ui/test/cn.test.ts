@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { cn } from '../src/lib/cn'
+import { cn, mergeClassName } from '../src/lib/cn'
 
 describe('cn', () => {
   it('keeps custom text-caption font-size when merging text colors', () => {
@@ -21,5 +21,20 @@ describe('cn', () => {
     const isCompact = false
     expect(cn('px-2', 'px-4')).toBe('px-4')
     expect(cn('h-9', isCompact && 'h-8', undefined, null, ['px-2', 'px-4'])).toBe('h-9 px-4')
+  })
+
+  it('composes both static strings and Base UI state-callback className functions', () => {
+    expect(mergeClassName('px-2 text-sm', 'px-4')).toBe('text-sm px-4')
+    const mergedFn = mergeClassName<{ active: boolean }>(
+      'px-2 text-sm',
+      state => (state.active
+        ? 'px-4 font-semibold'
+        : undefined),
+    )
+    expect(typeof mergedFn).toBe('function')
+    if (typeof mergedFn === 'function') {
+      expect(mergedFn({ active: true })).toBe('text-sm px-4 font-semibold')
+      expect(mergedFn({ active: false })).toBe('px-2 text-sm')
+    }
   })
 })

@@ -4,8 +4,7 @@ import { resolve } from 'node:path'
 import {
   ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT,
 } from '@features/home/commission/archivedCharactersState'
-import { replaceCommissionViewModeInAddress } from '@features/home/commission/viewModeState'
-import { HAMBURGER_MENU_OPEN_CHANGE_EVENT } from '@features/home/events'
+import { COMMISSION_VIEW_MODE_CHANGE_EVENT, HAMBURGER_MENU_OPEN_CHANGE_EVENT } from '@features/home/events'
 import { getHomeLocaleMessages } from '@features/home/i18n/homeLocale'
 import { AGE_GATE_STATE_EVENT } from '@features/home/warning/ageGate'
 import { createElement } from 'react'
@@ -22,7 +21,6 @@ import {
   resetTransientHomeOverlays,
   setAgeGateOpen,
   setArchivedVisible,
-  setFloatingSearchVisible,
   setHomeLocale,
   setHomeUiServerSnapshot,
   setHomeViewMode,
@@ -100,7 +98,6 @@ describe('homeUiStore', () => {
       searchOpen: false,
       mobileMenuOpen: false,
       ageGateOpen: false,
-      floatingSearchVisible: false,
       matchedPublicIds: null,
       visibleSectionIds: null,
       hasActiveSearch: false,
@@ -122,7 +119,6 @@ describe('homeUiStore', () => {
     setSearchOpen(true)
     setMobileMenuOpen(true)
     setAgeGateOpen(true)
-    setFloatingSearchVisible(true)
     setSearchIndexStatus('ready')
     setListHydrationStatus('loading')
     setListHydrationStatus('ready')
@@ -146,7 +142,6 @@ describe('homeUiStore', () => {
       searchOpen: true,
       mobileMenuOpen: true,
       ageGateOpen: true,
-      floatingSearchVisible: true,
       matchedPublicIds: matchedIds,
       visibleSectionIds: sectionIds,
       hasActiveSearch: true,
@@ -154,7 +149,7 @@ describe('homeUiStore', () => {
       listHydrationStatus: 'ready',
       hiddenArchivedMatchedCount: 2,
     })
-    expect(snapshots).toHaveLength(12)
+    expect(snapshots).toHaveLength(11)
 
     // Equivalent Sets must not notify subscribers or replace Set references.
     setSearchProjection({
@@ -166,7 +161,7 @@ describe('homeUiStore', () => {
     expect(getHomeUiState()).toBe(afterProjection)
     expect(getHomeUiState().matchedPublicIds).toBe(matchedIds)
     expect(getHomeUiState().visibleSectionIds).toBe(sectionIds)
-    expect(snapshots).toHaveLength(12)
+    expect(snapshots).toHaveLength(11)
 
     clearSearchProjection()
     expect(getHomeUiState()).toMatchObject({
@@ -186,7 +181,6 @@ describe('homeUiStore', () => {
       searchOpen: false,
       mobileMenuOpen: false,
       ageGateOpen: false,
-      floatingSearchVisible: true,
       matchedPublicIds: null,
       visibleSectionIds: null,
       hasActiveSearch: false,
@@ -303,7 +297,8 @@ describe('homeUiStore', () => {
     window.dispatchEvent(new PopStateEvent('popstate'))
     expect(getHomeUiState().viewMode).toBe('date')
 
-    replaceCommissionViewModeInAddress(window, 'character')
+    window.history.replaceState(null, '', '/ja/')
+    window.dispatchEvent(new Event(COMMISSION_VIEW_MODE_CHANGE_EVENT))
     expect(getHomeUiState().viewMode).toBe('character')
 
     window.dispatchEvent(new CustomEvent(ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT, {

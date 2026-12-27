@@ -136,6 +136,105 @@ test.describe('desktop deep links and sidebar', () => {
     await expect(characterPanel(page)).toHaveAttribute('data-archived-visibility', 'hidden')
     await expect(title.first()).toBeHidden()
   })
+
+  test('preserves early pre-hydration clicks during slow catalog loading without hydration errors', async ({ page }) => {
+    const pageErrors: string[] = []
+    const consoleErrors: string[] = []
+    const hydrationWarnings: string[] = []
+    const hydrationWarningPattern = /hydration|did not match|recoverable error|suppresshydrationwarning/i
+
+    page.on('pageerror', error => pageErrors.push(error.message))
+    page.on('console', (message) => {
+      const text = message.text()
+      if (message.type() === 'error')
+        consoleErrors.push(text)
+      if ((message.type() === 'error' || message.type() === 'warning') && hydrationWarningPattern.test(text))
+        hydrationWarnings.push(text)
+    })
+
+    let releaseCatalog!: () => void
+    const catalogGate = new Promise<void>((resolve) => {
+      releaseCatalog = resolve
+    })
+    let catalogRequestSeen!: () => void
+    const catalogRequested = new Promise<void>((resolve) => {
+      catalogRequestSeen = resolve
+    })
+
+    await page.route('**/catalog/home-display-catalog.*.json', async (route) => {
+      catalogRequestSeen()
+      await catalogGate
+      await route.continue()
+    })
+
+    await page.goto('/', { waitUntil: 'domcontentloaded' })
+    await expectFixtureData(page)
+    await catalogRequested
+
+    const root = page.locator('#--------Commissions--------')
+    await expect(root).not.toHaveAttribute('data-commission-list-hydrated', 'true')
+
+    // Exercise an unrecorded interest button and the archived expand trigger before catalog hydration resolves.
+    const earlyInterestButton = page.locator('button[data-commission-interest-key]:not([disabled]):visible').first()
+    await expect(earlyInterestButton).toBeVisible()
+    const earlyInterestKey = await earlyInterestButton.getAttribute('data-commission-interest-key')
+    expect(earlyInterestKey).toBeTruthy()
+    await earlyInterestButton.click()
+
+    await expandArchived(page)
+
+    releaseCatalog()
+    await expect(root).toHaveAttribute('data-commission-list-hydrated', 'true')
+    await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+
+    await expect(characterPanel(page)).toHaveAttribute('data-archived-visibility', 'visible')
+    const hydratedInterestButton = page.locator(`button[data-commission-interest-key="${earlyInterestKey}"]`).first()
+    await expect(hydratedInterestButton).toHaveAttribute('aria-pressed', 'true')
+    await expect(hydratedInterestButton).toBeDisabled()
+
+    expect(pageErrors).toEqual([])
+    expect(consoleErrors).toEqual([])
+    expect(hydrationWarnings).toEqual([])
+  })
+
+  test('falls back cleanly when catalog fetch returns 404 and preserves native view navigation', async ({ page }) => {
+    const pageErrors: string[] = []
+    const hydrationWarnings: string[] = []
+    const hydrationWarningPattern = /hydration|did not match|recoverable error|suppresshydrationwarning/i
+
+    page.on('pageerror', error => pageErrors.push(error.message))
+    page.on('console', (message) => {
+      const text = message.text()
+      if ((message.type() === 'error' || message.type() === 'warning') && hydrationWarningPattern.test(text))
+        hydrationWarnings.push(text)
+    })
+
+    await page.route('**/catalog/home-display-catalog.*.json', route => route.fulfill({
+      status: 404,
+      body: 'Not Found',
+    }))
+
+    await page.goto('/')
+    await expectFixtureData(page)
+    const root = page.locator('#--------Commissions--------')
+    await expect(root).toHaveAttribute('data-commission-list-hydrated', 'failed')
+
+    const initialEntryCount = await page.locator('[data-commission-entry="true"]').count()
+    expect(initialEntryCount).toBeGreaterThan(0)
+
+    // Native <a href> view switch to /timeline/ must still work when catalog hydration fails.
+    const timelineLink = page.locator('a[data-view-mode="timeline"]:visible').first()
+    await expect(timelineLink).toBeVisible()
+    await Promise.all([
+      page.waitForURL(url => url.pathname === '/timeline/'),
+      timelineLink.click(),
+    ])
+    await expect(page.locator('[data-commission-view-panel="timeline"]')).toBeVisible()
+    expect(await page.locator('[data-commission-entry="true"]').count()).toBeGreaterThan(0)
+
+    expect(pageErrors).toEqual([])
+    expect(hydrationWarnings).toEqual([])
+  })
 })
 
 test.describe('mobile navigation and restore', () => {

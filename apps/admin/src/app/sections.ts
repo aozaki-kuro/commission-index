@@ -39,6 +39,9 @@ export const adminSections: AdminSectionDefinition[] = [
   },
 ]
 
+const LEGACY_CREATE_PATH = '/create'
+const MERGED_EDIT_PATH = '/edit'
+
 const sectionByPath = new Map(adminSections.map(section => [section.path, section]))
 
 export function normalizeAdminPath(pathname: string) {
@@ -49,6 +52,17 @@ export function normalizeAdminPath(pathname: string) {
   return pathname.endsWith('/')
     ? pathname.slice(0, -1)
     : pathname
+}
+
+export function resolveAdminRoutePath(pathname: string, syncHistory = false) {
+  const normalized = normalizeAdminPath(pathname)
+  if (normalized === LEGACY_CREATE_PATH) {
+    if (syncHistory) {
+      window.history.replaceState(null, '', MERGED_EDIT_PATH)
+    }
+    return MERGED_EDIT_PATH
+  }
+  return normalized
 }
 
 export function getAdminSectionForPath(pathname: string) {

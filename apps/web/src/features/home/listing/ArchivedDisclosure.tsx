@@ -30,27 +30,16 @@ function ArchivedDisclosureBase({
         className={showPlaceholder ? 'pb-8' : 'pb-8 hidden'}
       >
         <div className="mx-auto max-w-lg pt-12 text-center">
-          <p
-            data-i18n="controls.archivedCharactersCollapsedTitle"
-            className="text-base/7 font-semibold text-gray-700 dark:text-gray-200"
-          >
+          <p className="text-base/7 font-semibold text-gray-700 dark:text-gray-200">
             {controls.archivedCharactersCollapsedTitle}
           </p>
-          <p
-            data-i18n="controls.collapsedArchivedSummary"
-            data-i18n-chars={archivedCharacterCount}
-            data-i18n-commissions={archivedCommissionCount}
-            className="mx-auto mt-2 max-w-md text-sm/6 text-gray-500 dark:text-gray-400"
-          >
+          <p className="mx-auto mt-2 max-w-md text-sm/6 text-gray-500 dark:text-gray-400">
             {controls.formatCollapsedArchivedSummary(
               archivedCharacterCount,
               archivedCommissionCount,
             )}
           </p>
-          <p
-            data-i18n="controls.archivedCharactersCollapsedHint"
-            className="mx-auto mt-1 max-w-md text-sm/6 text-gray-500 dark:text-gray-400"
-          >
+          <p className="mx-auto mt-1 max-w-md text-sm/6 text-gray-500 dark:text-gray-400">
             {controls.archivedCharactersCollapsedHint}
           </p>
 
@@ -74,7 +63,7 @@ function ArchivedDisclosureBase({
                 strokeLinejoin="round"
               />
             </svg>
-            <span data-i18n="controls.loadArchivedCharacters">
+            <span>
               {controls.loadArchivedCharacters}
             </span>
           </button>

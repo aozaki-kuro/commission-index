@@ -49,7 +49,7 @@ clicks), disposes vanilla `imageFadeIn` on takeover, and hydrates with `onRecove
 `suppressHydrationWarning`. `astro.config.ts` splits React (`vendor-react`) and Base UI/icon/utility packages
 (`vendor-ui`) into dedicated chunks and sets `build.inlineStylesheets: 'always'` to eliminate render-blocking CSS
 requests. `BaseLayout.astro` emits the per-view LCP `<link rel="preload" as="image" ... fetchpriority="high">`
-(resolved by `@lib/home/homePriorityImage` for `character` and `timeline` separately) immediately after
+(resolved by `resolvePriorityImageFromCatalog` in `@lib/home/homePriorityImage` from `HomeDisplayCatalog` for `character` and `timeline` separately) immediately after
 `<meta name="viewport">` ahead of `<Font>` preloads, and `server/assetsPipelineAstro.ts` (`server/modulePreload.ts`)
 injects `<link rel="modulepreload">` tags at build time (`astro:build:done`) only for external `/_astro/*.js` entry
 scripts and their static imports (never lazy `import(...)` / `__vite__mapDeps` chunks, so `vendor-react`, `vendor-ui`,
@@ -111,13 +111,13 @@ scripts and their static imports (never lazy `import(...)` / `__vite__mapDeps` c
   hash-clear frame (sidebar) and `closeMenu()` (hamburger) stay at the call sites.
 - **Generated-data getters:** `data/cachedOutsideDev.ts` is the one "re-read in dev, cache in a build" wrapper; use it
   for a plain getter and keep bespoke caches (per-limit, path/mtime keyed) as they are.
-- **Deferred mounts:** `homePageClient.ts` mounts the critical pure-TS group statically and loads the deferred mounts
-  (`mountCommissionListHydration`, `mountFloatingButtonsAutoHide`) through dynamic `import()` at idle (or immediately
-  on early user intent), so React/Base UI and the display catalog stay out of the eager entry chunk
-  (`DesktopSidebarNavIsland`, `MobileNavCapsuleAndMenu`, `MobileViewModeTabsIsland`, and `SearchSpotlightIsland`
-  hydrate directly via Astro `client:idle`). A teardown before a deferred chunk resolves skips the mount. Do not import
-  a deferred module statically from a critical one, or the chunk split is lost.
-- **Floating buttons auto-hide:** below `lg` the bottom-center dual-slot floating capsule (`[data-mobile-hamburger="true"]` in `MobileHamburgerMenu.astro`, `bottom-[max(1.25rem,env(safe-area-inset-bottom))]`, left `Tags` opening `#search-browse-popover` and right `Menu` opening `#mobile-character-menu`, sharing one single frosted glass shell `[data-mobile-floating-shell="true"]` that contracts `6rem -> 2.5rem` into the centered `×` close button `[data-mobile-hamburger-close="true"]` with asymmetric icon timing so glass rings never stack mid-transition) gets `data-floating-hidden` (`nav/hamburger/floatingButtonsAutoHide.ts`, mounted from `homePageClient.ts`) while scrolling down; never hidden near the top/bottom, while the menu is open, keyboard focus is inside, or the age gate is open. CSS-only hide (no `aria-hidden`/`inert`). The root also sets `data-floating-search-visible` until `#search-browse-trigger` (falling back to `#commission-search`) scrolls past the top edge (`rect.bottom <= 0`, clearing while `data-mobile-hamburger-open="true"` via `HAMBURGER_MENU_OPEN_CHANGE_EVENT`, or when keyboard-focused) so the capsule never collides with the first-screen search/tag/tab rows on any mobile viewport height; on the first screen `<lg`, the masthead inline trigger beside `<h1>` (`[data-mobile-hamburger-inline-toggle="true"]` in `Description.astro`) opens the same menu (an inline script queues pre-mount clicks via `data-pending-open` and `homePageClient.ts` starts deferred loading immediately when set, and `[data-mobile-floating-shell]` stays `2.5rem` while `data-floating-search-visible` + `data-mobile-hamburger-mounted="true"` so first-screen open/close glides as a pure 40px circle without expanding to 96px). Keep auto-hide transforms on `[data-mobile-hamburger-toggle-wrap="true"]`, never on `[data-mobile-hamburger]`, so the `fixed inset-0` panel/backdrop never inherit a transformed containing block; never put `pointer-events-auto` directly on `[data-mobile-floating-capsule]` or its buttons.
+- **Deferred mounts:** `homePageClient.ts` mounts the critical pure-TS group statically and loads React list hydration
+  (`mountCommissionListHydration`) through dynamic `import()` at idle (or immediately on early user intent), so
+  React/Base UI and the display catalog stay out of the eager entry chunk (`DesktopSidebarNavIsland`,
+  `MobileNavCapsuleAndMenu` — which owns `mountFloatingButtonsAutoHide`, `MobileViewModeTabsIsland`, and
+  `SearchSpotlightIsland` hydrate directly via Astro `client:idle`). A teardown before a deferred chunk resolves skips
+  the mount. Do not import a deferred module statically from a critical one, or the chunk split is lost.
+- **Floating buttons auto-hide:** below `lg` the bottom-center dual-slot floating capsule (`[data-mobile-hamburger="true"]` in `MobileHamburgerMenu.astro`, `bottom-[max(1.25rem,env(safe-area-inset-bottom))]`, left `Tags` opening `#search-browse-popover` and right `Menu` opening `#mobile-character-menu`, sharing one single frosted glass shell `[data-mobile-floating-shell="true"]` that contracts `6rem -> 2.5rem` into the centered `×` close button `[data-mobile-hamburger-close="true"]` with asymmetric icon timing so glass rings never stack mid-transition) gets `data-floating-hidden` (`nav/hamburger/floatingButtonsAutoHide.ts`, mounted from `MobileNavCapsuleAndMenu`) while scrolling down; never hidden near the top/bottom, while the menu is open, keyboard focus is inside, or the age gate is open. CSS-only hide (no `aria-hidden`/`inert`). The root also sets `data-floating-search-visible` until `#search-browse-trigger` (falling back to `#commission-search`) scrolls past the top edge (`rect.bottom <= 0`, clearing while `data-mobile-hamburger-open="true"` via `HAMBURGER_MENU_OPEN_CHANGE_EVENT`, or when keyboard-focused) so the capsule never collides with the first-screen search/tag/tab rows on any mobile viewport height; on the first screen `<lg`, the masthead inline trigger beside `<h1>` (`[data-mobile-hamburger-inline-toggle="true"]` in `Description.astro`) opens the same menu (an inline script queues pre-mount clicks via `data-pending-open` and `homePageClient.ts` starts deferred loading immediately when set, and `[data-mobile-floating-shell]` stays `2.5rem` while `data-floating-search-visible` + `data-mobile-hamburger-mounted="true"` so first-screen open/close glides as a pure 40px circle without expanding to 96px). Keep auto-hide transforms on `[data-mobile-hamburger-toggle-wrap="true"]`, never on `[data-mobile-hamburger]`, so the `fixed inset-0` panel/backdrop never inherit a transformed containing block; never put `pointer-events-auto` directly on `[data-mobile-floating-capsule]` or its buttons.
   It stays hidden while the reader pauses and returns on ~8px of upward travel, like iOS Safari's toolbar (owner ruled
   2026-11-02): a pause is when the reader is looking at the artwork under it, and scroll-pause-scroll reading would
   flash an idle reveal in and out. Do not add a show-on-idle timer.
@@ -244,8 +244,8 @@ JSON / HTML, or the archived toggle / hash navigation contract change.
 ## Search UX
 
 - Search UI is owned by `CommissionSearchIsland.astro` wrapping `SearchSpotlightIsland.tsx` (`client:idle`, Base UI
-  `Dialog` `variant="spotlight"` + `Combobox`) with inline pre-hydration capture (`data-pending-keyword`,
-  `data-pending-open`, `Cmd/Ctrl+K`, `/`), preserving `searchBarTransition.ts` (`260ms/280ms` strip clip morph), the
+  `Dialog` `variant="spotlight"` + `Combobox`) with inline pre-hydration capture (`document.documentElement.dataset.searchPendingKeyword`,
+  `document.documentElement.dataset.searchPendingOpen`, `Cmd/Ctrl+K`, `/`), preserving `searchBarTransition.ts` (`260ms/280ms` strip clip morph), the
   `720px` desktop GPU Spotlight (`210ms/155ms` + mid-flight reversal + 1-rAF deferred card filter), and the `< 48rem`
   full-screen frosted sheet + `[data-browse-close]` morph. Search UI must be layout-stable on first paint — no
   shell-to-content swaps.

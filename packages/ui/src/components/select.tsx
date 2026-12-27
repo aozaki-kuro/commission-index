@@ -2,17 +2,7 @@ import type { VariantProps } from 'class-variance-authority'
 import { Select as SelectPrimitive } from '@base-ui/react/select'
 import { IconCheck, IconChevronDown, IconChevronUp } from '@tabler/icons-react'
 import { cva } from 'class-variance-authority'
-import { cn } from '../lib/cn'
-
-function mergeClassName<State>(
-  base: string,
-  className: string | ((state: State) => string | undefined) | undefined,
-): string | ((state: State) => string) {
-  if (typeof className === 'function') {
-    return (state: State) => cn(base, className(state))
-  }
-  return cn(base, className)
-}
+import { cn, focusOutlineClass, mergeClassName } from '../lib/cn'
 
 export const Select = SelectPrimitive.Root
 
@@ -37,10 +27,10 @@ export const selectTriggerVariants = cva(
   [
     'group/select-trigger inline-flex w-full min-w-0 items-center justify-between gap-2 rounded-lg border border-gray-300/90 bg-white text-left text-gray-900 transition-[border-color,background-color,color] select-none',
     'hover:border-gray-400',
-    'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gray-500',
+    focusOutlineClass,
     'aria-invalid:border-red-500 data-[invalid]:border-red-500',
     'disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50',
-    'dark:border-gray-700 dark:bg-gray-900/70 dark:text-gray-100 dark:hover:border-gray-600 dark:focus-visible:outline-gray-400 dark:aria-invalid:border-red-400 dark:data-[invalid]:border-red-400',
+    'dark:border-gray-700 dark:bg-gray-900/70 dark:text-gray-100 dark:hover:border-gray-600 dark:aria-invalid:border-red-400 dark:data-[invalid]:border-red-400',
   ],
   {
     variants: {
@@ -247,20 +237,5 @@ export function SelectScrollDownButton({
     >
       <IconChevronDown className="size-3.5" stroke={1.8} aria-hidden="true" />
     </SelectPrimitive.ScrollDownArrow>
-  )
-}
-
-export type SelectEmptyProps = SelectPrimitive.Empty.Props
-
-export function SelectEmpty({ className, ...props }: SelectEmptyProps) {
-  return (
-    <SelectPrimitive.Empty
-      data-slot="select-empty"
-      className={mergeClassName(
-        'px-3 py-4 text-center text-caption text-gray-500 empty:hidden dark:text-gray-400',
-        className,
-      )}
-      {...props}
-    />
   )
 }

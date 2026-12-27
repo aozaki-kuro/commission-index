@@ -1,4 +1,4 @@
-import { isFutureCommissionDate, isUuidV4 } from '../../../packages/domain/src/index'
+import { isFutureCommissionDate, isUuidV4 } from '@commission-index/domain'
 
 // The API applies these rules to answer 400 in field order; persistence applies them again so a direct call cannot
 // store an invalid commission. Each returns the first broken rule's message, or null.

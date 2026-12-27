@@ -368,6 +368,21 @@ describe('admin worker API validation and security', () => {
       expect(precheck.status).toBe(400)
       expect(await precheck.json()).toEqual({ status: 'error', message: 'Uploaded image must be 10 MiB or smaller.' })
       expect(req.bodyUsed).toBe(false)
+
+      // Malformed multipart body returns 400 (never 500).
+      const badMultipart = await handleAdminApiRequest(
+        new Request(`${baseUrl}${path}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain' },
+          body: 'not multipart',
+        }),
+        { DB: db, IMAGES: bucket },
+      )
+      expect(badMultipart.status).toBe(400)
+      expect(await badMultipart.json()).toEqual({
+        status: 'error',
+        message: 'Request body is not valid multipart/form-data.',
+      })
     }
     expect(put).not.toHaveBeenCalled()
 

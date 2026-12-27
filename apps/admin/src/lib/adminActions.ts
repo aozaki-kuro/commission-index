@@ -137,13 +137,23 @@ export async function addCommissionAction(
   }
 }
 
-export async function updateCommissionAction(
-  _prevState: FormState,
-  formData: FormData,
-): Promise<FormState> {
-  void _prevState
+export interface CommissionPatchPayload {
+  characterId: number
+  commissionDate: string | null
+  creatorName: string | null
+  workGroupId: string | null
+  partNumber: number | null
+  links: string
+  design: string
+  description: string
+  keyword: string
+  hidden: boolean
+}
 
-  const id = Number(formData.get('id'))
+export async function patchCommissionMetadata(
+  id: number,
+  payload: CommissionPatchPayload,
+): Promise<FormState> {
   if (!Number.isFinite(id) || id <= 0) {
     return {
       status: 'error',
@@ -152,24 +162,33 @@ export async function updateCommissionAction(
   }
 
   try {
-    return await sendAdminJson(`/api/admin/commissions/${id}`, 'PATCH', {
-      characterId: Number(formData.get('characterId')),
-      commissionDate: formData.get('commissionDate')?.toString().trim() || null,
-      creatorName: formData.get('creatorName')?.toString().trim() || null,
-      workGroupId: formData.get('workGroupId')?.toString().trim() || null,
-      partNumber: formData.get('partNumber')?.toString().trim()
-        ? Number(formData.get('partNumber'))
-        : null,
-      links: formData.get('links')?.toString() ?? '',
-      design: formData.get('design')?.toString() ?? '',
-      description: formData.get('description')?.toString() ?? '',
-      keyword: formData.get('keyword')?.toString() ?? '',
-      hidden: formData.get('hidden') === 'on',
-    })
+    return await sendAdminJson(`/api/admin/commissions/${id}`, 'PATCH', payload)
   }
   catch (error) {
     return toErrorState(error, 'Failed to update commission.')
   }
+}
+
+export async function updateCommissionAction(
+  _prevState: FormState,
+  formData: FormData,
+): Promise<FormState> {
+  void _prevState
+
+  return patchCommissionMetadata(Number(formData.get('id')), {
+    characterId: Number(formData.get('characterId')),
+    commissionDate: formData.get('commissionDate')?.toString().trim() || null,
+    creatorName: formData.get('creatorName')?.toString().trim() || null,
+    workGroupId: formData.get('workGroupId')?.toString().trim() || null,
+    partNumber: formData.get('partNumber')?.toString().trim()
+      ? Number(formData.get('partNumber'))
+      : null,
+    links: formData.get('links')?.toString() ?? '',
+    design: formData.get('design')?.toString() ?? '',
+    description: formData.get('description')?.toString() ?? '',
+    keyword: formData.get('keyword')?.toString() ?? '',
+    hidden: formData.get('hidden') === 'on',
+  })
 }
 
 export async function replaceCommissionSourceImageAction(formData: FormData): Promise<FormState> {

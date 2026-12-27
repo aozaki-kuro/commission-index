@@ -2,7 +2,7 @@ import type { ComponentProps } from 'react'
 import { Dialog as DialogPrimitive } from '@base-ui/react/dialog'
 import { IconX } from '@tabler/icons-react'
 import { useEffect, useLayoutEffect, useState } from 'react'
-import { cn } from '../lib/cn'
+import { cn, focusOutlineClass, mergeClassName } from '../lib/cn'
 
 const useIsomorphicLayoutEffect = typeof window === 'undefined'
   ? useEffect
@@ -10,23 +10,11 @@ const useIsomorphicLayoutEffect = typeof window === 'undefined'
 
 export type DialogVariant = 'default' | 'spotlight' | 'crop' | 'fullscreen-menu'
 
-const focusOutlineClass
-  = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gray-500 dark:focus-visible:outline-gray-400'
-
-function mergeClassName<State>(
-  base: string,
-  className?: string | ((state: State) => string | undefined),
-) {
-  return typeof className === 'function'
-    ? (state: State) => cn(base, className(state))
-    : cn(base, className)
-}
-
 const backdropVariantClasses: Record<DialogVariant, string> = {
   'default':
-    'fixed inset-0 z-70 bg-black/45 backdrop-blur-md transition-opacity duration-200 ease-out data-starting-style:opacity-0 data-ending-style:opacity-0 motion-reduce:transition-none',
+    'fixed inset-0 z-70 bg-black/45 backdrop-blur-md transition-opacity duration-200 ease-out motion-safe:data-starting-style:opacity-0 motion-safe:data-ending-style:opacity-0 motion-reduce:transition-none',
   'crop':
-    'fixed inset-0 z-75 bg-gray-950/35 backdrop-blur-xl transition-opacity duration-150 ease-out data-starting-style:opacity-0 data-ending-style:opacity-0 motion-reduce:transition-none dark:bg-black/55',
+    'fixed inset-0 z-75 bg-gray-950/35 backdrop-blur-xl transition-opacity duration-150 ease-out motion-safe:data-starting-style:opacity-0 motion-safe:data-ending-style:opacity-0 motion-reduce:transition-none dark:bg-black/55',
   'spotlight': 'fixed inset-0 z-60',
   'fullscreen-menu': 'fixed inset-0 z-65',
 }
@@ -41,14 +29,14 @@ const viewportVariantClasses: Record<DialogVariant, string> = {
 const popupVariantClasses: Record<DialogVariant, string> = {
   'default': cn(
     'relative flex max-h-[85dvh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-gray-200/80 bg-white text-gray-900 shadow-[0_20px_50px_rgba(0,0,0,0.18)]',
-    'transition-[opacity,scale] duration-200 ease-(--ease-enter) data-starting-style:scale-[0.97] data-starting-style:opacity-0 data-ending-style:scale-[0.98] data-ending-style:opacity-0 data-ending-style:duration-150 motion-reduce:transition-none',
+    'transition-[opacity,scale] duration-200 ease-(--ease-enter) motion-safe:data-starting-style:scale-[0.97] motion-safe:data-starting-style:opacity-0 motion-safe:data-ending-style:scale-[0.98] motion-safe:data-ending-style:opacity-0 data-ending-style:duration-150 motion-reduce:transition-none',
     'dark:border-gray-800 dark:bg-gray-900 dark:text-gray-100 dark:shadow-[0_24px_60px_rgba(0,0,0,0.52)]',
     focusOutlineClass,
   ),
   // Zero scale or translate animation so ImageCropWorkspace measures exact layout geometry on open.
   'crop': cn(
     'relative flex h-full w-full flex-col overflow-hidden bg-white text-gray-900',
-    'transition-opacity duration-150 ease-out data-starting-style:opacity-0 data-ending-style:opacity-0 motion-reduce:transition-none',
+    'transition-opacity duration-150 ease-out motion-safe:data-starting-style:opacity-0 motion-safe:data-ending-style:opacity-0 motion-reduce:transition-none',
     'sm:h-[min(90dvh,52rem)] sm:w-[min(92vw,64rem)] sm:rounded-2xl sm:border sm:border-gray-200/80 sm:shadow-[0_20px_50px_rgba(0,0,0,0.2)]',
     'dark:bg-gray-900 dark:text-gray-100 dark:sm:border-gray-800 dark:sm:shadow-[0_24px_60px_rgba(0,0,0,0.55)]',
     focusOutlineClass,
@@ -91,16 +79,6 @@ export function Dialog<Payload = unknown>({ open, ...props }: DialogProps<Payloa
   return <DialogPrimitive.Root open={resolvedOpen} {...props} />
 }
 
-export function DialogTrigger({ className, ...props }: DialogPrimitive.Trigger.Props) {
-  return (
-    <DialogPrimitive.Trigger
-      data-slot="dialog-trigger"
-      className={mergeClassName(focusOutlineClass, className)}
-      {...props}
-    />
-  )
-}
-
 export function DialogPortal(props: DialogPrimitive.Portal.Props) {
   return <DialogPrimitive.Portal {...props} />
 }
@@ -134,10 +112,6 @@ export function DialogBackdrop({
       {...props}
     />
   )
-}
-
-export function DialogOverlay(props: DialogBackdropProps) {
-  return <DialogBackdrop {...props} />
 }
 
 export type DialogViewportProps = DialogPrimitive.Viewport.Props & {

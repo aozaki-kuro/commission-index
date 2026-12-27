@@ -1,5 +1,6 @@
+import type { BuildInfo } from '@commission-index/domain'
 import { triggerRebuildDeploy } from './adminApi'
-import { fetchLiveBuildInfo, isBuildConfirmed } from './liveBuildInfo'
+import { fetchLiveBuildInfo, getLiveBuildInfo, isBuildConfirmed } from './liveBuildInfo'
 import { clearPendingRebuild, getPendingRebuildRevision } from './pendingRebuildSignal'
 
 interface RebuildState {
@@ -15,6 +16,7 @@ const idleState: RebuildState = { status: 'idle', message: null }
 export const websiteRebuildPollTimeoutMs = 600000
 const firstPollDelayMs = 5000
 const maxPollDelayMs = 10000
+const baselineRequestTimeoutMs = 3000
 const listeners = new Set<() => void>()
 let state = idleState
 let inFlight: Promise<void> | null = null
@@ -72,22 +74,52 @@ export function queueWebsiteRebuild(): Promise<void> {
 
   // 首页与浮动入口共享在途请求；新保存的修改不属于本次请求快照。
   const revision = getPendingRebuildRevision()
+  // Snapshot the live build in parallel with dispatch so a recent pre-dispatch export within the
+  // 30 s clock-skew window cannot false-confirm, without delaying or failing the dispatch.
+  const cachedBaseline = getLiveBuildInfo()
+  let baseline: BuildInfo | null = cachedBaseline
+  let baselineFrozen = false
+  const baselineController = new AbortController()
+  const baselineTimer = setTimeout(() => {
+    baselineFrozen = true
+    baselineController.abort(new Error('Baseline build info request timed out'))
+  }, baselineRequestTimeoutMs)
+  const stopBaselineRead = () => {
+    baselineFrozen = true
+    clearTimeout(baselineTimer)
+    baselineController.abort()
+  }
+  void fetchLiveBuildInfo(baselineController.signal)
+    .then((info) => {
+      if (!baselineFrozen)
+        baseline = info
+    })
+    .catch(() => {})
+    .finally(() => {
+      clearTimeout(baselineTimer)
+    })
+
   const request = triggerRebuildDeploy()
     .then(async (dispatch) => {
       const deadline = Date.now() + websiteRebuildPollTimeoutMs
       let lastPollError: unknown
-      let delay = 0
+      // Wait before the first poll: GitHub Actions cannot finish in 0 ms, so skipping t=0 avoids
+      // a wasted fetch immediately after dispatch.
+      let delay = firstPollDelayMs
       while (true) {
         const remaining = deadline - Date.now()
         if (remaining <= 0)
           break
-        if (delay > 0)
-          await new Promise(resolve => setTimeout(resolve, Math.min(delay, remaining)))
+        await new Promise(resolve => setTimeout(resolve, Math.min(delay, remaining)))
         if (Date.now() >= deadline)
           break
+        if (!baselineFrozen)
+          stopBaselineRead()
         try {
           const info = await fetchLiveBuildInfoWithTimeout()
-          if (isBuildConfirmed(info, dispatch.dispatchedAt)) {
+          const confirmed = isBuildConfirmed(info, dispatch.dispatchedAt, baseline)
+            && (!cachedBaseline || cachedBaseline === baseline || isBuildConfirmed(info, dispatch.dispatchedAt, cachedBaseline))
+          if (confirmed) {
             clearPendingRebuild(revision)
             publishState({ status: 'success', message: 'Website updated and confirmed live.' })
             return
@@ -96,9 +128,7 @@ export function queueWebsiteRebuild(): Promise<void> {
         catch (error) {
           lastPollError = error
         }
-        delay = delay === 0
-          ? firstPollDelayMs
-          : Math.min(delay * 2, maxPollDelayMs)
+        delay = Math.min(delay * 2, maxPollDelayMs)
       }
       const detail = lastPollError instanceof Error
         ? ` Last check failed: ${lastPollError.message}`
@@ -114,6 +144,7 @@ export function queueWebsiteRebuild(): Promise<void> {
       })
     })
     .finally(() => {
+      stopBaselineRead()
       inFlight = null
     })
   inFlight = request

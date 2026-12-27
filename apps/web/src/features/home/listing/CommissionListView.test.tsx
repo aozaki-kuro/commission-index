@@ -12,6 +12,8 @@ import {
 import { mountImageFadeIn } from '@features/home/commission/imageFadeIn'
 import { getHomeLocaleMessages } from '@features/home/i18n/homeLocale'
 import { createHomeUiStore } from '@features/home/store/homeUiStoreCore'
+import { clearLocationHash } from '@lib/navigation/hashAnchor'
+import { resetHomeNavigationTransaction } from '@lib/navigation/homeNavigationTransaction'
 import { act, createElement } from 'react'
 import { renderToString } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -23,8 +25,6 @@ import {
   COMMISSION_LIST_ROOT_ID,
   HOME_DISPLAY_CATALOG_SCHEMA_VERSION,
   HOME_PENDING_INTEREST_MEMORY_KEY,
-  indexCommissionsByPublicId,
-  resolveListingAnchor,
 } from './listingContracts'
 import {
   getActiveCatalogPublicIds,
@@ -392,9 +392,9 @@ describe('commissionListView SSR & zero-mismatch hydration', () => {
 
     // Verify localized labels & DOM contracts.
     if (viewMode === 'character') {
-      expect(container.querySelector('#upcoming [data-i18n="listing.toBeAnnounced"]')?.textContent)
+      expect(container.querySelector('#upcoming p')?.textContent)
         .toBe(messages.listing.toBeAnnounced)
-      expect(container.querySelector('#alice-3333333 [data-i18n="listing.sourceImageNotFound"]')?.textContent)
+      expect(container.querySelector('#alice-3333333 [data-commission-image="true"]')?.textContent)
         .toBe(messages.listing.sourceImageNotFound)
       expect(container.querySelector('[data-archived-sections-container="true"]')?.classList.contains('hidden'))
         .toBe(true)
@@ -867,46 +867,38 @@ describe('commissionListView SSR & zero-mismatch hydration', () => {
     })
   })
 
-  it('resolves all 7 anchor formats cleanly including legacy UUID rename fallback', () => {
+  it('clears hidden-hash-target notice immediately when clearLocationHash runs programmatically', async () => {
+    resetHomeNavigationTransaction()
     const catalog = createTestCatalog()
-    const byId = indexCommissionsByPublicId(catalog.commissions)
+    const container = mountSsrContainer({ catalog, locale: 'en', viewMode: 'character' })
+    const store = createHomeUiStore()
 
-    expect(resolveListingAnchor(catalog.projection, byId, 'character', '#alice')).toMatchObject({
-      kind: 'section',
-      sectionId: 'alice',
-      elementId: 'alice',
+    window.history.replaceState(null, '', '/?q=other#alice-1111111')
+    const handle = await hydrateInAct({
+      container,
+      store,
+      fetchImpl: createCatalogFetchMock(catalog),
     })
-    expect(resolveListingAnchor(catalog.projection, byId, 'character', '#title-alice')).toMatchObject({
-      kind: 'section',
-      sectionId: 'alice',
-      elementId: 'title-alice',
+
+    await act(async () => {
+      store.setSearchProjection({
+        matchedPublicIds: new Set(['22222222-2222-4222-8222-222222222222']),
+        visibleSectionIds: new Set(['alice']),
+        hasActiveSearch: true,
+        hiddenArchivedMatchedCount: 0,
+      })
     })
-    expect(resolveListingAnchor(catalog.projection, byId, 'character', '#alice-1111111')).toMatchObject({
-      kind: 'commission',
-      elementId: 'alice-1111111',
-      publicId: '11111111-1111-4111-8111-111111111111',
+    expect(container.querySelector('[data-hidden-hash-target-notice="true"]')).not.toBeNull()
+
+    await act(async () => {
+      clearLocationHash(window)
     })
-    expect(resolveListingAnchor(catalog.projection, byId, 'character', '#old-renamed-slug-commission-11111111-1111-4111-8111-111111111111')).toMatchObject({
-      kind: 'commission',
-      elementId: 'alice-1111111',
-      publicId: '11111111-1111-4111-8111-111111111111',
+    expect(container.querySelector('[data-hidden-hash-target-notice="true"]')).toBeNull()
+
+    await act(async () => {
+      handle.dispose()
     })
-    expect(resolveListingAnchor(catalog.projection, byId, 'character', '#alice-20250501')).toMatchObject({
-      kind: 'commission',
-      elementId: 'alice-1111111',
-      legacyDateAnchorId: 'alice-20250501',
-      publicId: '11111111-1111-4111-8111-111111111111',
-    })
-    expect(resolveListingAnchor(catalog.projection, byId, 'timeline', '#timeline-year-2025')).toMatchObject({
-      kind: 'section',
-      sectionId: 'timeline-year-2025',
-      elementId: 'timeline-year-2025',
-    })
-    expect(resolveListingAnchor(catalog.projection, byId, 'timeline', '#title-timeline-year-2025')).toMatchObject({
-      kind: 'section',
-      sectionId: 'timeline-year-2025',
-      elementId: 'title-timeline-year-2025',
-    })
+    resetHomeNavigationTransaction()
   })
 
   it('reveals browser-cached images via useLayoutEffect on view switch even when never loaded in the initial view', async () => {
@@ -1115,32 +1107,97 @@ describe('commissionListView SSR & zero-mismatch hydration', () => {
     })
   })
 
-  it('rejects corrupted catalogs safely without touching SSR DOM and recovers via retryCommissionListHydration (P1-5/P1-8)', async () => {
+  it('rejects corrupted, partial, empty, or section-shifted catalogs before hydrateRoot and recovers on retry', async () => {
     const validCatalog = createTestCatalog()
     const corruptedCatalog = structuredClone(validCatalog) as unknown as Record<string, unknown>
-    const corruptedCommissions = corruptedCatalog.commissions as Array<Record<string, unknown>>
-    corruptedCommissions[0].links = null
+    ;(corruptedCatalog.commissions as Array<Record<string, unknown>>)[0].links = null
+
+    const emptyProjectionCatalog: HomeDisplayCatalog = {
+      ...validCatalog,
+      projection: {
+        ...validCatalog.projection,
+        activeCharacterSections: [],
+        archivedCharacterSections: [],
+        archivedCharacterCount: 0,
+        archivedCommissionCount: 0,
+      },
+    }
+
+    const selfConsistentEmptyCatalog: HomeDisplayCatalog = {
+      schemaVersion: HOME_DISPLAY_CATALOG_SCHEMA_VERSION,
+      catalogVersion: CATALOG_VERSION,
+      commissions: [],
+      projection: {
+        activeCharacterSections: [],
+        archivedCharacterSections: [],
+        timelineSections: [],
+        archivedCharacterCount: 0,
+        archivedCommissionCount: 0,
+        totalPublicCommissions: 0,
+        totalDatedCommissions: 0,
+        imagePriority: {
+          character: { priorityPublicId: null, eagerPublicId: null },
+          timeline: { priorityPublicId: null, eagerPublicId: null },
+        },
+      },
+    }
+
+    const shiftedCatalog: HomeDisplayCatalog = {
+      ...validCatalog,
+      commissions: validCatalog.commissions.map(entry =>
+        entry.publicId === '33333333-3333-4333-8333-333333333333'
+          ? { ...entry, characterName: 'Upcoming', characterSectionId: 'upcoming' }
+          : entry,
+      ),
+      projection: {
+        ...validCatalog.projection,
+        activeCharacterSections: [
+          {
+            ...validCatalog.projection.activeCharacterSections[0],
+            commissionPublicIds: [
+              '11111111-1111-4111-8111-111111111111',
+              '22222222-2222-4222-8222-222222222222',
+            ],
+            totalCommissions: 2,
+          },
+          {
+            ...validCatalog.projection.activeCharacterSections[1],
+            commissionPublicIds: ['33333333-3333-4333-8333-333333333333'],
+            totalCommissions: 1,
+          },
+        ],
+      },
+    }
 
     const container = mountSsrContainer({ catalog: validCatalog, locale: 'en', viewMode: 'character' })
     const initialSsrHtml = container.innerHTML
     const store = createHomeUiStore()
     const disposeFadeSpy = vi.fn()
+    const onRecoverableError = vi.fn()
 
-    // Corrupted catalog must fail validation before hydrateRoot touches SSR DOM.
-    const corruptedResult = await mountCommissionListHydration({
-      container,
-      store,
-      fetchImpl: createCatalogFetchMock(corruptedCatalog, 200),
-      disposeImageFadeIn: disposeFadeSpy,
-    })
+    for (const invalidCatalog of [
+      corruptedCatalog,
+      emptyProjectionCatalog,
+      selfConsistentEmptyCatalog,
+      shiftedCatalog,
+    ]) {
+      const result = await mountCommissionListHydration({
+        container,
+        store,
+        fetchImpl: createCatalogFetchMock(invalidCatalog, 200),
+        disposeImageFadeIn: disposeFadeSpy,
+        onRecoverableError,
+      })
 
-    expect(corruptedResult.hydrated).toBe(false)
-    expect(corruptedResult.reason).toBe('catalog-version-mismatch')
-    expect(container.getAttribute(COMMISSION_LIST_HYDRATED_ATTR)).toBe('failed')
-    expect((store.getSnapshot() as HomeUiState & { listHydrationStatus?: string }).listHydrationStatus).toBe('failed')
-    expect(container.innerHTML).toBe(initialSsrHtml)
-    expect(disposeFadeSpy).not.toHaveBeenCalled()
-    expect(getActiveCatalogPublicIds(container)).toBeNull()
+      expect(result.hydrated).toBe(false)
+      expect(result.reason).toBe('catalog-version-mismatch')
+      expect(container.getAttribute(COMMISSION_LIST_HYDRATED_ATTR)).toBe('failed')
+      expect(store.getSnapshot().listHydrationStatus).toBe('failed')
+      expect(container.innerHTML).toBe(initialSsrHtml)
+      expect(disposeFadeSpy).not.toHaveBeenCalled()
+      expect(onRecoverableError).not.toHaveBeenCalled()
+      expect(getActiveCatalogPublicIds(container)).toBeNull()
+    }
 
     // Retrying with a valid catalog recovers cleanly and exposes active publicIds.
     let retryHandle!: CommissionListHydrationHandle
@@ -1153,7 +1210,7 @@ describe('commissionListView SSR & zero-mismatch hydration', () => {
 
     expect(retryHandle.hydrated).toBe(true)
     expect(container.getAttribute(COMMISSION_LIST_HYDRATED_ATTR)).toBe('true')
-    expect((store.getSnapshot() as HomeUiState & { listHydrationStatus?: string }).listHydrationStatus).toBe('ready')
+    expect(store.getSnapshot().listHydrationStatus).toBe('ready')
     expect(disposeFadeSpy).toHaveBeenCalledTimes(1)
     expect(getActiveCatalogPublicIds(container)?.size).toBe(4)
 
@@ -1269,47 +1326,6 @@ describe('commissionListView SSR & zero-mismatch hydration', () => {
     await act(async () => {
       handle.dispose()
     })
-  })
-
-  it('rejects valid commissions paired with empty character projections before hydrateRoot so SSR DOM is never wiped (R2 P1-1)', async () => {
-    const validCatalog = createTestCatalog()
-    const emptyProjectionCatalog: HomeDisplayCatalog = {
-      ...validCatalog,
-      projection: {
-        ...validCatalog.projection,
-        activeCharacterSections: [],
-        archivedCharacterSections: [],
-        archivedCharacterCount: 0,
-        archivedCommissionCount: 0,
-      },
-    }
-
-    const container = mountSsrContainer({ catalog: validCatalog, locale: 'en', viewMode: 'character' })
-    const initialSsrHtml = container.innerHTML
-    const initialEntryCount = container.querySelectorAll('[data-commission-entry="true"]').length
-    expect(initialEntryCount).toBe(4)
-
-    const store = createHomeUiStore()
-    const disposeFadeSpy = vi.fn()
-    const onRecoverableError = vi.fn()
-
-    const result = await mountCommissionListHydration({
-      container,
-      store,
-      fetchImpl: createCatalogFetchMock(emptyProjectionCatalog, 200),
-      disposeImageFadeIn: disposeFadeSpy,
-      onRecoverableError,
-    })
-
-    expect(result.hydrated).toBe(false)
-    expect(result.reason).toBe('catalog-version-mismatch')
-    expect(container.getAttribute(COMMISSION_LIST_HYDRATED_ATTR)).toBe('failed')
-    expect((store.getSnapshot() as HomeUiState & { listHydrationStatus?: string }).listHydrationStatus).toBe('failed')
-    expect(container.innerHTML).toBe(initialSsrHtml)
-    expect(container.querySelectorAll('[data-commission-entry="true"]').length).toBe(4)
-    expect(disposeFadeSpy).not.toHaveBeenCalled()
-    expect(onRecoverableError).not.toHaveBeenCalled()
-    expect(getActiveCatalogPublicIds(container)).toBeNull()
   })
 
   it('honors AbortSignal during retryCommissionListHydration and isolates dispose per attempt (R2 P2-1)', async () => {
@@ -1438,113 +1454,5 @@ describe('commissionListView SSR & zero-mismatch hydration', () => {
     expect(container.getAttribute(COMMISSION_LIST_HYDRATED_ATTR)).toBeNull()
     expect(container.innerHTML).toBe(ssrHtml)
     expect(disposeFadeSpy).not.toHaveBeenCalled()
-  })
-
-  it('rejects a self-consistent all-empty catalog against non-empty SSR DOM before hydrateRoot so SSR entries are never wiped (R3 P1)', async () => {
-    const validCatalog = createTestCatalog()
-    const selfConsistentEmptyCatalog: HomeDisplayCatalog = {
-      schemaVersion: HOME_DISPLAY_CATALOG_SCHEMA_VERSION,
-      catalogVersion: CATALOG_VERSION,
-      commissions: [],
-      projection: {
-        activeCharacterSections: [],
-        archivedCharacterSections: [],
-        timelineSections: [],
-        archivedCharacterCount: 0,
-        archivedCommissionCount: 0,
-        totalPublicCommissions: 0,
-        totalDatedCommissions: 0,
-        imagePriority: {
-          character: { priorityPublicId: null, eagerPublicId: null },
-          timeline: { priorityPublicId: null, eagerPublicId: null },
-        },
-      },
-    }
-
-    const container = mountSsrContainer({ catalog: validCatalog, locale: 'en', viewMode: 'character' })
-    const initialSsrHtml = container.innerHTML
-    expect(container.querySelectorAll('[data-commission-entry="true"]').length).toBe(4)
-
-    const store = createHomeUiStore()
-    const disposeFadeSpy = vi.fn()
-    const onRecoverableError = vi.fn()
-
-    const result = await mountCommissionListHydration({
-      container,
-      store,
-      fetchImpl: createCatalogFetchMock(selfConsistentEmptyCatalog, 200),
-      disposeImageFadeIn: disposeFadeSpy,
-      onRecoverableError,
-    })
-
-    expect(result.hydrated).toBe(false)
-    expect(result.reason).toBe('catalog-version-mismatch')
-    expect(container.getAttribute(COMMISSION_LIST_HYDRATED_ATTR)).toBe('failed')
-    expect(store.getSnapshot().listHydrationStatus).toBe('failed')
-    expect(container.innerHTML).toBe(initialSsrHtml)
-    expect(container.querySelectorAll('[data-commission-entry="true"]').length).toBe(4)
-    expect(disposeFadeSpy).not.toHaveBeenCalled()
-    expect(onRecoverableError).not.toHaveBeenCalled()
-    expect(getActiveCatalogPublicIds(container)).toBeNull()
-  })
-
-  it('rejects a catalog that shifts an entry across adjacent sections while preserving global entry order (R3 per-section parity)', async () => {
-    const validCatalog = createTestCatalog()
-
-    // Shift entry #3 from section 1 ('alice': [1,2,3], 'upcoming': []) to section 2 ('alice': [1,2], 'upcoming': [3]).
-    // Global section order and global entry order stay identical, but per-section membership differs!
-    const shiftedCatalog: HomeDisplayCatalog = {
-      ...validCatalog,
-      commissions: validCatalog.commissions.map(entry =>
-        entry.publicId === '33333333-3333-4333-8333-333333333333'
-          ? {
-              ...entry,
-              characterName: 'Upcoming',
-              characterSectionId: 'upcoming',
-            }
-          : entry,
-      ),
-      projection: {
-        ...validCatalog.projection,
-        activeCharacterSections: [
-          {
-            ...validCatalog.projection.activeCharacterSections[0],
-            commissionPublicIds: [
-              '11111111-1111-4111-8111-111111111111',
-              '22222222-2222-4222-8222-222222222222',
-            ],
-            totalCommissions: 2,
-          },
-          {
-            ...validCatalog.projection.activeCharacterSections[1],
-            commissionPublicIds: ['33333333-3333-4333-8333-333333333333'],
-            totalCommissions: 1,
-          },
-        ],
-      },
-    }
-
-    const container = mountSsrContainer({ catalog: validCatalog, locale: 'en', viewMode: 'character' })
-    const initialSsrHtml = container.innerHTML
-    const store = createHomeUiStore()
-    const disposeFadeSpy = vi.fn()
-    const onRecoverableError = vi.fn()
-
-    const result = await mountCommissionListHydration({
-      container,
-      store,
-      fetchImpl: createCatalogFetchMock(shiftedCatalog, 200),
-      disposeImageFadeIn: disposeFadeSpy,
-      onRecoverableError,
-    })
-
-    expect(result.hydrated).toBe(false)
-    expect(result.reason).toBe('catalog-version-mismatch')
-    expect(container.getAttribute(COMMISSION_LIST_HYDRATED_ATTR)).toBe('failed')
-    expect(store.getSnapshot().listHydrationStatus).toBe('failed')
-    expect(container.innerHTML).toBe(initialSsrHtml)
-    expect(disposeFadeSpy).not.toHaveBeenCalled()
-    expect(onRecoverableError).not.toHaveBeenCalled()
-    expect(getActiveCatalogPublicIds(container)).toBeNull()
   })
 })

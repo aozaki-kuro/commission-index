@@ -1,9 +1,9 @@
-import type { CommissionSearchEntrySource } from './commissionSearchIndex'
+import type { CommissionSearchEntrySource, SearchIndex } from './commissionSearchIndex'
 import { resolveHomeSearchControls } from '@features/home/i18n/homeSearchControls'
 import { ANALYTICS_EVENTS } from '@lib/analytics/events'
 import * as searchDomain from '@lib/search/index'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { buildSearchIndex, deriveSearchProjection, withHydratedSearchFuse } from './commissionSearchIndex'
+import { buildSearchIndex, deriveSearchProjection } from './commissionSearchIndex'
 import {
   computeSearchModel,
   createSearchUsageTracker,
@@ -489,7 +489,7 @@ describe('pure commissionSearchIndex and commissionSearchModel', () => {
 
     // Explicit retry succeeds and hydrates Fuse cleanly.
     const fakeFuse = {} as NonNullable<ReturnType<typeof buildSearchIndex>['fuse']>
-    const hydratedIndex = withHydratedSearchFuse(beforeFuse.resolvedIndex, fakeFuse)
+    const hydratedIndex: SearchIndex = { ...beforeFuse.resolvedIndex, fuse: fakeFuse }
     hydrateSpy.mockResolvedValueOnce(hydratedIndex as Awaited<ReturnType<typeof searchDomain.hydrateSearchIndexFuse>>)
 
     const onRetryHydrated = vi.fn()

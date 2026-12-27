@@ -70,7 +70,7 @@ async function holdCropperImageLoad(page: Page) {
       if (this instanceof HTMLImageElement && name === 'src' && value.startsWith('blob:') && !this.isConnected && !this.dataset.held) {
         this.dataset.held = '1'
         setAttribute.call(this, name, '/__hold-image')
-        setTimeout(() => setAttribute.call(this, name, value), 300)
+        setTimeout(() => setAttribute.call(this, name, value), 70)
         return
       }
       setAttribute.call(this, name, value)

@@ -1,12 +1,10 @@
 import type { Page } from '@playwright/test'
 import { expect, test } from '@playwright/test'
 import {
-  ADMIN_PROJECT_NAME,
   createTestSourceImage,
   mockAdminApi,
   prepareStablePage,
   rotateCropImage,
-  skipUnlessProject,
 } from './helpers'
 
 async function openCreateDrawer(page: Page) {
@@ -33,8 +31,7 @@ async function openCropDialog(page: Page) {
   return sourceImage
 }
 
-test('create drawer stays visually stable', async ({ page }, testInfo) => {
-  skipUnlessProject(testInfo, ADMIN_PROJECT_NAME)
+test('create drawer stays visually stable', async ({ page }) => {
   await mockAdminApi(page)
   const dialog = await openCreateDrawer(page)
   await prepareStablePage(page)
@@ -45,8 +42,7 @@ test('create drawer stays visually stable', async ({ page }, testInfo) => {
   })
 })
 
-test('character manager dialog stays visually stable', async ({ page }, testInfo) => {
-  skipUnlessProject(testInfo, ADMIN_PROJECT_NAME)
+test('character manager dialog stays visually stable', async ({ page }) => {
   await mockAdminApi(page)
   await page.goto('/edit')
   await page.getByRole('heading', { level: 1, name: 'Create & Edit' }).waitFor()
@@ -67,8 +63,7 @@ test('character manager dialog stays visually stable', async ({ page }, testInfo
   await expect(dialog).toBeHidden()
 })
 
-test('source image cropper exports the fixed JPEG contract', async ({ page }, testInfo) => {
-  skipUnlessProject(testInfo, ADMIN_PROJECT_NAME)
+test('source image cropper exports the fixed JPEG contract', async ({ page }) => {
   await mockAdminApi(page)
   const sourceImage = await openCropDialog(page)
 
@@ -148,8 +143,7 @@ test('source image cropper exports the fixed JPEG contract', async ({ page }, te
   )).toBe(true)
 })
 
-test('source image cropper keeps controls available on a narrow screen', async ({ page }, testInfo) => {
-  skipUnlessProject(testInfo, ADMIN_PROJECT_NAME)
+test('source image cropper keeps controls available on a narrow screen', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await mockAdminApi(page)
   await openCropDialog(page)
@@ -205,8 +199,7 @@ test('source image cropper keeps controls available on a narrow screen', async (
   await expect(page.getByRole('button', { name: 'Rotate image freely' })).toBeInViewport()
 })
 
-test('crop dialog uses the site glass and adaptive neutral workspace', async ({ page }, testInfo) => {
-  skipUnlessProject(testInfo, ADMIN_PROJECT_NAME)
+test('crop dialog uses the site glass and adaptive neutral workspace', async ({ page }) => {
   await mockAdminApi(page)
   await openCropDialog(page)
 

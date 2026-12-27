@@ -1,5 +1,4 @@
 import type { CommissionViewMode } from '@features/home/commission/viewModeState'
-import type { SuggestionViewModel } from '@features/home/search/commissionSearchDropdownRenderer'
 import type {
   CommissionSearchEntrySource,
   SearchIndex,
@@ -10,6 +9,7 @@ import type {
   FuseHydrationStatus,
   PanelLoadedState,
   SearchQuerySource,
+  SuggestionViewModel,
 } from '@features/home/search/commissionSearchModel'
 import type { SearchIndexStatus } from '@features/home/store/homeUiStore'
 import type { KeywordBrowseGroup } from '@lib/home/keywordBrowseGroups'
@@ -34,21 +34,17 @@ import {
   DialogViewport,
 } from '@commission-index/ui/dialog'
 import {
-  ARCHIVED_CHARACTERS_COLLAPSED_EVENT,
   ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT,
   isArchivedCharactersVisible,
   requestArchivedCharactersVisibility,
 } from '@features/home/commission/archivedCharactersState'
-import {
-  readCommissionViewMode,
-  subscribeCommissionViewMode,
-} from '@features/home/commission/viewModeState'
+import { readCommissionViewMode } from '@features/home/commission/viewModeState'
+import { COMMISSION_VIEW_MODE_CHANGE_EVENT } from '@features/home/events'
 import { notifyInitialSearchQueryReady } from '@features/home/homeScrollRestore'
 import { resolveHomeSearchControls } from '@features/home/i18n/homeSearchControls'
-import { COMMISSION_LIST_RETRY_EVENT } from '@features/home/listing/listingContracts'
+import { COMMISSION_LIST_RETRY_EVENT, COMMISSION_LIST_ROOT_ID } from '@features/home/listing/listingContracts'
 import { STYLES } from '@features/home/nav/hamburger/constants'
 import { createSpotlightTransition } from '@features/home/search/browsePopoverClose'
-import { LOAD_ARCHIVED_COMMAND_VALUE } from '@features/home/search/commissionSearchConstants'
 import {
   buildPopularKeywordPoolFromEntries,
   getCachedHomeSearchEntries,
@@ -61,11 +57,11 @@ import {
   buildSearchIndex,
   computeFeaturedKeywordChips,
 } from '@features/home/search/commissionSearchIndex'
-import { isImeComposingKeyEvent } from '@features/home/search/commissionSearchKeyboard'
 import {
   computeSearchModel,
   createSearchUsageTracker,
   getUrlQuerySnapshot,
+  LOAD_ARCHIVED_COMMAND_VALUE,
   normalizeAutoShownArchivedQuery,
   startSearchIndexFuseHydration,
 } from '@features/home/search/commissionSearchModel'
@@ -76,6 +72,7 @@ import {
   isAppleDesktopPlatform,
   isEditableElement,
   isFocusableVisible,
+  isImeComposingKeyEvent,
   resolveOperatorBadge,
   shouldUseTapLikeFocus,
   toggleBrowseChipInQuery,
@@ -584,7 +581,7 @@ export function SearchSpotlightIsland({
             return
           }
           const hasCatalogContainer = typeof document !== 'undefined'
-            && Boolean(document.getElementById('--------Commissions--------')?.dataset.catalogVersion)
+            && Boolean(document.getElementById(COMMISSION_LIST_ROOT_ID)?.dataset.catalogVersion)
           if (result.isUnverifiedFallback && hasCatalogContainer) {
             // Do not apply an unverified 404 fallback index while the catalog is still hydrating;
             // wait until listHydrationStatus === 'ready' so revalidateLoadedSearchEntries verifies it.
@@ -1512,7 +1509,7 @@ export function SearchSpotlightIsland({
     const cached = getCachedHomeSearchEntries()
     if (cached) {
       const hasCatalogContainer = Boolean(
-        document.getElementById('--------Commissions--------')?.dataset.catalogVersion,
+        document.getElementById(COMMISSION_LIST_ROOT_ID)?.dataset.catalogVersion,
       )
       const currentListStatus = getHomeUiState().listHydrationStatus
       if (isHomeSearchEntriesUnverifiedFallback() && hasCatalogContainer && currentListStatus !== 'ready') {
@@ -1712,6 +1709,8 @@ export function SearchSpotlightIsland({
           : detail?.visibility === 'hidden'
             ? false
             : isArchivedCharactersVisible()
+      if (panelStateRef.current.archivedVisible === nextArchivedVisible)
+        return
       panelStateRef.current = {
         archivedVisible: nextArchivedVisible,
       }
@@ -1733,14 +1732,17 @@ export function SearchSpotlightIsland({
       applyPopStateAddressQuery(getUrlQuerySnapshot(), isHashOnly)
     }
 
-    const unsubViewMode = subscribeCommissionViewMode((nextMode) => {
+    const onViewModeChange = () => {
+      const nextMode = readCommissionViewMode(window)
+      if (modeRef.current === nextMode)
+        return
       modeRef.current = nextMode
       scheduleRecomputeRef.current({ immediate: true })
-    })
+    }
 
     window.addEventListener(OPEN_COMMISSION_SEARCH_PANEL_EVENT, onOpenSearchPanelEvent)
     window.addEventListener(ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT, onArchivedVisibilityChange)
-    window.addEventListener(ARCHIVED_CHARACTERS_COLLAPSED_EVENT, onArchivedVisibilityChange)
+    window.addEventListener(COMMISSION_VIEW_MODE_CHANGE_EVENT, onViewModeChange)
     window.addEventListener('popstate', onPopState)
     document.addEventListener('keydown', onGlobalKeyDown)
     document.addEventListener('click', onDocumentClick)
@@ -1776,19 +1778,22 @@ export function SearchSpotlightIsland({
     }
 
     // Replay pre-hydration interactions captured by CommissionSearchIsland.astro inline script.
-    // Process pendingKeyword AND pendingOpen/storeOpenAtMount in sequence so tapping a chip and
-    // then pressing ⌘K / Tags before hydration preserves both actions without dropping the open intent.
+    // Stored on `document.documentElement.dataset` (outside the React root) to avoid React hydration
+    // mismatches; still drains legacy `data-pending-*` attributes on the island nodes if present.
+    const htmlDataset = document.documentElement.dataset
     const keywordList = keywordListRef.current
-    const pendingKeyword = keywordList?.dataset.pendingKeyword
-    const pendingOpenRaw = root?.dataset.pendingOpen
+    const pendingKeyword = htmlDataset.searchPendingKeyword || keywordList?.dataset.pendingKeyword
+    const pendingOpenRaw = htmlDataset.searchPendingOpen || root?.dataset.pendingOpen
     const storeOpenAtMount = getHomeUiState().searchOpen
-    const hasPendingKeyword = Boolean(pendingKeyword && keywordList)
-    const hasPendingOpen = Boolean(pendingOpenRaw && root) || storeOpenAtMount
+    const hasPendingKeyword = Boolean(pendingKeyword)
+    const hasPendingOpen = Boolean(pendingOpenRaw) || storeOpenAtMount
 
-    if (hasPendingKeyword && keywordList) {
+    delete htmlDataset.searchPendingKeyword
+    delete htmlDataset.searchPendingOpen
+    if (keywordList?.dataset.pendingKeyword) {
       delete keywordList.dataset.pendingKeyword
     }
-    if (pendingOpenRaw && root) {
+    if (root?.dataset.pendingOpen) {
       delete root.dataset.pendingOpen
     }
 
@@ -1821,10 +1826,9 @@ export function SearchSpotlightIsland({
       disposedRef.current = true
       unsubStore()
       unsubNavTx()
-      unsubViewMode()
       window.removeEventListener(OPEN_COMMISSION_SEARCH_PANEL_EVENT, onOpenSearchPanelEvent)
       window.removeEventListener(ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT, onArchivedVisibilityChange)
-      window.removeEventListener(ARCHIVED_CHARACTERS_COLLAPSED_EVENT, onArchivedVisibilityChange)
+      window.removeEventListener(COMMISSION_VIEW_MODE_CHANGE_EVENT, onViewModeChange)
       window.removeEventListener('popstate', onPopState)
       document.removeEventListener('keydown', onGlobalKeyDown)
       document.removeEventListener('click', onDocumentClick)

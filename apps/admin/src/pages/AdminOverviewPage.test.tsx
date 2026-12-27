@@ -358,7 +358,7 @@ describe('admin overview inline editing lifecycle', () => {
     })
   })
 
-  it('waits for both bootstrap refresh and drawer chunk import, cancelling cleanly when switching tabs while chunk is pending', async () => {
+  it('waits for bootstrap + drawer chunk, keeps loading on active-tab re-click, and cancels on tab switch', async () => {
     let resolveBootstrap!: (payload: AdminOverviewPayload) => void
     let resolveDrawerChunk!: (mod: { CommissionEditDrawer: CommissionEditDrawerType }) => void
     api.readCachedAdminJson.mockImplementation((pathname: string) =>
@@ -377,6 +377,10 @@ describe('admin overview inline editing lifecycle', () => {
     await act(async () => getCard('latest', 1)!.click())
     expect(getCard('latest', 1)!.getAttribute('aria-busy')).toBe('true')
 
+    // Re-clicking the already-active tab must not cancel the in-flight card load.
+    await act(async () => getTab('latest').click())
+    expect(getCard('latest', 1)!.getAttribute('aria-busy')).toBe('true')
+
     // Bootstrap resolves first while drawer chunk is still pending: card stays loading and drawer stays closed.
     await act(async () => resolveBootstrap(buildOverviewPayload()))
     expect(getCard('latest', 1)!.getAttribute('aria-busy')).toBe('true')
@@ -386,6 +390,24 @@ describe('admin overview inline editing lifecycle', () => {
     expect(getCard('latest', 1)!.getAttribute('aria-busy')).toBeNull()
 
     await act(async () => resolveDrawerChunk({ CommissionEditDrawer: MockCommissionEditDrawer }))
+    expect(dom.container.querySelector('[role="dialog"]')).toBeNull()
+
+    // Switching tabs while a bootstrap refresh is pending also cancels the open.
+    await act(async () => getTab('latest').click())
+    let resolveCancelled!: (payload: AdminOverviewPayload) => void
+    api.fetchOverview.mockImplementationOnce(() => new Promise((resolve) => {
+      resolveCancelled = resolve
+    }))
+    await act(async () => {
+      for (const listener of api.dataUpdateListeners) {
+        listener()
+      }
+    })
+    await act(async () => getCard('latest', 1)!.click())
+    expect(getCard('latest', 1)!.getAttribute('aria-busy')).toBe('true')
+    await act(async () => getTab('wanted').click())
+    expect(getCard('latest', 1)!.getAttribute('aria-busy')).toBeNull()
+    await act(async () => resolveCancelled(buildOverviewPayload()))
     expect(dom.container.querySelector('[role="dialog"]')).toBeNull()
   })
 
@@ -523,12 +545,24 @@ describe('admin overview inline editing lifecycle', () => {
     })
   })
 
-  it('ignores late delete and save from a prior session while switching/loading B and after B opens, still refreshing overview', async () => {
+  it('refreshes overview without re-fetching analytics on save/delete and isolates late callbacks across sessions', async () => {
     await renderPage()
+    expect(api.fetchOverview).toHaveBeenCalledTimes(1)
+    expect(api.fetchInterest).toHaveBeenCalledTimes(1)
+    expect(api.fetchLinkClicks).toHaveBeenCalledTimes(1)
+
     await act(async () => getCard('latest', 1)!.click())
     await vi.waitFor(() => {
       expect(dom.container.querySelector('[role="dialog"]')?.getAttribute('data-editing-id')).toBe('1')
     })
+
+    // In-place save refreshes overview (skipping analytics) and updates active drawer.
+    await clickButtonByText('Save edit')
+    await vi.waitFor(() => expect(api.fetchOverview).toHaveBeenCalledTimes(2))
+    expect(api.fetchOverview.mock.calls[1]?.[0]).toMatchObject({ preferPreloaded: false })
+    expect(api.fetchInterest).toHaveBeenCalledTimes(1)
+    expect(api.fetchLinkClicks).toHaveBeenCalledTimes(1)
+    expect(dom.container.querySelector('[role="dialog"]')?.getAttribute('data-creator')).toBe('Updated Artist')
 
     await clickButtonByText('Start delayed delete')
     await clickButtonByText('Start delayed save')
@@ -557,9 +591,7 @@ describe('admin overview inline editing lifecycle', () => {
     // Late onDelete from session 1 while card 3 is loading must refresh overview without cancelling card 3's load.
     const callsWhileLoading = api.fetchOverview.mock.calls.length
     await act(async () => api.pendingDelete?.())
-    await vi.waitFor(() => {
-      expect(api.fetchOverview).toHaveBeenCalledTimes(callsWhileLoading + 1)
-    })
+    await vi.waitFor(() => expect(api.fetchOverview).toHaveBeenCalledTimes(callsWhileLoading + 1))
     expect(getCard('latest', 3)!.getAttribute('aria-busy')).toBe('true')
 
     await act(async () => {
@@ -570,22 +602,27 @@ describe('admin overview inline editing lifecycle', () => {
       expect(dom.container.querySelector('[role="dialog"]')?.getAttribute('data-editing-id')).toBe('3')
     })
 
-    // Late onDelete from session 1 after card 3 is open must refresh overview without closing card 3.
+    // Late onDelete & onSaveSuccess from session 1 after card 3 is open refresh overview without closing or mutating card 3.
     const callsBeforeLateDelete = api.fetchOverview.mock.calls.length
     await act(async () => api.pendingDelete?.())
-    await vi.waitFor(() => {
-      expect(api.fetchOverview).toHaveBeenCalledTimes(callsBeforeLateDelete + 1)
-    })
+    await vi.waitFor(() => expect(api.fetchOverview).toHaveBeenCalledTimes(callsBeforeLateDelete + 1))
     expect(dom.container.querySelector('[role="dialog"]')?.getAttribute('data-editing-id')).toBe('3')
 
-    // Late onSaveSuccess from session 1 after card 3 is open must refresh overview without mutating card 3.
     const callsBeforeLateSave = api.fetchOverview.mock.calls.length
     await act(async () => api.pendingSave?.())
-    await vi.waitFor(() => {
-      expect(api.fetchOverview).toHaveBeenCalledTimes(callsBeforeLateSave + 1)
-    })
+    await vi.waitFor(() => expect(api.fetchOverview).toHaveBeenCalledTimes(callsBeforeLateSave + 1))
     expect(dom.container.querySelector('[role="dialog"]')?.getAttribute('data-editing-id')).toBe('3')
     expect(dom.container.querySelector('[role="dialog"]')?.getAttribute('data-creator')).toBe('Artist Three')
+
+    // Delete on active session closes the drawer and refreshes overview without re-fetching analytics; late save after close does not reopen.
+    const callsBeforeDelete = api.fetchOverview.mock.calls.length
+    await clickButtonByText('Delete entry')
+    expect(dom.container.querySelector('[role="dialog"]')).toBeNull()
+    await vi.waitFor(() => expect(api.fetchOverview).toHaveBeenCalledTimes(callsBeforeDelete + 1))
+    await act(async () => api.pendingSave?.())
+    expect(dom.container.querySelector('[role="dialog"]')).toBeNull()
+    expect(api.fetchInterest).toHaveBeenCalledTimes(1)
+    expect(api.fetchLinkClicks).toHaveBeenCalledTimes(1)
   })
 
   it('omits Try again when the requested commission disappears from the refreshed bootstrap', async () => {
@@ -654,121 +691,6 @@ describe('admin overview inline editing lifecycle', () => {
     await act(async () => resolveAfterUnmount(buildOverviewPayload()))
   })
 
-  it('cancels a pending open request when switching tabs but keeps loading when re-clicking the active tab', async () => {
-    let resolveFirst!: (payload: AdminOverviewPayload) => void
-    api.readCachedAdminJson.mockImplementation((pathname: string) =>
-      pathname === '/api/admin/overview'
-        ? buildOverviewPayload()
-        : null,
-    )
-    api.fetchOverview.mockImplementationOnce(() => new Promise((resolve) => {
-      resolveFirst = resolve
-    }))
-
-    await renderPage()
-    await act(async () => getCard('latest', 1)!.click())
-    expect(getCard('latest', 1)!.getAttribute('aria-busy')).toBe('true')
-
-    // Re-clicking the already-active tab must not cancel the in-flight card load.
-    await act(async () => getTab('latest').click())
-    expect(getCard('latest', 1)!.getAttribute('aria-busy')).toBe('true')
-
-    await act(async () => resolveFirst(buildOverviewPayload()))
-    await vi.waitFor(() => {
-      expect(dom.container.querySelector('[role="dialog"]')?.getAttribute('data-editing-id')).toBe('1')
-    })
-
-    // Switching to another tab cancels an in-flight card load.
-    await clickButtonByText('Close editor')
-    let resolveCancelled!: (payload: AdminOverviewPayload) => void
-    api.fetchOverview.mockImplementationOnce(() => new Promise((resolve) => {
-      resolveCancelled = resolve
-    }))
-    await act(async () => {
-      for (const listener of api.dataUpdateListeners) {
-        listener()
-      }
-    })
-    await act(async () => getCard('latest', 1)!.click())
-    expect(getCard('latest', 1)!.getAttribute('aria-busy')).toBe('true')
-
-    await act(async () => getTab('wanted').click())
-    expect(getCard('latest', 1)!.getAttribute('aria-busy')).toBeNull()
-
-    await act(async () => resolveCancelled(buildOverviewPayload()))
-    expect(dom.container.querySelector('[role="dialog"]')).toBeNull()
-  })
-
-  it('refreshes overview on save/delete without re-fetching analytics and guards late saves', async () => {
-    await renderPage()
-    expect(api.fetchOverview).toHaveBeenCalledTimes(1)
-    expect(api.fetchInterest).toHaveBeenCalledTimes(1)
-    expect(api.fetchLinkClicks).toHaveBeenCalledTimes(1)
-
-    await act(async () => getCard('latest', 1)!.click())
-    await vi.waitFor(() => {
-      expect(dom.container.querySelector('[role="dialog"]')?.getAttribute('data-editing-id')).toBe('1')
-    })
-
-    await clickButtonByText('Save edit')
-
-    await vi.waitFor(() => {
-      expect(api.fetchOverview).toHaveBeenCalledTimes(2)
-    })
-    expect(api.fetchOverview.mock.calls[1]?.[0]).toMatchObject({ preferPreloaded: false })
-    expect(api.fetchInterest).toHaveBeenCalledTimes(1)
-    expect(api.fetchLinkClicks).toHaveBeenCalledTimes(1)
-    expect(dom.container.querySelector('[role="dialog"]')?.getAttribute('data-creator')).toBe('Updated Artist')
-
-    // Late save arriving after close refreshes overview without reopening the drawer.
-    await clickButtonByText('Start delayed save')
-    await clickButtonByText('Close editor')
-    expect(dom.container.querySelector('[role="dialog"]')).toBeNull()
-    const overviewCallsBeforeLateSave = api.fetchOverview.mock.calls.length
-    await act(async () => api.pendingSave?.())
-    await vi.waitFor(() => {
-      expect(api.fetchOverview).toHaveBeenCalledTimes(overviewCallsBeforeLateSave + 1)
-    })
-    expect(dom.container.querySelector('[role="dialog"]')).toBeNull()
-
-    // Delete closes the drawer and refreshes overview without re-fetching analytics.
-    await act(async () => getCard('latest', 3)!.click())
-    await vi.waitFor(() => {
-      expect(dom.container.querySelector('[role="dialog"]')?.getAttribute('data-editing-id')).toBe('3')
-    })
-    const overviewCallsBeforeDelete = api.fetchOverview.mock.calls.length
-    await clickButtonByText('Delete entry')
-    expect(dom.container.querySelector('[role="dialog"]')).toBeNull()
-    await vi.waitFor(() => {
-      expect(api.fetchOverview).toHaveBeenCalledTimes(overviewCallsBeforeDelete + 1)
-    })
-    expect(api.fetchInterest).toHaveBeenCalledTimes(1)
-    expect(api.fetchLinkClicks).toHaveBeenCalledTimes(1)
-  })
-
-  it('refreshes overview on cross-tab data updates without clobbering an open draft', async () => {
-    await renderPage()
-    await act(async () => getCard('latest', 1)!.click())
-    await vi.waitFor(() => {
-      expect(dom.container.querySelector('[role="dialog"]')?.getAttribute('data-editing-id')).toBe('1')
-    })
-
-    const callsBefore = api.fetchOverview.mock.calls.length
-    await act(async () => {
-      for (const listener of api.dataUpdateListeners) {
-        listener()
-      }
-    })
-
-    await vi.waitFor(() => {
-      expect(api.fetchOverview).toHaveBeenCalledTimes(callsBefore + 1)
-    })
-    expect(api.fetchInterest).toHaveBeenCalledTimes(1)
-    expect(api.fetchLinkClicks).toHaveBeenCalledTimes(1)
-    expect(dom.container.querySelector('[role="dialog"]')?.getAttribute('data-editing-id')).toBe('1')
-    expect(dom.container.querySelector('[role="dialog"]')?.getAttribute('data-creator')).toBe('Artist One')
-  })
-
   it('supersedes an in-flight bootstrap open when a cross-tab update arrives, without touching already-open drawers', async () => {
     let resolveStale!: (payload: AdminOverviewPayload) => void
     let resolveFresh!: (payload: AdminOverviewPayload) => void
@@ -828,7 +750,7 @@ describe('admin overview inline editing lifecycle', () => {
     })
     expect(dom.container.querySelector('[role="dialog"]')?.getAttribute('data-creator')).toBe('Fresh Cross-Tab Artist')
 
-    // Another cross-tab update while the drawer is already open refreshes overview without clobbering the draft.
+    // Another cross-tab update while the drawer is already open refreshes overview without clobbering the draft or re-fetching analytics.
     api.fetchOverview.mockResolvedValueOnce(buildOverviewPayload())
     await act(async () => {
       for (const listener of api.dataUpdateListeners) {
@@ -836,6 +758,8 @@ describe('admin overview inline editing lifecycle', () => {
       }
     })
     expect(dom.container.querySelector('[role="dialog"]')?.getAttribute('data-creator')).toBe('Fresh Cross-Tab Artist')
+    expect(api.fetchInterest).toHaveBeenCalledTimes(1)
+    expect(api.fetchLinkClicks).toHaveBeenCalledTimes(1)
   })
 
   it('marks bootstrap fresh as soon as partial bootstrap arrives even if another overview feed fails', async () => {
