@@ -94,6 +94,11 @@ test.describe('production dist 6-route DOM, preload, and hydration invariants', 
 
       const response = await page.goto(route, { waitUntil: 'domcontentloaded' })
       expect(response?.status()).toBe(200)
+      const initialHtml = await response!.text()
+      const initialModulePreloads = Array.from(
+        initialHtml.matchAll(/<link\s[^>]*rel=["']modulepreload["'][^>]*>/gi),
+        match => match[0].match(/href=["']([^"']+)["']/i)?.[1] ?? '',
+      ).filter(Boolean)
       await waitForIdleHydration(page)
 
       const audit = await page.evaluate(() => {
@@ -114,8 +119,6 @@ test.describe('production dist 6-route DOM, preload, and hydration invariants', 
           img => img.getAttribute('fetchpriority')?.toLowerCase() === 'high',
         )
         const imagePreloads = Array.from(document.querySelectorAll('link[rel="preload"][as="image"]'))
-        const modulePreloads = Array.from(document.querySelectorAll('link[rel="modulepreload"]'))
-          .map(link => link.getAttribute('href') ?? '')
         const rootEl = document.querySelector('[data-search-index-version]')
         const catalogEl = document.querySelector('[data-catalog-version]')
 
@@ -134,7 +137,6 @@ test.describe('production dist 6-route DOM, preload, and hydration invariants', 
             ? document.head.contains(imagePreloads[0]!)
             : false,
           imagePreloadHref: imagePreloads[0]?.getAttribute('href') ?? '',
-          modulePreloads,
           searchVersion: rootEl?.getAttribute('data-search-index-version') ?? '',
           catalogVersion: catalogEl?.getAttribute('data-catalog-version') ?? '',
         }
@@ -155,7 +157,7 @@ test.describe('production dist 6-route DOM, preload, and hydration invariants', 
         expect(audit.imagePreloadHref).toBe(audit.priorityImgSrc)
       }
 
-      for (const href of audit.modulePreloads) {
+      for (const href of initialModulePreloads) {
         expect(href, `critical modulepreload must not include forbidden chunk`).not.toMatch(FORBIDDEN_MODULEPRELOAD_PATTERN)
       }
 
