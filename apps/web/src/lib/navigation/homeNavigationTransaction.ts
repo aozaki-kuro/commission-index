@@ -79,6 +79,7 @@ export interface HomeNavigationTransaction {
   cancelPendingSearchQuery: () => boolean
   clearSearchQuery: () => NavigationCommitEvent
   hasPendingSearchQuery: () => boolean
+  notifyHashCleared: (clearedHash?: string) => NavigationCommitEvent
   saveViewScrollY: (viewMode: CommissionViewMode, y: number, query?: string) => void
   getSavedViewScrollY: (viewMode: CommissionViewMode, query?: string) => number | undefined
   subscribe: (listener: (event: NavigationCommitEvent) => void) => () => void
@@ -215,6 +216,22 @@ function withoutHomeScrollInHistoryState(state: unknown): unknown {
   return Object.keys(next).length === 0
     ? null
     : next
+}
+
+function snapshotMatchesWindowLocation(
+  snapshot: HomeScrollSnapshot | null,
+  win: Window,
+  parsedLocation: ParsedHomeLocation,
+): snapshot is HomeScrollSnapshot {
+  if (!snapshot)
+    return false
+  return (
+    snapshot.pathname === win.location.pathname
+    && snapshot.search === win.location.search
+    && snapshot.view === parsedLocation.viewMode
+    && snapshot.locale === parsedLocation.locale
+    && snapshot.query === parsedLocation.query
+  )
 }
 
 function getRelativeHref(win: Window): string {
@@ -375,7 +392,13 @@ export function createHomeNavigationTransaction({
     const nextUrl = buildHomeSearchUrl(resolvedWin.location.href, rawQuery)
 
     if (nextUrl !== currentUrl) {
-      safeReplaceState(resolvedWin, resolvedWin.history.state, nextUrl)
+      // Strip any stale per-entry scroll snapshot whenever `?q=` changes so an old snapshot
+      // from a different query never leaks onto this history entry.
+      safeReplaceState(
+        resolvedWin,
+        withoutHomeScrollInHistoryState(resolvedWin.history.state),
+        nextUrl,
+      )
     }
 
     const nextLocation = createLocationSnapshot(resolvedWin)
@@ -553,9 +576,12 @@ export function createHomeNavigationTransaction({
     }
 
     sequence += 1
-    const historyScrollSnapshot = readHomeScrollFromHistoryState(
+    const rawSnapshot = readHomeScrollFromHistoryState(
       popEvent.state ?? resolvedWin.history.state,
     )
+    const historyScrollSnapshot = snapshotMatchesWindowLocation(rawSnapshot, resolvedWin, nextLocation)
+      ? rawSnapshot
+      : null
     const restoreScrollY = nextLocation.hash
       ? null
       : (historyScrollSnapshot?.y ?? getSavedViewScrollY(nextLocation.viewMode, nextLocation.query) ?? null)
@@ -692,6 +718,28 @@ export function createHomeNavigationTransaction({
     return sequence
   }
 
+  const notifyHashCleared = (clearedHash?: string): NavigationCommitEvent => {
+    const resolvedWin = resolveWindow()
+    const currentPrevious = getLastLocation(resolvedWin)
+    const previousLocation = clearedHash && currentPrevious.hash !== clearedHash
+      ? parseHomeLocation(`${resolvedWin.location.pathname}${resolvedWin.location.search}${clearedHash}`)
+      : currentPrevious
+    const nextLocation = createLocationSnapshot(resolvedWin)
+    lastLocation = nextLocation
+
+    const event = buildEvent({
+      reason: 'hash-only',
+      previousLocation,
+      location: nextLocation,
+      url: getRelativeHref(resolvedWin),
+      preserveUncommittedInput: true,
+      restoreScrollY: null,
+      historyScrollSnapshot: null,
+    })
+    notify(event)
+    return event
+  }
+
   return {
     getSequence: () => sequence,
     beginAsync,
@@ -704,6 +752,7 @@ export function createHomeNavigationTransaction({
     cancelPendingSearchQuery,
     clearSearchQuery,
     hasPendingSearchQuery: () => pendingSearchTimer !== null || pendingSearchQuery !== null,
+    notifyHashCleared,
     saveViewScrollY,
     getSavedViewScrollY,
     subscribe: (listener) => {

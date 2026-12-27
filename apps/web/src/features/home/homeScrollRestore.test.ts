@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import type { HomeScrollRestoreTier, HomeScrollSnapshot } from './homeScrollRestore'
+import { homeUiStore } from '@features/home/store/homeUiStoreCore'
 import { resetHashAnchorState, setHashAnchorState } from '@lib/navigation/hashAnchor'
 import {
+  getHomeNavigationTransaction,
   resetHomeNavigationTransaction,
   withHomeScrollInHistoryState,
 } from '@lib/navigation/homeNavigationTransaction'
@@ -19,7 +21,9 @@ import {
 describe('mountHomeScrollRestore', () => {
   beforeEach(() => {
     document.body.innerHTML = ''
+    document.documentElement.removeAttribute('data-home-scroll-prepainted')
     sessionStorage.clear()
+    homeUiStore.reset()
     resetHashAnchorState()
     resetHomeNavigationTransaction()
     resetHomeScrollRestoreCoordinator()
@@ -457,5 +461,261 @@ describe('mountHomeScrollRestore', () => {
     expect(document.documentElement.hasAttribute('data-home-scroll-restoring')).toBe(false)
     expect(() => window.dispatchEvent(new Event('beforeunload'))).not.toThrow()
     cleanup()
+  })
+
+  it('reveals immediately with zero rAF delay when reloading at y === 0, x === 0 without archived expanded', () => {
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame')
+    const restoreScrollPosition = vi.fn()
+    const onTier = vi.fn()
+    sessionStorage.setItem('home:scroll-state', JSON.stringify({
+      pathname: '/',
+      search: '?view=timeline',
+      view: 'timeline',
+      locale: 'en',
+      query: '',
+      archivedVisible: false,
+      anchorPublicId: null,
+      anchorOffset: null,
+      x: 0,
+      y: 0,
+    }))
+
+    const cleanup = mountHomeScrollRestore({
+      deps: {
+        readNavigationType: () => 'reload',
+        restoreScrollPosition,
+        onRestoreTierSelected: onTier,
+      },
+    })
+
+    expect(onTier).toHaveBeenCalledWith('reload')
+    expect(document.documentElement.hasAttribute('data-home-scroll-restoring')).toBe(false)
+    expect(rafSpy).not.toHaveBeenCalled()
+    expect(restoreScrollPosition).not.toHaveBeenCalled()
+    expect(getHomeScrollRestoreState().completed).toBe(true)
+    cleanup()
+  })
+
+  it('consumes data-home-scroll-prepainted immediately and only refines in 1 rAF when scroll drifted > 2px', () => {
+    // Case 1: within 2px tolerance -> no redundant restoreScrollPosition call, shell stays revealed.
+    const queued1: FrameRequestCallback[] = []
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      queued1.push(cb)
+      return queued1.length
+    })
+    document.documentElement.setAttribute('data-home-scroll-prepainted', 'true')
+    document.documentElement.removeAttribute('data-home-scroll-restoring')
+    vi.stubGlobal('scrollX', 0)
+    vi.stubGlobal('scrollY', 421)
+    sessionStorage.setItem('home:scroll-state', JSON.stringify({
+      pathname: '/',
+      search: '?view=timeline',
+      x: 0,
+      y: 420,
+    }))
+    const restoreScrollPosition = vi.fn()
+
+    const cleanup1 = mountHomeScrollRestore({
+      deps: {
+        readNavigationType: () => 'reload',
+        restoreScrollPosition,
+      },
+    })
+    expect(document.documentElement.hasAttribute('data-home-scroll-prepainted')).toBe(false)
+    expect(document.documentElement.hasAttribute('data-home-scroll-restoring')).toBe(false)
+    expect(queued1).toHaveLength(1)
+    queued1[0]!(0)
+    expect(restoreScrollPosition).not.toHaveBeenCalled()
+    cleanup1()
+
+    // Case 2: drifted > 2px on archived deep reload -> single rAF refines to exact anchor position.
+    const queued2: FrameRequestCallback[] = []
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      queued2.push(cb)
+      return queued2.length
+    })
+    history.replaceState(null, '', '/ja/')
+    document.body.innerHTML = `
+      <div data-commission-view-panel="character" data-archived-visibility="visible" data-commission-view-active="true">
+        <div data-commission-entry="true" data-commission-search-key="alice::pub-arch-2"></div>
+      </div>
+    `
+    const entry = document.querySelector<HTMLElement>('[data-commission-entry]')!
+    vi.spyOn(entry, 'getBoundingClientRect').mockReturnValue({
+      top: 55,
+      bottom: 355,
+      height: 300,
+    } as DOMRect)
+    vi.stubGlobal('scrollY', 1200)
+    document.documentElement.setAttribute('data-home-scroll-prepainted', 'true')
+    sessionStorage.setItem('home:scroll-state', JSON.stringify({
+      pathname: '/ja/',
+      search: '',
+      view: 'character',
+      locale: 'ja',
+      query: '',
+      archivedVisible: true,
+      anchorPublicId: 'pub-arch-2',
+      anchorOffset: 30,
+      x: 0,
+      y: 1200,
+    }))
+
+    const cleanup2 = mountHomeScrollRestore({
+      deps: {
+        readNavigationType: () => 'reload',
+        restoreScrollPosition,
+      },
+    })
+    expect(queued2).toHaveLength(1)
+    queued2[0]!(0)
+    // 1200 + 55 - 30 = 1225 (25px drift > 2px tolerance -> refines)
+    expect(restoreScrollPosition).toHaveBeenCalledWith(window, { x: 0, y: 1225 })
+    cleanup2()
+
+    // Case 3: user scrolls before the single refinement rAF -> cancels refinement immediately.
+    restoreScrollPosition.mockClear()
+    const queued3: FrameRequestCallback[] = []
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      queued3.push(cb)
+      return queued3.length
+    })
+    vi.stubGlobal('scrollY', 100)
+    document.documentElement.setAttribute('data-home-scroll-prepainted', 'true')
+    sessionStorage.setItem('home:scroll-state', JSON.stringify({
+      pathname: '/ja/',
+      search: '',
+      x: 0,
+      y: 1200,
+    }))
+
+    const cleanup3 = mountHomeScrollRestore({
+      deps: {
+        readNavigationType: () => 'reload',
+        restoreScrollPosition,
+      },
+    })
+    window.dispatchEvent(new WheelEvent('wheel'))
+    queued3[0]!(0)
+    expect(restoreScrollPosition).not.toHaveBeenCalled()
+    expect(getHomeScrollRestoreState().userCancelled).toBe(true)
+    cleanup3()
+  })
+
+  it('uses a single rAF before scroll + immediate reveal on the non-prepainted fallback path', () => {
+    const queued: FrameRequestCallback[] = []
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      queued.push(cb)
+      return queued.length
+    })
+    sessionStorage.setItem('home:scroll-state', JSON.stringify({
+      pathname: '/',
+      search: '?view=timeline',
+      x: 0,
+      y: 500,
+    }))
+    const restoreScrollPosition = vi.fn()
+
+    const cleanup = mountHomeScrollRestore({
+      deps: {
+        readNavigationType: () => 'reload',
+        restoreScrollPosition,
+      },
+    })
+
+    expect(document.documentElement.hasAttribute('data-home-scroll-restoring')).toBe(true)
+    expect(queued).toHaveLength(1)
+
+    // Single rAF restores scroll AND reveals immediately (no 3-rAF stall).
+    queued[0]!(0)
+    expect(restoreScrollPosition).toHaveBeenCalledWith(window, { x: 0, y: 500 })
+    expect(document.documentElement.hasAttribute('data-home-scroll-restoring')).toBe(false)
+    expect(queued).toHaveLength(1)
+    cleanup()
+  })
+
+  it('restoreHistoryScrollSnapshot honors expectedState, ignores unrelated commits, supports 250ms fallback, and aborts on superseded navSeq', () => {
+    vi.useFakeTimers({
+      toFake: ['setTimeout', 'clearTimeout'],
+    })
+    document.body.innerHTML = `
+      <div id="--------Commissions--------" data-commission-list-hydrated="true" data-search-active="false">
+        <div data-commission-view-panel="character" data-archived-visibility="hidden" data-commission-view-active="true"></div>
+      </div>
+    `
+    const snapshot: HomeScrollSnapshot = {
+      pathname: '/timeline/',
+      search: '?q=alice',
+      view: 'timeline',
+      locale: 'en',
+      query: 'alice',
+      archivedVisible: false,
+      anchorPublicId: null,
+      anchorOffset: null,
+      x: 0,
+      y: 650,
+    }
+    const tx = getHomeNavigationTransaction()
+    const seq = tx.invalidate()
+    const restoreScrollPosition = vi.fn()
+
+    // 1. Ignores unrelated commit (character, hasActiveSearch: false) until matching timeline commit arrives.
+    const cancel1 = restoreHistoryScrollSnapshot(snapshot, {
+      expectedNavSeq: seq,
+      expectedState: { viewMode: 'timeline', hasActiveSearch: true },
+      restoreScrollPosition,
+    })
+
+    window.dispatchEvent(new CustomEvent('home:commission-list-committed', {
+      detail: { viewMode: 'character', archivedVisible: false, hasActiveSearch: false },
+    }))
+    expect(restoreScrollPosition).not.toHaveBeenCalled()
+
+    document.getElementById('--------Commissions--------')!.dataset.searchActive = 'true'
+    document.querySelector<HTMLElement>('[data-commission-view-panel]')!.dataset.commissionViewPanel = 'timeline'
+    window.dispatchEvent(new CustomEvent('home:commission-list-committed', {
+      detail: { viewMode: 'timeline', archivedVisible: false, hasActiveSearch: true },
+    }))
+    expect(restoreScrollPosition).toHaveBeenCalledWith(window, { x: 0, y: 650 })
+    cancel1()
+
+    // 2. Immediately restores when DOM/store already satisfies expectedState (no wait needed).
+    restoreScrollPosition.mockClear()
+    homeUiStore.setSearchQuery('alice')
+    const cancel2 = restoreHistoryScrollSnapshot(snapshot, {
+      expectedNavSeq: seq,
+      expectedState: { viewMode: 'timeline', hasActiveSearch: true, query: 'alice' },
+      restoreScrollPosition,
+    })
+    expect(restoreScrollPosition).toHaveBeenCalledWith(window, { x: 0, y: 650 })
+    cancel2()
+
+    // 3. Bounded 250ms timeout fallback fires when unchanged match set emits no commit.
+    restoreScrollPosition.mockClear()
+    document.getElementById('--------Commissions--------')!.dataset.searchActive = 'false'
+    const cancel3 = restoreHistoryScrollSnapshot(snapshot, {
+      expectedNavSeq: seq,
+      expectedState: { viewMode: 'timeline', hasActiveSearch: true },
+      commitFallbackTimeoutMs: 250,
+      restoreScrollPosition,
+    })
+    vi.advanceTimersByTime(249)
+    expect(restoreScrollPosition).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(1)
+    expect(restoreScrollPosition).toHaveBeenCalledWith(window, { x: 0, y: 650 })
+    cancel3()
+
+    // 4. Superseded navSeq aborts restoration cleanly even when commit or fallback fires.
+    restoreScrollPosition.mockClear()
+    const cancel4 = restoreHistoryScrollSnapshot(snapshot, {
+      expectedNavSeq: seq,
+      expectedState: { viewMode: 'timeline', hasActiveSearch: true },
+      commitFallbackTimeoutMs: 250,
+      restoreScrollPosition,
+    })
+    tx.invalidate()
+    vi.advanceTimersByTime(300)
+    expect(restoreScrollPosition).not.toHaveBeenCalled()
+    cancel4()
   })
 })

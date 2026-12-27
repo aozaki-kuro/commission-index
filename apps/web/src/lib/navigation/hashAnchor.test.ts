@@ -2,6 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   clearHashIfTargetOffscreen,
+  clearLocationHash,
   getHashAnchorLifecycle,
   getHashTarget,
   isHashTargetHiddenByFilter,
@@ -10,11 +11,16 @@ import {
   setHashAnchorState,
   subscribeHashAnchorLifecycle,
 } from './hashAnchor'
+import {
+  getHomeNavigationTransaction,
+  resetHomeNavigationTransaction,
+} from './homeNavigationTransaction'
 
 describe('hashAnchor', () => {
   beforeEach(() => {
     document.body.innerHTML = ''
     resetHashAnchorState()
+    resetHomeNavigationTransaction()
     history.replaceState(null, '', '/')
     vi.stubGlobal('innerHeight', 800)
   })
@@ -207,5 +213,33 @@ describe('hashAnchor', () => {
       <div data-commission-view-panel data-commission-view-active="true"></div>
     `
     expect(getHashTarget(`#alpha-commission-${onlyInactiveUuid}`)).toBeNull()
+  })
+
+  it('notifies homeNavigationTransaction when clearLocationHash removes a hash silently', () => {
+    history.replaceState(null, '', '/ja/?q=alice#studio-k-8962418')
+    const tx = getHomeNavigationTransaction()
+    const commits: Array<{ reason: string, hash: string, previousHash: string, hashChanged: boolean, preserveUncommittedInput: boolean }> = []
+    const unsub = tx.subscribe((event) => {
+      commits.push({
+        reason: event.reason,
+        hash: event.location.hash,
+        previousHash: event.previousLocation.hash,
+        hashChanged: event.hashChanged,
+        preserveUncommittedInput: event.preserveUncommittedInput,
+      })
+    })
+
+    clearLocationHash(window)
+    expect(window.location.hash).toBe('')
+    expect(commits).toEqual([
+      {
+        reason: 'hash-only',
+        hash: '',
+        previousHash: '#studio-k-8962418',
+        hashChanged: true,
+        preserveUncommittedInput: true,
+      },
+    ])
+    unsub()
   })
 })

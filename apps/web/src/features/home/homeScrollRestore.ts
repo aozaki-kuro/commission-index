@@ -5,6 +5,7 @@ import {
   isArchivedCharactersVisible,
   requestArchivedCharactersVisibility,
 } from '@features/home/commission/archivedCharactersState'
+import { homeUiStore } from '@features/home/store/homeUiStoreCore'
 import { getHashAnchorLifecycle } from '@lib/navigation/hashAnchor'
 import { parseHomeLocation } from '@lib/navigation/homeLocation'
 import {
@@ -42,17 +43,30 @@ export interface NotifyInitialSearchQueryReadyOptions {
   awaitListCommit?: boolean
 }
 
+export interface ExpectedHistoryCommitState {
+  viewMode?: CommissionViewMode
+  archivedVisible?: boolean
+  hasActiveSearch?: boolean
+  query?: string
+}
+
 export interface RestoreHistoryScrollSnapshotOptions {
   win?: Window
   doc?: Document
   awaitListCommit?: boolean
+  expectedNavSeq?: number
+  expectedState?: ExpectedHistoryCommitState
+  commitFallbackTimeoutMs?: number
   restoreScrollPosition?: (win: Window, position: { x: number, y: number }) => void
   requestArchivedVisible?: (win: Window) => void
 }
 
 const HOME_SCROLL_STATE_STORAGE_KEY = 'home:scroll-state'
 const HOME_SCROLL_RESTORING_ATTRIBUTE = 'data-home-scroll-restoring'
+const HOME_SCROLL_PREPAINTED_ATTRIBUTE = 'data-home-scroll-prepainted'
 const HOME_SCROLL_RESTORE_FAILSAFE_MS = 1500
+const PREPAINTED_REFINE_TOLERANCE_PX = 2
+const DEFAULT_COMMIT_FALLBACK_TIMEOUT_MS = 250
 const COMMISSION_LIST_COMMITTED_EVENT = 'home:commission-list-committed'
 const COMMISSION_LIST_ROOT_ID = '--------Commissions--------'
 const ACTIVE_VIEW_PANEL_SELECTOR
@@ -265,6 +279,15 @@ export function revealRestoringShell(win: Window) {
   win.document.documentElement.removeAttribute(HOME_SCROLL_RESTORING_ATTRIBUTE)
 }
 
+function consumePrepaintedMarker(win: Window): boolean {
+  const root = win.document.documentElement
+  const wasPrepainted = root.getAttribute(HOME_SCROLL_PREPAINTED_ATTRIBUTE) === 'true'
+  if (wasPrepainted) {
+    root.removeAttribute(HOME_SCROLL_PREPAINTED_ATTRIBUTE)
+  }
+  return wasPrepainted
+}
+
 function persistScrollState(win: Window, doc: Document) {
   if (win.location.hash) {
     clearSavedState(win)
@@ -380,29 +403,16 @@ function scheduleManagedRestore({
     }, HOME_SCROLL_RESTORE_FAILSAFE_MS)
   }
 
-  const queue = (task: () => void) => {
-    rafId = win.requestAnimationFrame(() => {
-      rafId = null
-      if (!disposed)
-        task()
-    })
-  }
-
-  queue(() => {
-    queue(() => {
-      run()
-      if (revealAfter) {
-        queue(() => {
-          finishCleanup()
-          revealRestoringShell(win)
-          onComplete?.()
-        })
-      }
-      else {
-        finishCleanup()
-        onComplete?.()
-      }
-    })
+  rafId = win.requestAnimationFrame(() => {
+    rafId = null
+    if (disposed)
+      return
+    run()
+    finishCleanup()
+    if (revealAfter) {
+      revealRestoringShell(win)
+    }
+    onComplete?.()
   })
 
   return cancel
@@ -560,10 +570,97 @@ export function notifyInitialSearchQueryReady({
   return true
 }
 
+interface CommissionListCommittedDetailLike {
+  viewMode?: CommissionViewMode
+  archivedVisible?: boolean
+  hasActiveSearch?: boolean
+}
+
+function doesCurrentDomSatisfyExpectedState(
+  doc: Document,
+  snapshot: HomeScrollSnapshot,
+  expectedState: ExpectedHistoryCommitState,
+): boolean {
+  const targetView = expectedState.viewMode ?? snapshot.view
+  const activePanel = doc.querySelector<HTMLElement>(ACTIVE_VIEW_PANEL_SELECTOR)
+  if (activePanel) {
+    const activePanelMode = activePanel.dataset.commissionViewPanel
+    if (activePanelMode && activePanelMode !== targetView)
+      return false
+  }
+
+  const targetArchivedVisible = expectedState.archivedVisible
+    ?? (targetView === 'character'
+      ? snapshot.archivedVisible
+      : undefined)
+  if (targetView === 'character' && targetArchivedVisible !== undefined) {
+    const archivedContainer = doc.querySelector<HTMLElement>(ARCHIVED_CONTAINER_SELECTOR)
+    const domArchivedVisible = archivedContainer
+      ? !archivedContainer.classList.contains('hidden') && isArchivedCharactersVisible(doc)
+      : isArchivedCharactersVisible(doc)
+    if (domArchivedVisible !== targetArchivedVisible)
+      return false
+  }
+
+  if (expectedState.hasActiveSearch !== undefined) {
+    const listRoot = doc.getElementById(COMMISSION_LIST_ROOT_ID)
+    const domSearchActive = listRoot?.dataset.searchActive
+    if (domSearchActive !== undefined) {
+      if ((domSearchActive === 'true') !== expectedState.hasActiveSearch)
+        return false
+    }
+    else if (homeUiStore.getSnapshot().hasActiveSearch !== expectedState.hasActiveSearch) {
+      return false
+    }
+  }
+
+  if (expectedState.query !== undefined) {
+    if (homeUiStore.getSnapshot().searchQuery.trim() !== expectedState.query.trim())
+      return false
+  }
+
+  return true
+}
+
+function doesCommitEventMatchExpectedState(
+  event: Event,
+  doc: Document,
+  snapshot: HomeScrollSnapshot,
+  expectedState?: ExpectedHistoryCommitState,
+): boolean {
+  if (!expectedState)
+    return true
+
+  const detail = (event as CustomEvent<CommissionListCommittedDetailLike | undefined>).detail
+  if (detail && typeof detail === 'object') {
+    if (expectedState.viewMode !== undefined && detail.viewMode !== undefined && detail.viewMode !== expectedState.viewMode) {
+      return false
+    }
+    if (
+      expectedState.archivedVisible !== undefined
+      && detail.archivedVisible !== undefined
+      && detail.archivedVisible !== expectedState.archivedVisible
+    ) {
+      return false
+    }
+    if (
+      expectedState.hasActiveSearch !== undefined
+      && detail.hasActiveSearch !== undefined
+      && detail.hasActiveSearch !== expectedState.hasActiveSearch
+    ) {
+      return false
+    }
+  }
+
+  return doesCurrentDomSatisfyExpectedState(doc, snapshot, expectedState)
+}
+
 /**
  * Restores a Back/Forward `HomeScrollSnapshot` on in-place `popstate`:
- * expands archived if `snapshot.archivedVisible`, waits for `home:commission-list-committed` (when hydrated),
- * restores `anchorPublicId` + `anchorOffset` with `x`/`y` fallback, and cancels on user wheel/touch/keydown.
+ * expands archived if `snapshot.archivedVisible`, waits for the matching `home:commission-list-committed`
+ * (ignoring unrelated commits, with a bounded timeout fallback so unchanged match sets never stall),
+ * aborts if `expectedNavSeq` is superseded, restores `anchorPublicId` + `anchorOffset` with `x`/`y`
+ * fallback, and cancels on user wheel/touch/keydown.
  */
 export function restoreHistoryScrollSnapshot(
   snapshot: HomeScrollSnapshot,
@@ -571,10 +668,20 @@ export function restoreHistoryScrollSnapshot(
     win = window,
     doc = win.document,
     awaitListCommit,
+    expectedNavSeq,
+    expectedState,
+    commitFallbackTimeoutMs = DEFAULT_COMMIT_FALLBACK_TIMEOUT_MS,
     restoreScrollPosition = defaultDeps.restoreScrollPosition,
     requestArchivedVisible = defaultDeps.requestArchivedVisible,
   }: RestoreHistoryScrollSnapshotOptions = {},
 ): Cleanup {
+  const isNavSeqStillCurrent = () =>
+    expectedNavSeq === undefined || getHomeNavigationTransaction().getSequence() === expectedNavSeq
+
+  if (!isNavSeqStillCurrent()) {
+    return () => {}
+  }
+
   const needsArchivedExpand = snapshot.archivedVisible
     && snapshot.view === 'character'
     && !isArchivedCharactersVisible(doc)
@@ -582,15 +689,24 @@ export function restoreHistoryScrollSnapshot(
     requestArchivedVisible(win)
   }
 
-  const shouldWaitForCommit = awaitListCommit ?? isCommissionListHydrated(doc)
+  const alreadySatisfied = !needsArchivedExpand
+    && expectedState !== undefined
+    && doesCurrentDomSatisfyExpectedState(doc, snapshot, expectedState)
+  const shouldWaitForCommit = !alreadySatisfied && (awaitListCommit ?? isCommissionListHydrated(doc))
+
   let disposed = false
   let rafId: number | null = null
+  let fallbackTimer: ReturnType<typeof setTimeout> | null = null
   let detachUserCancel: Cleanup | null = null
 
   const detachAll = () => {
     if (rafId !== null) {
       win.cancelAnimationFrame(rafId)
       rafId = null
+    }
+    if (fallbackTimer !== null) {
+      clearTimeout(fallbackTimer)
+      fallbackTimer = null
     }
     win.removeEventListener(COMMISSION_LIST_COMMITTED_EVENT, onDomCommitted)
     win.removeEventListener(ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT, onDomCommitted)
@@ -608,15 +724,23 @@ export function restoreHistoryScrollSnapshot(
   detachUserCancel = attachUserScrollCancellation(win, cancel)
 
   const scheduleApply = () => {
-    if (disposed)
+    if (disposed || !isNavSeqStillCurrent()) {
+      cancel()
       return
+    }
+    if (fallbackTimer !== null) {
+      clearTimeout(fallbackTimer)
+      fallbackTimer = null
+    }
     if (rafId !== null) {
       win.cancelAnimationFrame(rafId)
     }
     rafId = win.requestAnimationFrame(() => {
       rafId = null
-      if (disposed)
+      if (disposed || !isNavSeqStillCurrent()) {
+        cancel()
         return
+      }
       disposed = true
       detachAll()
       const position = resolveSnapshotScrollPosition(snapshot, win, doc)
@@ -624,9 +748,13 @@ export function restoreHistoryScrollSnapshot(
     })
   }
 
-  function onDomCommitted() {
+  function onDomCommitted(event: Event) {
     if (disposed)
       return
+    if (!isNavSeqStillCurrent()) {
+      cancel()
+      return
+    }
     if (snapshot.archivedVisible && snapshot.view === 'character') {
       const archivedContainer = doc.querySelector<HTMLElement>(ARCHIVED_CONTAINER_SELECTOR)
       if (archivedContainer?.classList.contains('hidden')) {
@@ -634,6 +762,9 @@ export function restoreHistoryScrollSnapshot(
         requestArchivedVisible(win)
         return
       }
+    }
+    if (!doesCommitEventMatchExpectedState(event, doc, snapshot, expectedState)) {
+      return
     }
     win.removeEventListener(COMMISSION_LIST_COMMITTED_EVENT, onDomCommitted)
     win.removeEventListener(ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT, onDomCommitted)
@@ -643,6 +774,18 @@ export function restoreHistoryScrollSnapshot(
   if (shouldWaitForCommit) {
     win.addEventListener(COMMISSION_LIST_COMMITTED_EVENT, onDomCommitted)
     win.addEventListener(ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT, onDomCommitted)
+    if (commitFallbackTimeoutMs > 0) {
+      fallbackTimer = setTimeout(() => {
+        fallbackTimer = null
+        if (disposed || !isNavSeqStillCurrent()) {
+          cancel()
+          return
+        }
+        win.removeEventListener(COMMISSION_LIST_COMMITTED_EVENT, onDomCommitted)
+        win.removeEventListener(ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT, onDomCommitted)
+        scheduleApply()
+      }, commitFallbackTimeoutMs)
+    }
   }
   else {
     scheduleApply()
@@ -696,6 +839,7 @@ export function mountHomeScrollRestore({
     win.removeEventListener('pageshow', onPageShow)
   }
 
+  const wasPrepainted = consumePrepaintedMarker(win)
   const savedReloadState = readSavedState(win)
   const navigationType = deps.readNavigationType(win)
   const currentLocation = parseHomeLocation(win.location.href)
@@ -747,10 +891,49 @@ export function mountHomeScrollRestore({
   if (navigationType === 'reload' && matchesLocation(savedReloadState, win)) {
     coordinator.tier = 'reload'
     clearSavedState(win)
+
+    // Reloading at the top of the page with collapsed archived needs no deferred scroll or hide pause.
+    if (savedReloadState.y <= 0 && savedReloadState.x <= 0 && !savedReloadState.archivedVisible) {
+      coordinator.completed = true
+      revealRestoringShell(win)
+      deps.onRestoreTierSelected?.('reload')
+      return detachBaseListeners
+    }
+
     if (savedReloadState.archivedVisible && savedReloadState.view === 'character' && !isArchivedCharactersVisible(doc)) {
       deps.requestArchivedVisible(win)
     }
     deps.onRestoreTierSelected?.('reload')
+
+    // When the inline body script already pre-painted at the saved position, keep the shell visible
+    // immediately and perform at most a single-rAF precision refinement if layout shifted > 2px.
+    if (wasPrepainted) {
+      revealRestoringShell(win)
+      const cancelRefine = scheduleManagedRestore({
+        win,
+        revealAfter: false,
+        onCancelled: () => {
+          coordinator.userCancelled = true
+          coordinator.completed = true
+        },
+        onComplete: () => {
+          coordinator.completed = true
+        },
+        run: () => {
+          const position = resolveSnapshotScrollPosition(savedReloadState, win, doc)
+          const driftedY = Math.abs(win.scrollY - position.y) > PREPAINTED_REFINE_TOLERANCE_PX
+          const driftedX = Math.abs(win.scrollX - position.x) > PREPAINTED_REFINE_TOLERANCE_PX
+          if (driftedY || driftedX) {
+            deps.restoreScrollPosition(win, position)
+          }
+        },
+      })
+      return () => {
+        cancelRefine()
+        detachBaseListeners()
+      }
+    }
+
     const cancelRestore = scheduleManagedRestore({
       win,
       revealAfter: true,

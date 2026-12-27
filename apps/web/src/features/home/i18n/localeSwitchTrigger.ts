@@ -37,16 +37,22 @@ export function buildLocaleUrl(locale: WebLocale, currentHref: string): string {
 }
 
 /**
- * Returns `false` when commission list hydration has failed, so locale links fall back to native
- * static document navigation instead of patching only shell chrome into a mixed-language page.
+ * Returns `true` only when in-place locale switching can update both shell chrome and commission cards:
+ * - On catalog-backed SSR pages (`#--------Commissions--------[data-catalog-version]`), requires
+ *   `listHydrationStatus === 'ready'` strictly (never `'idle'`, `'loading'`, or `'failed'`), so slow
+ *   or failing catalogs fall back to native static navigation without chrome-only locale drift.
+ * - On non-catalog fixtures/pages, returns `false` if hydration is explicitly `'failed'`.
  */
 export function canUseInPlaceLocaleSwitch(doc: Document = document): boolean {
-  const storeState = homeUiStore.getSnapshot() as { listHydrationStatus?: string }
-  if (storeState.listHydrationStatus === 'failed')
-    return false
+  const storeState = homeUiStore.getSnapshot()
   const listRoot = doc.getElementById(COMMISSION_LIST_ROOT_ID)
-  if (listRoot?.dataset.commissionListHydrated === 'failed')
+  if (storeState.listHydrationStatus === 'failed' || listRoot?.dataset.commissionListHydrated === 'failed')
     return false
+
+  if (listRoot && Boolean(listRoot.dataset.catalogVersion)) {
+    return storeState.listHydrationStatus === 'ready'
+  }
+
   return true
 }
 

@@ -1,3 +1,5 @@
+import { getHomeNavigationTransaction } from './homeNavigationTransaction'
+
 export type HashAnchorState = 'pending' | 'resolved' | 'unknown' | 'failed'
 
 export interface HashAnchorLifecycleSnapshot {
@@ -241,6 +243,9 @@ export function clearLocationHash(win: Window = window) {
   win.history.replaceState(win.history.state, '', `${pathname}${search}`)
   if (lifecycleSnapshot?.hash === hash) {
     resetHashAnchorState()
+  }
+  if (typeof window !== 'undefined' && win === window) {
+    getHomeNavigationTransaction().notifyHashCleared(hash)
   }
 }
 

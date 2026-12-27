@@ -96,4 +96,41 @@ describe('localeSwitchTrigger hydration-failure fallback', () => {
     expect(applySpy).not.toHaveBeenCalled()
     expect(assign).toHaveBeenCalledWith('/zh-tw/?q=alice')
   })
+
+  it('allows in-place locale switching on catalog-backed pages ONLY when listHydrationStatus is ready', async () => {
+    document.body.innerHTML = '<div id="--------Commissions--------" data-catalog-version="v1"></div>'
+
+    for (const status of ['idle', 'loading', 'failed'] as const) {
+      homeUiStore.setListHydrationStatus(status)
+      expect(canUseInPlaceLocaleSwitch(document)).toBe(false)
+
+      const { fakeWin, assign } = createMockWindow('https://crystallize.cc/?q=rain')
+      const loadModule = vi.fn()
+      const switched = await switchHomeLocale('ja', {
+        historyMode: 'push',
+        win: fakeWin,
+        doc: document,
+        loadModule,
+      })
+      expect(switched).toBe(false)
+      expect(loadModule).not.toHaveBeenCalled()
+      expect(assign).toHaveBeenCalledWith('/ja/?q=rain')
+    }
+
+    // Strictly ready -> in-place switch runs cleanly without full page navigation.
+    homeUiStore.setListHydrationStatus('ready')
+    expect(canUseInPlaceLocaleSwitch(document)).toBe(true)
+
+    const { fakeWin, assign } = createMockWindow('https://crystallize.cc/?q=rain')
+    const applySpy = vi.fn()
+    const switched = await switchHomeLocale('ja', {
+      historyMode: 'push',
+      win: fakeWin,
+      doc: document,
+      loadModule: () => Promise.resolve({ applyHomeLocaleToDocument: applySpy }),
+    })
+    expect(switched).toBe(true)
+    expect(applySpy).toHaveBeenCalledWith('ja', document)
+    expect(assign).not.toHaveBeenCalled()
+  })
 })

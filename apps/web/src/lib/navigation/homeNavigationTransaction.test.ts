@@ -351,4 +351,56 @@ describe('homeNavigationTransaction', () => {
 
     unmount()
   })
+
+  it('strips stale __homeNavScroll on search-input/search-clear and rejects mismatched history snapshots on popstate', () => {
+    const staleSnapshot = {
+      pathname: '/',
+      search: '?q=old',
+      view: 'character' as const,
+      locale: 'en' as const,
+      query: 'old',
+      archivedVisible: false,
+      anchorPublicId: null,
+      anchorOffset: null,
+      x: 0,
+      y: 555,
+    }
+    window.history.replaceState(
+      withHomeScrollInHistoryState({ keepKey: 'yes' }, staleSnapshot),
+      '',
+      '/?q=old',
+    )
+    const tx = createHomeNavigationTransaction({ win: window, searchDebounceMs: 0 })
+    const unmount = tx.mount()
+
+    // Search input strips stale __homeNavScroll while keeping unrelated state keys.
+    tx.scheduleSearchQuery('new')
+    expect(readHomeScrollFromHistoryState(window.history.state)).toBeNull()
+    expect((window.history.state as Record<string, unknown>).keepKey).toBe('yes')
+
+    // Re-stamp a snapshot, then clear search -> strips stale snapshot too.
+    window.history.replaceState(
+      withHomeScrollInHistoryState({ keepKey: 'yes' }, staleSnapshot),
+      '',
+      '/?q=new',
+    )
+    tx.clearSearchQuery()
+    expect(readHomeScrollFromHistoryState(window.history.state)).toBeNull()
+    expect((window.history.state as Record<string, unknown>).keepKey).toBe('yes')
+
+    // On popstate, a snapshot whose query/pathname mismatches the current URL is discarded.
+    const received: Array<ReturnType<typeof readHomeScrollFromHistoryState>> = []
+    tx.subscribe((event) => {
+      if (event.reason === 'popstate') {
+        received.push(event.historyScrollSnapshot)
+      }
+    })
+    const mismatchedState = withHomeScrollInHistoryState(null, staleSnapshot)
+    window.history.replaceState(mismatchedState, '', '/?q=different')
+    window.dispatchEvent(new PopStateEvent('popstate', { state: mismatchedState }))
+    expect(received).toEqual([null])
+
+    unmount()
+    tx.dispose()
+  })
 })
