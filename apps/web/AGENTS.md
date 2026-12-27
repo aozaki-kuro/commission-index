@@ -46,11 +46,14 @@ at idle or early intent, fetches the exact immutable `/catalog/home-display-cata
 `data-commission-list-hydrated="failed"` and leaves SSR HTML untouched so real `<a href>` view links degrade cleanly to
 static navigation), snapshots pre-hydration DOM state (`[data-loaded]`, `data-archived-visibility`, early interest
 clicks), disposes vanilla `imageFadeIn` on takeover, and hydrates with `onRecoverableError` logging and zero
-`suppressHydrationWarning`. `astro.config.ts` splits React (`vendor-react`) and Base UI/icon/utility packages
-(`vendor-ui`) into dedicated chunks and sets `build.inlineStylesheets: 'always'` to eliminate render-blocking CSS
+`suppressHydrationWarning`. `astro.config.ts` splits React (`vendor-react`), Base UI/icon/utility packages
+(`vendor-ui`), and pure-TS critical boot modules (`home-critical`, avoiding fragmented `<link rel="modulepreload">`
+requests) into dedicated chunks and sets `build.inlineStylesheets: 'always'` to eliminate render-blocking CSS
 requests. `BaseLayout.astro` emits the per-view LCP `<link rel="preload" as="image" ... fetchpriority="high">`
 (resolved by `resolvePriorityImageFromCatalog` in `@lib/home/homePriorityImage` from `HomeDisplayCatalog` for `character` and `timeline` separately) immediately after
-`<meta name="viewport">` ahead of `<Font>` preloads, and `server/assetsPipelineAstro.ts` (`server/modulePreload.ts`)
+`<meta name="viewport">`, and disables `<Font preload={false} />` (keeping `@font-face` `font-display: swap` + Astro's
+metric-adjusted fallback faces so Chromium's `FontPreloadManager` never holds first paint behind a blank pause or
+contends with the LCP image). `server/assetsPipelineAstro.ts` (`server/modulePreload.ts`)
 injects `<link rel="modulepreload">` tags at build time (`astro:build:done`) only for external `/_astro/*.js` entry
 scripts and their static imports (never lazy `import(...)` / `__vite__mapDeps` chunks, so `vendor-react`, `vendor-ui`,
 `vendor-search`, full `homeLocale`, and list hydration never enter critical `<link rel="modulepreload">`).
@@ -76,10 +79,11 @@ scripts and their static imports (never lazy `import(...)` / `__vite__mapDeps` c
 - **No colliding `.astro`/`.tsx` basenames:** never place `.astro` and `.tsx` files with the same basename in the same
   directory (use `*Island.tsx` suffixes such as `MobileViewModeTabsIsland.tsx`, `DesktopSidebarNavIsland.tsx`,
   `SearchSpotlightIsland.tsx`, or distinct names) so Astro/Vite module resolution never collides.
-- **Shared UI & Tailwind `@source`:** `src/styles/globals.css` imports `@commission-index/ui/styles/theme.css` and
-  declares `@source '../../../../packages/ui/src/**/*.{ts,tsx}';` (4 levels up from `apps/web/src/styles/`) so
-  Tailwind v4 emits all utilities used by shared `@commission-index/ui` components. `@commission-index/ui` exposes
-  explicit subpath exports only (no barrel `index.ts`); icons use `@tabler/icons-react` with `stroke={1.8}`.
+- **Shared UI & Tailwind `@source`:** `src/styles/globals.css` imports `@commission-index/ui/styles/theme.css`, scopes
+  Tailwind v4 to `source('../')` (excluding `*.test.{ts,tsx}`), and declares explicit `@source` entries (4 levels up
+  from `apps/web/src/styles/`) for only the `packages/ui` files actually imported by `apps/web` (guarded by
+  `src/styles/globals.test.ts` so Admin-only components never inflate Web's inlined `<head>` CSS). `@commission-index/ui`
+  exposes explicit subpath exports only (no barrel `index.ts`); icons use `@tabler/icons-react` with `stroke={1.8}`.
 - **Listing, archived sections & 7 anchor formats:** every character section on Character routes and every dated year
   section on Timeline routes is server-rendered; archived sections sit in `[data-archived-sections-container]`
   (`hidden` until shown). `CommissionListView.tsx` owns archived visibility via `homeUiStore` (bridging
@@ -112,8 +116,9 @@ scripts and their static imports (never lazy `import(...)` / `__vite__mapDeps` c
 - **Generated-data getters:** `data/cachedOutsideDev.ts` is the one "re-read in dev, cache in a build" wrapper; use it
   for a plain getter and keep bespoke caches (per-limit, path/mtime keyed) as they are.
 - **Deferred mounts:** `homePageClient.ts` mounts the critical pure-TS group statically and loads React list hydration
-  (`mountCommissionListHydration`) through dynamic `import()` at idle (or immediately on early user intent), so
-  React/Base UI and the display catalog stay out of the eager entry chunk (`DesktopSidebarNavIsland`,
+  (`mountCommissionListHydration`) through dynamic `import()` at idle after `window` `load` (with a bounded fallback,
+  or immediately on early user intent, initial `?q=`, or pre-hydration state), so React/Base UI and the display catalog
+  stay out of the eager entry chunk and avoid contending with the LCP image during initial load (`DesktopSidebarNavIsland`,
   `MobileNavCapsuleAndMenu` — which owns `mountFloatingButtonsAutoHide`, `MobileViewModeTabsIsland`, and
   `SearchSpotlightIsland` hydrate directly via Astro `client:idle`). A teardown before a deferred chunk resolves skips
   the mount. Do not import a deferred module statically from a critical one, or the chunk split is lost.

@@ -22,6 +22,41 @@ const UI_VENDOR_PACKAGES = new Set([
   'tabbable',
 ])
 
+// Pure vanilla TS modules statically imported by HomeClientScript.astro and shared with lazy islands.
+// Grouping them into one chunk prevents Rolldown from fragmenting critical boot into ~9 tiny
+// <link rel="modulepreload"> requests that contend with the LCP image on HTTP/2.
+const HOME_CRITICAL_APP_MODULES = new Set([
+  '/apps/web/src/config/locales.ts',
+  '/apps/web/src/config/siteMeta.ts',
+  '/apps/web/src/features/home/commission/archivedCharactersState.ts',
+  '/apps/web/src/features/home/commission/commissionImageNoticeShared.ts',
+  '/apps/web/src/features/home/commission/imageFadeIn.ts',
+  '/apps/web/src/features/home/homeHashTarget.ts',
+  '/apps/web/src/features/home/homePageClient.ts',
+  '/apps/web/src/features/home/homeScrollRestore.ts',
+  '/apps/web/src/features/home/i18n/localeSwitchTrigger.ts',
+  '/apps/web/src/features/home/store/homeUiStoreCore.ts',
+  '/apps/web/src/features/home/warning/ageGate.ts',
+  '/apps/web/src/features/home/warning/ageGateMount.ts',
+  '/apps/web/src/lib/analytics/events.ts',
+  '/apps/web/src/lib/analytics/track.ts',
+  '/apps/web/src/lib/navigation/hashAnchor.ts',
+  '/apps/web/src/lib/navigation/homeLocation.ts',
+  '/apps/web/src/lib/navigation/homeNavigationTransaction.ts',
+  '/apps/web/src/lib/navigation/jumpToCommissionSearch.ts',
+  '/apps/web/src/lib/navigation/restoreScrollPosition.ts',
+  '/apps/web/src/lib/utils/prefersReducedMotion.ts',
+])
+
+function isHomeCriticalAppModule(id: string): boolean {
+  const normalized = id.replaceAll('\\', '/').split('?', 1)[0] ?? ''
+  for (const suffix of HOME_CRITICAL_APP_MODULES) {
+    if (normalized.endsWith(suffix))
+      return true
+  }
+  return false
+}
+
 function getNodeModulePackageName(id: string): string | null {
   const normalized = id.replaceAll('\\', '/')
   const marker = '/node_modules/'
@@ -138,6 +173,8 @@ export default defineConfig({
       rolldownOptions: {
         output: {
           manualChunks: (id) => {
+            if (isHomeCriticalAppModule(id))
+              return 'home-critical'
             const pkg = getNodeModulePackageName(id)
             if (!pkg)
               return

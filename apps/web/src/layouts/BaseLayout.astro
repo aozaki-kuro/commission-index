@@ -50,21 +50,12 @@ const socialImageUrl = new URL(SiteMeta.socialImage, SiteMeta.canonicalUrl).toSt
       )
 : null
     }
-    <Font
-      cssVariable="--font-ibm-plex-sans"
-      preload={[
-        // 600 is not preloaded: only the age-gate buttons use it in the first viewport, and a preload would
-        // compete with the LCP image. Its @font-face still loads it on demand.
-        { weight: 400, style: 'normal' },
-        { weight: 700, style: 'normal' },
-      ]}
-    />
-    <Font
-      cssVariable="--font-berkeley-mono"
-      preload={[
-        { weight: 400, style: 'normal' },
-      ]}
-    />
+    {/* Do not preload web fonts: the first-viewport LCP is the commission image, and `<link rel="preload" as="font">`
+        triggers Chromium's FontPreloadManager render-blocking hold (~100ms white screen) while competing with the LCP
+        image for initial congestion window. Astro's <Font> still emits metric-adjusted fallback @font-face rules with
+        font-display: swap so text paints immediately with ~0 CLS and swaps cleanly from edge/disk cache. */}
+    <Font cssVariable="--font-ibm-plex-sans" preload={false} />
+    <Font cssVariable="--font-berkeley-mono" preload={false} />
     <meta name="robots" content="noindex" />
     <meta name="application-name" content={SiteMeta.site} />
     <meta name="description" content={description} />
