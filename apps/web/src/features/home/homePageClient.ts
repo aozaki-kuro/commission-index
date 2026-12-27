@@ -351,9 +351,16 @@ export function mountHomePageClient({ deps: depsOverrides }: MountHomePageClient
         && event.historyScrollSnapshot !== null
       ) {
         cancelPendingViewScroll()
-        cancelPendingScroll = deps.restoreHistoryScrollSnapshot(event.historyScrollSnapshot, {
+        const snapshot = event.historyScrollSnapshot
+        const needsArchivedChange = snapshot.archivedVisible !== homeUiStore.getSnapshot().archivedVisible
+        const awaitListCommit = event.viewChanged
+          || event.queryChanged
+          || event.localeChanged
+          || needsArchivedChange
+        cancelPendingScroll = deps.restoreHistoryScrollSnapshot(snapshot, {
           win: window,
           doc: document,
+          awaitListCommit,
           restoreScrollPosition: deps.restoreScrollPosition,
         })
         return

@@ -1215,8 +1215,21 @@ describe('searchSpotlightIsland', () => {
     await act(async () => {
       setNativeInputValue(input, 'Summer')
     })
+    // Cancels pending timer cleanly instead of scheduling another write.
+    expect(getHomeNavigationTransaction().hasPendingSearchQuery()).toBe(false)
     await flushFrames()
     expect(new URLSearchParams(window.location.search).get('q')).toBe('Summer')
+
+    // Unmount cancels any pending debounced query timer without overwriting subsequent URL changes.
+    await act(async () => {
+      setNativeInputValue(input, 'Rain')
+    })
+    expect(getHomeNavigationTransaction().hasPendingSearchQuery()).toBe(true)
+    await dom.unmount()
+    expect(getHomeNavigationTransaction().hasPendingSearchQuery()).toBe(false)
+    window.history.replaceState(null, '', '/?q=External')
+    await flushFrames()
+    expect(new URLSearchParams(window.location.search).get('q')).toBe('External')
 
     // Mid-load edit flush: start with unresolved search index fetch, type a query, then switch view.
     await dom.unmount()

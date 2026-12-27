@@ -456,7 +456,11 @@ catch {
 
             const archivedButton = target.closest('[data-load-archived-characters="true"]')
             if (archivedButton instanceof HTMLElement) {
-              expandArchivedDom()
+              if (expandArchivedDom()) {
+                window.dispatchEvent(new CustomEvent('home:archived-state-change', {
+                  detail: { visibility: 'visible' },
+                }))
+              }
               return
             }
 

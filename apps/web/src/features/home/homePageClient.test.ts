@@ -194,6 +194,29 @@ describe('mountHomePageClient', () => {
     getHomeNavigationTransaction().commitViewSwitch('character')
     expect(restoreScrollSpy).toHaveBeenCalledWith(window, { x: 0, y: 4000 })
 
+    // Same-state popstate with historyScrollSnapshot passes awaitListCommit: false so it does not stall waiting for React.
+    const unmountNav = getHomeNavigationTransaction().mount()
+    const snapshot = {
+      pathname: '/ja/',
+      search: '',
+      view: 'character' as const,
+      locale: 'ja' as const,
+      query: '',
+      archivedVisible: false,
+      anchorPublicId: null,
+      anchorOffset: null,
+      x: 0,
+      y: 1200,
+    }
+    const historyState = { __homeNavScroll: snapshot }
+    window.history.replaceState(historyState, '', '/ja/')
+    window.dispatchEvent(new PopStateEvent('popstate', { state: historyState }))
+    expect(deps.restoreHistoryScrollSnapshot).toHaveBeenCalledWith(
+      snapshot,
+      expect.objectContaining({ awaitListCommit: false }),
+    )
+    unmountNav()
+
     cleanup()
     vi.restoreAllMocks()
   })

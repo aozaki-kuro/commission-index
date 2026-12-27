@@ -370,7 +370,11 @@ export function SearchSpotlightIsland({
       return
     const tx = getHomeNavigationTransaction()
     const currentUrlQuery = getUrlQuerySnapshot()
-    if (nextQuery === currentUrlQuery && !tx.hasPendingSearchQuery()) {
+    if (nextQuery === currentUrlQuery) {
+      if (tx.hasPendingSearchQuery()) {
+        tx.cancelPendingSearchQuery()
+      }
+      hasPendingOwnSearchTimerRef.current = false
       lastScheduledAddressQueryRef.current = nextQuery
       return
     }
@@ -1607,11 +1611,7 @@ export function SearchSpotlightIsland({
       }
       if (hasPendingOwnSearchTimerRef.current) {
         hasPendingOwnSearchTimerRef.current = false
-        const tx = getHomeNavigationTransaction()
-        if (tx.hasPendingSearchQuery()) {
-          // Cancel any pending debounced `?q=` write queued by this unmounting island without tearing down global listeners.
-          tx.scheduleSearchQuery(getUrlQuerySnapshot())
-        }
+        getHomeNavigationTransaction().cancelPendingSearchQuery()
       }
       fuseHydrationHandleRef.current?.cancel()
       fuseHydrationHandleRef.current = null
