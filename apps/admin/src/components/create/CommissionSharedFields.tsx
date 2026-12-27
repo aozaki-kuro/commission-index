@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import type { WorkGroupCandidate } from '../../lib/commissionWorkGroups'
+import { FieldGroup } from '@commission-index/ui/field'
 import { Separator } from '@commission-index/ui/separator'
 import { useMemo } from 'react'
 import { buildWorkGroupOptions } from '../../lib/commissionWorkGroups'
@@ -75,7 +76,7 @@ export function CommissionSharedFields({
   )
 
   return (
-    <div className="@container/fields space-y-5">
+    <FieldGroup className="@container/fields gap-5">
       <div className="
         grid min-w-0 items-start gap-5
         @min-[36rem]/fields:grid-cols-3
@@ -126,6 +127,6 @@ export function CommissionSharedFields({
 
         <CommissionKeywordField value={keywordValue} onChange={onKeywordChange} />
       </div>
-    </div>
+    </FieldGroup>
   )
 }

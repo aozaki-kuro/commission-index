@@ -11,6 +11,8 @@ import {
   DialogTitle,
   DialogViewport,
 } from '@commission-index/ui/dialog'
+import { Toggle } from '@commission-index/ui/toggle'
+import { Toolbar, ToolbarButton } from '@commission-index/ui/toolbar'
 import {
   IconAlertTriangle,
   IconArrowsHorizontal,
@@ -240,92 +242,101 @@ export function ImageCropDialog({
             {/* Fixed px gutters below sm prevent 200% root text from doubling padding and crushing the canvas. */}
             <div className="shrink-0 border-t border-gray-200/80 bg-white px-[12px] pt-[12px] pb-[max(12px,env(safe-area-inset-bottom))] sm:px-6 sm:pt-4 sm:pb-[max(0.75rem,env(safe-area-inset-bottom))] dark:border-gray-800 dark:bg-gray-900">
               <div className="flex flex-wrap items-center gap-[6px] sm:gap-1.5">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => workspaceRef.current?.rotateBy(-90)}
-                  disabled={isToolbarDisabled}
-                  aria-label="Rotate image left 90 degrees"
-                  title="Rotate left 90°"
+                <Toolbar
+                  aria-label="Crop controls"
+                  className="flex flex-wrap items-center gap-[6px] sm:gap-1.5"
                 >
-                  <IconRotate2 className="size-4" stroke={1.8} aria-hidden="true" />
-                  <span className="hidden tabular-nums sm:inline">−90°</span>
-                </Button>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => workspaceRef.current?.rotateBy(90)}
-                  disabled={isToolbarDisabled}
-                  aria-label="Rotate image right 90 degrees"
-                  title="Rotate right 90°"
-                >
-                  <IconRotateClockwise2 className="size-4" stroke={1.8} aria-hidden="true" />
-                  <span className="hidden tabular-nums sm:inline">+90°</span>
-                </Button>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => workspaceRef.current?.fitCrop()}
-                  disabled={isToolbarDisabled}
-                >
-                  <IconCrop className="size-4" stroke={1.8} aria-hidden="true" />
-                  Fit
-                </Button>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => workspaceRef.current?.reset()}
-                  disabled={isToolbarDisabled}
-                  aria-label="Reset"
-                  title="Reset crop"
-                >
-                  <IconRefresh className="size-4" stroke={1.8} aria-hidden="true" />
-                  {/* Icon-only on narrow screens so the toolbar keeps two rows at 200% text. */}
-                  <span className="hidden sm:inline">Reset</span>
-                </Button>
+                  <ToolbarButton
+                    focusableWhenDisabled={false}
+                    disabled={isToolbarDisabled}
+                    onClick={() => workspaceRef.current?.rotateBy(-90)}
+                    aria-label="Rotate image left 90 degrees"
+                    title="Rotate left 90°"
+                    render={<Button type="button" variant="ghost" size="sm" />}
+                  >
+                    <IconRotate2 className="size-4" stroke={1.8} aria-hidden="true" />
+                    <span className="hidden tabular-nums sm:inline">−90°</span>
+                  </ToolbarButton>
+                  <ToolbarButton
+                    focusableWhenDisabled={false}
+                    disabled={isToolbarDisabled}
+                    onClick={() => workspaceRef.current?.rotateBy(90)}
+                    aria-label="Rotate image right 90 degrees"
+                    title="Rotate right 90°"
+                    render={<Button type="button" variant="ghost" size="sm" />}
+                  >
+                    <IconRotateClockwise2 className="size-4" stroke={1.8} aria-hidden="true" />
+                    <span className="hidden tabular-nums sm:inline">+90°</span>
+                  </ToolbarButton>
+                  <ToolbarButton
+                    focusableWhenDisabled={false}
+                    disabled={isToolbarDisabled}
+                    onClick={() => workspaceRef.current?.fitCrop()}
+                    render={<Button type="button" variant="ghost" size="sm" />}
+                  >
+                    <IconCrop className="size-4" stroke={1.8} aria-hidden="true" />
+                    Fit
+                  </ToolbarButton>
+                  <ToolbarButton
+                    focusableWhenDisabled={false}
+                    disabled={isToolbarDisabled}
+                    onClick={() => workspaceRef.current?.reset()}
+                    aria-label="Reset"
+                    title="Reset crop"
+                    render={<Button type="button" variant="ghost" size="sm" />}
+                  >
+                    <IconRefresh className="size-4" stroke={1.8} aria-hidden="true" />
+                    {/* Icon-only on narrow screens so the toolbar keeps two rows at 200% text. */}
+                    <span className="hidden sm:inline">Reset</span>
+                  </ToolbarButton>
 
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  aria-pressed={allowOverflow}
-                  onClick={() => setAllowOverflow(current => !current)}
-                  disabled={isToolbarDisabled}
-                  aria-label="Extend frame past image"
-                  title="Let the frame extend past the image"
-                >
-                  <IconArrowsHorizontal className="size-4" stroke={1.8} aria-hidden="true" />
-                  <span className="hidden sm:inline">Extend</span>
-                </Button>
-                {allowOverflow
-                  ? (
-                      <Button
-                        type="button"
+                  <ToolbarButton
+                    focusableWhenDisabled={false}
+                    disabled={isToolbarDisabled}
+                    aria-label="Extend frame past image"
+                    title="Let the frame extend past the image"
+                    render={(
+                      <Toggle
                         variant="ghost"
                         size="sm"
-                        aria-pressed={isFillMatched}
-                        onClick={toggleMatchedFill}
-                        disabled={isToolbarDisabled || isSamplingFill}
-                        aria-label="Fill empty area with the image's edge colour"
-                        title="Fill the empty area with the colour along the image edges"
-                      >
-                        {/* The swatch badges the icon instead of sitting beside it, so the narrow toolbar keeps its width. */}
-                        <span className="relative inline-flex">
-                          <IconBucketDroplet className="size-4" stroke={1.8} aria-hidden="true" />
-                          <span
-                            aria-hidden="true"
-                            className="absolute -right-1 -bottom-1 size-2 rounded-full border border-gray-400 dark:border-gray-500"
-                            style={{ backgroundColor: fillColor }}
-                          />
-                        </span>
-                        <span className="hidden sm:inline">Match edges</span>
-                      </Button>
-                    )
-                  : null}
+                        pressed={allowOverflow}
+                        onPressedChange={setAllowOverflow}
+                      />
+                    )}
+                  >
+                    <IconArrowsHorizontal className="size-4" stroke={1.8} aria-hidden="true" />
+                    <span className="hidden sm:inline">Extend</span>
+                  </ToolbarButton>
+                  {allowOverflow
+                    ? (
+                        <ToolbarButton
+                          focusableWhenDisabled={false}
+                          disabled={isToolbarDisabled || isSamplingFill}
+                          aria-label="Fill empty area with the image's edge colour"
+                          title="Fill the empty area with the colour along the image edges"
+                          render={(
+                            <Toggle
+                              variant="ghost"
+                              size="sm"
+                              pressed={isFillMatched}
+                              onPressedChange={() => { void toggleMatchedFill() }}
+                            />
+                          )}
+                        >
+                          {/* The swatch badges the icon instead of sitting beside it, so the narrow toolbar keeps its width. */}
+                          <span className="relative inline-flex">
+                            <IconBucketDroplet className="size-4" stroke={1.8} aria-hidden="true" />
+                            <span
+                              aria-hidden="true"
+                              className="absolute -right-1 -bottom-1 size-2 rounded-full border border-gray-400 dark:border-gray-500"
+                              style={{ backgroundColor: fillColor }}
+                            />
+                          </span>
+                          <span className="hidden sm:inline">Match edges</span>
+                        </ToolbarButton>
+                      )
+                    : null}
+                </Toolbar>
 
                 <output
                   aria-label="Image rotation"

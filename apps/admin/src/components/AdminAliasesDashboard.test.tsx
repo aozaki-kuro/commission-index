@@ -180,19 +180,38 @@ describe('alias draft and batch editing', () => {
     expect(panel('character').textContent).not.toContain('Suggest missing')
 
     await tab('creator')
-    await act(async () => [
-      ...panel('creator').querySelectorAll('button'),
-    ].find(b => b.textContent?.includes('Missing ('))!.click())
-    api.suggest.mockResolvedValueOnce(mockSuggest('creator', [
-      {
-        term: '温野りょく',
-        aliases: ['UnoRyoku'],
-        source: 'web_search',
-        reason: 'Pixiv profile spelling',
-      },
-    ], { mode: 'llm_web_search' }))
+    const missingToggle = () => [
+      ...panel('creator').querySelectorAll<HTMLButtonElement>('[role="group"][aria-label="Filter entries"] button'),
+    ].find(b => b.textContent?.includes('Missing ('))!
+    const allToggle = () => [
+      ...panel('creator').querySelectorAll<HTMLButtonElement>('[role="group"][aria-label="Filter entries"] button'),
+    ].find(b => b.textContent === 'All')!
+    await act(async () => missingToggle().click())
+    expect(missingToggle().getAttribute('aria-pressed')).toBe('true')
+    expect(allToggle().getAttribute('aria-pressed')).toBe('false')
+    // Re-clicking the active segmented toggle must keep it pressed.
+    await act(async () => missingToggle().click())
+    expect(missingToggle().getAttribute('aria-pressed')).toBe('true')
+    expect(allToggle().getAttribute('aria-pressed')).toBe('false')
+    let resolveSuggest!: (value: ReturnType<typeof mockSuggest>) => void
+    api.suggest.mockImplementationOnce(() => new Promise((resolve) => {
+      resolveSuggest = resolve
+    }))
+    const suggestButton = panel('creator').querySelector<HTMLButtonElement>('button[aria-label="Suggest alias for 温野りょく"]')!
     await act(async () => {
-      panel('creator').querySelector<HTMLButtonElement>('button[aria-label="Suggest alias for 温野りょく"]')!.click()
+      suggestButton.click()
+    })
+    expect(suggestButton.disabled).toBe(true)
+    expect(suggestButton.getAttribute('aria-busy')).toBe('true')
+    await act(async () => {
+      resolveSuggest(mockSuggest('creator', [
+        {
+          term: '温野りょく',
+          aliases: ['UnoRyoku'],
+          source: 'web_search',
+          reason: 'Pixiv profile spelling',
+        },
+      ], { mode: 'llm_web_search' }))
       await Promise.resolve()
     })
     await vi.waitFor(() => expect(document.body.textContent).toContain('UnoRyoku'))

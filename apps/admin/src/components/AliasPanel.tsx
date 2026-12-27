@@ -4,13 +4,13 @@ import { Button } from '@commission-index/ui/button'
 import { FieldLabel } from '@commission-index/ui/field'
 import { Input } from '@commission-index/ui/input'
 import { Skeleton } from '@commission-index/ui/skeleton'
-import { tabsListVariants, tabsTriggerVariants } from '@commission-index/ui/tabs'
+import { Toggle } from '@commission-index/ui/toggle'
+import { ToggleGroup } from '@commission-index/ui/toggle-group'
 import { IconSparkles } from '@tabler/icons-react'
 import { useActionState, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useHasOpened } from '../hooks/useHasOpened'
 import { useToast } from '../hooks/useToast'
 import { suggestAdminAliases } from '../lib/adminApi'
-import { cn } from '../lib/cn'
 import { notifyDataUpdate } from '../lib/dataUpdateSignal'
 import { INITIAL_FORM_STATE } from '../lib/formState'
 import { createLazyComponentLoader, useLazyComponent } from '../lib/lazyComponent'
@@ -356,38 +356,29 @@ export function AliasPanel({
             className="w-full min-w-0 sm:w-56"
           />
           <div className="flex w-full flex-wrap items-center justify-between gap-2 sm:w-auto sm:justify-start">
-            <div
-              role="group"
+            <ToggleGroup
+              variant="segmented"
+              size="sm"
               aria-label="Filter entries"
-              className={cn(tabsListVariants({ variant: 'segmented' }), 'flex-wrap')}
+              value={[
+                missingOnly
+                  ? 'missing'
+                  : 'all',
+              ]}
+              onValueChange={(next) => {
+                if (next.length > 0)
+                  setMissingOnly(next[0] === 'missing')
+              }}
+              disabled={isLoading || isUnavailable}
+              className="flex-wrap"
             >
-              <button
-                type="button"
-                aria-pressed={!missingOnly}
-                data-active={!missingOnly
-                  ? ''
-                  : undefined}
-                disabled={isLoading || isUnavailable}
-                onClick={() => setMissingOnly(false)}
-                className={tabsTriggerVariants({ variant: 'segmented', size: 'sm' })}
-              >
-                All
-              </button>
-              <button
-                type="button"
-                aria-pressed={missingOnly}
-                data-active={missingOnly
-                  ? ''
-                  : undefined}
-                disabled={isLoading || isUnavailable}
-                onClick={() => setMissingOnly(true)}
-                className={cn(tabsTriggerVariants({ variant: 'segmented', size: 'sm' }), 'tabular-nums')}
-              >
+              <Toggle value="all">All</Toggle>
+              <Toggle value="missing" className="tabular-nums">
                 {isLoading || isUnavailable
                   ? 'Missing'
                   : `Missing (${missingBaselineCount})`}
-              </button>
-            </div>
+              </Toggle>
+            </ToggleGroup>
             <span className="tabular-nums text-caption text-gray-500 dark:text-gray-400" aria-live="polite">
               {changedRows.length > 0
                 ? `${changedRows.length} unsaved`

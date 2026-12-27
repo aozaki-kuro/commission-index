@@ -503,9 +503,11 @@ export function AddCommissionForm({
                 </SourceImagePreview>
               )
             : (
-                <button
+                <Button
                   ref={uploadButtonRef}
                   type="button"
+                  variant="unstyled"
+                  size="none"
                   onClick={openFilePicker}
                   disabled={pendingCropFile !== null || isInspectingImage || isSaving}
                   className={`
@@ -532,7 +534,7 @@ export function AddCommissionForm({
                   <span className="text-xs tabular-nums text-gray-500 dark:text-gray-400">
                     JPG or PNG · 1280 × 525
                   </span>
-                </button>
+                </Button>
               )}
         </section>
 
