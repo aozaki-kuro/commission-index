@@ -4,6 +4,7 @@ import type { HomeLocaleMessages, HomeLocaleOption } from '@features/home/i18n/h
 import type { CharacterNavItem } from '@lib/characters/nav'
 import type { CSSProperties, MouseEvent as ReactMouseEvent } from 'react'
 import type { CharacterSectionFlipController, CharacterSectionKey } from './mobileMenuSectionFlip'
+import { Button } from '@commission-index/ui/button'
 import { cn } from '@commission-index/ui/cn'
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from '@commission-index/ui/collapsible'
 import { Dialog, DialogContent } from '@commission-index/ui/dialog'
@@ -863,8 +864,10 @@ export function MobileNavCapsuleAndMenu({
       )}
     >
       {/* The full-screen panel covers this; it stays as the dismiss target behind it. */}
-      <button
+      <Button
         type="button"
+        variant="unstyled"
+        size="none"
         data-mobile-hamburger-backdrop="true"
         aria-label={activeControls.closeNavigationMenu}
         aria-hidden={!open}
@@ -907,8 +910,10 @@ export function MobileNavCapsuleAndMenu({
             inert={open || ageGateOpen}
             className="absolute inset-y-0 left-1/2 flex w-24 -translate-x-1/2 items-center p-0.5"
           >
-            <button
+            <Button
               type="button"
+              variant="unstyled"
+              size="none"
               data-mobile-keyword-trigger="true"
               disabled={ageGateOpen}
               aria-hidden={ageGateOpen
@@ -919,15 +924,17 @@ export function MobileNavCapsuleAndMenu({
               className={STYLES.floatingCapsuleSlot}
             >
               <IconSearch className="size-5" stroke={1.8} aria-hidden="true" />
-            </button>
+            </Button>
             <span
               data-mobile-capsule-divider="true"
               aria-hidden="true"
               className="h-4 w-px shrink-0 bg-black/10 dark:bg-white/15"
             />
-            <button
+            <Button
               ref={toggleRef}
               type="button"
+              variant="unstyled"
+              size="none"
               data-mobile-hamburger-toggle="true"
               disabled={ageGateOpen}
               aria-hidden={ageGateOpen
@@ -943,13 +950,15 @@ export function MobileNavCapsuleAndMenu({
                 {activeControls.openNavigationMenu}
               </span>
               <IconMenu2 className="size-5" stroke={1.8} aria-hidden="true" />
-            </button>
+            </Button>
           </div>
 
           {/* Centered close control sharing the exact same glass shell. */}
-          <button
+          <Button
             ref={closeButtonRef}
             type="button"
+            variant="unstyled"
+            size="none"
             data-mobile-hamburger-close="true"
             disabled={ageGateOpen}
             aria-hidden={ageGateOpen
@@ -972,7 +981,7 @@ export function MobileNavCapsuleAndMenu({
               stroke={1.8}
               aria-hidden="true"
             />
-          </button>
+          </Button>
         </div>
       </div>
 
@@ -1026,8 +1035,10 @@ export function MobileNavCapsuleAndMenu({
           >
             <ul>
               <li data-mobile-hamburger-row="" style={rowStyle(0)}>
-                <button
+                <Button
                   type="button"
+                  variant="unstyled"
+                  size="none"
                   data-mobile-hamburger-search-action="true"
                   data-link-style="true"
                   onPointerDown={(event) => {
@@ -1041,7 +1052,7 @@ export function MobileNavCapsuleAndMenu({
                   )}
                 >
                   <span className={UTILITY_ACTION_TEXT_CLASS}>{activeControls.search}</span>
-                </button>
+                </Button>
               </li>
 
               {(

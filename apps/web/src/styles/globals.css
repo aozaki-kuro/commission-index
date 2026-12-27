@@ -11,6 +11,7 @@
 @source '../../../../packages/ui/src/components/combobox.tsx';
 @source '../../../../packages/ui/src/components/dialog.tsx';
 @source '../../../../packages/ui/src/components/tabs.tsx';
+@source '../../../../packages/ui/src/components/toggle.tsx';
 
 @layer base {
   /* Tailwind 4 preflight leaves buttons on the default cursor; keep v3's pointer. */

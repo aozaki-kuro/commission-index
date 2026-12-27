@@ -33,6 +33,7 @@ import {
   DialogPortal,
   DialogViewport,
 } from '@commission-index/ui/dialog'
+import { Toggle } from '@commission-index/ui/toggle'
 import {
   ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT,
   isArchivedCharactersVisible,
@@ -2012,10 +2013,12 @@ export function SearchSpotlightIsland({
           data-search-active-pill="true"
           className="flex h-8 w-full items-center rounded-lg border border-gray-300/90 bg-gray-900/5 text-gray-900 transition-colors pointer-coarse:min-h-11 has-[#search-active-edit:hover]:border-gray-400 has-[#search-active-edit:hover]:bg-gray-900/8 has-[#search-active-edit:focus-visible]:outline-2 has-[#search-active-edit:focus-visible]:outline-offset-2 has-[#search-active-edit:focus-visible]:outline-gray-500 dark:border-gray-600/80 dark:bg-white/8 dark:text-gray-100 dark:has-[#search-active-edit:hover]:border-gray-500 dark:has-[#search-active-edit:hover]:bg-white/12 dark:has-[#search-active-edit:focus-visible]:outline-gray-400"
         >
-          <button
+          <Button
             ref={activeEditRef}
             id="search-active-edit"
             type="button"
+            variant="unstyled"
+            size="none"
             aria-label={controls.searchCommissions}
             aria-describedby="search-active-query-text search-active-count"
             className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-l-lg pr-2 pl-3 text-left text-caption font-medium focus-visible:outline-hidden md:cursor-text"
@@ -2035,7 +2038,7 @@ export function SearchSpotlightIsland({
             >
               {activeCountLabel}
             </span>
-          </button>
+          </Button>
           <Button
             ref={clearBtnRef}
             id="search-clear"
@@ -2065,8 +2068,10 @@ export function SearchSpotlightIsland({
           className="mt-2 flex items-center justify-between gap-3 rounded-lg border border-gray-200/80 bg-gray-100/60 px-3 py-2 text-xs text-gray-600 dark:border-gray-800 dark:bg-white/5 dark:text-gray-300"
         >
           <span>{controls.listHydrationFailed}</span>
-          <button
+          <Button
             type="button"
+            variant="unstyled"
+            size="none"
             data-search-list-hydration-retry="true"
             data-link-style="true"
             onClick={retryListHydration}
@@ -2076,7 +2081,7 @@ export function SearchSpotlightIsland({
             )}
           >
             {controls.retrySearchIndex}
-          </button>
+          </Button>
         </div>
       )}
 
@@ -2235,8 +2240,10 @@ export function SearchSpotlightIsland({
                         className="flex items-center justify-between gap-3 border-b border-gray-200/75 px-6 py-2.5 text-xs text-gray-600 dark:border-gray-800/90 dark:text-gray-300"
                       >
                         <span>{controls.listHydrationFailed}</span>
-                        <button
+                        <Button
                           type="button"
+                          variant="unstyled"
+                          size="none"
                           data-search-list-hydration-retry="true"
                           data-link-style="true"
                           onClick={retryListHydration}
@@ -2246,7 +2253,7 @@ export function SearchSpotlightIsland({
                           )}
                         >
                           {controls.retrySearchIndex}
-                        </button>
+                        </Button>
                       </div>
                     )}
 
@@ -2257,8 +2264,10 @@ export function SearchSpotlightIsland({
                         className="flex items-center justify-between gap-3 border-b border-gray-200/75 px-6 py-2.5 text-xs text-gray-600 dark:border-gray-800/90 dark:text-gray-300"
                       >
                         <span>{controls.searchIndexLoadFailed}</span>
-                        <button
+                        <Button
                           type="button"
+                          variant="unstyled"
+                          size="none"
                           data-search-index-retry="true"
                           data-link-style="true"
                           onClick={() => requestSearchIndex({ retry: true })}
@@ -2268,7 +2277,7 @@ export function SearchSpotlightIsland({
                           )}
                         >
                           {controls.retrySearchIndex}
-                        </button>
+                        </Button>
                       </div>
                     )}
 
@@ -2279,8 +2288,10 @@ export function SearchSpotlightIsland({
                         className="flex items-center justify-between gap-3 border-b border-gray-200/75 px-6 py-2.5 text-xs text-gray-600 dark:border-gray-800/90 dark:text-gray-300"
                       >
                         <span>{controls.fuseSearchDegraded}</span>
-                        <button
+                        <Button
                           type="button"
+                          variant="unstyled"
+                          size="none"
                           data-search-fuse-retry="true"
                           data-link-style="true"
                           onClick={retryFuseHydration}
@@ -2290,7 +2301,7 @@ export function SearchSpotlightIsland({
                           )}
                         >
                           {controls.retrySearchIndex}
-                        </button>
+                        </Button>
                       </div>
                     )}
 
@@ -2424,21 +2435,21 @@ export function SearchSpotlightIsland({
                                           ? 'true'
                                           : undefined}
                                       >
-                                        <button
+                                        <Toggle
                                           type="button"
+                                          variant="unstyled"
+                                          size="none"
+                                          pressed={Boolean(isCharActive)}
                                           data-browse-term={group.character}
                                           data-browse-name="true"
                                           data-browse-active={isCharActive
                                             ? 'true'
                                             : undefined}
-                                          aria-pressed={isCharActive
-                                            ? 'true'
-                                            : 'false'}
                                           className={FOCUS_OUTLINE_CLASS}
                                           onClick={event => handleBrowseChipClick(event, group.character)}
                                         >
                                           {group.character}
-                                        </button>
+                                        </Toggle>
                                         {!isNameOnly && (
                                           <ul>
                                             {group.coCharacters.map((coCharacter) => {
@@ -2447,8 +2458,11 @@ export function SearchSpotlightIsland({
                                                 && panelView.activePositiveTerms.has(coLower)
                                               return (
                                                 <li key={coCharacter}>
-                                                  <button
+                                                  <Toggle
                                                     type="button"
+                                                    variant="unstyled"
+                                                    size="none"
+                                                    pressed={Boolean(isCoActive)}
                                                     data-browse-term={coCharacter}
                                                     data-browse-scope={group.character}
                                                     aria-label={`${group.character} ${coCharacter}`}
@@ -2456,16 +2470,13 @@ export function SearchSpotlightIsland({
                                                     data-browse-active={isCoActive
                                                       ? 'true'
                                                       : undefined}
-                                                    aria-pressed={isCoActive
-                                                      ? 'true'
-                                                      : 'false'}
                                                     className={FOCUS_OUTLINE_CLASS}
                                                     onClick={event => handleBrowseChipClick(event, coCharacter, group.character)}
                                                   >
                                                     <span aria-hidden="true">w/</span>
                                                     {' '}
                                                     {coCharacter}
-                                                  </button>
+                                                  </Toggle>
                                                 </li>
                                               )
                                             })}
@@ -2474,21 +2485,21 @@ export function SearchSpotlightIsland({
                                               const isKwActive = panelView.activePositiveTerms.has(kwLower)
                                               return (
                                                 <li key={keyword}>
-                                                  <button
+                                                  <Toggle
                                                     type="button"
+                                                    variant="unstyled"
+                                                    size="none"
+                                                    pressed={Boolean(isKwActive)}
                                                     data-browse-term={keyword}
                                                     data-browse-keyword="true"
                                                     data-browse-active={isKwActive
                                                       ? 'true'
                                                       : undefined}
-                                                    aria-pressed={isKwActive
-                                                      ? 'true'
-                                                      : 'false'}
                                                     className={FOCUS_OUTLINE_CLASS}
                                                     onClick={event => handleBrowseChipClick(event, keyword)}
                                                   >
                                                     {keyword}
-                                                  </button>
+                                                  </Toggle>
                                                 </li>
                                               )
                                             })}
@@ -2511,21 +2522,21 @@ export function SearchSpotlightIsland({
                                 const isCreatorActive = panelView.activePositiveTerms.has(creatorLower)
                                 return (
                                   <li key={creator}>
-                                    <button
+                                    <Toggle
                                       type="button"
+                                      variant="unstyled"
+                                      size="none"
+                                      pressed={Boolean(isCreatorActive)}
                                       data-browse-term={creator}
                                       data-browse-keyword="true"
                                       data-browse-active={isCreatorActive
                                         ? 'true'
                                         : undefined}
-                                      aria-pressed={isCreatorActive
-                                        ? 'true'
-                                        : 'false'}
                                       className={FOCUS_OUTLINE_CLASS}
                                       onClick={event => handleBrowseChipClick(event, creator)}
                                     >
                                       {creator}
-                                    </button>
+                                    </Toggle>
                                   </li>
                                 )
                               })}

@@ -171,6 +171,7 @@ export default defineConfig({
         '@commission-index/ui > @base-ui/react/combobox',
         '@commission-index/ui > @base-ui/react/dialog',
         '@commission-index/ui > @base-ui/react/tabs',
+        '@commission-index/ui > @base-ui/react/toggle',
         '@commission-index/ui > class-variance-authority',
         '@commission-index/ui > clsx',
         '@commission-index/ui > tailwind-merge',
