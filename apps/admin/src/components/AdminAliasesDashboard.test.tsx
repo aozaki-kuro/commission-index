@@ -278,6 +278,14 @@ describe('alias draft and batch editing', () => {
         await new Promise(resolve => setTimeout(resolve, 0))
       })
     }
+    const waitForInAct = async (predicate: () => boolean, timeoutMs = 5000) => {
+      const deadline = Date.now() + timeoutMs
+      while (!predicate() && Date.now() < deadline) {
+        await act(async () => {
+          await new Promise(resolve => setTimeout(resolve, 10))
+        })
+      }
+    }
 
     await act(async () => {
       [
@@ -285,12 +293,9 @@ describe('alias draft and batch editing', () => {
       ].find(b => b.textContent?.includes('Suggest missing (7)'))!.click()
     })
     // Wait for dynamic AliasSuggestionsDialog import and both chunk requests to settle inside act.
-    for (let step = 0; step < 5; step += 1) {
-      await flush()
-      if (document.body.querySelector('[data-slot="dialog-content"] [data-notice-viewport="dialog"]')?.textContent?.includes('Upstream timeout')) {
-        break
-      }
-    }
+    await waitForInAct(() => Boolean(
+      document.body.querySelector('[data-slot="dialog-content"] [data-notice-viewport="dialog"]')?.textContent?.includes('Upstream timeout'),
+    ))
     const dialog = document.body.querySelector('[data-slot="dialog-content"]')
     expect(dialog?.querySelector('[data-notice-viewport="dialog"]')?.textContent).toContain('Stopped after partial suggestions: Upstream timeout')
     expect(dialog?.textContent).toContain('Eshi1')
