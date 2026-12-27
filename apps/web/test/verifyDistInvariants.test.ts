@@ -72,6 +72,7 @@ interface SyntheticDistOptions {
   extraAstroFiles?: Record<string, string>
   overrideSearchVersionPointer?: string
   overrideCatalogBody?: Record<string, unknown>
+  mutateCatalogJson?: (catalog: Record<string, unknown>) => Record<string, unknown>
   overrideBuildInfo?: Record<string, unknown>
   emitCatalog?: boolean
 }
@@ -148,29 +149,39 @@ async function createSyntheticValidDist(options: SyntheticDistOptions = {}) {
     JSON.stringify({ v: options.overrideSearchVersionPointer ?? searchVersion }),
   )
 
-  // Display catalog.
+  // Display catalog (matches `createHomeDisplayCatalogArtifact`: hash `{ schemaVersion, commissions, projection }`).
   const emitCatalog = options.emitCatalog ?? true
   const catalogEntries = publicCommissions.map(item => ({
     publicId: item.commission.publicId,
-    sectionId: item.sectionId,
-    anchorId: entryAnchors.get(item.commission.publicId)!,
+    characterSectionId: item.sectionId,
+    elementId: entryAnchors.get(item.commission.publicId)!,
     commissionDate: item.commission.commissionDate,
     image: {
       src: webpFiles.get(item.commission.publicId)!.src,
       srcSet: webpFiles.get(item.commission.publicId)!.srcSet,
+      sizes: '(max-width: 768px) 92vw, 640px',
       width: 1280,
       height: 525,
     },
   }))
   const catalogPayloadBase = options.overrideCatalogBody ?? {
     schemaVersion: 1,
-    entries: catalogEntries,
+    commissions: catalogEntries,
+    projection: {
+      totalPublicCommissions: publicCommissions.length,
+      totalDatedCommissions: datedPublicCommissions.length,
+    },
   }
   const catalogVersion = contentHash(JSON.stringify(catalogPayloadBase))
-  const catalogPayload = JSON.stringify({
-    ...catalogPayloadBase,
+  const defaultCatalogObject: Record<string, unknown> = {
+    schemaVersion: catalogPayloadBase.schemaVersion,
     catalogVersion,
-  })
+    ...catalogPayloadBase,
+  }
+  const finalCatalogObject = options.mutateCatalogJson
+    ? options.mutateCatalogJson(defaultCatalogObject)
+    : defaultCatalogObject
+  const catalogPayload = JSON.stringify(finalCatalogObject)
   if (emitCatalog) {
     await fs.mkdir(path.join(distDir, 'catalog'), { recursive: true })
     await fs.writeFile(path.join(distDir, 'catalog', `home-display-catalog.${catalogVersion}.json`), catalogPayload)
@@ -386,6 +397,42 @@ describe('verifyDistInvariants', () => {
     expect(codes.has('CATALOG_INTERNAL_ID_LEAK')).toBe(true)
     expect(codes.has('ISLAND_FULL_CATALOG_BLOAT')).toBe(true)
     expect(codes.has('HEADERS_CACHE_POLICY_VIOLATION')).toBe(true)
+  })
+
+  it('strictly fails when catalog schemaVersion/catalogVersion fields or attributes are missing or payload hash is tampered', async () => {
+    const missingFieldsDist = await createSyntheticValidDist({
+      mutateHtml: (route, html) => route === '/'
+        ? html.replace(' data-catalog-schema-version="1"', '')
+        : html,
+      mutateCatalogJson: (catalog) => {
+        const { catalogVersion: _cv, schemaVersion: _sv, ...rest } = catalog
+        return rest
+      },
+    })
+
+    const missingReport = await verifyDistInvariants({
+      distDir: missingFieldsDist.distDir,
+      factSourceDir: missingFieldsDist.factSourceDir,
+    })
+    expect(missingReport.ok).toBe(false)
+    const missingCodes = new Set(missingReport.failures.map(f => f.code))
+    expect(missingCodes.has('CATALOG_SCHEMA_VERSION_INCONSISTENT')).toBe(true)
+    expect(missingCodes.has('CATALOG_EMBEDDED_VERSION_MISSING')).toBe(true)
+    expect(missingCodes.has('CATALOG_SCHEMA_VERSION_MISSING')).toBe(true)
+
+    const tamperedHashDist = await createSyntheticValidDist({
+      mutateCatalogJson: catalog => ({
+        ...catalog,
+        tampered: true,
+      }),
+    })
+
+    const tamperedReport = await verifyDistInvariants({
+      distDir: tamperedHashDist.distDir,
+      factSourceDir: tamperedHashDist.factSourceDir,
+    })
+    expect(tamperedReport.ok).toBe(false)
+    expect(tamperedReport.failures.map(f => f.code)).toContain('CATALOG_CONTENT_HASH_MISMATCH')
   })
 
   it('parses Cloudflare Pages _headers rules accurately', () => {

@@ -52,6 +52,37 @@ async function waitForIdleHydration(page: Page) {
   await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
 }
 
+async function expectElementInViewport(page: Page, selector: string, label: string) {
+  const locator = page.locator(selector).first()
+  await expect(locator, `${label} should be visible`).toBeVisible()
+  await expect.poll(async () => {
+    return locator.evaluate((el) => {
+      const rect = el.getBoundingClientRect()
+      return {
+        width: rect.width,
+        height: rect.height,
+        top: rect.top,
+        bottom: rect.bottom,
+        viewportHeight: window.innerHeight,
+      }
+    })
+  }, { message: `${label} should land inside the viewport` }).toEqual(expect.objectContaining({
+    width: expect.any(Number),
+    height: expect.any(Number),
+  }))
+
+  await expect.poll(async () => {
+    return locator.evaluate((el) => {
+      const rect = el.getBoundingClientRect()
+      return rect.width > 0
+        && rect.height > 0
+        && rect.bottom > 0
+        && rect.top >= -2
+        && rect.top < window.innerHeight
+    })
+  }, { message: `${label} top edge should be inside viewport bounds` }).toBe(true)
+}
+
 test.describe('production dist HTTP headers and static isolation', () => {
   test('serves immutable hashed assets, no-cache HTML/pointers, null codeSha, and 404 for /admin', async ({ request }) => {
     for (const { route } of SIX_ROUTES) {
@@ -89,7 +120,7 @@ test.describe('production dist 6-route DOM, preload, and hydration invariants', 
   })
 
   for (const { route, viewMode, langPrefix } of SIX_ROUTES) {
-    test(`${route} satisfies single-panel, unique-id, LCP preload, modulepreload, and zero-hydration-error contracts`, async ({ page, request }) => {
+    test(`${route} satisfies single-panel, unique-id, LCP preload, modulepreload, and strict hydration contracts`, async ({ page, request }) => {
       const errors = attachRuntimeErrorCollector(page)
 
       const response = await page.goto(route, { waitUntil: 'domcontentloaded' })
@@ -99,6 +130,8 @@ test.describe('production dist 6-route DOM, preload, and hydration invariants', 
         initialHtml.matchAll(/<link\s[^>]*rel=["']modulepreload["'][^>]*>/gi),
         match => match[0].match(/href=["']([^"']+)["']/i)?.[1] ?? '',
       ).filter(Boolean)
+
+      await expect(page.locator('#--------Commissions--------')).toHaveAttribute('data-commission-list-hydrated', 'true')
       await waitForIdleHydration(page)
 
       const audit = await page.evaluate(() => {
@@ -119,8 +152,7 @@ test.describe('production dist 6-route DOM, preload, and hydration invariants', 
           img => img.getAttribute('fetchpriority')?.toLowerCase() === 'high',
         )
         const imagePreloads = Array.from(document.querySelectorAll('link[rel="preload"][as="image"]'))
-        const rootEl = document.querySelector('[data-search-index-version]')
-        const catalogEl = document.querySelector('[data-catalog-version]')
+        const rootEl = document.querySelector('#--------Commissions--------')
 
         return {
           lang: document.documentElement.lang,
@@ -138,7 +170,9 @@ test.describe('production dist 6-route DOM, preload, and hydration invariants', 
             : false,
           imagePreloadHref: imagePreloads[0]?.getAttribute('href') ?? '',
           searchVersion: rootEl?.getAttribute('data-search-index-version') ?? '',
-          catalogVersion: catalogEl?.getAttribute('data-catalog-version') ?? '',
+          catalogVersion: rootEl?.getAttribute('data-catalog-version') ?? '',
+          catalogSchemaVersion: rootEl?.getAttribute('data-catalog-schema-version') ?? '',
+          hydratedAttr: rootEl?.getAttribute('data-commission-list-hydrated') ?? '',
         }
       })
 
@@ -149,6 +183,9 @@ test.describe('production dist 6-route DOM, preload, and hydration invariants', 
       expect(new URL(audit.canonical).pathname).toBe(route)
       expect(audit.ogUrl).toBe(audit.canonical)
       expect(audit.searchVersion).toBeTruthy()
+      expect(audit.catalogVersion).toBeTruthy()
+      expect(audit.catalogSchemaVersion).toBeTruthy()
+      expect(audit.hydratedAttr).toBe('true')
 
       if (audit.commissionImageCount > 0) {
         expect(audit.priorityImageCount).toBe(1)
@@ -161,11 +198,9 @@ test.describe('production dist 6-route DOM, preload, and hydration invariants', 
         expect(href, `critical modulepreload must not include forbidden chunk`).not.toMatch(FORBIDDEN_MODULEPRELOAD_PATTERN)
       }
 
-      if (audit.catalogVersion) {
-        const catalogResponse = await request.get(`/catalog/home-display-catalog.${audit.catalogVersion}.json`)
-        expect(catalogResponse.status()).toBe(200)
-        expect(catalogResponse.headers()['cache-control'] ?? '').toContain('immutable')
-      }
+      const catalogResponse = await request.get(`/catalog/home-display-catalog.${audit.catalogVersion}.json`)
+      expect(catalogResponse.status()).toBe(200)
+      expect(catalogResponse.headers()['cache-control'] ?? '').toContain('immutable')
 
       expect(errors.pageErrors).toEqual([])
       expect(errors.consoleErrors).toEqual([])
@@ -174,7 +209,7 @@ test.describe('production dist 6-route DOM, preload, and hydration invariants', 
   }
 })
 
-test.describe('production dist routing, 7-anchor matrix, storage-blocked, and catalog-404 safety', () => {
+test.describe('production dist routing, 7-anchor matrix, races, storage-blocked, and catalog-404 safety', () => {
   test.beforeEach(async ({ page }) => {
     await bypassAgeGate(page)
   })
@@ -199,17 +234,21 @@ test.describe('production dist routing, 7-anchor matrix, storage-blocked, and ca
     expect(errors.pageErrors).toEqual([])
   })
 
-  test('resolves character, title, shortHash, legacy UUID rename fallback, legacy date, archived pre-paint, and timeline year anchors', async ({ page }) => {
+  test('resolves all 7 anchor formats and cross-view archived deep links into the viewport', async ({ page }) => {
     const errors = attachRuntimeErrorCollector(page)
 
     await page.goto('/')
+    await expect(page.locator('#--------Commissions--------')).toHaveAttribute('data-commission-list-hydrated', 'true')
     await waitForIdleHydration(page)
 
     const discovered = await page.evaluate(() => {
       const firstSection = document.querySelector<HTMLElement>('[data-character-section="true"]')
       const firstEntry = document.querySelector<HTMLElement>('[data-commission-entry="true"]')
       const firstLegacyDateSpan = document.querySelector<HTMLElement>('[data-commission-view-panel="character"] span.sr-only[id]')
-      const archivedEntry = document.querySelector<HTMLElement>('[data-archived-sections-container="true"] [data-commission-entry="true"]')
+      const archivedEntries = Array.from(
+        document.querySelectorAll<HTMLElement>('[data-archived-sections-container="true"] [data-commission-entry="true"]'),
+      )
+      const archivedEntry = archivedEntries[0] ?? null
 
       const parsePublicId = (el: HTMLElement | null) => {
         const explicit = el?.getAttribute('data-commission-public-id')
@@ -228,6 +267,7 @@ test.describe('production dist routing, 7-anchor matrix, storage-blocked, and ca
         firstEntryId: firstEntry?.id ?? '',
         firstEntryPublicId: parsePublicId(firstEntry),
         legacyDateId: firstLegacyDateSpan?.id ?? '',
+        legacyDateEntryId: firstLegacyDateSpan?.nextElementSibling?.id ?? '',
         archivedEntryId: archivedEntry?.id ?? '',
         archivedEntryPublicId: parsePublicId(archivedEntry),
       }
@@ -238,21 +278,21 @@ test.describe('production dist routing, 7-anchor matrix, storage-blocked, and ca
     expect(discovered.firstEntryId).toBeTruthy()
     expect(discovered.firstEntryPublicId).toBeTruthy()
 
-    // Legacy renamed UUID fallback (#old-renamed-slug-commission-<publicId>)
+    // Legacy renamed UUID fallback (#old-renamed-slug-commission-<publicId>) lands in viewport.
     await page.goto('about:blank')
     await page.goto(`/#old-renamed-slug-commission-${discovered.firstEntryPublicId}`)
-    await waitForIdleHydration(page)
-    await expect(page.locator(`[id="${discovered.firstEntryId}"]`)).toBeVisible()
+    await expect(page.locator('#--------Commissions--------')).toHaveAttribute('data-commission-list-hydrated', 'true')
+    await expectElementInViewport(page, `[id="${discovered.firstEntryId}"]`, 'legacy renamed UUID target')
 
-    // Legacy date anchor (#<sectionId>-YYYYMMDD)
-    if (discovered.legacyDateId) {
+    // Legacy date anchor (#<sectionId>-YYYYMMDD) lands owning entry in viewport.
+    if (discovered.legacyDateId && discovered.legacyDateEntryId) {
       await page.goto('about:blank')
       await page.goto(`/#${discovered.legacyDateId}`)
-      await waitForIdleHydration(page)
-      await expect(page.locator(`[id="${discovered.legacyDateId}"]`)).toBeAttached()
+      await expect(page.locator('#--------Commissions--------')).toHaveAttribute('data-commission-list-hydrated', 'true')
+      await expectElementInViewport(page, `[id="${discovered.legacyDateEntryId}"]`, 'legacy date anchor target')
     }
 
-    // Archived deep link expands archived pre-paint even when external scripts are aborted.
+    // Archived deep link expands archived pre-paint (scripts blocked) AND lands in viewport.
     if (discovered.archivedEntryId) {
       await page.route('**/*', route => route.request().resourceType() === 'script'
         ? route.abort()
@@ -260,13 +300,22 @@ test.describe('production dist routing, 7-anchor matrix, storage-blocked, and ca
       await page.goto('about:blank')
       await page.goto(`/#${discovered.archivedEntryId}`)
       await expect(page.locator('[data-commission-view-panel="character"]')).toHaveAttribute('data-archived-visibility', 'visible')
-      await expect(page.locator(`[id="${discovered.archivedEntryId}"]`)).toBeVisible()
+      await expectElementInViewport(page, `[id="${discovered.archivedEntryId}"]`, 'archived pre-paint target')
       await page.unrouteAll()
+
+      // Full hydrated archived deep link also lands in viewport.
+      await page.goto('about:blank')
+      await page.goto(`/#${discovered.archivedEntryId}`)
+      await expect(page.locator('#--------Commissions--------')).toHaveAttribute('data-commission-list-hydrated', 'true')
+      await expect(page.locator('[data-commission-view-panel="character"]')).toHaveAttribute('data-archived-visibility', 'visible')
+      await expectElementInViewport(page, `[id="${discovered.archivedEntryId}"]`, 'archived hydrated target')
     }
 
-    // Timeline year & title anchors on /timeline/
+    // Timeline year & title anchors on /timeline/ land in viewport.
     await page.goto('/timeline/')
+    await expect(page.locator('#--------Commissions--------')).toHaveAttribute('data-commission-list-hydrated', 'true')
     await waitForIdleHydration(page)
+
     const timelineAnchors = await page.evaluate(() => {
       const yearSection = document.querySelector<HTMLElement>('[id^="timeline-year-"]')
       const yearTitle = document.querySelector<HTMLElement>('[id^="title-timeline-year-"]')
@@ -279,14 +328,93 @@ test.describe('production dist routing, 7-anchor matrix, storage-blocked, and ca
       expect(timelineAnchors.yearTitleId).toBe(`title-${timelineAnchors.yearSectionId}`)
       await page.goto('about:blank')
       await page.goto(`/timeline/#${timelineAnchors.yearSectionId}`)
-      await waitForIdleHydration(page)
-      await expect(page.locator(`[id="${timelineAnchors.yearSectionId}"]`)).toBeVisible()
+      await expect(page.locator('#--------Commissions--------')).toHaveAttribute('data-commission-list-hydrated', 'true')
+      await expectElementInViewport(page, `[id="${timelineAnchors.yearSectionId}"]`, 'timeline year target')
+    }
+
+    // Cross-view deep link: start on /timeline/#<archivedEntryId> (if present on timeline), switch to Character view,
+    // and verify archived expands and the entry lands inside the viewport.
+    if (discovered.archivedEntryId) {
+      await page.goto('about:blank')
+      await page.goto(`/timeline/#${discovered.archivedEntryId}`)
+      await expect(page.locator('#--------Commissions--------')).toHaveAttribute('data-commission-list-hydrated', 'true')
+      const existsOnTimeline = await page.locator(`[id="${discovered.archivedEntryId}"]`).count()
+      if (existsOnTimeline > 0) {
+        await expectElementInViewport(page, `[id="${discovered.archivedEntryId}"]`, 'timeline copy of archived entry')
+        const characterViewLink = page.locator('a[data-view-mode="character"]:visible').first()
+        if (await characterViewLink.count() > 0) {
+          await characterViewLink.click()
+          await expect(page.locator('[data-commission-view-panel="character"]')).toBeVisible()
+          await expect(page.locator('[data-commission-view-panel="character"]')).toHaveAttribute('data-archived-visibility', 'visible')
+          await expectElementInViewport(page, `[id="${discovered.archivedEntryId}"]`, 'cross-view archived target')
+        }
+      }
     }
 
     expect(errors.pageErrors).toEqual([])
   })
 
-  test('remains readable with zero uncaught errors when catalog fetch returns 404', async ({ page }) => {
+  test('preserves early pre-hydration clicks during slow catalog loading without hydration errors', async ({ page }) => {
+    const errors = attachRuntimeErrorCollector(page)
+
+    let releaseCatalog!: () => void
+    const catalogGate = new Promise<void>((resolve) => {
+      releaseCatalog = resolve
+    })
+    let catalogRequestSeen!: () => void
+    const catalogRequested = new Promise<void>((resolve) => {
+      catalogRequestSeen = resolve
+    })
+
+    await page.route('**/catalog/home-display-catalog.*.json', async (route) => {
+      catalogRequestSeen()
+      await catalogGate
+      await route.continue()
+    })
+
+    await page.goto('/', { waitUntil: 'domcontentloaded' })
+    await catalogRequested
+
+    const root = page.locator('#--------Commissions--------')
+    await expect(root).not.toHaveAttribute('data-commission-list-hydrated', 'true')
+
+    // Click an unrecorded interest button and the archived expand trigger BEFORE hydration resolves.
+    const earlyInterestButton = page.locator('button[data-commission-interest-key]:not([disabled]):visible').first()
+    const hasEarlyInterestButton = await earlyInterestButton.count() > 0
+    const earlyInterestKey = hasEarlyInterestButton
+      ? await earlyInterestButton.getAttribute('data-commission-interest-key')
+      : null
+    if (hasEarlyInterestButton) {
+      await earlyInterestButton.click()
+    }
+
+    const archivedTrigger = page.locator('[data-commission-view-panel="character"] [data-load-archived-characters="true"]').first()
+    const hasArchivedTrigger = await archivedTrigger.count() > 0
+    if (hasArchivedTrigger) {
+      await archivedTrigger.click()
+      await expect(page.locator('[data-commission-view-panel="character"]')).toHaveAttribute('data-archived-visibility', 'visible')
+    }
+
+    // Release delayed catalog response and verify hydration adopts both early interactions cleanly.
+    releaseCatalog()
+    await expect(root).toHaveAttribute('data-commission-list-hydrated', 'true')
+    await waitForIdleHydration(page)
+
+    if (hasArchivedTrigger) {
+      await expect(page.locator('[data-commission-view-panel="character"]')).toHaveAttribute('data-archived-visibility', 'visible')
+    }
+    if (earlyInterestKey) {
+      const hydratedInterestButton = page.locator(`button[data-commission-interest-key="${earlyInterestKey}"]`).first()
+      await expect(hydratedInterestButton).toHaveAttribute('aria-pressed', 'true')
+      await expect(hydratedInterestButton).toBeDisabled()
+    }
+
+    expect(errors.pageErrors).toEqual([])
+    expect(errors.consoleErrors).toEqual([])
+    expect(errors.hydrationWarnings).toEqual([])
+  })
+
+  test('falls back cleanly when catalog fetch returns 404: keeps SSR readable, degrades search, and preserves native view nav', async ({ page }) => {
     const errors = attachRuntimeErrorCollector(page)
 
     await page.route('**/catalog/home-display-catalog.*.json', route => route.fulfill({
@@ -295,20 +423,38 @@ test.describe('production dist routing, 7-anchor matrix, storage-blocked, and ca
     }))
 
     await page.goto('/')
+    const root = page.locator('#--------Commissions--------')
+    await expect(root).toHaveAttribute('data-commission-list-hydrated', 'failed')
     await waitForIdleHydration(page)
 
-    const catalogVersion = await page.locator('#--------Commissions--------').getAttribute('data-catalog-version')
-    if (catalogVersion) {
-      await expect(page.locator('#--------Commissions--------')).toHaveAttribute('data-commission-list-hydrated', 'failed')
+    const initialEntryCount = await page.locator('[data-commission-entry="true"]').count()
+    expect(initialEntryCount).toBeGreaterThan(0)
+
+    // Interacting with search under failed hydration must not crash or wipe SSR entries.
+    const searchInput = page.locator('#commission-search-input')
+    if (await searchInput.isVisible()) {
+      await searchInput.click()
+      await searchInput.fill('rooftop')
+      await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+      expect(await page.locator('[data-commission-entry="true"]').count()).toBe(initialEntryCount)
     }
 
-    const entryCount = await page.locator('[data-commission-entry="true"]').count()
-    expect(entryCount).toBeGreaterThan(0)
+    // Native <a href> view switch to /timeline/ must still work as static navigation fallback.
+    const timelineLink = page.locator('a[data-view-mode="timeline"]:visible').first()
+    if (await timelineLink.count() > 0) {
+      await Promise.all([
+        page.waitForURL(url => url.pathname === '/timeline/'),
+        timelineLink.click(),
+      ])
+      await expect(page.locator('[data-commission-view-panel="timeline"]')).toBeVisible()
+      expect(await page.locator('[data-commission-entry="true"]').count()).toBeGreaterThan(0)
+    }
+
     expect(errors.pageErrors).toEqual([])
     expect(errors.hydrationWarnings).toEqual([])
   })
 
-  test('handles blocked localStorage and sessionStorage gracefully without uncaught errors', async ({ browser }) => {
+  test('handles blocked localStorage and sessionStorage gracefully including age gate and interest voting', async ({ browser }) => {
     const context = await browser.newContext()
     const page = await context.newPage()
     const errors = attachRuntimeErrorCollector(page)
@@ -330,15 +476,36 @@ test.describe('production dist routing, 7-anchor matrix, storage-blocked, and ca
     })
 
     await page.goto('/')
+    await expect(page.locator('#--------Commissions--------')).toHaveAttribute('data-commission-list-hydrated', 'true')
     await waitForIdleHydration(page)
 
-    // Age gate should appear when storage is unreadable, and confirming it must not throw.
-    const confirmButton = page.locator('[data-age-gate-confirm="true"], [role="alertdialog"] button').first()
-    if (await confirmButton.isVisible()) {
-      await confirmButton.click()
+    // Age gate should appear when storage is unreadable, and confirming it must succeed in memory without throwing.
+    const confirmButton = page.locator('[data-age-gate-confirm]:visible').first()
+    await expect(confirmButton).toBeVisible()
+    await confirmButton.click()
+    await expect(page.locator('html')).not.toHaveAttribute('data-age-gate-open', 'true')
+
+    // Click an actual unrecorded interest button and verify memory-backed state updates cleanly.
+    let interestButton = page.locator('button[data-commission-interest-key]:not([disabled]):visible').first()
+    if (await interestButton.count() === 0) {
+      const expandArchived = page.locator('[data-commission-view-panel="character"] [data-load-archived-characters="true"]').first()
+      if (await expandArchived.count() > 0) {
+        await expandArchived.click()
+        await expect(page.locator('[data-commission-view-panel="character"]')).toHaveAttribute('data-archived-visibility', 'visible')
+      }
+      interestButton = page.locator('button[data-commission-interest-key]:not([disabled]):visible').first()
     }
+    expect(await interestButton.count(), 'expected at least one visible interest button to exercise under blocked storage').toBeGreaterThan(0)
+    const interestKey = await interestButton.getAttribute('data-commission-interest-key')
+    expect(interestKey).toBeTruthy()
+    const targetInterestButton = page.locator(`button[data-commission-interest-key="${interestKey}"]`).first()
+    await expect(targetInterestButton).toHaveAttribute('aria-pressed', 'false')
+    await targetInterestButton.click()
+    await expect(targetInterestButton).toHaveAttribute('aria-pressed', 'true')
+    await expect(targetInterestButton).toBeDisabled()
 
     expect(errors.pageErrors).toEqual([])
+    expect(errors.hydrationWarnings).toEqual([])
     await context.close()
   })
 
@@ -346,6 +513,7 @@ test.describe('production dist routing, 7-anchor matrix, storage-blocked, and ca
     const errors = attachRuntimeErrorCollector(page)
 
     await page.goto('/')
+    await expect(page.locator('#--------Commissions--------')).toHaveAttribute('data-commission-list-hydrated', 'true')
     await waitForIdleHydration(page)
 
     await page.evaluate(() => window.scrollTo(0, 600))

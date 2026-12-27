@@ -1160,13 +1160,18 @@ export async function verifyDistInvariants(
         ...catalogSchemaVersionsByRoute.values(),
       ].filter((v): v is string => Boolean(v)),
     )
-    if (distinctCatalogSchemas.size > 1) {
+    if (distinctCatalogSchemas.size !== 1 || [
+      ...catalogSchemaVersionsByRoute.values(),
+    ].some(v => !v)) {
       failures.push({
         code: 'CATALOG_SCHEMA_VERSION_INCONSISTENT',
-        message: `Inconsistent data-catalog-schema-version across HTML routes: ${JSON.stringify(Object.fromEntries(catalogSchemaVersionsByRoute))}`,
+        message: `Inconsistent or missing data-catalog-schema-version across HTML routes: ${JSON.stringify(Object.fromEntries(catalogSchemaVersionsByRoute))}`,
       })
     }
     const htmlCatalogSchemaVersion = distinctCatalogSchemas.size === 1
+      && ![
+        ...catalogSchemaVersionsByRoute.values(),
+      ].some(v => !v)
       ? [...distinctCatalogSchemas][0]!
       : null
 
@@ -1234,23 +1239,51 @@ export async function verifyDistInvariants(
           }
           else {
             const embeddedVersion = typeof parsedCatalog.catalogVersion === 'string'
-              ? parsedCatalog.catalogVersion
-              : typeof parsedCatalog.version === 'string'
-                ? parsedCatalog.version
-                : null
-            if (embeddedVersion && embeddedVersion !== resolvedCatalogVersion) {
+              ? parsedCatalog.catalogVersion.trim()
+              : ''
+            if (!embeddedVersion) {
+              failures.push({
+                code: 'CATALOG_EMBEDDED_VERSION_MISSING',
+                file: catalogRelPath,
+                message: `Display catalog /${catalogRelPath} is missing a non-empty string "catalogVersion" field`,
+              })
+            }
+            else if (embeddedVersion !== resolvedCatalogVersion) {
               failures.push({
                 code: 'CATALOG_EMBEDDED_VERSION_MISMATCH',
                 file: catalogRelPath,
-                message: `Display catalog embedded version "${embeddedVersion}" does not match filename/HTML version "${resolvedCatalogVersion}"`,
+                message: `Display catalog embedded catalogVersion "${embeddedVersion}" does not match filename/HTML version "${resolvedCatalogVersion}"`,
               })
             }
 
-            if (htmlCatalogSchemaVersion && parsedCatalog.schemaVersion !== undefined && String(parsedCatalog.schemaVersion) !== htmlCatalogSchemaVersion) {
+            const rawSchemaVersion = parsedCatalog.schemaVersion
+            const hasValidSchemaVersion
+              = (typeof rawSchemaVersion === 'number' && Number.isSafeInteger(rawSchemaVersion) && rawSchemaVersion > 0)
+                || (typeof rawSchemaVersion === 'string' && rawSchemaVersion.trim().length > 0)
+            if (!hasValidSchemaVersion) {
+              failures.push({
+                code: 'CATALOG_SCHEMA_VERSION_MISSING',
+                file: catalogRelPath,
+                message: `Display catalog /${catalogRelPath} is missing a valid non-empty "schemaVersion" field`,
+              })
+            }
+            else if (htmlCatalogSchemaVersion && String(rawSchemaVersion) !== htmlCatalogSchemaVersion) {
               failures.push({
                 code: 'CATALOG_SCHEMA_VERSION_MISMATCH',
                 file: catalogRelPath,
-                message: `Display catalog schemaVersion "${String(parsedCatalog.schemaVersion)}" does not match HTML data-catalog-schema-version "${htmlCatalogSchemaVersion}"`,
+                message: `Display catalog schemaVersion "${String(rawSchemaVersion)}" does not match HTML data-catalog-schema-version "${htmlCatalogSchemaVersion}"`,
+              })
+            }
+
+            // Recompute SHA-256 content hash over the catalog payload body (excluding `catalogVersion`),
+            // matching `createHomeDisplayCatalogArtifact` in `apps/web/src/lib/pipeline/homeDisplayCatalog.ts`.
+            const { catalogVersion: _omittedCatalogVersion, ...catalogBodyForHash } = parsedCatalog
+            const expectedCatalogHash = contentHash(JSON.stringify(catalogBodyForHash))
+            if (expectedCatalogHash !== resolvedCatalogVersion) {
+              failures.push({
+                code: 'CATALOG_CONTENT_HASH_MISMATCH',
+                file: catalogRelPath,
+                message: `Display catalog payload contentHash "${expectedCatalogHash}" does not match filename/HTML data-catalog-version "${resolvedCatalogVersion}"`,
               })
             }
 
