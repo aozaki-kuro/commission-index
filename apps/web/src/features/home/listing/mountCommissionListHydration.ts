@@ -2,7 +2,7 @@ import type { WebLocale } from '@config/locales'
 import type { HomeUiStore } from '@features/home/store/homeUiStoreCore'
 import type { Root } from 'react-dom/client'
 import type { UnpublishedInterestTrackProperties } from './interestStore'
-import type { HomeDisplayCatalog, ListingViewMode } from './listingContracts'
+import type { CommissionDisplayModel, HomeDisplayCatalog, ListingViewMode } from './listingContracts'
 import { getHomeLocaleMessages, normalizeHomeLocale } from '@features/home/i18n/homeLocale'
 import { homeUiStore } from '@features/home/store/homeUiStoreCore'
 import { createElement } from 'react'
@@ -11,9 +11,11 @@ import { CommissionListView } from './CommissionListView'
 import {
   COMMISSION_LIST_COMMITTED_EVENT,
   COMMISSION_LIST_HYDRATED_ATTR,
+  COMMISSION_LIST_RETRY_EVENT,
   COMMISSION_LIST_ROOT_SELECTOR,
   getHomeDisplayCatalogPath,
   HOME_DISPLAY_CATALOG_SCHEMA_VERSION,
+  HOME_PENDING_INTEREST_MEMORY_KEY,
   isValidHomeDisplayCatalog,
   syncStoreListHydrationStatus,
   toStoreViewMode,
@@ -22,7 +24,9 @@ import {
 export {
   COMMISSION_LIST_COMMITTED_EVENT,
   COMMISSION_LIST_HYDRATED_ATTR,
+  COMMISSION_LIST_RETRY_EVENT,
   COMMISSION_LIST_ROOT_SELECTOR,
+  HOME_PENDING_INTEREST_MEMORY_KEY,
 }
 
 export interface PreHydrationDomSnapshot {
@@ -32,6 +36,7 @@ export interface PreHydrationDomSnapshot {
   readonly initialLoadedPublicIds: ReadonlySet<string>
   readonly initialDomRecordedInterestKeys: ReadonlySet<string>
   readonly initialPendingInterestKeys: ReadonlySet<string>
+  readonly initialMemoryPendingInterestKeys: ReadonlySet<string>
   readonly initialTrackedInterestKeys: ReadonlySet<string>
 }
 
@@ -69,13 +74,17 @@ export interface CommissionListHydrationHandle {
   readonly dispose: () => void
 }
 
-interface ActiveContainerHydration {
-  readonly handle: CommissionListHydrationHandle
-  readonly publicIds: ReadonlySet<string>
+interface ContainerHydrationAttempt {
+  readonly token: symbol
+  readonly abortController: AbortController
+  dispose: () => void
+  handle: CommissionListHydrationHandle | null
+  publicIds: ReadonlySet<string> | null
+  committed: boolean
 }
 
 const lastMountOptionsByContainer = new WeakMap<HTMLElement, Omit<MountCommissionListHydrationOptions, 'signal'>>()
-const activeHydrationByContainer = new WeakMap<HTMLElement, ActiveContainerHydration>()
+const activeAttemptByContainer = new WeakMap<HTMLElement, ContainerHydrationAttempt>()
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -114,7 +123,9 @@ function isValidLinksStrict(value: unknown): boolean {
 }
 
 /**
- * Defense-in-depth structural and referential integrity check before `hydrateRoot` touches SSR DOM.
+ * Defense-in-depth structural, referential, and complete projection coverage validation before
+ * `hydrateRoot` touches SSR DOM. Rejects empty/partial projections, duplicates, status/section/year
+ * mismatches, and count mismatches so React can never wipe valid SSR content.
  */
 function isHydrationSafeHomeDisplayCatalog(
   value: unknown,
@@ -123,14 +134,17 @@ function isHydrationSafeHomeDisplayCatalog(
   if (!isValidHomeDisplayCatalog(value, expectedVersion))
     return false
 
-  const seenPublicIds = new Set<string>()
+  const commissionsById = new Map<string, CommissionDisplayModel>()
+  let archivedCommissionCount = 0
+  let datedCommissionCount = 0
+
   for (const commission of value.commissions) {
     if (!isRecord(commission))
       return false
     if (
       typeof commission.publicId !== 'string'
       || commission.publicId.length === 0
-      || seenPublicIds.has(commission.publicId)
+      || commissionsById.has(commission.publicId)
       || typeof commission.characterName !== 'string'
       || (commission.characterStatus !== 'active' && commission.characterStatus !== 'archived')
       || typeof commission.characterSectionId !== 'string'
@@ -147,26 +161,97 @@ function isHydrationSafeHomeDisplayCatalog(
     ) {
       return false
     }
-    seenPublicIds.add(commission.publicId)
-  }
 
-  const allSections = [
-    ...value.projection.activeCharacterSections,
-    ...value.projection.archivedCharacterSections,
-    ...value.projection.timelineSections,
-  ]
-  for (const section of allSections) {
-    for (const publicId of section.commissionPublicIds) {
-      if (!seenPublicIds.has(publicId))
-        return false
+    commissionsById.set(commission.publicId, commission)
+    if (commission.characterStatus === 'archived') {
+      archivedCommissionCount += 1
+    }
+    if (commission.commissionDate !== null) {
+      datedCommissionCount += 1
     }
   }
 
-  for (const mode of ['character', 'timeline'] as const) {
-    const priority = value.projection.imagePriority[mode]
-    if (priority.priorityPublicId !== null && !seenPublicIds.has(priority.priorityPublicId))
+  const { projection } = value
+
+  // 1. Character projection must cover EVERY commission in `commissions` exactly once with matching
+  //    characterStatus and characterSectionId.
+  const seenCharacterPublicIds = new Set<string>()
+  const characterSectionGroups = [
+    { expectedStatus: 'active' as const, sections: projection.activeCharacterSections },
+    { expectedStatus: 'archived' as const, sections: projection.archivedCharacterSections },
+  ]
+  for (const { expectedStatus, sections } of characterSectionGroups) {
+    for (const section of sections) {
+      if (
+        section.kind !== 'character'
+        || section.status !== expectedStatus
+        || section.totalCommissions !== section.commissionPublicIds.length
+      ) {
+        return false
+      }
+      for (const publicId of section.commissionPublicIds) {
+        if (seenCharacterPublicIds.has(publicId))
+          return false
+        const commission = commissionsById.get(publicId)
+        if (
+          !commission
+          || commission.characterStatus !== expectedStatus
+          || commission.characterSectionId !== section.sectionId
+        ) {
+          return false
+        }
+        seenCharacterPublicIds.add(publicId)
+      }
+    }
+  }
+  if (seenCharacterPublicIds.size !== commissionsById.size)
+    return false
+
+  // 2. Timeline projection must cover EVERY dated commission (`commissionDate !== null`) exactly
+  //    once with matching yearKey, and exclude all undated commissions.
+  const seenTimelinePublicIds = new Set<string>()
+  for (const section of projection.timelineSections) {
+    if (
+      section.kind !== 'timeline'
+      || typeof section.yearKey !== 'string'
+      || section.yearKey.length === 0
+      || section.totalCommissions !== section.commissionPublicIds.length
+    ) {
       return false
-    if (priority.eagerPublicId !== null && !seenPublicIds.has(priority.eagerPublicId))
+    }
+    for (const publicId of section.commissionPublicIds) {
+      if (seenTimelinePublicIds.has(publicId))
+        return false
+      const commission = commissionsById.get(publicId)
+      if (
+        !commission
+        || commission.commissionDate === null
+        || commission.yearKey !== section.yearKey
+      ) {
+        return false
+      }
+      seenTimelinePublicIds.add(publicId)
+    }
+  }
+  if (seenTimelinePublicIds.size !== datedCommissionCount)
+    return false
+
+  // 3. Projection summary counts must match the commissions list exactly.
+  if (
+    projection.archivedCharacterCount !== projection.archivedCharacterSections.length
+    || projection.archivedCommissionCount !== archivedCommissionCount
+    || projection.totalPublicCommissions !== commissionsById.size
+    || projection.totalDatedCommissions !== datedCommissionCount
+  ) {
+    return false
+  }
+
+  // 4. Image priority publicIds must exist in `commissions`.
+  for (const mode of ['character', 'timeline'] as const) {
+    const priority = projection.imagePriority[mode]
+    if (priority.priorityPublicId !== null && !commissionsById.has(priority.priorityPublicId))
+      return false
+    if (priority.eagerPublicId !== null && !commissionsById.has(priority.eagerPublicId))
       return false
   }
 
@@ -190,6 +275,25 @@ function resolvePublicIdFromEntry(entry: HTMLElement): string | null {
   return extracted || null
 }
 
+function consumeWindowPendingInterestMemory(win: Window | null | undefined): Set<string> {
+  const adopted = new Set<string>()
+  if (!win)
+    return adopted
+
+  const winRecord = win as unknown as Record<string, unknown>
+  const candidate = winRecord[HOME_PENDING_INTEREST_MEMORY_KEY]
+  if (candidate instanceof Set) {
+    for (const entry of candidate) {
+      if (typeof entry === 'string' && entry.trim().length > 0) {
+        adopted.add(entry.trim())
+      }
+    }
+    candidate.clear()
+  }
+
+  return adopted
+}
+
 /**
  * Snapshots live DOM mutations applied by pre-paint scripts and vanilla listeners right before
  * `hydrateRoot` so the initial React hydration pass matches the live DOM with zero mismatches.
@@ -197,6 +301,9 @@ function resolvePublicIdFromEntry(entry: HTMLElement): string | null {
 export function snapshotPreHydrationDomState(
   container: HTMLElement,
   doc: Document = container.ownerDocument ?? document,
+  win: Window | null = doc.defaultView ?? (typeof window !== 'undefined'
+    ? window
+    : null),
 ): PreHydrationDomSnapshot {
   const rawLocale = container.dataset.initialLocale ?? doc.documentElement.lang
   const initialLocale = normalizeHomeLocale(rawLocale)
@@ -229,6 +336,7 @@ export function snapshotPreHydrationDomState(
   const initialDomRecordedInterestKeys = new Set<string>()
   const initialPendingInterestKeys = new Set<string>()
   const initialTrackedInterestKeys = new Set<string>()
+  const initialMemoryPendingInterestKeys = consumeWindowPendingInterestMemory(win)
 
   for (const button of container.querySelectorAll<HTMLButtonElement>('[data-commission-interest-key]')) {
     const key = button.dataset.commissionInterestKey?.trim()
@@ -257,6 +365,7 @@ export function snapshotPreHydrationDomState(
     initialLoadedPublicIds,
     initialDomRecordedInterestKeys,
     initialPendingInterestKeys,
+    initialMemoryPendingInterestKeys,
     initialTrackedInterestKeys,
   }
 }
@@ -286,7 +395,8 @@ export function getActiveCatalogPublicIds(
   const resolved = container ?? doc?.querySelector<HTMLElement>(COMMISSION_LIST_ROOT_SELECTOR) ?? null
   if (!resolved)
     return null
-  return activeHydrationByContainer.get(resolved)?.publicIds ?? null
+  const attempt = activeAttemptByContainer.get(resolved)
+  return attempt?.committed ? attempt.publicIds : null
 }
 
 export async function mountCommissionListHydration(
@@ -353,12 +463,16 @@ export async function mountCommissionListHydration(
     }
   }
 
+  // Supersede any earlier uncommitted attempt on the same container before registering this one.
+  const previousAttempt = activeAttemptByContainer.get(container)
+  if (previousAttempt && !previousAttempt.committed) {
+    previousAttempt.dispose()
+  }
+
   const abortController = new AbortController()
   let disposed = false
   let imageFadeInDisposed = false
   let root: Root | null = null
-
-  const isAborted = () => disposed || Boolean(externalSignal?.aborted)
 
   const onExternalAbort = () => {
     abortController.abort()
@@ -369,13 +483,28 @@ export async function mountCommissionListHydration(
     externalSignal?.removeEventListener('abort', onExternalAbort)
   }
 
+  const attempt: ContainerHydrationAttempt = {
+    token: Symbol('commission-list-hydration-attempt'),
+    abortController,
+    dispose: () => {},
+    handle: null,
+    publicIds: null,
+    committed: false,
+  }
+
+  const isCurrentAttempt = () => activeAttemptByContainer.get(container) === attempt
+  const isAborted = () => disposed || Boolean(externalSignal?.aborted) || !isCurrentAttempt()
+
   const dispose = () => {
     if (disposed)
       return
     disposed = true
     detachExternalAbort()
     abortController.abort()
-    activeHydrationByContainer.delete(container)
+    // Only clear the container registration if this attempt still owns it (never clobber a newer retry).
+    if (isCurrentAttempt()) {
+      activeAttemptByContainer.delete(container)
+    }
     if (root) {
       root.unmount()
       root = null
@@ -384,6 +513,8 @@ export async function mountCommissionListHydration(
       }
     }
   }
+  attempt.dispose = dispose
+  activeAttemptByContainer.set(container, attempt)
 
   syncStoreListHydrationStatus(store, 'loading')
 
@@ -391,6 +522,9 @@ export async function mountCommissionListHydration(
   try {
     if (isAborted()) {
       detachExternalAbort()
+      if (isCurrentAttempt()) {
+        activeAttemptByContainer.delete(container)
+      }
       return {
         hydrated: false,
         reason: 'aborted',
@@ -402,7 +536,11 @@ export async function mountCommissionListHydration(
   }
   catch {
     detachExternalAbort()
-    if (isAborted()) {
+    const aborted = isAborted()
+    if (isCurrentAttempt()) {
+      activeAttemptByContainer.delete(container)
+    }
+    if (aborted) {
       return {
         hydrated: false,
         reason: 'aborted',
@@ -423,6 +561,9 @@ export async function mountCommissionListHydration(
 
   if (isAborted() || !container.isConnected) {
     detachExternalAbort()
+    if (isCurrentAttempt()) {
+      activeAttemptByContainer.delete(container)
+    }
     return {
       hydrated: false,
       reason: 'aborted',
@@ -431,9 +572,12 @@ export async function mountCommissionListHydration(
     }
   }
 
-  // Strict version lock & referential integrity: NEVER hydrate v1 HTML with a v2 or corrupted catalog.
+  // Strict version lock & complete projection integrity: NEVER hydrate v1 HTML with a v2 or corrupted catalog.
   if (!isHydrationSafeHomeDisplayCatalog(rawCatalog, catalogVersion)) {
     detachExternalAbort()
+    if (isCurrentAttempt()) {
+      activeAttemptByContainer.delete(container)
+    }
     container.setAttribute(COMMISSION_LIST_HYDRATED_ATTR, 'failed')
     syncStoreListHydrationStatus(store, 'failed')
     return {
@@ -446,7 +590,7 @@ export async function mountCommissionListHydration(
 
   // Snapshot live DOM state synchronously right before hydrateRoot so any images marked `data-loaded`
   // or archived visibility expanded while the catalog was in flight match React's initial render.
-  const snapshot = snapshotPreHydrationDomState(container, doc)
+  const snapshot = snapshotPreHydrationDomState(container, doc, win)
 
   // Synchronize store defaults for the route without overwriting post-load interactions that already landed.
   const currentStore = store.getSnapshot()
@@ -480,6 +624,8 @@ export async function mountCommissionListHydration(
     catalogVersion,
     dispose,
   }
+  attempt.handle = handle
+  attempt.publicIds = publicIds
 
   // Defer ready state and vanilla listener handoff until React's post-commit useLayoutEffect has
   // attached its own archived-request listeners, eliminating any pre/post-hydration event gap.
@@ -491,9 +637,9 @@ export async function mountCommissionListHydration(
       imageFadeInDisposed = true
       disposeImageFadeIn?.()
     }
+    attempt.committed = true
     container.setAttribute(COMMISSION_LIST_HYDRATED_ATTR, 'true')
     syncStoreListHydrationStatus(store, 'ready')
-    activeHydrationByContainer.set(container, { handle, publicIds })
   }
 
   try {
@@ -508,6 +654,7 @@ export async function mountCommissionListHydration(
         initialLoadedPublicIds: snapshot.initialLoadedPublicIds,
         initialDomRecordedInterestKeys: snapshot.initialDomRecordedInterestKeys,
         initialPendingInterestKeys: snapshot.initialPendingInterestKeys,
+        initialMemoryPendingInterestKeys: snapshot.initialMemoryPendingInterestKeys,
         initialTrackedInterestKeys: snapshot.initialTrackedInterestKeys,
         store,
         win,
@@ -523,6 +670,9 @@ export async function mountCommissionListHydration(
   }
   catch (error) {
     detachExternalAbort()
+    if (isCurrentAttempt()) {
+      activeAttemptByContainer.delete(container)
+    }
     console.error('[listing] React hydration failed', error)
     container.setAttribute(COMMISSION_LIST_HYDRATED_ATTR, 'failed')
     syncStoreListHydrationStatus(store, 'failed')
@@ -547,8 +697,12 @@ export async function retryCommissionListHydration(
     return mountCommissionListHydration(options)
   }
 
-  const active = activeHydrationByContainer.get(container)
-  if (active?.handle.hydrated && container.getAttribute(COMMISSION_LIST_HYDRATED_ATTR) === 'true') {
+  const active = activeAttemptByContainer.get(container)
+  if (
+    active?.committed
+    && active.handle?.hydrated
+    && container.getAttribute(COMMISSION_LIST_HYDRATED_ATTR) === 'true'
+  ) {
     return active.handle
   }
 

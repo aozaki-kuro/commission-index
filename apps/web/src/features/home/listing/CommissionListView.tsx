@@ -55,6 +55,7 @@ export interface CommissionListViewProps {
   readonly initialLoadedPublicIds?: ReadonlySet<string>
   readonly initialDomRecordedInterestKeys?: ReadonlySet<string>
   readonly initialPendingInterestKeys?: ReadonlySet<string>
+  readonly initialMemoryPendingInterestKeys?: ReadonlySet<string>
   readonly initialTrackedInterestKeys?: ReadonlySet<string>
   readonly store?: HomeUiStore
   readonly win?: Window | null
@@ -90,6 +91,7 @@ export function CommissionListView({
   initialLoadedPublicIds,
   initialDomRecordedInterestKeys,
   initialPendingInterestKeys,
+  initialMemoryPendingInterestKeys,
   initialTrackedInterestKeys,
   store = homeUiStore,
   win,
@@ -177,6 +179,7 @@ export function CommissionListView({
     createUnpublishedInterestStore({
       initialDomRecordedKeys: initialDomRecordedInterestKeys,
       initialPendingClickKeys: initialPendingInterestKeys,
+      initialMemoryPendingKeys: initialMemoryPendingInterestKeys,
       initialTrackedKeys: initialTrackedInterestKeys,
       win,
       trackEvent: trackInterestEvent,

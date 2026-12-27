@@ -22,6 +22,7 @@ import {
   COMMISSION_LIST_HYDRATED_ATTR,
   COMMISSION_LIST_ROOT_ID,
   HOME_DISPLAY_CATALOG_SCHEMA_VERSION,
+  HOME_PENDING_INTEREST_MEMORY_KEY,
   indexCommissionsByPublicId,
   resolveListingAnchor,
 } from './listingContracts'
@@ -298,6 +299,7 @@ describe('commissionListView SSR & zero-mismatch hydration', () => {
     if (originalLocalStorageDescriptor) {
       Object.defineProperty(window, 'localStorage', originalLocalStorageDescriptor)
     }
+    delete (window as unknown as Record<string, unknown>)[HOME_PENDING_INTEREST_MEMORY_KEY]
     document.body.innerHTML = ''
     vi.restoreAllMocks()
   })
@@ -1219,20 +1221,28 @@ describe('commissionListView SSR & zero-mismatch hydration', () => {
     })
   })
 
-  it('tracks pre-hydration interest clicks once even when HomePage.astro already persisted them to localStorage (P2-2)', async () => {
+  it('tracks genuinely new pre-hydration interest clicks once via __homePendingInterestMemory while never double-tracking pre-existing localStorage votes (R2 P2-2)', async () => {
     const catalog = createTestCatalog()
     const key2 = '22222222-2222-4222-8222-222222222222'
     const key3 = '33333333-3333-4333-8333-333333333333'
 
-    // key3 was voted in a previous session (persisted in localStorage, no data-pending-interest).
+    // key3 was ALREADY voted in a previous session (persisted in localStorage prior to page load).
     window.localStorage.setItem(`${UNPUBLISHED_INTEREST_STORAGE_PREFIX}${key3}`, '1')
 
     const container = mountSsrContainer({ catalog, locale: 'en', viewMode: 'character' })
     const btn2 = container.querySelector<HTMLButtonElement>(`[data-commission-interest-key="${key2}"]`)!
+    const btn3 = container.querySelector<HTMLButtonElement>(`[data-commission-interest-key="${key3}"]`)!
 
-    // Simulate HomePage.astro persisting key2 to localStorage IMMEDIATELY on early click AND setting data-pending-interest="true".
+    // Simulate HomePage.astro handling a genuinely NEW pre-hydration click on key2:
+    // adds key2 to window.__homePendingInterestMemory, persists to localStorage, sets data-pending-interest="true".
+    const memorySet = new Set<string>([key2])
+    ;(window as unknown as Record<string, unknown>)[HOME_PENDING_INTEREST_MEMORY_KEY] = memorySet
     window.localStorage.setItem(`${UNPUBLISHED_INTEREST_STORAGE_PREFIX}${key2}`, '1')
     btn2.dataset.pendingInterest = 'true'
+
+    // Simulate clicking already-voted key3 before hydration (localStorage already has '1', NOT in memorySet):
+    // even if data-pending-interest="true" were set, analytics MUST NOT fire a duplicate event!
+    btn3.dataset.pendingInterest = 'true'
 
     const trackSpy = vi.fn()
     const handle = await hydrateInAct({
@@ -1242,20 +1252,133 @@ describe('commissionListView SSR & zero-mismatch hydration', () => {
       trackInterestEvent: trackSpy,
     })
 
-    // key2 MUST still be tracked once despite localStorage already holding '1'; key3 MUST NOT be tracked.
+    // key2 tracked exactly once; already-voted key3 produces ZERO analytics events; memorySet consumed.
     expect(btn2.disabled).toBe(true)
+    expect(btn3.disabled).toBe(true)
+    expect(memorySet.size).toBe(0)
     expect(trackSpy).toHaveBeenCalledTimes(1)
     expect(trackSpy).toHaveBeenCalledWith({ commission: key2 })
 
     // Subsequent clicks remain no-ops.
     await act(async () => {
       btn2.click()
+      btn3.click()
     })
     expect(trackSpy).toHaveBeenCalledTimes(1)
 
     await act(async () => {
       handle.dispose()
     })
+  })
+
+  it('rejects valid commissions paired with empty character projections before hydrateRoot so SSR DOM is never wiped (R2 P1-1)', async () => {
+    const validCatalog = createTestCatalog()
+    const emptyProjectionCatalog: HomeDisplayCatalog = {
+      ...validCatalog,
+      projection: {
+        ...validCatalog.projection,
+        activeCharacterSections: [],
+        archivedCharacterSections: [],
+        archivedCharacterCount: 0,
+        archivedCommissionCount: 0,
+      },
+    }
+
+    const container = mountSsrContainer({ catalog: validCatalog, locale: 'en', viewMode: 'character' })
+    const initialSsrHtml = container.innerHTML
+    const initialEntryCount = container.querySelectorAll('[data-commission-entry="true"]').length
+    expect(initialEntryCount).toBe(4)
+
+    const store = createHomeUiStore()
+    const disposeFadeSpy = vi.fn()
+    const onRecoverableError = vi.fn()
+
+    const result = await mountCommissionListHydration({
+      container,
+      store,
+      fetchImpl: createCatalogFetchMock(emptyProjectionCatalog, 200),
+      disposeImageFadeIn: disposeFadeSpy,
+      onRecoverableError,
+    })
+
+    expect(result.hydrated).toBe(false)
+    expect(result.reason).toBe('catalog-version-mismatch')
+    expect(container.getAttribute(COMMISSION_LIST_HYDRATED_ATTR)).toBe('failed')
+    expect((store.getSnapshot() as HomeUiState & { listHydrationStatus?: string }).listHydrationStatus).toBe('failed')
+    expect(container.innerHTML).toBe(initialSsrHtml)
+    expect(container.querySelectorAll('[data-commission-entry="true"]').length).toBe(4)
+    expect(disposeFadeSpy).not.toHaveBeenCalled()
+    expect(onRecoverableError).not.toHaveBeenCalled()
+    expect(getActiveCatalogPublicIds(container)).toBeNull()
+  })
+
+  it('honors AbortSignal during retryCommissionListHydration and isolates dispose per attempt (R2 P2-1)', async () => {
+    const catalog = createTestCatalog()
+    const container = mountSsrContainer({ catalog, locale: 'en', viewMode: 'character' })
+    const ssrHtml = container.innerHTML
+    const store = createHomeUiStore()
+    const disposeFadeSpy = vi.fn()
+
+    // 1. Initial attempt fails with 404.
+    const firstHandle = await mountCommissionListHydration({
+      container,
+      store,
+      fetchImpl: createCatalogFetchMock({ error: 'not found' }, 404),
+      disposeImageFadeIn: disposeFadeSpy,
+    })
+    expect(firstHandle.hydrated).toBe(false)
+    expect(firstHandle.reason).toBe('catalog-fetch-failed')
+
+    // 2. Start retry with external AbortSignal, then abort signal & dispose firstHandle before fetch resolves.
+    const retryAbort = new AbortController()
+    let resolveRetryFetch!: (value: Response) => void
+    const pendingRetryFetch = vi.fn(() => new Promise<Response>((resolve) => {
+      resolveRetryFetch = resolve
+    })) as unknown as typeof fetch
+
+    const retryPromise = retryCommissionListHydration({
+      container,
+      fetchImpl: pendingRetryFetch,
+      signal: retryAbort.signal,
+    })
+
+    retryAbort.abort()
+    firstHandle.dispose()
+    resolveRetryFetch({
+      ok: true,
+      status: 200,
+      json: async () => catalog,
+    } as Response)
+
+    const abortedRetry = await retryPromise
+    expect(abortedRetry.hydrated).toBe(false)
+    expect(abortedRetry.reason).toBe('aborted')
+    expect(container.getAttribute(COMMISSION_LIST_HYDRATED_ATTR)).toBe('failed')
+    expect(container.innerHTML).toBe(ssrHtml)
+    expect(disposeFadeSpy).not.toHaveBeenCalled()
+    expect(getActiveCatalogPublicIds(container)).toBeNull()
+
+    // 3. Subsequent clean retry succeeds, and disposing the old aborted/failed handles MUST NOT clobber it.
+    let secondRetryHandle!: CommissionListHydrationHandle
+    await act(async () => {
+      secondRetryHandle = await retryCommissionListHydration({
+        container,
+        fetchImpl: createCatalogFetchMock(catalog, 200),
+      })
+    })
+    expect(secondRetryHandle.hydrated).toBe(true)
+    expect(container.getAttribute(COMMISSION_LIST_HYDRATED_ATTR)).toBe('true')
+    expect(getActiveCatalogPublicIds(container)?.size).toBe(4)
+
+    firstHandle.dispose()
+    abortedRetry.dispose()
+    expect(container.getAttribute(COMMISSION_LIST_HYDRATED_ATTR)).toBe('true')
+    expect(getActiveCatalogPublicIds(container)?.size).toBe(4)
+
+    await act(async () => {
+      secondRetryHandle.dispose()
+    })
+    expect(getActiveCatalogPublicIds(container)).toBeNull()
   })
 
   it('cancels in-flight hydration cleanly via external AbortSignal without mutating a connected SSR container (P2-3)', async () => {

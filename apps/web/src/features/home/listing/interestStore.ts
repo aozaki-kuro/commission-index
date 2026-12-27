@@ -13,6 +13,12 @@ export interface CreateUnpublishedInterestStoreOptions {
   initialDomRecordedKeys?: ReadonlySet<string>
   /** Keys clicked before hydration (via `data-pending-interest="true"`) to adopt post-hydration. */
   initialPendingClickKeys?: ReadonlySet<string>
+  /**
+   * Keys verified as genuinely NEW pre-hydration votes by `HomePage.astro` (via
+   * `window.__homePendingInterestMemory`), which should be tracked once even if `HomePage.astro`
+   * already wrote `'1'` to `localStorage` on click.
+   */
+  initialMemoryPendingKeys?: ReadonlySet<string>
   /** Keys whose analytics event was already sent before hydration (prevents double-tracking). */
   initialTrackedKeys?: ReadonlySet<string>
   win?: Window | null
@@ -82,6 +88,7 @@ function defaultTrackInterestEvent(properties: UnpublishedInterestTrackPropertie
 export function createUnpublishedInterestStore({
   initialDomRecordedKeys,
   initialPendingClickKeys,
+  initialMemoryPendingKeys,
   initialTrackedKeys,
   win,
   trackEvent = defaultTrackInterestEvent,
@@ -89,6 +96,7 @@ export function createUnpublishedInterestStore({
   const initialRecorded = new Set<string>(initialDomRecordedKeys ?? [])
   const recordedKeys = new Set<string>(initialRecorded)
   const pendingClickKeys = new Set<string>(initialPendingClickKeys ?? [])
+  const memoryPendingKeys = new Set<string>(initialMemoryPendingKeys ?? [])
   const trackedKeys = new Set<string>(initialTrackedKeys ?? [])
   const listeners = new Set<() => void>()
 
@@ -157,9 +165,9 @@ export function createUnpublishedInterestStore({
     }
 
     // 2. Ensure keys that were already marked recorded on the DOM before hydration are persisted
-    //    and tracked once if not already persisted (and not handled via pendingClickKeys below).
+    //    and tracked once if not already persisted (and not handled via pending sets below).
     for (const publicId of initialRecorded) {
-      if (pendingClickKeys.has(publicId))
+      if (pendingClickKeys.has(publicId) || memoryPendingKeys.has(publicId))
         continue
       if (!previouslyPersistedKeys.has(publicId)) {
         safeWriteRecorded(publicId, resolvedStorage)
@@ -167,17 +175,33 @@ export function createUnpublishedInterestStore({
       }
     }
 
-    // 3. Adopt any early pre-hydration clicks recorded via `data-pending-interest="true"`.
-    //    HomePage.astro persists early clicks immediately into `localStorage` so votes survive
-    //    native navigation or catalog failure; therefore a pending click MUST still be tracked
-    //    once (guarded by `trackedKeys`) even when `'1'` is already present in `localStorage`.
-    for (const publicId of pendingClickKeys) {
+    // 3. Adopt genuinely NEW pre-hydration clicks verified via `window.__homePendingInterestMemory`.
+    //    HomePage.astro only adds keys here when they were NOT already in `localStorage` or the
+    //    memory set prior to the click, so these MUST be tracked once even though HomePage.astro
+    //    already persisted `'1'` to `localStorage` immediately on click.
+    for (const publicId of memoryPendingKeys) {
       if (!recordedKeys.has(publicId)) {
         recordedKeys.add(publicId)
         changed = true
       }
       safeWriteRecorded(publicId, resolvedStorage)
       trackOnce(publicId)
+    }
+    memoryPendingKeys.clear()
+
+    // 4. Adopt any remaining `data-pending-interest="true"` clicks (not in memory set).
+    //    Skip analytics if `localStorage` already held `'1'` from a prior visit to prevent
+    //    duplicate analytics on pre-hydration clicks of already-voted commissions.
+    for (const publicId of pendingClickKeys) {
+      const wasPersisted = previouslyPersistedKeys.has(publicId)
+      if (!recordedKeys.has(publicId)) {
+        recordedKeys.add(publicId)
+        changed = true
+      }
+      safeWriteRecorded(publicId, resolvedStorage)
+      if (!wasPersisted) {
+        trackOnce(publicId)
+      }
     }
     pendingClickKeys.clear()
 
