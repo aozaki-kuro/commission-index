@@ -107,7 +107,7 @@ const messages = getHomeLocaleMessages(normalizeHomeLocale(locale))
   </section>
 </div>
 
-<AgeGateDialog client:idle messages={messages.warning} />
+<AgeGateDialog client:home="age-gate" messages={messages.warning} />
 
 <style is:global>
   /* Pre-paint state: the inline script in HomePage.astro sets the attribute before first paint so

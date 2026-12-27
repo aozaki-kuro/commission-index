@@ -36,20 +36,33 @@ The commission list (`apps/web/src/features/home/listing/`) is server-rendered i
 `renderCommissionListServer` (`renderToString(<CommissionListView ... />)` over `HomeDisplayCatalog` built by
 `@lib/pipeline/homeDisplayCatalog` using Astro `getImage()` for all public works, stripping React 19's auto-emitted
 `<link rel="preload" as="image">` tags so `BaseLayout.astro` stays the sole `<head>` image preload owner) — never pass
-the full catalog through `<astro-island props>`. Interactive shell islands run as `@astrojs/react` `client:idle`
-islands over `@commission-index/ui` (`@base-ui/react`) — `AgeGateDialog`, `MobileViewModeTabsIsland`,
-`DesktopSidebarNavIsland`, `MobileNavCapsuleAndMenu`, and `SearchSpotlightIsland` — plus `ImageCopyrightNotice`
-(lazy-mounted via `createRoot` on first `contextmenu`), paired with pure vanilla TS critical mounts
-(`HomeClientScript.astro` / `homePageClient.ts`). `mountCommissionListHydration.ts` loads only via dynamic `import()`
-at idle or early intent, fetches the exact immutable `/catalog/home-display-catalog.<v>.json` matching
-`data-catalog-version` / `data-catalog-schema-version` (never mixing v2 catalog onto v1 HTML; on 404/offline it sets
-`data-commission-list-hydrated="failed"` and leaves SSR HTML untouched so real `<a href>` view links degrade cleanly to
-static navigation), snapshots pre-hydration DOM state (`[data-loaded]`, `data-archived-visibility`, early interest
-clicks), disposes vanilla `imageFadeIn` on takeover, and hydrates with `onRecoverableError` logging and zero
-`suppressHydrationWarning`. `astro.config.ts` splits React (`vendor-react`), Base UI/icon/utility packages
-(`vendor-ui`), and pure-TS critical boot modules (`home-critical`, avoiding fragmented `<link rel="modulepreload">`
-requests) into dedicated chunks and sets `build.inlineStylesheets: 'always'` to eliminate render-blocking CSS
-requests. `BaseLayout.astro` emits the per-view LCP `<link rel="preload" as="image" ... fetchpriority="high">`
+the full catalog through `<astro-island props>`. Interactive shell islands run as `@astrojs/react` islands over `@commission-index/ui` (`@base-ui/react`) —
+`AgeGateDialog`, `MobileViewModeTabsIsland`, `DesktopSidebarNavIsland`, `MobileNavCapsuleAndMenu`, and
+`SearchSpotlightIsland` — using the custom `client:home` Astro directive (`src/lib/astro/homeClientDirective.ts`,
+registered via `addClientDirective` in `server/assetsPipelineAstro.ts`) instead of `client:idle`, paired with pure
+vanilla TS critical mounts (`HomeClientScript.astro` / `homePageClient.ts`) and `ImageCopyrightNotice` (lazy-mounted
+via `createRoot` on first `contextmenu`). `client:home` gates islands by viewport media query (`desktop-sidebar` on
+`>= 64rem`, `mobile-menu`/`mobile-tabs` on `< 64rem`), skips `AgeGateDialog` entirely when already confirmed (waking
+only on `storage` reset), wakes any island immediately on user interaction / scroll / `?q=` / pending pre-hydration
+intent, and otherwise staggers background hydration across separate `requestIdleCallback` slices strictly after the
+LCP priority image (`img[fetchpriority="high"]`) finishes loading and paints so React/Base UI chunks never contend
+with first paint or the hero artwork. Closed-modal / mobile-only CSS (`searchSpotlight.css`,
+`mobileNavCapsuleAndMenu.css`) is imported via Vite `?inline` and injected synchronously on client hydration via
+`src/lib/dom/injectLazyStyle.ts` (leaving only `searchStrip.css` in SSR `<head>` so `<head>` stays inside TCP IW10),
+and offscreen commission cards (`data-offscreen-cv="true"`, everything after the first two `priority`/`eager` cards)
+plus `[data-archived-sections-placeholder="true"]` use `content-visibility: auto` so Frame 0 skips offscreen layout
+and never pulls unused offscreen font weights (such as `IBM Plex Sans 600`) ahead of the LCP image.
+`mountCommissionListHydration.ts` loads only via dynamic `import()` after the LCP priority image loads (or `window`
+`load` / bounded fallback, or immediately on early intent), fetches the exact immutable
+`/catalog/home-display-catalog.<v>.json` matching `data-catalog-version` / `data-catalog-schema-version` (never mixing
+v2 catalog onto v1 HTML; on 404/offline it sets `data-commission-list-hydrated="failed"` and leaves SSR HTML untouched
+so real `<a href>` view links degrade cleanly to static navigation), snapshots pre-hydration DOM state
+(`[data-loaded]`, `data-archived-visibility`, early interest clicks), disposes vanilla `imageFadeIn` on takeover, and
+hydrates with `onRecoverableError` logging and zero `suppressHydrationWarning`. `astro.config.ts` splits React
+(`vendor-react`), Base UI/icon/utility packages (`vendor-ui`), and pure-TS critical boot modules (`home-critical`,
+importing listing string constants only from `listing/listingConstants.ts` so `listingDisplayModel.ts` stays in the
+lazy hydration chunk, avoiding fragmented `<link rel="modulepreload">` requests) into dedicated chunks and sets
+`build.inlineStylesheets: 'always'` to eliminate render-blocking CSS requests. `BaseLayout.astro` emits the per-view LCP `<link rel="preload" as="image" ... fetchpriority="high">`
 (resolved by `resolvePriorityImageFromCatalog` in `@lib/home/homePriorityImage` from `HomeDisplayCatalog` for `character` and `timeline` separately) immediately after
 `<meta name="viewport">`, and disables `<Font preload={false} />` (keeping `@font-face` `font-display: swap` + Astro's
 metric-adjusted fallback faces so Chromium's `FontPreloadManager` never holds first paint behind a blank pause or
@@ -117,7 +130,7 @@ scripts and their static imports (never lazy `import(...)` / `__vite__mapDeps` c
   `data-archived-visibility` (on the character panel) = archived group expanded; `data-commission-list-hydrated`
   (`true` | `failed`) signals in-place view switching readiness.
 - **No load or scroll-reveal animations:** the intro block, desktop sidebars and commission entries all render at full opacity and scale with native 1:1 scrolling (hero fade dropped 2026-11-16; entry `.animate-reveal-up` and CSS `animation-timeline: view()` scroll-entry reveals both dropped 2026-12-07 — triggered reveals flashed against fast scrolling and doubled up with image fade-in, while scrubbed `view()` reveals either barely register on compact `2.44:1` strips or leave lower-viewport artwork dimmed when pausing to read). The removed 200ms hero fade never showed on iOS Safari, because WebKit starts a CSS animation's clock when the element is styled during parsing, not at first paint (~190 of 200ms gone by the first frame), while in Chrome it pushed the LCP of the intro paragraph from 1.1 s to 2.0–3.8 s (Chrome counts text fading in from opacity 0 only once the fade ends). Do not reintroduce load-time or scroll-entry animations on the hero or commission entries
-- **Image fade-in:** `commission/imageFadeIn.ts` (mounted in `criticalMounts`) reveals `[data-commission-image] > img` over `340ms var(--ease-enter)` (`opacity: 0 → 1` and `scale(1.015 → 1)` clipped inside `overflow-hidden`, scale disabled under `prefers-reduced-motion`) after `load` + `img.decode()` (so `decoding="async"` bitmaps never pop mid-fade; rejected `decode()` and `error` still mark `data-loaded` so broken images never stay invisible). Fail open: CSS hides images only under `html[data-image-fade=on]`, which the mount sets after marking already-`complete` images `data-loaded`, so no-JS and cached reloads never flash. The LCP image (`priority`) is server-rendered with `data-loaded` and `fetchpriority="high"`: Chrome ignores `opacity: 0` paints for LCP. The second visible entry sets `loading="eager"` (`eager`) without `fetchpriority="high"` so the first scroll past the fold avoids a gray flash. `load`/`error` do not bubble, so the listeners are document-level capture. Dispose removes listeners, guards pending `decode()` callbacks, and leaves `data-image-fade`.
+- **Image fade-in:** `commission/imageFadeIn.ts` (mounted in `criticalMounts`) reveals `[data-commission-image] > img` over `340ms var(--ease-enter)` (`opacity: 0 → 1` and `scale(1.015 → 1)` clipped inside `overflow-hidden`, scale disabled under `prefers-reduced-motion`) after `load` + `img.decode()` (so `decoding="async"` bitmaps never pop mid-fade; rejected `decode()` and `error` still mark `data-loaded` so broken images never stay invisible). Fail open: CSS hides images only under `html[data-image-fade=on]`, which the mount sets after marking already-`complete` images `data-loaded`, so no-JS and cached reloads never flash. The LCP image (`priority`) is server-rendered with `data-loaded`, `decoding="async"`, and `fetchpriority="high"`: Chrome ignores `opacity: 0` paints for LCP, and async decoding avoids stalling Frame 0 paint behind main-thread WebP decode. Non-priority images (`eager` and `lazy`) carry `fetchpriority="low"` so below-the-fold images yield bandwidth to the LCP artwork. The second visible entry sets `loading="eager"` (`eager`) with `fetchpriority="low"` so the first scroll past the fold avoids a gray flash. `load`/`error` do not bubble, so the listeners are document-level capture. Dispose removes listeners, guards pending `decode()` callbacks, and leaves `data-image-fade`.
 - **Shared nav clicks:** the sidebar, mobile tabs, and the hamburger share the view-mode toggle (`handleViewModeLinkClick`
   in `nav/homeNavClick.ts`, with `source` + `beforeSwitch` so the mobile menu closes and unlocks scroll synchronously
   before commit, and pre-hydration fallbacks persist a one-shot scroll intent), the character-link click (archived

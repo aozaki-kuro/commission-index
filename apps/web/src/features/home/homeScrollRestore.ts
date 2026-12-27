@@ -8,7 +8,7 @@ import {
 import {
   COMMISSION_LIST_COMMITTED_EVENT,
   COMMISSION_LIST_ROOT_ID,
-} from '@features/home/listing/listingContracts'
+} from '@features/home/listing/listingConstants'
 import { homeUiStore } from '@features/home/store/homeUiStoreCore'
 import {
   ACTIVE_VIEW_PANEL_SELECTOR,

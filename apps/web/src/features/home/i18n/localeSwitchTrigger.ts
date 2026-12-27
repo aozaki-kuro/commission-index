@@ -1,6 +1,6 @@
 import type { WebLocale } from '@config/locales'
 import { normalizeWebLocale } from '@config/locales'
-import { COMMISSION_LIST_ROOT_ID } from '@features/home/listing/listingContracts'
+import { COMMISSION_LIST_ROOT_ID } from '@features/home/listing/listingConstants'
 import { homeUiStore } from '@features/home/store/homeUiStoreCore'
 import { buildHomeLocaleSwitchUrl, parseHomeLocation } from '@lib/navigation/homeLocation'
 import {

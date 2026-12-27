@@ -2,7 +2,7 @@ import type { WebLocale } from '@config/locales'
 import type { CommissionViewMode } from '@features/home/commission/viewModeState'
 import type { HomeLocaleMessages } from '@features/home/i18n/homeLocale'
 import { DEFAULT_WEB_LOCALE, resolveWebLocaleFromPathname } from '@config/locales'
-import { COMMISSION_LIST_ROOT_ID } from '@features/home/listing/listingContracts'
+import { COMMISSION_LIST_ROOT_ID } from '@features/home/listing/listingConstants'
 import { parseHomeLocation } from '@lib/navigation/homeLocation'
 
 export type HomeViewMode = 'character' | 'date'

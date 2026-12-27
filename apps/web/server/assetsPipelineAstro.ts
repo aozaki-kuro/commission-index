@@ -104,7 +104,11 @@ export function assetsPipelineIntegration(): AstroIntegration {
   return {
     name: 'assets-pipeline',
     hooks: {
-      'astro:config:setup': ({ updateConfig }) => {
+      'astro:config:setup': ({ addClientDirective, updateConfig }) => {
+        addClientDirective({
+          name: 'home',
+          entrypoint: fileURLToPath(new URL('../src/lib/astro/homeClientDirective.ts', import.meta.url)),
+        })
         updateConfig({
           vite: {
             plugins: [

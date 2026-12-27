@@ -12,7 +12,7 @@ import {
   COMMISSION_LIST_COMMITTED_EVENT,
   COMMISSION_LIST_RETRY_EVENT,
   COMMISSION_LIST_ROOT_ID,
-} from '@features/home/listing/listingContracts'
+} from '@features/home/listing/listingConstants'
 import { homeUiStore, setListHydrationStatus } from '@features/home/store/homeUiStoreCore'
 import { ANALYTICS_EVENTS } from '@lib/analytics/events'
 import { trackRybbitEvent } from '@lib/analytics/track'
@@ -30,7 +30,7 @@ type IdleWindow = Window & {
 
 const HOME_DEFERRED_MOUNT_TIMEOUT_MS = 1200
 const HOME_DEFERRED_MOUNT_FALLBACK_DELAY_MS = 180
-const HOME_DEFERRED_LOAD_FALLBACK_MS = 2500
+const HOME_DEFERRED_LOAD_FALLBACK_MS = 4500
 const EARLY_DEFERRED_TRIGGER_SELECTOR = [
   '#home-controls',
   '#character-list',
@@ -165,9 +165,9 @@ const defaultDeps: HomePageClientDeps = {
       }
     }
 
-    // Wait for window load (with a bounded fallback) before kicking off idle list hydration +
-    // catalog fetch so React/catalog downloads avoid contending with the first-viewport LCP image;
-    // early user interaction or initial ?q= intent still cancels this wait and starts immediately.
+    // Wait for the LCP priority image (or window load, with a bounded fallback) before kicking off
+    // idle list hydration + catalog fetch so React/catalog downloads never contend with the first-screen
+    // artwork; early user interaction or initial ?q= intent still cancels this wait and starts immediately.
     if (document.readyState === 'complete') {
       return scheduleIdle()
     }
@@ -175,12 +175,15 @@ const defaultDeps: HomePageClientDeps = {
     let cancelIdle: Cleanup | null = null
     let loadFallbackTimer: number | null = null
     let startedIdle = false
+    const priorityImg = document.querySelector<HTMLImageElement>('img[fetchpriority="high"]')
 
     const startIdleOnce = () => {
       if (startedIdle)
         return
       startedIdle = true
       window.removeEventListener('load', startIdleOnce)
+      priorityImg?.removeEventListener('load', startIdleOnce)
+      priorityImg?.removeEventListener('error', startIdleOnce)
       if (loadFallbackTimer !== null) {
         window.clearTimeout(loadFallbackTimer)
         loadFallbackTimer = null
@@ -188,11 +191,19 @@ const defaultDeps: HomePageClientDeps = {
       cancelIdle = scheduleIdle()
     }
 
+    if (priorityImg && priorityImg.complete) {
+      return scheduleIdle()
+    }
+
     window.addEventListener('load', startIdleOnce, { once: true })
+    priorityImg?.addEventListener('load', startIdleOnce, { once: true })
+    priorityImg?.addEventListener('error', startIdleOnce, { once: true })
     loadFallbackTimer = window.setTimeout(startIdleOnce, HOME_DEFERRED_LOAD_FALLBACK_MS)
     return () => {
       startedIdle = true
       window.removeEventListener('load', startIdleOnce)
+      priorityImg?.removeEventListener('load', startIdleOnce)
+      priorityImg?.removeEventListener('error', startIdleOnce)
       if (loadFallbackTimer !== null) {
         window.clearTimeout(loadFallbackTimer)
         loadFallbackTimer = null

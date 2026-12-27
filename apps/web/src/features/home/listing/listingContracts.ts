@@ -5,6 +5,19 @@ import type {
   DerivedCommissionPresentation,
   ListingViewMode,
 } from '@lib/home/listingDisplayModel'
+import type { ListHydrationStatus } from './listingConstants'
+
+export {
+  COMMISSION_LIST_COMMITTED_EVENT,
+  COMMISSION_LIST_HYDRATED_ATTR,
+  COMMISSION_LIST_RETRY_EVENT,
+  COMMISSION_LIST_ROOT_ID,
+  COMMISSION_LIST_ROOT_SELECTOR,
+  HOME_PENDING_INTEREST_MEMORY_KEY,
+  type ListHydrationStatus,
+} from './listingConstants'
+
+export type CommissionPresentation = DerivedCommissionPresentation
 
 export {
   type CommissionDisplayLink,
@@ -27,17 +40,6 @@ export {
   type ResolvedListingAnchor,
   resolveListingAnchor,
 } from '@lib/home/listingDisplayModel'
-
-export type CommissionPresentation = DerivedCommissionPresentation
-
-export const COMMISSION_LIST_ROOT_ID = '--------Commissions--------'
-export const COMMISSION_LIST_ROOT_SELECTOR = `#${COMMISSION_LIST_ROOT_ID}`
-export const COMMISSION_LIST_HYDRATED_ATTR = 'data-commission-list-hydrated'
-export const COMMISSION_LIST_COMMITTED_EVENT = 'home:commission-list-committed'
-export const COMMISSION_LIST_RETRY_EVENT = 'home:commission-list-retry-request'
-export const HOME_PENDING_INTEREST_MEMORY_KEY = '__homePendingInterestMemory'
-
-export type ListHydrationStatus = 'idle' | 'loading' | 'ready' | 'failed'
 
 export interface CommissionListCommittedDetail {
   readonly viewMode: ListingViewMode

@@ -7,7 +7,7 @@ import type { ViewSwitchScrollPlan, ViewSwitchTriggerSource } from '@lib/navigat
 import { isArchivedCharactersVisible } from '@features/home/commission/archivedCharactersState'
 import { readCommissionViewMode } from '@features/home/commission/viewModeState'
 import { COMMISSION_VIEW_MODE_CHANGE_EVENT } from '@features/home/events'
-import { COMMISSION_LIST_ROOT_ID } from '@features/home/listing/listingContracts'
+import { COMMISSION_LIST_ROOT_ID } from '@features/home/listing/listingConstants'
 import { homeUiStore, toStoreViewMode } from '@features/home/store/homeUiStoreCore'
 import { ANALYTICS_EVENTS } from '@lib/analytics/events'
 import { isUnmodifiedPrimaryClick } from '@lib/navigation/hashAnchor'

@@ -35,6 +35,7 @@ const HOME_CRITICAL_APP_MODULES = new Set([
   '/apps/web/src/features/home/homePageClient.ts',
   '/apps/web/src/features/home/homeScrollRestore.ts',
   '/apps/web/src/features/home/i18n/localeSwitchTrigger.ts',
+  '/apps/web/src/features/home/listing/listingConstants.ts',
   '/apps/web/src/features/home/store/homeUiStoreCore.ts',
   '/apps/web/src/features/home/warning/ageGate.ts',
   '/apps/web/src/features/home/warning/ageGateMount.ts',
@@ -45,6 +46,7 @@ const HOME_CRITICAL_APP_MODULES = new Set([
   '/apps/web/src/lib/navigation/homeNavigationTransaction.ts',
   '/apps/web/src/lib/navigation/jumpToCommissionSearch.ts',
   '/apps/web/src/lib/navigation/restoreScrollPosition.ts',
+  '/apps/web/src/lib/navigation/viewSwitchScroll.ts',
   '/apps/web/src/lib/utils/prefersReducedMotion.ts',
 ])
 

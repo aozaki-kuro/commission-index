@@ -3,7 +3,7 @@ import {
   buildPopularKeywordPoolFromSuggestTexts,
   CANONICAL_UUID_PATTERN,
 } from '@commission-index/domain'
-import { COMMISSION_LIST_ROOT_ID } from '@features/home/listing/listingContracts'
+import { COMMISSION_LIST_ROOT_ID } from '@features/home/listing/listingConstants'
 
 const DEFAULT_MAX_POPULAR_KEYWORDS = 36
 const HOME_SEARCH_VERSION_URL = '/search/home-search-version.json'
