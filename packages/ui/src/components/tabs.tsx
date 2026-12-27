@@ -2,17 +2,7 @@ import type { VariantProps } from 'class-variance-authority'
 import { Tabs as TabsPrimitive } from '@base-ui/react/tabs'
 import { cva } from 'class-variance-authority'
 import { createContext, use, useMemo } from 'react'
-import { cn } from '../lib/cn'
-
-function mergeClassName<State>(
-  base: string,
-  className: string | ((state: State) => string | undefined) | undefined,
-): string | ((state: State) => string) {
-  if (typeof className === 'function') {
-    return (state: State) => cn(base, className(state))
-  }
-  return cn(base, className)
-}
+import { focusOutlineClass, mergeClassName } from '../lib/cn'
 
 export type TabsVariant = 'line' | 'segmented'
 export type TabsSize = 'default' | 'sm'
@@ -93,7 +83,7 @@ export function TabsList({
 export const tabsTriggerVariants = cva(
   [
     'group/tab relative inline-flex shrink-0 items-center justify-center gap-1.5 font-medium whitespace-nowrap select-none',
-    'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gray-500 dark:focus-visible:outline-gray-400',
+    focusOutlineClass,
     'disabled:pointer-events-none disabled:opacity-50',
     '[&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*="size-"])]:size-4',
   ],
@@ -190,10 +180,7 @@ export function TabsContent({ className, ...props }: TabsContentProps) {
   return (
     <TabsPrimitive.Panel
       data-slot="tabs-content"
-      className={mergeClassName(
-        'min-w-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gray-500 dark:focus-visible:outline-gray-400',
-        className,
-      )}
+      className={mergeClassName(`min-w-0 ${focusOutlineClass}`, className)}
       {...props}
     />
   )

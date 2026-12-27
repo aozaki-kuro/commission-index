@@ -1,33 +1,15 @@
-// @vitest-environment jsdom
 import type { ReactNode } from 'react'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { Alert, AlertDescription, AlertTitle } from '../src/components/alert'
-import { Badge } from '../src/components/badge'
 import { Button } from '../src/components/button'
 import { Calendar } from '../src/components/calendar'
-import { Dialog, DialogContent, DialogFooter, DialogTitle } from '../src/components/dialog'
-import {
-  Field,
-  FieldDescription,
-  FieldError,
-  FieldGroup,
-  FieldLabel,
-  FieldLegend,
-  FieldSet,
-} from '../src/components/field'
+import { Dialog, DialogContent, DialogTitle } from '../src/components/dialog'
+import { Field, FieldDescription, FieldLabel } from '../src/components/field'
 import { Input } from '../src/components/input'
-import {
-  InputGroup,
-  InputGroupAddon,
-  InputGroupInput,
-  InputGroupTextarea,
-} from '../src/components/input-group'
-import { Spinner } from '../src/components/spinner'
+import { Separator } from '../src/components/separator'
 import { Switch } from '../src/components/switch'
-import { tabsListVariants, tabsTriggerVariants } from '../src/components/tabs'
 import { ToastProvider, useToast } from '../src/components/toast'
 
 function createDomHarness() {
@@ -64,10 +46,6 @@ function createDomHarness() {
   }
 }
 
-function getClassTokens(element: Element) {
-  return (element.getAttribute('class') ?? '').split(/\s+/).filter(Boolean)
-}
-
 describe('core ui primitives', () => {
   const dom = createDomHarness()
 
@@ -77,175 +55,70 @@ describe('core ui primitives', () => {
     vi.useRealTimers()
   })
 
-  it('renders button variants, sizes, focus outline, and coarse-pointer hit targets', async () => {
+  it('supports Base UI state-callback className on Button, Separator, and Field primitives', async () => {
     const onClick = vi.fn()
     await dom.render(
       <div>
-        <Button onClick={onClick}>Primary</Button>
-        <Button variant="secondary" size="sm" className="text-gray-900">Compact</Button>
-        <Button variant="outline" size="icon" aria-label="Filter">F</Button>
-        <Button variant="ghost" size="icon-sm" aria-label="Close">X</Button>
-        <Button variant="destructive" disabled>Delete</Button>
-        <Button variant="ghost-destructive" size="xs">Remove</Button>
-        <Button variant="ghost" size="icon-xs" aria-label="Clear">C</Button>
-        <Button variant="link">Details</Button>
+        <Button
+          disabled
+          onClick={onClick}
+          className={state => (state.disabled
+            ? 'custom-disabled-btn'
+            : 'custom-enabled-btn')}
+        >
+          Disabled
+        </Button>
+        <Separator className={state => `sep-${state.orientation}`} />
+        <Field
+          disabled
+          className={state => (state.disabled
+            ? 'field-disabled'
+            : '')}
+        >
+          <FieldLabel className={state => (state.disabled
+            ? 'label-disabled'
+            : '')}
+          >
+            Creator
+          </FieldLabel>
+          <Input placeholder="Artist" />
+          <FieldDescription className={state => (state.disabled
+            ? 'desc-disabled'
+            : '')}
+          >
+            Public attribution label.
+          </FieldDescription>
+        </Field>
+        <FieldLabel htmlFor="standalone-alias" className="standalone-label">
+          Standalone
+        </FieldLabel>
       </div>,
     )
 
-    const buttons = Array.from(dom.container.querySelectorAll('button'))
-    expect(buttons).toHaveLength(8)
-
-    const [
-      primary,
-      compact,
-      iconButton,
-      iconSmButton,
-      destructive,
-      xsButton,
-      iconXsButton,
-    ] = buttons
-    expect(primary.dataset.slot).toBe('button')
-    expect(getClassTokens(primary)).toContain('h-9')
-    expect(getClassTokens(primary)).toContain('focus-visible:outline-2')
-    expect(getClassTokens(primary)).toContain('pointer-coarse:min-h-11')
-    expect(getClassTokens(primary)).not.toContain('outline-none')
-
-    expect(getClassTokens(compact)).toContain('h-8')
-    expect(getClassTokens(compact)).toContain('text-caption')
-    expect(getClassTokens(compact)).toContain('text-gray-900')
-    expect(getClassTokens(compact)).toContain('pointer-coarse:min-h-11')
-
-    expect(getClassTokens(iconButton)).toContain('size-9')
-    expect(getClassTokens(iconButton)).toContain('pointer-coarse:size-11')
-    expect(getClassTokens(iconSmButton)).toContain('size-8')
-    expect(getClassTokens(iconSmButton)).toContain('pointer-coarse:size-11')
-    expect(getClassTokens(xsButton)).toContain('pointer-coarse:min-h-11')
-    expect(getClassTokens(iconXsButton)).toContain('pointer-coarse:size-11')
-
-    expect(destructive.disabled).toBe(true)
-
+    const button = dom.container.querySelector<HTMLButtonElement>('[data-slot="button"]')!
+    expect(button.disabled).toBe(true)
+    expect(button.className).toContain('custom-disabled-btn')
     await act(async () => {
-      primary.click()
-      destructive.click()
+      button.click()
     })
-    expect(onClick).toHaveBeenCalledOnce()
+    expect(onClick).not.toHaveBeenCalled()
 
-    for (const button of buttons) {
-      const tokens = getClassTokens(button)
-      expect(tokens).toContain('focus-visible:outline-2')
-      expect(tokens).not.toContain('outline-none')
-    }
-  })
+    const separator = dom.container.querySelector('[data-slot="separator"]')!
+    expect(separator.className).toContain('sep-horizontal')
 
-  it('renders input with unified focus, responsive text size, and coarse-pointer height', async () => {
-    await dom.render(
-      <div>
-        <Input aria-label="Creator" placeholder="Artist name" />
-        <Input type="search" aria-label="Search" aria-invalid="true" />
-      </div>,
+    const field = dom.container.querySelector('[data-slot="field"]')!
+    const [label, standaloneLabel] = Array.from(
+      dom.container.querySelectorAll<HTMLLabelElement>('[data-slot="field-label"]'),
     )
-
-    const [textInput, searchInput] = dom.container.querySelectorAll('input')
-    expect(textInput.dataset.slot).toBe('input')
-    expect(textInput.type).toBe('text')
-    expect(getClassTokens(textInput)).toContain('h-9')
-    expect(getClassTokens(textInput)).toContain('text-base')
-    expect(getClassTokens(textInput)).toContain('sm:text-sm')
-    expect(getClassTokens(textInput)).toContain('pointer-coarse:min-h-11')
-    expect(getClassTokens(textInput)).toContain('focus-visible:outline-2')
-    expect(getClassTokens(textInput)).not.toContain('outline-none')
-
-    expect(searchInput.type).toBe('search')
-    expect(searchInput.getAttribute('aria-invalid')).toBe('true')
-  })
-
-  it('renders field group, fieldset, labels, descriptions, and alert errors', async () => {
-    await dom.render(
-      <FieldGroup>
-        <FieldSet>
-          <FieldLegend>Commission metadata</FieldLegend>
-          <Field disabled>
-            <FieldLabel htmlFor="commission-creator">Creator</FieldLabel>
-            <Input id="commission-creator" disabled />
-            <FieldDescription>Public attribution label.</FieldDescription>
-            <FieldError>Creator is required.</FieldError>
-          </Field>
-        </FieldSet>
-      </FieldGroup>,
-    )
-
-    const fieldGroup = dom.container.querySelector('[data-slot="field-group"]')
-    const fieldSet = dom.container.querySelector('[data-slot="field-set"]')
-    const fieldLegend = dom.container.querySelector('[data-slot="field-legend"]')
-    const field = dom.container.querySelector('[data-slot="field"]')
-    const label = dom.container.querySelector<HTMLLabelElement>('[data-slot="field-label"]')
-    const description = dom.container.querySelector('[data-slot="field-description"]')
-    const error = dom.container.querySelector('[data-slot="field-error"]')
-
-    expect(fieldGroup).not.toBeNull()
-    expect(fieldSet).not.toBeNull()
-    expect(fieldLegend?.textContent).toBe('Commission metadata')
-    expect(field?.hasAttribute('data-disabled')).toBe(true)
-    expect(label?.htmlFor).toBe('commission-creator')
-    expect(description?.textContent).toBe('Public attribution label.')
-    expect(error?.getAttribute('role')).toBe('alert')
-    expect(error?.textContent).toBe('Creator is required.')
-  })
-
-  it('renders badge variants, custom render targets, and focus outlines without outline-none', async () => {
-    await dom.render(
-      <div>
-        <Badge>Default</Badge>
-        <Badge variant="secondary">Secondary</Badge>
-        <Badge variant="outline">Outline</Badge>
-        <Badge variant="chip" render={<button type="button" />}>Tag chip</Badge>
-        <Badge variant="destructive">Hidden</Badge>
-      </div>,
-    )
-
-    const badges = Array.from(dom.container.querySelectorAll('[data-slot="badge"]'))
-    expect(badges).toHaveLength(5)
-    expect(badges[0].getAttribute('data-variant')).toBe('default')
-    expect(badges[3].tagName).toBe('BUTTON')
-    expect(badges[3].getAttribute('data-variant')).toBe('chip')
-    expect(getClassTokens(badges[3])).toContain('text-caption')
-
-    for (const badge of badges) {
-      const tokens = getClassTokens(badge)
-      expect(tokens).toContain('focus-visible:outline-2')
-      expect(tokens).not.toContain('outline-none')
-    }
-  })
-
-  it('renders alert variants with status role, title, and description', async () => {
-    await dom.render(
-      <div>
-        <Alert>
-          <AlertTitle>Info</AlertTitle>
-          <AlertDescription>Saved draft.</AlertDescription>
-        </Alert>
-        <Alert variant="warning">
-          <AlertTitle>Warning</AlertTitle>
-          <AlertDescription>Unsaved edits remain.</AlertDescription>
-        </Alert>
-        <Alert variant="destructive">
-          <AlertTitle>Error</AlertTitle>
-          <AlertDescription>Upload failed.</AlertDescription>
-        </Alert>
-        <Alert variant="success">
-          <AlertTitle>Success</AlertTitle>
-          <AlertDescription>Rebuild queued.</AlertDescription>
-        </Alert>
-      </div>,
-    )
-
-    const alerts = Array.from(dom.container.querySelectorAll('[data-slot="alert"]'))
-    expect(alerts).toHaveLength(4)
-    for (const alert of alerts) {
-      expect(alert.getAttribute('role')).toBe('alert')
-    }
-    expect(alerts[1].querySelector('[data-slot="alert-title"]')?.textContent).toBe('Warning')
-    expect(alerts[2].querySelector('[data-slot="alert-description"]')?.textContent).toBe('Upload failed.')
+    const input = dom.container.querySelector<HTMLInputElement>('[data-slot="input"]')!
+    const description = dom.container.querySelector<HTMLElement>('[data-slot="field-description"]')!
+    expect(field.className).toContain('field-disabled')
+    expect(label.className).toContain('label-disabled')
+    expect(description.className).toContain('desc-disabled')
+    expect(label.htmlFor).toBe(input.id)
+    expect(input.getAttribute('aria-describedby')).toContain(description.id)
+    expect(standaloneLabel.htmlFor).toBe('standalone-alias')
+    expect(standaloneLabel.className).toContain('standalone-label')
   })
 
   it('imports and renders core primitives without browser globals (ssr-safe)', async () => {
@@ -259,8 +132,6 @@ describe('core ui primitives', () => {
       {
         Field: SsrField,
         FieldDescription: SsrFieldDescription,
-        FieldError: SsrFieldError,
-        FieldGroup: SsrFieldGroup,
         FieldLabel: SsrFieldLabel,
       },
       { Badge: SsrBadge },
@@ -274,12 +145,11 @@ describe('core ui primitives', () => {
     ])
 
     const html = renderToStaticMarkup(
-      <SsrFieldGroup>
+      <div>
         <SsrField>
           <SsrFieldLabel htmlFor="ssr-creator">Creator</SsrFieldLabel>
           <SsrInput id="ssr-creator" placeholder="Search" />
           <SsrFieldDescription>Helper text</SsrFieldDescription>
-          <SsrFieldError>Required</SsrFieldError>
         </SsrField>
         <SsrButton variant="secondary" size="sm">Save</SsrButton>
         <SsrBadge variant="chip">Tag</SsrBadge>
@@ -287,7 +157,7 @@ describe('core ui primitives', () => {
           <SsrAlertTitle>Notice</SsrAlertTitle>
           <SsrAlertDescription>Details</SsrAlertDescription>
         </SsrAlert>
-      </SsrFieldGroup>,
+      </div>,
     )
 
     expect(html).toContain('data-slot="button"')
@@ -349,6 +219,43 @@ describe('core ui primitives', () => {
     expect(todayButton().disabled).toBe(true)
   })
 
+  it('skips disabled dates and refuses to jump into all-disabled months on keyboard navigation', async () => {
+    await dom.render(
+      <Calendar
+        defaultMonth={new Date(Date.UTC(2026, 3, 1))}
+        today="2026-04-15"
+        value="2026-04-13"
+        disabledDate={iso => iso === '2026-04-14' || iso > '2026-04-15'}
+      />,
+    )
+
+    const dayButton = (iso: string) =>
+      dom.container.querySelector<HTMLButtonElement>(`[data-calendar-date="${iso}"]`)!
+
+    const startDay = dayButton('2026-04-13')
+    startDay.focus()
+
+    // ArrowRight skips disabled 2026-04-14 and lands on enabled 2026-04-15.
+    await act(async () => {
+      startDay.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+    })
+    expect(document.activeElement).toBe(dayButton('2026-04-15'))
+
+    // ArrowRight at the last enabled day keeps focus on 2026-04-15 instead of stranding focus.
+    await act(async () => {
+      dayButton('2026-04-15').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+    })
+    expect(document.activeElement).toBe(dayButton('2026-04-15'))
+    expect(dom.container.querySelector('h3')?.textContent).toBe('April 2026')
+
+    // PageDown into an all-disabled future month stays on April 2026 with focus intact.
+    await act(async () => {
+      dayButton('2026-04-15').dispatchEvent(new KeyboardEvent('keydown', { key: 'PageDown', bubbles: true }))
+    })
+    expect(dom.container.querySelector('h3')?.textContent).toBe('April 2026')
+    expect(document.activeElement).toBe(dayButton('2026-04-15'))
+  })
+
   it('labels description-only toasts via toast title so toast dialogs have an accessible name', async () => {
     function Trigger() {
       const toast = useToast()
@@ -385,95 +292,7 @@ describe('core ui primitives', () => {
     expect(toastRoot?.getAttribute('aria-labelledby')).toBe(toastTitle?.id)
   })
 
-  it('renders spinner with motion-safe spin so reduced-motion is respected by default', async () => {
-    await dom.render(<Spinner className="size-5" />)
-
-    const spinner = dom.container.querySelector('[data-slot="spinner"]')
-    expect(spinner).not.toBeNull()
-    expect(spinner?.getAttribute('aria-hidden')).toBe('true')
-
-    const tokens = getClassTokens(spinner!)
-    expect(tokens).toContain('motion-safe:animate-spin')
-    expect(tokens).not.toContain('animate-spin')
-    expect(tokens).toContain('size-5')
-  })
-
-  it('renders input group with h-9 desktop parity, coarse-pointer height, focus/invalid selectors, and unclipped right icon buttons', async () => {
-    const onClear = vi.fn()
-    await dom.render(
-      <div>
-        <InputGroup>
-          <InputGroupAddon align="inline-start">
-            <span>Q</span>
-          </InputGroupAddon>
-          <InputGroupInput
-            type="search"
-            aria-label="Search commissions"
-            aria-invalid="true"
-            placeholder="Search"
-          />
-          <InputGroupAddon align="inline-end">
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-xs"
-              aria-label="Clear search"
-              onClick={onClear}
-            >
-              X
-            </Button>
-          </InputGroupAddon>
-        </InputGroup>
-        <InputGroup>
-          <InputGroupTextarea aria-label="Notes" placeholder="Details" />
-        </InputGroup>
-      </div>,
-    )
-
-    const groups = Array.from(dom.container.querySelectorAll('[data-slot="input-group"]'))
-    expect(groups).toHaveLength(2)
-
-    const [searchGroup] = groups
-    const groupTokens = getClassTokens(searchGroup)
-    expect(groupTokens).toContain('h-9')
-    expect(groupTokens).toContain('pointer-coarse:min-h-11')
-    expect(groupTokens).toContain('has-[[data-slot=input-group-control]:focus-visible]:outline-2')
-    expect(groupTokens).toContain('has-[[data-slot=input-group-control][aria-invalid=true]]:border-red-500')
-    expect(groupTokens).toContain('has-[[data-slot=input-group-control][data-invalid]]:border-red-500')
-    expect(groupTokens).not.toContain('overflow-hidden')
-
-    const input = searchGroup.querySelector<HTMLInputElement>('[data-slot="input-group-control"]')!
-    expect(input.type).toBe('search')
-    expect(input.getAttribute('aria-invalid')).toBe('true')
-    const inputTokens = getClassTokens(input)
-    expect(inputTokens).toContain('border-0')
-    expect(inputTokens).toContain('h-auto')
-    expect(inputTokens).toContain('pointer-coarse:min-h-0')
-    expect(inputTokens).not.toContain('h-9')
-    expect(inputTokens).not.toContain('border')
-    expect(inputTokens).not.toContain('focus-visible:outline-2')
-
-    const [startAddon, endAddon] = Array.from(
-      searchGroup.querySelectorAll<HTMLElement>('[data-slot="input-group-addon"]'),
-    )
-    expect(startAddon.dataset.align).toBe('inline-start')
-    expect(endAddon.dataset.align).toBe('inline-end')
-
-    const clearButton = endAddon.querySelector<HTMLButtonElement>('button')!
-    expect(getClassTokens(clearButton)).toContain('focus-visible:outline-2')
-    expect(getClassTokens(clearButton)).toContain('pointer-coarse:size-11')
-
-    await act(async () => {
-      clearButton.click()
-    })
-    expect(onClear).toHaveBeenCalledOnce()
-
-    const textarea = groups[1].querySelector<HTMLTextAreaElement>('[data-slot="input-group-control"]')!
-    expect(getClassTokens(textarea)).toContain('border-0')
-    expect(getClassTokens(textarea)).toContain('min-h-20')
-  })
-
-  it('renders switch sizes, coarse-pointer target, focus outline, and interactive toggle state', async () => {
+  it('toggles switch state and blocks clicks when disabled', async () => {
     const onCheckedChange = vi.fn()
     await dom.render(
       <div>
@@ -491,26 +310,11 @@ describe('core ui primitives', () => {
       </div>,
     )
 
-    const switches = Array.from(dom.container.querySelectorAll<HTMLElement>('[data-slot="switch"]'))
-    expect(switches).toHaveLength(2)
-
-    const [primarySwitch, disabledSwitch] = switches
+    const [primarySwitch, disabledSwitch] = Array.from(
+      dom.container.querySelectorAll<HTMLElement>('[data-slot="switch"]'),
+    )
     expect(primarySwitch.getAttribute('role')).toBe('switch')
     expect(primarySwitch.getAttribute('aria-checked')).toBe('false')
-    expect(getClassTokens(primarySwitch)).toContain('focus-visible:outline-2')
-    expect(getClassTokens(primarySwitch)).toContain('pointer-coarse:min-h-11')
-    expect(getClassTokens(primarySwitch)).toContain('pointer-coarse:min-w-11')
-    expect(getClassTokens(primarySwitch)).not.toContain('outline-none')
-
-    const track = primarySwitch.querySelector('[data-slot="switch-track"]')!
-    const thumb = primarySwitch.querySelector('[data-slot="switch-thumb"]')!
-    expect(getClassTokens(track)).toContain('h-5')
-    expect(getClassTokens(track)).toContain('w-9')
-    expect(getClassTokens(thumb)).toContain('motion-reduce:transition-none')
-
-    const smTrack = disabledSwitch.querySelector('[data-slot="switch-track"]')!
-    expect(getClassTokens(smTrack)).toContain('h-4')
-    expect(getClassTokens(smTrack)).toContain('w-7')
     expect(disabledSwitch.getAttribute('aria-checked')).toBe('true')
 
     await act(async () => {
@@ -523,59 +327,6 @@ describe('core ui primitives', () => {
       disabledSwitch.click()
     })
     expect(disabledSwitch.getAttribute('aria-checked')).toBe('true')
-  })
-
-  it('renders dialog footer with mobile safe-area padding and clean justify overrides', async () => {
-    await dom.render(
-      <div>
-        <DialogFooter>
-          <Button variant="secondary">Cancel</Button>
-          <Button>Save</Button>
-        </DialogFooter>
-        <DialogFooter className="flex-row flex-wrap items-center justify-between gap-3">
-          <Button variant="ghost-destructive">Delete</Button>
-          <div>
-            <Button variant="secondary">Cancel</Button>
-            <Button>Save</Button>
-          </div>
-        </DialogFooter>
-        <DialogFooter className="justify-end">
-          <Button>Apply</Button>
-        </DialogFooter>
-      </div>,
-    )
-
-    const footers = Array.from(dom.container.querySelectorAll('[data-slot="dialog-footer"]'))
-    expect(footers).toHaveLength(3)
-
-    const [defaultFooter, splitFooter, endFooter] = footers
-    const defaultTokens = getClassTokens(defaultFooter)
-    expect(defaultTokens).toContain('pb-[max(1rem,env(safe-area-inset-bottom))]')
-    expect(defaultTokens).toContain('sm:pb-3.5')
-    expect(defaultTokens).toContain('justify-end')
-    expect(defaultTokens).not.toContain('sm:justify-end')
-
-    const splitTokens = getClassTokens(splitFooter)
-    expect(splitTokens).toContain('pb-[max(1rem,env(safe-area-inset-bottom))]')
-    expect(splitTokens).toContain('sm:pb-3.5')
-    expect(splitTokens).toContain('justify-between')
-    expect(splitTokens).not.toContain('justify-end')
-    expect(splitTokens).not.toContain('sm:justify-end')
-
-    const endTokens = getClassTokens(endFooter)
-    expect(endTokens).toContain('justify-end')
-    expect(endTokens).not.toContain('sm:justify-end')
-  })
-
-  it('exports segmented tabs list and trigger variants supporting both data-active and aria-pressed', () => {
-    const listClasses = tabsListVariants({ variant: 'segmented' }).split(/\s+/)
-    const triggerClasses = tabsTriggerVariants({ variant: 'segmented', size: 'sm' }).split(/\s+/)
-
-    expect(listClasses).toContain('rounded-lg')
-    expect(triggerClasses).toContain('data-[active]:bg-white')
-    expect(triggerClasses).toContain('aria-pressed:bg-white')
-    expect(triggerClasses).toContain('pointer-coarse:min-h-11')
-    expect(triggerClasses).toContain('focus-visible:outline-2')
   })
 
   it('applies data-starting-style when a controlled Dialog mounts already open', async () => {

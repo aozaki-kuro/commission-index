@@ -304,6 +304,7 @@ describe('search strict and fuzzy matching', () => {
     ])
     expect(hydratedA.fuse).not.toBeNull()
     expect(hydratedB.fuse).toBe(hydratedA.fuse)
+    expect(createSearchIndex(sharedEntries).fuse).toBe(hydratedA.fuse)
   })
 })
 

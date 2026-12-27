@@ -1,37 +1,15 @@
 import type { VariantProps } from 'class-variance-authority'
 import type { ComponentProps } from 'react'
 import { AlertDialog as AlertDialogPrimitive } from '@base-ui/react/alert-dialog'
-import { cn } from '../lib/cn'
+import { cn, focusOutlineClass, mergeClassName } from '../lib/cn'
 import { Button, buttonVariants } from './button'
 
 export type AlertDialogSize = 'sm' | 'default'
-
-const focusOutlineClass
-  = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gray-500 dark:focus-visible:outline-gray-400'
-
-function mergeClassName<State>(
-  base: string,
-  className?: string | ((state: State) => string | undefined),
-) {
-  return typeof className === 'function'
-    ? (state: State) => cn(base, className(state))
-    : cn(base, className)
-}
 
 export type AlertDialogProps<Payload = unknown> = AlertDialogPrimitive.Root.Props<Payload>
 
 export function AlertDialog<Payload = unknown>(props: AlertDialogProps<Payload>) {
   return <AlertDialogPrimitive.Root {...props} />
-}
-
-export function AlertDialogTrigger({ className, ...props }: AlertDialogPrimitive.Trigger.Props) {
-  return (
-    <AlertDialogPrimitive.Trigger
-      data-slot="alert-dialog-trigger"
-      className={mergeClassName(focusOutlineClass, className)}
-      {...props}
-    />
-  )
 }
 
 export function AlertDialogPortal(props: AlertDialogPrimitive.Portal.Props) {
@@ -56,10 +34,6 @@ export function AlertDialogBackdrop({
       {...props}
     />
   )
-}
-
-export function AlertDialogOverlay(props: AlertDialogBackdropProps) {
-  return <AlertDialogBackdrop {...props} />
 }
 
 export function AlertDialogViewport({ className, ...props }: AlertDialogPrimitive.Viewport.Props) {

@@ -19,12 +19,7 @@ export type {
   KeywordAliasEntry,
   KeywordAliasRow,
 } from './aliases'
-export {
-  buildDeterministicCreatorSuggestion,
-  extractCreatorLinkHints,
-  formatLinkHandleAsAlias,
-  romanizePureKana,
-} from './aliasSuggestions'
+export { buildDeterministicCreatorSuggestion } from './aliasSuggestions'
 export type { BuildInfo } from './buildInfo'
 export { createPublicBuildInfo } from './buildInfo'
 export {
@@ -57,7 +52,6 @@ export {
   normalizeCreatorName,
   parseAliasesJson,
 } from './creatorAliases'
-export { buildDateSearchTokensFromCompactDate } from './dateSearch'
 export {
   GENERATED_FACT_SOURCE_SCHEMA_VERSION,
   GENERATED_FACT_SOURCE_SOURCE,

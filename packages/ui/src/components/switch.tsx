@@ -1,17 +1,7 @@
 import type { VariantProps } from 'class-variance-authority'
 import { Switch as SwitchPrimitive } from '@base-ui/react/switch'
 import { cva } from 'class-variance-authority'
-import { cn } from '../lib/cn'
-
-function mergeClassName<State>(
-  base: string,
-  className: string | ((state: State) => string | undefined) | undefined,
-): string | ((state: State) => string) {
-  if (typeof className === 'function') {
-    return (state: State) => cn(base, className(state))
-  }
-  return cn(base, className)
-}
+import { focusOutlineClass, mergeClassName } from '../lib/cn'
 
 export const switchTrackVariants = cva(
   [
@@ -67,9 +57,8 @@ export function Switch({
         [
           'group/switch inline-flex shrink-0 cursor-pointer items-center justify-center rounded-full select-none',
           'pointer-coarse:min-h-11 pointer-coarse:min-w-11',
-          'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gray-500',
+          focusOutlineClass,
           'disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50',
-          'dark:focus-visible:outline-gray-400',
         ].join(' '),
         className,
       )}
