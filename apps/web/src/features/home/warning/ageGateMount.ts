@@ -27,8 +27,8 @@ const AGE_CONFIRM_EVENT = 'age-confirm-changed'
 const BAR_ANCHOR_SELECTOR = '[data-age-gate-bar-anchor="true"]'
 const BAR_SELECTOR = '[data-age-gate-bar="true"]'
 const DOCK_EXIT_DURATION_MS = 150
-// Covers the 60ms-delayed 520ms CTA focus halo (580ms total) and the 600ms reduced-motion ring.
-const NUDGE_DURATION_MS = 600
+// Covers the 900ms CTA nudge ring and the 950ms reduced-motion static ring.
+const NUDGE_DURATION_MS = 950
 
 function checkIsConfirmed(win: Window): boolean {
   const memoryFlags = win as unknown as Record<string, unknown>
@@ -53,8 +53,8 @@ function prefersReducedMotion(win: Window): boolean {
  *   at 0ms promotes images and glides the dock out (`data-age-gate-closing="true"`); at 150ms
  *   unmounts the dock and dispatches `AGE_GATE_STATE_EVENT` (`open: false`) so the capsule rises
  *   cleanly with zero stacked `backdrop-filter` glass layers.
- * - Pulses a peripheral lift + ruby halo (or static ruby ring under reduced motion) when a
- *   visitor clicks a blurred plate while locked.
+ * - Flashes a crisp offset ruby outline ring around the CTA button when a visitor clicks a
+ *   blurred plate while locked (keeping the frosted dock stationary and without stealing focus).
  */
 export function mountAgeGateController(
   win: Window = window,
@@ -80,11 +80,12 @@ export function mountAgeGateController(
     }
   }
 
-  const clearNudgeTimer = () => {
+  const clearNudge = () => {
     if (nudgeTimerId !== null) {
       win.clearTimeout(nudgeTimerId)
       nudgeTimerId = null
     }
+    delete bar.dataset.nudge
   }
 
   const syncPreHydrationCapsuleInert = (locked: boolean) => {
@@ -115,6 +116,7 @@ export function mountAgeGateController(
 
   const applyConfirmedState = (options: { animateDockExit: boolean }) => {
     clearExitTimer()
+    clearNudge()
     const html = doc.documentElement
     html.dataset[AGE_CONFIRMED_ATTR] = 'true'
     html.dataset.ageGateOpen = 'false'
@@ -141,6 +143,7 @@ export function mountAgeGateController(
 
   const applyLockedState = () => {
     clearExitTimer()
+    clearNudge()
     const html = doc.documentElement
     delete html.dataset[AGE_CONFIRMED_ATTR]
     delete html.dataset[AGE_CONFIRMED_INITIAL_ATTR]
@@ -186,23 +189,37 @@ export function mountAgeGateController(
     win.dispatchEvent(new Event(AGE_CONFIRM_EVENT))
   }
 
-  const onDocumentClick = (event: MouseEvent) => {
-    if (doc.documentElement.dataset[AGE_CONFIRMED_ATTR] === 'true')
-      return
-    const target = event.target
-    if (!(target instanceof Element) || !target.closest('[data-commission-veil="true"]'))
-      return
-
-    clearNudgeTimer()
-    delete bar.dataset.nudge
-    // Force reflow so rapid repeat clicks restart the lift/glow cleanly.
-    void bar.offsetWidth
-    bar.dataset.nudge = 'true'
-    confirmButton.focus({ preventScroll: true })
+  const scheduleNudgeClear = () => {
+    if (nudgeTimerId !== null) {
+      win.clearTimeout(nudgeTimerId)
+    }
     nudgeTimerId = win.setTimeout(() => {
       nudgeTimerId = null
       delete bar.dataset.nudge
     }, NUDGE_DURATION_MS)
+  }
+
+  const onDocumentClick = (event: MouseEvent) => {
+    const html = doc.documentElement
+    if (
+      html.dataset[AGE_CONFIRMED_ATTR] === 'true'
+      || html.dataset[AGE_GATE_CLOSING_ATTR] === 'true'
+      || html.dataset.searchPanelOpen === 'true'
+      || html.dataset.mobileMenuOpen === 'true'
+    ) {
+      return
+    }
+    const target = event.target
+    if (!(target instanceof Element) || !target.closest('[data-commission-veil="true"]'))
+      return
+
+    if (bar.dataset.nudge === 'true') {
+      delete bar.dataset.nudge
+      // Style-only flush (no layout) so Chromium commits removal before restarting `age-gate-cta-ring`.
+      void win.getComputedStyle(confirmButton, '::before').animationName
+    }
+    bar.dataset.nudge = 'true'
+    scheduleNudgeClear()
   }
 
   const onStorage = (event: StorageEvent) => {
@@ -242,6 +259,13 @@ export function mountAgeGateController(
     syncFromStorage()
   }
 
+  const unsubscribeOverlayStore = homeUiStore.subscribe(() => {
+    const { searchOpen, mobileMenuOpen } = homeUiStore.getSnapshot()
+    if (searchOpen || mobileMenuOpen) {
+      clearNudge()
+    }
+  })
+
   confirmButton.addEventListener('click', onConfirm)
   doc.addEventListener('click', onDocumentClick)
   win.addEventListener('storage', onStorage)
@@ -251,7 +275,8 @@ export function mountAgeGateController(
   return () => {
     delete barAnchor.dataset[AGE_GATE_BOUND_ATTR]
     clearExitTimer()
-    clearNudgeTimer()
+    clearNudge()
+    unsubscribeOverlayStore()
     confirmButton.removeEventListener('click', onConfirm)
     doc.removeEventListener('click', onDocumentClick)
     win.removeEventListener('storage', onStorage)

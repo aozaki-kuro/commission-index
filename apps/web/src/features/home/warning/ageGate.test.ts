@@ -133,21 +133,37 @@ describe('ageGate decision and bottom floating dock controller', () => {
     expect(link.getAttribute('href')).toBeNull()
     expect(trackRybbitEvent).toHaveBeenCalledWith('age_gate', { action: 'shown' })
 
-    // Clicking a frosted plate pulses the dock + CTA halo (580ms) and focuses Confirm without unlocking.
+    // Clicking a frosted plate shows a crisp offset ruby outline ring (900ms) on the CTA without
+    // stealing keyboard focus (`:focus-visible` must never fire from a pointer click on a locked plate).
     const preHydrationCapsule = document.querySelector<HTMLElement>('[data-mobile-floating-capsule="true"]')!
     expect(preHydrationCapsule.hasAttribute('inert')).toBe(true)
     veil.click()
     expect(bar.dataset.nudge).toBe('true')
-    expect(document.activeElement).toBe(confirmBtn)
+    expect(document.activeElement).not.toBe(confirmBtn)
     expect(isAgeGateOpen(document)).toBe(true)
-    vi.advanceTimersByTime(300)
+    // Repeat clicks synchronously restart the ring via style flush and extend the 950ms timer.
+    vi.advanceTimersByTime(450)
+    veil.click()
     expect(bar.dataset.nudge).toBe('true')
-    vi.advanceTimersByTime(310)
+    vi.advanceTimersByTime(940)
+    expect(bar.dataset.nudge).toBe('true')
+    vi.advanceTimersByTime(20)
     expect(bar.dataset.nudge).toBeUndefined()
 
+    // Opening Search / Mobile menu clears any active nudge so closing the overlay never replays it.
+    veil.click()
+    expect(bar.dataset.nudge).toBe('true')
+    homeUiStore.setSearchOpen(true)
+    expect(bar.dataset.nudge).toBeUndefined()
+    homeUiStore.setSearchOpen(false)
+
+    // Confirming mid-nudge clears `data-nudge` immediately so the dock exit runs cleanly.
+    veil.click()
+    expect(bar.dataset.nudge).toBe('true')
     // At t = 0ms: confirms immediately, promotes images & links, starts 150ms dock exit (`data-age-gate-closing`),
     // and defers `age-gate-state-change` (`open: false`) until t = 150ms so the mobile capsule never overlaps.
     confirmBtn.click()
+    expect(bar.dataset.nudge).toBeUndefined()
     // Repeat keyboard activation during the 150ms exit animation must be a no-op (idempotent).
     confirmBtn.click()
     expect(isAgeGateOpen(document)).toBe(false)

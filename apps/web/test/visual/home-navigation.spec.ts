@@ -662,12 +662,42 @@ test.describe('non-modal frosted age gate', () => {
       expect(lockedState.linksWithHref).toBe(0)
       expect(lockedState.staticPreloads).toBe(0)
 
-      // Clicking a frosted plate nudges the sticky bar and focuses Confirm without unlocking.
+      // Clicking a frosted plate shows the CTA nudge ring without stealing keyboard focus, and
+      // repeat programmatic/pointer clicks cleanly restart `age-gate-cta-ring` in Chromium.
       if (await firstVeil.count() > 0) {
         await firstVeil.click()
-        expect(await page.evaluate(() => document.querySelector<HTMLElement>('[data-age-gate-bar="true"]')?.dataset.nudge ?? null)).toBe('true')
-        expect(await page.evaluate(() => document.activeElement?.hasAttribute('data-age-gate-confirm') ?? false)).toBe(true)
-        expect(await page.evaluate(() => document.documentElement.dataset.ageConfirmed ?? null)).toBeNull()
+        const firstClickState = await page.evaluate(() => {
+          const dock = document.querySelector<HTMLElement>('[data-age-gate-bar="true"]')
+          const btn = document.querySelector<HTMLButtonElement>('[data-age-gate-confirm]')
+          return {
+            nudge: dock?.dataset.nudge ?? null,
+            activeIsConfirm: document.activeElement === btn,
+            confirmFocusVisible: btn?.matches(':focus-visible') ?? false,
+            ageConfirmed: document.documentElement.dataset.ageConfirmed ?? null,
+          }
+        })
+        expect(firstClickState.nudge).toBe('true')
+        expect(firstClickState.activeIsConfirm).toBe(false)
+        expect(firstClickState.confirmFocusVisible).toBe(false)
+        expect(firstClickState.ageConfirmed).toBeNull()
+
+        // Programmatic repeat click after 450ms (no Playwright mouse hit-test) must restart the ring.
+        await page.waitForTimeout(450)
+        await page.evaluate(() => {
+          document.querySelector<HTMLElement>('[data-commission-veil="true"]')?.click()
+        })
+        await page.waitForTimeout(50)
+        const restartTime = await page.evaluate(() => {
+          const btn = document.querySelector<HTMLButtonElement>('[data-age-gate-confirm]')
+          const ring = btn?.getAnimations({ subtree: true }).find(
+            animation => (animation as CSSAnimation).animationName === 'age-gate-cta-ring',
+          )
+          return typeof ring?.currentTime === 'number'
+            ? ring.currentTime
+            : null
+        })
+        expect(restartTime).not.toBeNull()
+        expect(restartTime!).toBeLessThan(200)
       }
 
       // Clicking Confirm unlocks in-place with 0 CLS and promotes images & external links.

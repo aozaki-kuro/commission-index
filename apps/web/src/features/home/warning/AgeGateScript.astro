@@ -162,25 +162,28 @@ const messages = getHomeLocaleMessages(normalizeHomeLocale(locale))
      zero `backdrop-saturate-*`), paired with crisp ease-out / Apple-spring motion. */
   [data-age-gate-bar='true'] {
     --age-gate-accent: 157 55 87;
+    visibility: visible;
     transition:
       opacity 150ms var(--ease-enter),
       transform 150ms var(--ease-apple-spring),
-      box-shadow 180ms var(--ease-enter),
-      border-color 180ms var(--ease-enter);
+      visibility 0s linear 0s;
   }
 
   @media (prefers-color-scheme: dark) {
     [data-age-gate-bar='true'] {
-      --age-gate-accent: 196 77 112;
+      --age-gate-accent: 214 86 124;
     }
   }
 
-  /* Focus halo layer matching the confirm button's border radius (`::after` owns the 48px hit area). */
+  /* Nudge ring layer matching the confirm button's border radius (`::after` owns the 48px hit area).
+     Keep `outline-style: none` at rest so Windows `forced-colors: active` never paints a permanent ring. */
   [data-age-gate-confirm]::before {
     content: '';
     position: absolute;
     inset: 0;
     border-radius: inherit;
+    outline: 2px none transparent;
+    outline-offset: 0;
     pointer-events: none;
   }
 
@@ -196,15 +199,24 @@ const messages = getHomeLocaleMessages(normalizeHomeLocale(locale))
   html[data-age-gate-closing='true'] [data-age-gate-bar='true'] {
     opacity: 0;
     transform: translateY(10px) scale(0.985);
+    visibility: hidden;
     pointer-events: none;
+    transition:
+      opacity 150ms var(--ease-enter),
+      transform 150ms var(--ease-apple-spring),
+      visibility 0s linear 150ms;
   }
 
   html[data-search-panel-open='true'] [data-age-gate-bar='true'],
   html[data-mobile-menu-open='true'] [data-age-gate-bar='true'] {
     opacity: 0;
     transform: translateY(10px) scale(0.985);
+    visibility: hidden;
     pointer-events: none;
-    transition-duration: 140ms;
+    transition:
+      opacity 140ms var(--ease-enter),
+      transform 140ms var(--ease-apple-spring),
+      visibility 0s linear 140ms;
   }
 
   /* Mobile Option A exclusive bottom slot: suppress floating nav capsule while locked so two
@@ -223,47 +235,33 @@ const messages = getHomeLocaleMessages(normalizeHomeLocale(locale))
     pointer-events: none;
   }
 
-  /* Attention cue when clicking a locked plate: dock lifts 3px while the CTA button gently pops
-     and radiates a single soft ruby focus halo (guiding eye to the CTA rather than scolding). */
-  [data-age-gate-bar='true'][data-nudge='true'] {
-    animation: age-gate-dock-lift 240ms var(--ease-apple-spring);
+  /* Attention cue when clicking a locked plate: a crisp full-opacity offset ruby outline on the
+     CTA button (2px gap + 2px stroke = 4px total, cleanly inside the 8px dock padding), keeping
+     the frosted dock completely still (zero transform jitter on backdrop-filter glass, zero focus
+     stealing, zero `:active` clash). */
+  html:not([data-age-gate-closing='true']):not([data-search-panel-open='true']):not([data-mobile-menu-open='true'])
+    [data-age-gate-bar='true'][data-nudge='true']
+    [data-age-gate-confirm]::before {
+    outline-style: solid;
+    animation: age-gate-cta-ring 900ms cubic-bezier(0.25, 0.1, 0.25, 1) both;
   }
 
-  [data-age-gate-bar='true'][data-nudge='true'] [data-age-gate-confirm] {
-    animation: age-gate-cta-pop 240ms var(--ease-apple-spring);
-  }
-
-  [data-age-gate-bar='true'][data-nudge='true'] [data-age-gate-confirm]::before {
-    animation: age-gate-cta-halo 520ms var(--ease-enter) 60ms both;
-  }
-
-  @keyframes age-gate-dock-lift {
-    0%,
-    100% {
-      transform: translateY(0);
-    }
-    40% {
-      transform: translateY(-3px);
-    }
-  }
-
-  /* Uses standalone `scale` (same property as `active:scale-[0.97]`) so it never fights `transform`. */
-  @keyframes age-gate-cta-pop {
-    0%,
-    100% {
-      scale: 1;
-    }
-    45% {
-      scale: 1.045;
-    }
-  }
-
-  @keyframes age-gate-cta-halo {
+  @keyframes age-gate-cta-ring {
     0% {
-      box-shadow: 0 0 0 0 rgb(var(--age-gate-accent) / 0.5);
+      outline-color: rgb(var(--age-gate-accent) / 0);
+      outline-offset: 0;
+    }
+    14% {
+      outline-color: rgb(var(--age-gate-accent) / 1);
+      outline-offset: 2px;
+    }
+    60% {
+      outline-color: rgb(var(--age-gate-accent) / 1);
+      outline-offset: 2px;
     }
     100% {
-      box-shadow: 0 0 0 10px rgb(var(--age-gate-accent) / 0);
+      outline-color: rgb(var(--age-gate-accent) / 0);
+      outline-offset: 2px;
     }
   }
 
@@ -400,22 +398,23 @@ const messages = getHomeLocaleMessages(normalizeHomeLocale(locale))
   }
 
   /* `globals.css` caps all `@keyframes` to 0.01ms under reduced-motion, so render a static
-     ruby ring on the confirm button during `[data-nudge='true']` and skip transform motion. */
+     full-opacity offset ruby outline on the confirm button during `[data-nudge='true']` and skip
+     transform motion. */
   @media (prefers-reduced-motion: reduce) {
-    [data-age-gate-bar='true'][data-nudge='true'],
-    [data-age-gate-bar='true'][data-nudge='true'] [data-age-gate-confirm],
-    [data-age-gate-bar='true'][data-nudge='true'] [data-age-gate-confirm]::before {
+    html:not([data-age-gate-closing='true']):not([data-search-panel-open='true']):not([data-mobile-menu-open='true'])
+      [data-age-gate-bar='true'][data-nudge='true']
+      [data-age-gate-confirm]::before {
       animation: none;
-    }
-
-    [data-age-gate-bar='true'][data-nudge='true'] [data-age-gate-confirm]::before {
-      box-shadow: 0 0 0 3px rgb(var(--age-gate-accent) / 0.45);
+      outline-style: solid;
+      outline-color: rgb(var(--age-gate-accent) / 1);
+      outline-offset: 2px;
     }
 
     html[data-age-gate-closing='true'] [data-age-gate-bar='true'],
     html[data-search-panel-open='true'] [data-age-gate-bar='true'],
     html[data-mobile-menu-open='true'] [data-age-gate-bar='true'] {
       transform: none;
+      transition-delay: 0ms;
     }
 
     html[data-age-gate-closing='true'] [data-mobile-hamburger='true']:not([data-mobile-hamburger-open='true']) [data-mobile-hamburger-toggle-wrap='true'] {
