@@ -574,6 +574,35 @@ describe('desktopSidebarNav & sidebarDisclosureSlide', () => {
     mainSections.remove()
   })
 
+  it('bypasses offscreen content-visibility on enabled sidebar character clicks without bypassing disabled links', async () => {
+    delete document.documentElement.dataset.homeCvBypass
+    await dom.render(
+      <DesktopSidebarNav
+        activeNavItems={ACTIVE_NAV_ITEMS}
+        archivedNavItems={ARCHIVED_NAV_ITEMS}
+        monthNavItems={MONTH_NAV_ITEMS}
+        locale="en"
+        localeOptions={LOCALE_OPTIONS}
+        localeSwitcherLabel="Language"
+        controls={CONTROLS}
+        emptySectionIds={['orion']}
+      />,
+    )
+
+    const disabledLink = dom.container.querySelector<HTMLAnchorElement>('[data-sidebar-section-id="orion"]')!
+    await act(async () => {
+      disabledLink.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }))
+    })
+    expect(document.documentElement.dataset.homeCvBypass).toBeUndefined()
+
+    const activeLink = dom.container.querySelector<HTMLAnchorElement>('[data-sidebar-section-id="alpha"]')!
+    await act(async () => {
+      activeLink.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }))
+    })
+    expect(document.documentElement.dataset.homeCvBypass).toBe('true')
+    delete document.documentElement.dataset.homeCvBypass
+  })
+
   it('renders SSR landmark markup cleanly without browser globals', () => {
     const html = renderToStaticMarkup(
       <DesktopSidebarNav

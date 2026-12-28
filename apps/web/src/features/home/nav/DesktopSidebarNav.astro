@@ -137,9 +137,17 @@ document.getElementById('character-list')?.addEventListener('click', (event) => 
     return
   if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
     return
-  const trigger = event.target instanceof Element
-    ? event.target.closest('[data-sidebar-archived-details="true"] [data-load-archived-characters="true"]')
+  const target = event.target instanceof Element
+    ? event.target
     : null
+  if (!target)
+    return
+  const characterLink = target.closest('a[data-sidebar-character-link="true"]')
+  if (characterLink instanceof HTMLAnchorElement && characterLink.getAttribute('aria-disabled') !== 'true') {
+    document.documentElement.dataset.homeCvBypass = 'true'
+    return
+  }
+  const trigger = target.closest('[data-sidebar-archived-details="true"] [data-load-archived-characters="true"]')
   if (!trigger)
     return
   document.documentElement.dataset.sidebarPendingArchivedOpen = 'true'
