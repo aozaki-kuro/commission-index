@@ -432,7 +432,11 @@ describe('mountHomeScrollRestore', () => {
   })
 
   it('keeps the 1.5s failsafe reveal when animation frames stall and handles BFCache pageshow', () => {
-    vi.useFakeTimers()
+    // Only fake timeout timers so Sinon never wraps `beforeEach`'s `requestAnimationFrame` spy
+    // (restoring a spy created over fake-timer rAF leaks a dead rAF across `isolate: false` files).
+    vi.useFakeTimers({
+      toFake: ['setTimeout', 'clearTimeout'],
+    })
     vi.spyOn(window, 'requestAnimationFrame').mockReturnValue(99)
     sessionStorage.setItem('home:scroll-state', JSON.stringify({
       pathname: '/',
