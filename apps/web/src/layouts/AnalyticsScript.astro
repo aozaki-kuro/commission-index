@@ -61,7 +61,10 @@ if (!import.meta.env.DEV) {
   else {
     let scheduled = false
     let fallbackTimer: number | null = null
-    const priorityImg = document.querySelector<HTMLImageElement>('img[fetchpriority="high"]')
+    const rawPriorityImg = document.querySelector<HTMLImageElement>('img[fetchpriority="high"]')
+    const priorityImg = rawPriorityImg && (rawPriorityImg.currentSrc || rawPriorityImg.getAttribute('src'))
+      ? rawPriorityImg
+      : null
     const triggerOnce = () => {
       if (scheduled)
         return

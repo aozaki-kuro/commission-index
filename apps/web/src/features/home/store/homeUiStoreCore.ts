@@ -296,8 +296,7 @@ export function mountHomeUiStoreBridge({
     const searchQuery = params.get('q') ?? ''
     const characterPanel = doc.querySelector<HTMLElement>('[data-commission-view-panel="character"]')
     const archivedVisible = characterPanel?.dataset.archivedVisibility === 'visible'
-    const ageGateOpen = doc.documentElement.dataset.ageGateOpen === 'true'
-      || doc.documentElement.dataset.ageGateInitial === 'open'
+    const ageGateOpen = doc.documentElement.dataset.ageConfirmed !== 'true'
     const listingRoot = doc.getElementById(COMMISSION_LIST_ROOT_ID)
     const hydratedAttr = listingRoot?.dataset.commissionListHydrated
     const listHydrationStatus: ListHydrationStatus | undefined = hydratedAttr === 'true'

@@ -10,6 +10,7 @@ describe('imageCopyrightNotice & mountCommissionImageNoticeClient', () => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
     vi.useFakeTimers()
     homeUiStore.reset()
+    document.documentElement.dataset.ageConfirmed = 'true'
     document.body.innerHTML = `
       <div data-commission-image="true" data-commission-alt="© Artist &amp; Crystallize">
         <img alt="Kaede by Artist" />
@@ -24,7 +25,43 @@ describe('imageCopyrightNotice & mountCommissionImageNoticeClient', () => {
   afterEach(() => {
     vi.useRealTimers()
     homeUiStore.reset()
+    delete document.documentElement.dataset.ageConfirmed
     document.body.innerHTML = ''
+  })
+
+  it('suppresses contextmenu notice while age confirmation is still locked', () => {
+    delete document.documentElement.dataset.ageConfirmed
+    const img = document.querySelector('img')!
+    const event = new MouseEvent('contextmenu', {
+      bubbles: true,
+      cancelable: true,
+      clientX: 40,
+      clientY: 50,
+    })
+    Object.defineProperty(event, 'target', { value: img })
+
+    const notice = buildNoticeFromContextMenu(event, window)
+    expect(notice).toBeNull()
+    expect(event.defaultPrevented).toBe(false)
+  })
+
+  it('drops a queued initialNotice if age confirmation was revoked while the client module loaded', async () => {
+    delete document.documentElement.dataset.ageConfirmed
+    let cleanup: (() => void) | null = null
+
+    await act(async () => {
+      cleanup = mountCommissionImageNoticeClient({
+        left: 64,
+        top: 92,
+        text: '© Artist & Crystallize',
+      })
+    })
+
+    expect(document.querySelector('[data-commission-image-notice="true"]')).toBeNull()
+
+    await act(async () => {
+      cleanup?.()
+    })
   })
 
   it('clamps contextmenu coordinates inside the viewport', () => {

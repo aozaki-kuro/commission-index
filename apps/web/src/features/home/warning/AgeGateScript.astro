@@ -1,5 +1,6 @@
 ---
 import { getHomeLocaleMessages, normalizeHomeLocale } from '@features/home/i18n/homeLocale'
+import { CONFIRMED_AGE_KEY, CONFIRMED_IN_MEMORY_FLAG } from './ageGate'
 
 interface AgeGateScriptProps {
   locale?: string
@@ -7,126 +8,410 @@ interface AgeGateScriptProps {
 
 const { locale } = Astro.props as AgeGateScriptProps
 const messages = getHomeLocaleMessages(normalizeHomeLocale(locale))
-// Static frame-0 pre-paint shield: renders an opaque matte shield immediately when HomePage.astro's
-// inline head script sets `html[data-age-gate-initial="open"]`, while `<AgeGateDialog>` sits at
-// the end of `<main>` so Astro's inline island bootstrap stays past the hero heading.
+// Structurally 0-CLS bottom floating dock (`position: fixed`, out of document flow):
+// - Desktop (`>= lg`): `688px` (`43rem`) wide (`8px` proud of `max-w-2xl` on each side, leaving
+//   `8px` clearance from the `50% ± 22rem` desktop sidebars), concentric `rounded-2xl` (`16px`) /
+//   `p-2` (`8px`) / `rounded-lg` (`8px`) glass shell, `bottom-6`.
+// - Mobile (`< lg`): `inset-x-4`, locked `56px` inner (`58px` border-box) height across all 3
+//   locales, elevated `max(1.75rem, env(safe-area-inset-bottom) + 1rem)` above the viewport floor
+//   (clearing iOS Safari's collapsed toolbar wake zone) with a `48px` `::after` button hit area,
+//   inline pre-boot tap capture (guaranteeing 1-tap dismissal even before module scripts load),
+//   and exclusive bottom-slot handoff (`150ms` dock exit overlapped at `60ms` by `200ms` spring
+//   capsule reveal).
+// - Uses `inset-x-* mx-auto` instead of `left-1/2 -translate-x-1/2` so Vite 8 LightningCSS never
+//   collides standalone `translate` with exit/nudge `transform`.
 ---
 
 <div
-  data-age-gate-shield="true"
-  class="fixed inset-0 z-90 hidden items-center justify-center p-4"
+  data-age-gate-bar-anchor="true"
+  data-age-gate-locked-alt={messages.warning.lockedPreviewAlt}
+  role="region"
+  aria-label={messages.warning.barAriaLabel}
+  class="
+    pointer-events-none fixed inset-x-4
+    bottom-[max(1.75rem,calc(env(safe-area-inset-bottom)+1rem))] z-75 mx-auto
+    max-w-2xl
+    lg:inset-x-0 lg:bottom-6 lg:w-172 lg:max-w-none
+  "
 >
   <div
-    data-age-gate-overlay
-    class="absolute inset-0 z-0 bg-gray-100 dark:bg-gray-950"
-  />
-
-  <section
-    role="alertdialog"
-    aria-modal="true"
-    aria-labelledby="age-gate-shield-title"
-    aria-describedby="age-gate-shield-description"
-    data-age-gate-panel
+    data-age-gate-bar="true"
     class="
-      relative z-10 flex max-h-[calc(100dvh-2rem)] w-full max-w-md flex-col
-      overflow-y-auto overscroll-contain rounded-2xl border border-gray-200/80
-      bg-white p-6 text-center text-gray-900 shadow-[0_20px_50px_rgba(0,0,0,0.2)]
-      dark:border-gray-800 dark:bg-gray-900 dark:text-gray-100
-      dark:shadow-[0_24px_60px_rgba(0,0,0,0.55)]
+      menu-glass pointer-events-auto flex min-h-14 touch-manipulation
+      items-center justify-between gap-3 rounded-2xl p-2 pl-4
+      sm:pl-5
     "
   >
-    <div class="mb-2 flex items-center justify-center">
-      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="88" height="88" aria-hidden="true" class="select-none">
-        <path fill="#9D3757" d="M32 9L52 24L44 47H20L12 24L32 9Z" />
-        <path fill="#C15779" d="M32 9L44 24H20L32 9Z" />
-        <path fill="#F7EEF1" d="M20 24H44L32 39L20 24Z" />
-      </svg>
-    </div>
+    <p
+      data-i18n="warning.barMessage"
+      class="
+        min-w-0 text-caption leading-[1.35] tracking-[-0.006em] text-balance
+        text-gray-800 select-none
+        sm:text-sm
+        dark:text-gray-100
+      "
+    >
+      {messages.warning.barMessage}
+    </p>
 
-    <div class="flex flex-col items-center gap-2 text-center">
-      <h2
-        id="age-gate-shield-title"
-        data-i18n="warning.title"
-        class="text-center text-lg/6 font-bold tracking-tight text-gray-900 select-none dark:text-gray-100"
-      >
-        {messages.warning.title}
-      </h2>
-      <p
-        id="age-gate-shield-description"
-        class="text-center text-sm [overflow-wrap:anywhere] text-gray-500 select-none dark:text-gray-400"
-      >
-        <span class="sr-only" data-i18n="warning.srDescription">{messages.warning.srDescription}</span>
-        <span data-i18n="warning.contentLine1">{messages.warning.contentLine1}</span>
-        <br />
-        <span data-i18n="warning.contentLine2">{messages.warning.contentLine2}</span>
-      </p>
-    </div>
+    <button
+      type="button"
+      data-age-gate-confirm=""
+      data-i18n="warning.confirmAge"
+      class="
+        relative inline-flex h-10 shrink-0 touch-manipulation items-center
+        justify-center rounded-lg bg-gray-900 px-4 text-caption font-medium
+        tracking-[-0.006em] whitespace-nowrap text-white
+        transition-[background-color,scale] duration-150 ease-(--ease-enter)
+        select-none
+        hover:bg-gray-800
+        focus-visible:outline-2 focus-visible:outline-offset-2
+        focus-visible:outline-gray-500
+        active:scale-[0.97]
+        motion-reduce:active:scale-100
+        sm:text-sm
+        dark:bg-gray-100 dark:text-gray-950 dark:hover:bg-gray-200
+        dark:focus-visible:outline-gray-400
+      "
+    >
+      {messages.warning.confirmAge}
+    </button>
+  </div>
 
-    <div class="mt-5 flex flex-row flex-wrap items-center justify-center gap-3">
-      <button
-        type="button"
-        data-age-gate-confirm
-        data-i18n="warning.confirmAge"
-        class="
-          inline-flex h-9 shrink-0 items-center justify-center rounded-lg border
-          border-transparent bg-gray-900 px-3.5 text-sm font-medium
-          whitespace-nowrap text-white select-none transition-colors
-          hover:bg-gray-800
-          focus-visible:outline-2 focus-visible:outline-offset-2
-          focus-visible:outline-gray-500
-          pointer-coarse:min-h-11
-          dark:bg-gray-100 dark:text-gray-950 dark:hover:bg-gray-200
-          dark:focus-visible:outline-gray-400
-        "
-      >
-        {messages.warning.confirmAge}
-      </button>
-
-      <button
-        type="button"
-        data-age-gate-leave
-        data-i18n="warning.leaveNow"
-        class="
-          inline-flex h-9 shrink-0 items-center justify-center rounded-lg border
-          border-gray-300/80 bg-gray-900/5 px-3.5 text-sm font-medium
-          whitespace-nowrap text-gray-800 select-none transition-colors
-          hover:border-gray-400 hover:bg-gray-900/8
-          focus-visible:outline-2 focus-visible:outline-offset-2
-          focus-visible:outline-gray-500
-          pointer-coarse:min-h-11
-          dark:border-gray-700 dark:bg-white/8 dark:text-gray-200
-          dark:hover:border-gray-500 dark:hover:bg-white/12
-          dark:focus-visible:outline-gray-400
-        "
-      >
-        {messages.warning.leaveNow}
-      </button>
-    </div>
-  </section>
+  <noscript>
+    <p
+      class="
+        menu-glass pointer-events-auto mt-2 rounded-xl px-4 py-2.5 text-caption
+        leading-[1.4] text-gray-700
+        dark:text-gray-200
+      "
+      data-i18n="warning.noscriptMessage"
+    >
+      {messages.warning.noscriptMessage}
+    </p>
+  </noscript>
 </div>
 
+<script
+  is:inline
+  define:vars={{
+    confirmedKey: CONFIRMED_AGE_KEY,
+    memoryFlag: CONFIRMED_IN_MEMORY_FLAG,
+  }}
+>
+(() => {
+  // Capture early taps before the deferred `HomeClientScript` module evaluates (especially on
+  // cold mobile connections or dev HMR) so the first tap always confirms immediately.
+  const anchor = document.querySelector('[data-age-gate-bar-anchor="true"]')
+  const button = anchor?.querySelector('[data-age-gate-confirm]')
+  if (!(anchor instanceof HTMLElement) || !(button instanceof HTMLButtonElement))
+    return
+
+  button.addEventListener('click', () => {
+    if (anchor.dataset.ageGateBound === 'true')
+      return
+    const html = document.documentElement
+    if (html.dataset.ageConfirmed === 'true')
+      return
+
+    try {
+      window.localStorage.setItem(confirmedKey, String(Date.now()))
+    }
+    catch {
+      window[memoryFlag] = true
+    }
+
+    html.dataset.ageConfirmed = 'true'
+    html.dataset.ageGateOpen = 'false'
+    html.dataset.ageGateEarlyConfirmed = 'true'
+
+    const reducedMotion = typeof window.matchMedia === 'function'
+      && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    if (!reducedMotion) {
+      html.dataset.ageGateClosing = 'true'
+      window.setTimeout(() => {
+        if (anchor.dataset.ageGateBound === 'true')
+          return
+        delete document.documentElement.dataset.ageGateClosing
+      }, 150)
+    }
+  })
+})()
+</script>
+
 <style is:global>
-  /* Pre-paint state: the inline script in HomePage.astro sets the attribute before first paint so
-     the static shield is already opaque in frame 0 until AgeGateDialog adopts state on idle.
-     While adopting, neutralize Base UI's initial `data-starting-style` enter styles so the handoff
-     has zero flicker or double-popup while keeping `data-ending-style` close transitions intact. */
-  html[data-age-gate-initial='open'] [data-age-gate-shield='true'] {
-    display: flex;
+  /* Already-confirmed visits hide dock & frost veils before Frame 0 (`data-age-confirmed-initial`).
+     Confirmed non-closing state removes the dock from layout/hit-testing (`display: none`). */
+  html[data-age-confirmed-initial='true'] [data-age-gate-bar-anchor='true'],
+  html[data-age-confirmed-initial='true'] [data-commission-veil='true'],
+  html[data-age-confirmed='true']:not([data-age-gate-closing='true']) [data-age-gate-bar-anchor='true'] {
+    display: none;
   }
 
-  html[data-age-gate-initial='open'] [data-age-gate-root][data-starting-style],
-  html[data-age-gate-initial='open'] [data-slot='alert-dialog-backdrop'][data-starting-style],
-  html[data-age-gate-adopted='true'] [data-age-gate-root][data-starting-style],
-  html[data-age-gate-adopted='true'] [data-slot='alert-dialog-backdrop'][data-starting-style] {
-    opacity: 1;
-    scale: none;
+  /* Classic frosted-glass surface inherited directly from `menu-glass` (pure achromatic neutral,
+     zero `backdrop-saturate-*`), paired with crisp ease-out / Apple-spring motion. */
+  [data-age-gate-bar='true'] {
+    transition:
+      opacity 150ms var(--ease-enter),
+      transform 150ms var(--ease-apple-spring),
+      box-shadow 180ms var(--ease-enter),
+      border-color 180ms var(--ease-enter);
   }
 
-  /* Keep mobile floating roots hidden while the age gate is shown, including before deferred mounts hydrate. */
-  html[data-age-gate-initial='open'] [data-mobile-hamburger],
-  html[data-age-gate-open='true'] [data-mobile-hamburger] {
+  /* Expand confirm button touch hit area to 48px vertical (exceeding Apple HIG 44pt) without
+     thickening the concentric 56px inner dock geometry. */
+  [data-age-gate-confirm]::after {
+    content: '';
+    position: absolute;
+    inset: -0.25rem;
+    border-radius: 0.75rem;
+  }
+
+  html[data-age-gate-closing='true'] [data-age-gate-bar='true'] {
     opacity: 0;
+    transform: translateY(10px) scale(0.985);
     pointer-events: none;
+  }
+
+  html[data-search-panel-open='true'] [data-age-gate-bar='true'],
+  html[data-mobile-menu-open='true'] [data-age-gate-bar='true'] {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+    pointer-events: none;
+    transition-duration: 140ms;
+  }
+
+  /* Mobile Option A exclusive bottom slot: suppress floating nav capsule while locked so two
+     `backdrop-filter` surfaces never stack. On confirm, overlap the 150ms dock exit with a 60ms
+     delayed 200ms Apple-spring capsule reveal (~260ms total handoff) while keeping the menu's
+     centered `×` close circle functional when opened via the masthead `≡` button. */
+  html:not([data-age-confirmed='true']) [data-mobile-hamburger='true']:not([data-mobile-hamburger-open='true']) [data-mobile-hamburger-toggle-wrap='true'] {
+    opacity: 0;
+    translate: 0 calc(100% + 2rem);
+    pointer-events: none;
+  }
+
+  html[data-age-gate-closing='true'] [data-mobile-hamburger='true']:not([data-mobile-hamburger-open='true']) [data-mobile-hamburger-toggle-wrap='true'] {
+    transition-timing-function: var(--ease-apple-spring);
+    transition-delay: 60ms;
+    pointer-events: none;
+  }
+
+  /* Peripheral nudge when clicking a blurred plate while locked: 240ms Apple spring lift (no
+     scale so 688px dock text stays razor sharp) + ruby border ring (#c44d70 in dark mode). */
+  [data-age-gate-bar='true'][data-nudge='true'] {
+    animation: age-gate-dock-nudge 240ms var(--ease-apple-spring);
+  }
+
+  @keyframes age-gate-dock-nudge {
+    0% {
+      transform: translateY(0);
+    }
+    35% {
+      transform: translateY(-2px);
+      border-color: rgb(157 55 87 / 0.72);
+      box-shadow:
+        0 0 0 1.5px #9d3757,
+        0 10px 28px rgb(157 55 87 / 0.16);
+    }
+    100% {
+      transform: translateY(0);
+    }
+  }
+
+  @media (prefers-color-scheme: dark) {
+    @keyframes age-gate-dock-nudge {
+      0% {
+        transform: translateY(0);
+      }
+      35% {
+        transform: translateY(-2px);
+        border-color: rgb(196 77 112 / 0.78);
+        box-shadow:
+          0 0 0 1.5px #c44d70,
+          0 12px 32px rgb(196 77 112 / 0.24);
+      }
+      100% {
+        transform: translateY(0);
+      }
+    }
+  }
+
+  /* Default-locked artwork & adult external link isolation. */
+  html:not([data-age-confirmed='true']) [data-commission-image='true'] > img {
+    opacity: 0;
     visibility: hidden;
+    pointer-events: none;
+  }
+
+  html:not([data-age-confirmed='true']) a[data-locked-href] {
+    opacity: 0.42;
+    pointer-events: none;
+    text-decoration: none;
+  }
+
+  /* Build-time 2x2 quadrant ambient frosted-glass veil (0px sharp gallery edges, zero real-time blur). */
+  .commission-frost-veil {
+    position: absolute;
+    inset: 0;
+    z-index: 20;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    user-select: none;
+    background-color: var(--lq-a, var(--color-gray-100));
+    background-image:
+      linear-gradient(rgb(255 255 255 / 0.45), rgb(255 255 255 / 0.45)),
+      radial-gradient(ellipse 92% 96% at 14% 18%, var(--lq-a, var(--color-gray-200)) 0%, transparent 72%),
+      radial-gradient(ellipse 92% 96% at 86% 18%, var(--lq-b, var(--color-gray-100)) 0%, transparent 72%),
+      radial-gradient(ellipse 92% 96% at 14% 84%, var(--lq-c, var(--color-gray-200)) 0%, transparent 72%),
+      radial-gradient(ellipse 92% 96% at 86% 84%, var(--lq-d, var(--color-gray-100)) 0%, transparent 72%);
+    box-shadow: inset 0 0 0 1px rgb(23 23 23 / 0.08);
+    transition:
+      opacity 220ms var(--ease-enter),
+      visibility 0s linear 0s;
+  }
+
+  .commission-frost-veil::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    opacity: 0.045;
+    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 120 120' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  }
+
+  /* Quiet borderless 13px sans eye-off 18+ indicator (adaptive dark/light ink on light plates). */
+  .commission-frost-badge {
+    position: relative;
+    z-index: 1;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: rgb(23 23 23 / 0.72);
+    font-family: var(--font-sans);
+    font-size: var(--text-caption);
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    line-height: 1;
+    letter-spacing: 0.01em;
+    transition:
+      color 160ms var(--ease-enter),
+      opacity 140ms var(--ease-enter);
+  }
+
+  .commission-frost-veil[data-frost-tone='dark'] .commission-frost-badge {
+    color: rgb(255 255 255 / 0.88);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .commission-frost-veil:hover .commission-frost-badge {
+      color: rgb(23 23 23 / 0.94);
+    }
+
+    .commission-frost-veil[data-frost-tone='dark']:hover .commission-frost-badge {
+      color: rgb(255 255 255 / 1);
+    }
+  }
+
+  .commission-frost-badge::before {
+    content: '';
+    width: 15px;
+    height: 15px;
+    flex-shrink: 0;
+    opacity: 0.88;
+    background-color: currentColor;
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10.585 10.587a2 2 0 0 0 2.829 2.828'/%3E%3Cpath d='M16.681 16.673a8.717 8.717 0 0 1-4.681 1.327c-3.6 0-6.6-2-9-6 1.272-2.12 2.712-3.678 4.32-4.674m2.86-1.146a9.055 9.055 0 0 1 1.82-.18c3.6 0 6.6 2 9 6-.666 1.11-1.379 2.067-2.138 2.87'/%3E%3Cpath d='M3 3l18 18'/%3E%3C/svg%3E") center / contain no-repeat;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10.585 10.587a2 2 0 0 0 2.829 2.828'/%3E%3Cpath d='M16.681 16.673a8.717 8.717 0 0 1-4.681 1.327c-3.6 0-6.6-2-9-6 1.272-2.12 2.712-3.678 4.32-4.674m2.86-1.146a9.055 9.055 0 0 1 1.82-.18c3.6 0 6.6 2 9 6-.666 1.11-1.379 2.067-2.138 2.87'/%3E%3Cpath d='M3 3l18 18'/%3E%3C/svg%3E") center / contain no-repeat;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    .commission-frost-veil {
+      background-color: var(--lq-a, var(--color-gray-800));
+      background-image:
+        linear-gradient(rgb(18 18 18 / 0.58), rgb(18 18 18 / 0.58)),
+        radial-gradient(ellipse 92% 96% at 14% 18%, var(--lq-a, var(--color-gray-800)) 0%, transparent 72%),
+        radial-gradient(ellipse 92% 96% at 86% 18%, var(--lq-b, var(--color-gray-900)) 0%, transparent 72%),
+        radial-gradient(ellipse 92% 96% at 14% 84%, var(--lq-c, var(--color-gray-800)) 0%, transparent 72%),
+        radial-gradient(ellipse 92% 96% at 86% 84%, var(--lq-d, var(--color-gray-900)) 0%, transparent 72%);
+      box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.08);
+    }
+
+    .commission-frost-veil .commission-frost-badge {
+      color: rgb(255 255 255 / 0.78);
+    }
+
+    @media (hover: hover) and (pointer: fine) {
+      .commission-frost-veil:hover .commission-frost-badge {
+        color: rgb(255 255 255 / 0.96);
+      }
+    }
+  }
+
+  /* True cross-fade unlock: hide the 18+ indicator immediately on confirm while keeping the
+     ambient veil visible until the underlying `<img>` finishes decoding (`[data-loaded]`),
+     eliminating any intermediate gray-box flash. */
+  html[data-age-confirmed='true'] .commission-frost-badge {
+    opacity: 0;
+  }
+
+  html[data-age-confirmed='true'] [data-commission-veil='true'] {
+    pointer-events: none;
+    cursor: default;
+  }
+
+  html[data-age-confirmed='true'] [data-commission-image][data-loaded] > [data-commission-veil='true'] {
+    opacity: 0;
+    visibility: hidden;
+    transition:
+      opacity 220ms var(--ease-enter),
+      visibility 0s linear 220ms;
+  }
+
+  /* `globals.css` caps all `@keyframes` to 0.01ms under reduced-motion, so render a static
+     ruby ring during `[data-nudge='true']` instead of an animation, and skip transform motion. */
+  @media (prefers-reduced-motion: reduce) {
+    [data-age-gate-bar='true'][data-nudge='true'] {
+      animation: none;
+      box-shadow: 0 0 0 2px #9d3757;
+    }
+
+    html[data-age-gate-closing='true'] [data-age-gate-bar='true'],
+    html[data-search-panel-open='true'] [data-age-gate-bar='true'],
+    html[data-mobile-menu-open='true'] [data-age-gate-bar='true'] {
+      transform: none;
+    }
+
+    html[data-age-gate-closing='true'] [data-mobile-hamburger='true']:not([data-mobile-hamburger-open='true']) [data-mobile-hamburger-toggle-wrap='true'] {
+      transition-delay: 0ms;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      [data-age-gate-bar='true'][data-nudge='true'] {
+        box-shadow: 0 0 0 2px #c44d70;
+      }
+    }
+  }
+
+  @media (prefers-reduced-transparency: reduce) {
+    .commission-frost-veil {
+      background-image: none;
+      background-color: var(--color-gray-100);
+    }
+
+    .commission-frost-veil .commission-frost-badge {
+      color: var(--color-gray-700);
+    }
+
+    @media (prefers-color-scheme: dark) {
+      .commission-frost-veil {
+        background-color: var(--color-gray-800);
+      }
+
+      .commission-frost-veil .commission-frost-badge {
+        color: var(--color-gray-200);
+      }
+    }
   }
 </style>

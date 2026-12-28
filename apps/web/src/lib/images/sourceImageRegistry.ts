@@ -1,8 +1,10 @@
+import path from 'node:path'
 import { cachedOutsideDev } from '@data/cachedOutsideDev'
 import {
   collectHiddenCommissionIds,
   getGeneratedFactSourceContent,
   getGeneratedSourceImageManifest,
+  resolveGeneratedFactSourcePath,
 } from '@data/generatedFactSource'
 
 interface SourceImageModule {
@@ -67,6 +69,22 @@ export function buildSourceImageLookup(records: SourceImageRecord[]): SourceImag
 export function resolveSourceImageByCommissionId(commissionId: number, lookup?: SourceImageLookup): ImageMetadata | null {
   const resolvedLookup = lookup ?? getSourceImageLookup()
   return resolvedLookup.byCommissionId.get(commissionId) ?? null
+}
+
+const getSourceImageFilePathLookup = cachedOutsideDev(() => {
+  const hiddenIds = collectHiddenCommissionIds(getGeneratedFactSourceContent())
+  const generatedRoot = path.resolve(path.dirname(resolveGeneratedFactSourcePath('content.json')), '..')
+  const byCommissionId = new Map<number, string>()
+  for (const file of getGeneratedSourceImageManifest().files) {
+    if (hiddenIds.has(file.commissionId))
+      continue
+    byCommissionId.set(file.commissionId, path.resolve(generatedRoot, file.relativePath))
+  }
+  return byCommissionId
+})
+
+export function resolveSourceImageFilePathByCommissionId(commissionId: number): string | null {
+  return getSourceImageFilePathLookup().get(commissionId) ?? null
 }
 
 /** Returns the file names of commissions without their own image, for diagnostics only. */

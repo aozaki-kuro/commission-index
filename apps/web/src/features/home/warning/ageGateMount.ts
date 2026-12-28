@@ -1,192 +1,257 @@
+import {
+  demoteLockedCommissionDom,
+  promoteLockedCommissionDom,
+} from '@features/home/commission/commissionImageKey'
+import { COMMISSION_LIST_ROOT_ID } from '@features/home/listing/listingConstants'
 import { homeUiStore } from '@features/home/store/homeUiStoreCore'
 import { ANALYTICS_EVENTS } from '@lib/analytics/events'
 import { trackRybbitEvent } from '@lib/analytics/track'
 import {
-  AGE_GATE_SHIELD_HANDOFF_EVENT,
+  AGE_CONFIRMED_ATTR,
+  AGE_CONFIRMED_INITIAL_ATTR,
+  AGE_GATE_BOUND_ATTR,
+  AGE_GATE_CLOSING_ATTR,
+  AGE_GATE_EARLY_CONFIRMED_ATTR,
   AGE_GATE_SHOWN_TRACKED_ATTR,
   AGE_GATE_STATE_EVENT,
+  CONFIRMED_AGE_KEY,
   CONFIRMED_IN_MEMORY_FLAG,
+  hasValidAgeConfirmation,
+  readStoredAgeConfirmation,
   writeStoredAgeConfirmation,
 } from './ageGate'
 
 export { AGE_GATE_STATE_EVENT }
 
 const AGE_CONFIRM_EVENT = 'age-confirm-changed'
-const SHIELD_SELECTOR = '[data-age-gate-shield="true"]'
-const INITIAL_ATTRIBUTE = 'ageGateInitial'
-const LEAVE_DESTINATION_URL = 'https://www.google.com'
-const FOCUSABLE_SELECTOR
-  = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+const BAR_ANCHOR_SELECTOR = '[data-age-gate-bar-anchor="true"]'
+const BAR_SELECTOR = '[data-age-gate-bar="true"]'
+const DOCK_EXIT_DURATION_MS = 150
+const NUDGE_DURATION_MS = 280
+const REDUCED_MOTION_NUDGE_MS = 600
 
-// The static shield renders inside <main>, so walk up to <body> and mark every non-shield sibling
-// along the ancestor chain (including non-shield body children) `inert`, skipping elements that
-// were already `inert` so release never clears an `inert` owned by another overlay.
-function markOutsideShieldInert(shield: HTMLElement, doc: Document): HTMLElement[] {
-  const marked: HTMLElement[] = []
-  for (let node: HTMLElement | null = shield; node && node !== doc.body; node = node.parentElement) {
-    const parent: HTMLElement | null = node.parentElement
-    if (!parent)
-      break
-    for (const sibling of Array.from(parent.children)) {
-      if (sibling === node || !(sibling instanceof HTMLElement) || sibling.hasAttribute('inert'))
-        continue
-      sibling.setAttribute('inert', '')
-      sibling.dataset.ageGateInert = 'true'
-      marked.push(sibling)
-    }
-  }
-  return marked
+function checkIsConfirmed(win: Window): boolean {
+  const memoryFlags = win as unknown as Record<string, unknown>
+  return hasValidAgeConfirmation({
+    userAgent: win.navigator.userAgent,
+    storedValue: readStoredAgeConfirmation(() => win.localStorage),
+    now: Date.now(),
+    confirmedInMemory: memoryFlags[CONFIRMED_IN_MEMORY_FLAG] === true,
+  })
+}
+
+function prefersReducedMotion(win: Window): boolean {
+  return typeof win.matchMedia === 'function'
+    && win.matchMedia('(prefers-reduced-motion: reduce)').matches
 }
 
 /**
- * Pure vanilla TS pre-hydration modal guard & click handler for the static frame-0 age-gate shield.
- * Locks scroll, marks outside content `inert`, focuses Confirm, traps Tab/Shift+Tab + blocks Escape,
- * and records `age_gate` (`shown`) once before the `client:idle` Base UI `AgeGateDialog` hydrates,
- * releasing ONLY its own isolation on handoff or pre-hydration confirm.
+ * Pure vanilla TS controller for the fixed bottom AgeGate floating dock & frosted artwork plates.
+ * - Out-of-flow `position: fixed` dock guarantees structurally 0 CLS across confirm, cross-tab
+ *   sync, and mid-page unlock with zero scroll compensation needed.
+ * - Coordinates the asymmetric 0ms -> 150ms -> 350ms handoff with the mobile bottom nav capsule:
+ *   at 0ms promotes images and glides the dock out (`data-age-gate-closing="true"`); at 150ms
+ *   unmounts the dock and dispatches `AGE_GATE_STATE_EVENT` (`open: false`) so the capsule rises
+ *   cleanly with zero stacked `backdrop-filter` glass layers.
+ * - Pulses a peripheral lift + ruby halo (or static ruby ring under reduced motion) when a
+ *   visitor clicks a blurred plate while locked.
  */
-export function mountAgeGatePreHydrationShield(
+export function mountAgeGateController(
   win: Window = window,
   doc: Document = document,
 ): (() => void) | null {
-  const shield = doc.querySelector<HTMLElement>(SHIELD_SELECTOR)
-  if (!shield)
+  const barAnchor = doc.querySelector<HTMLElement>(BAR_ANCHOR_SELECTOR)
+  if (!barAnchor)
     return null
 
-  const confirmButton = shield.querySelector<HTMLButtonElement>('[data-age-gate-confirm]')
-  const leaveButton = shield.querySelector<HTMLButtonElement>('[data-age-gate-leave]')
-  if (!confirmButton || !leaveButton)
+  const bar = barAnchor.querySelector<HTMLElement>(BAR_SELECTOR)
+  const confirmButton = barAnchor.querySelector<HTMLButtonElement>('[data-age-gate-confirm]')
+  if (!bar || !confirmButton)
     return null
 
-  let isIsolationActive = false
-  let markedInert: HTMLElement[] = []
-  let addedOverflowHidden = false
-  let addedTouchNone = false
+  let exitTimerId: number | null = null
+  let nudgeTimerId: number | null = null
+  let lastPublishedOpen: boolean | null = null
 
-  const getFocusableElements = () =>
-    Array.from(shield.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
-      element => !element.hasAttribute('disabled') && element.getAttribute('aria-hidden') !== 'true',
-    )
+  const clearExitTimer = () => {
+    if (exitTimerId !== null) {
+      win.clearTimeout(exitTimerId)
+      exitTimerId = null
+    }
+  }
 
-  const onKeyDown = (event: KeyboardEvent) => {
-    if (!isIsolationActive)
+  const clearNudgeTimer = () => {
+    if (nudgeTimerId !== null) {
+      win.clearTimeout(nudgeTimerId)
+      nudgeTimerId = null
+    }
+  }
+
+  const publishOpenState = (open: boolean) => {
+    doc.documentElement.dataset.ageGateOpen = open ? 'true' : 'false'
+    homeUiStore.setAgeGateOpen(open)
+    if (lastPublishedOpen === open)
       return
+    lastPublishedOpen = open
+    win.dispatchEvent(new CustomEvent(AGE_GATE_STATE_EVENT, {
+      detail: { open },
+    }))
+  }
 
-    if (event.key === 'Escape') {
-      event.preventDefault()
+  const trackShownOnce = () => {
+    if (doc.documentElement.dataset[AGE_GATE_SHOWN_TRACKED_ATTR] === 'true')
+      return
+    doc.documentElement.dataset[AGE_GATE_SHOWN_TRACKED_ATTR] = 'true'
+    trackRybbitEvent(ANALYTICS_EVENTS.ageGate, { action: 'shown' })
+  }
+
+  const applyConfirmedState = (options: { animateDockExit: boolean }) => {
+    clearExitTimer()
+    const html = doc.documentElement
+    html.dataset[AGE_CONFIRMED_ATTR] = 'true'
+    html.dataset.ageGateOpen = 'false'
+    homeUiStore.setAgeGateOpen(false)
+
+    const listRoot = doc.getElementById(COMMISSION_LIST_ROOT_ID)
+    if (listRoot && listRoot.dataset.commissionListHydrated !== 'true') {
+      promoteLockedCommissionDom(listRoot)
+    }
+
+    if (options.animateDockExit && !prefersReducedMotion(win)) {
+      html.dataset[AGE_GATE_CLOSING_ATTR] = 'true'
+      exitTimerId = win.setTimeout(() => {
+        exitTimerId = null
+        delete doc.documentElement.dataset[AGE_GATE_CLOSING_ATTR]
+        publishOpenState(false)
+      }, DOCK_EXIT_DURATION_MS)
       return
     }
 
-    if (event.key !== 'Tab')
-      return
+    delete html.dataset[AGE_GATE_CLOSING_ATTR]
+    publishOpenState(false)
+  }
 
-    const focusable = getFocusableElements()
-    const first = focusable[0]
-    const last = focusable.at(-1)
-    if (!first || !last) {
-      event.preventDefault()
-      return
+  const applyLockedState = () => {
+    clearExitTimer()
+    const html = doc.documentElement
+    delete html.dataset[AGE_CONFIRMED_ATTR]
+    delete html.dataset[AGE_CONFIRMED_INITIAL_ATTR]
+    delete html.dataset[AGE_GATE_CLOSING_ATTR]
+
+    const listRoot = doc.getElementById(COMMISSION_LIST_ROOT_ID)
+    if (listRoot && listRoot.dataset.commissionListHydrated !== 'true') {
+      const lockedAlt = barAnchor.dataset.ageGateLockedAlt || 'Age-restricted preview'
+      demoteLockedCommissionDom(listRoot, lockedAlt)
     }
 
-    const active = doc.activeElement
-    if (event.shiftKey) {
-      if (active === first || !shield.contains(active)) {
-        event.preventDefault()
-        last.focus()
+    trackShownOnce()
+    publishOpenState(true)
+  }
+
+  const syncFromStorage = () => {
+    if (checkIsConfirmed(win)) {
+      if (doc.documentElement.dataset[AGE_GATE_CLOSING_ATTR] === 'true')
+        return
+      if (doc.documentElement.dataset[AGE_CONFIRMED_ATTR] !== 'true') {
+        applyConfirmedState({ animateDockExit: false })
       }
-      return
+      else {
+        publishOpenState(false)
+      }
     }
-
-    if (active === last || !shield.contains(active)) {
-      event.preventDefault()
-      first.focus()
+    else {
+      applyLockedState()
     }
-  }
-
-  const releasePreHydrationIsolation = () => {
-    if (!isIsolationActive)
-      return
-    isIsolationActive = false
-    doc.removeEventListener('keydown', onKeyDown, true)
-
-    for (const element of markedInert) {
-      element.removeAttribute('inert')
-      delete element.dataset.ageGateInert
-    }
-    markedInert = []
-
-    const html = doc.documentElement
-    if (addedOverflowHidden) {
-      html.classList.remove('overflow-hidden')
-      addedOverflowHidden = false
-    }
-    if (addedTouchNone) {
-      html.classList.remove('touch-none')
-      addedTouchNone = false
-    }
-  }
-
-  const activatePreHydrationIsolation = () => {
-    if (isIsolationActive)
-      return
-    isIsolationActive = true
-
-    const html = doc.documentElement
-    if (html.dataset[AGE_GATE_SHOWN_TRACKED_ATTR] !== 'true') {
-      html.dataset[AGE_GATE_SHOWN_TRACKED_ATTR] = 'true'
-      trackRybbitEvent(ANALYTICS_EVENTS.ageGate, { action: 'shown' })
-    }
-
-    if (!html.classList.contains('overflow-hidden')) {
-      html.classList.add('overflow-hidden')
-      addedOverflowHidden = true
-    }
-    if (!html.classList.contains('touch-none')) {
-      html.classList.add('touch-none')
-      addedTouchNone = true
-    }
-
-    markedInert = markOutsideShieldInert(shield, doc)
-    doc.addEventListener('keydown', onKeyDown, true)
-    confirmButton.focus()
   }
 
   const onConfirm = () => {
-    releasePreHydrationIsolation()
-    if (doc.documentElement.dataset[AGE_GATE_SHOWN_TRACKED_ATTR] !== 'true') {
-      doc.documentElement.dataset[AGE_GATE_SHOWN_TRACKED_ATTR] = 'true'
-      trackRybbitEvent(ANALYTICS_EVENTS.ageGate, { action: 'shown' })
-    }
+    if (doc.documentElement.dataset[AGE_CONFIRMED_ATTR] === 'true')
+      return
+    trackShownOnce()
     trackRybbitEvent(ANALYTICS_EVENTS.ageGate, { action: 'confirmed' })
     const persisted = writeStoredAgeConfirmation(() => win.localStorage, String(Date.now()))
     if (!persisted) {
       const memoryFlags = win as unknown as Record<string, unknown>
       memoryFlags[CONFIRMED_IN_MEMORY_FLAG] = true
     }
-    delete doc.documentElement.dataset[INITIAL_ATTRIBUTE]
-    doc.documentElement.dataset.ageGateOpen = 'false'
-    homeUiStore.setAgeGateOpen(false)
-    win.dispatchEvent(new CustomEvent(AGE_GATE_STATE_EVENT, {
-      detail: { open: false },
-    }))
+    applyConfirmedState({ animateDockExit: true })
     win.dispatchEvent(new Event(AGE_CONFIRM_EVENT))
   }
 
-  const onLeave = () => {
-    win.location.href = LEAVE_DESTINATION_URL
+  const onDocumentClick = (event: MouseEvent) => {
+    if (doc.documentElement.dataset[AGE_CONFIRMED_ATTR] === 'true')
+      return
+    const target = event.target
+    if (!(target instanceof Element) || !target.closest('[data-commission-veil="true"]'))
+      return
+
+    clearNudgeTimer()
+    delete bar.dataset.nudge
+    // Force reflow so rapid repeat clicks restart the lift/glow cleanly.
+    void bar.offsetWidth
+    bar.dataset.nudge = 'true'
+    confirmButton.focus({ preventScroll: true })
+    nudgeTimerId = win.setTimeout(() => {
+      nudgeTimerId = null
+      delete bar.dataset.nudge
+    }, prefersReducedMotion(win)
+      ? REDUCED_MOTION_NUDGE_MS
+      : NUDGE_DURATION_MS)
   }
 
-  if (doc.documentElement.dataset[INITIAL_ATTRIBUTE] === 'open') {
-    activatePreHydrationIsolation()
+  const onStorage = (event: StorageEvent) => {
+    if (event.key !== null && event.key !== CONFIRMED_AGE_KEY)
+      return
+    syncFromStorage()
+  }
+
+  const onPageShow = (event: PageTransitionEvent) => {
+    if (event.persisted) {
+      syncFromStorage()
+    }
+  }
+
+  const onConfirmEvent = () => {
+    syncFromStorage()
+  }
+
+  // Initial sync closes any gap between `head-start` inline read and DOMContentLoaded,
+  // and adopts any pre-boot early tap captured by `AgeGateScript.astro`'s inline listener
+  // after re-verifying that confirmation was not revoked in another tab before boot.
+  barAnchor.dataset[AGE_GATE_BOUND_ATTR] = 'true'
+  if (doc.documentElement.dataset[AGE_GATE_EARLY_CONFIRMED_ATTR] === 'true') {
+    delete doc.documentElement.dataset[AGE_GATE_EARLY_CONFIRMED_ATTR]
+    if (checkIsConfirmed(win)) {
+      trackShownOnce()
+      trackRybbitEvent(ANALYTICS_EVENTS.ageGate, { action: 'confirmed' })
+      const stillClosing = doc.documentElement.dataset[AGE_GATE_CLOSING_ATTR] === 'true'
+      applyConfirmedState({ animateDockExit: stillClosing })
+      win.dispatchEvent(new Event(AGE_CONFIRM_EVENT))
+    }
+    else {
+      applyLockedState()
+    }
+  }
+  else {
+    syncFromStorage()
   }
 
   confirmButton.addEventListener('click', onConfirm)
-  leaveButton.addEventListener('click', onLeave)
-  win.addEventListener(AGE_GATE_SHIELD_HANDOFF_EVENT, releasePreHydrationIsolation)
+  doc.addEventListener('click', onDocumentClick)
+  win.addEventListener('storage', onStorage)
+  win.addEventListener('pageshow', onPageShow)
+  win.addEventListener(AGE_CONFIRM_EVENT, onConfirmEvent)
 
   return () => {
-    releasePreHydrationIsolation()
+    delete barAnchor.dataset[AGE_GATE_BOUND_ATTR]
+    clearExitTimer()
+    clearNudgeTimer()
     confirmButton.removeEventListener('click', onConfirm)
-    leaveButton.removeEventListener('click', onLeave)
-    win.removeEventListener(AGE_GATE_SHIELD_HANDOFF_EVENT, releasePreHydrationIsolation)
+    doc.removeEventListener('click', onDocumentClick)
+    win.removeEventListener('storage', onStorage)
+    win.removeEventListener('pageshow', onPageShow)
+    win.removeEventListener(AGE_CONFIRM_EVENT, onConfirmEvent)
   }
 }
+
+export const mountAgeGatePreHydrationShield = mountAgeGateController

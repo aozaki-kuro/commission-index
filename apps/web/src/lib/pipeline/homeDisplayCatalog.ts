@@ -1,6 +1,7 @@
 import type { CharacterStatus, Commission, TimelineYearGroup } from '@commission-index/domain'
 import type {
   CommissionDisplayModel,
+  FrostPalette,
   HomeDisplayCatalog,
   ListingSectionProjection,
   OptimizedImageDescriptor,
@@ -26,7 +27,11 @@ import {
   dedupeLegacyDateAnchors,
   HOME_DISPLAY_CATALOG_SCHEMA_VERSION,
 } from '@lib/home/listingDisplayModel'
-import { resolveSourceImageByCommissionId } from '@lib/images/sourceImageRegistry'
+import { sampleImageFrostPalette } from '@lib/images/sampleImageFrostPalette'
+import {
+  resolveSourceImageByCommissionId,
+  resolveSourceImageFilePathByCommissionId,
+} from '@lib/images/sourceImageRegistry'
 import { contentHash } from '@lib/utils/contentHash'
 import { getImage } from 'astro:assets'
 
@@ -44,6 +49,8 @@ export type CommissionImageOptimizer = (
 export interface HomeDisplayCatalogDeps {
   readonly payload: Pick<SitePayload, 'characterStatus' | 'commissionMap' | 'timelineGroups'>
   readonly resolveSourceImage: (commissionId: number) => ImageMetadata | null
+  readonly resolveSourceImageFilePath?: (commissionId: number) => string | null
+  readonly sampleFrostPalette?: (filePath: string) => Promise<FrostPalette | undefined>
   readonly optimizeImage: CommissionImageOptimizer
   readonly getSectionId?: (characterName: string) => string
   readonly getTitleId?: (characterName: string) => string
@@ -158,6 +165,8 @@ export async function createHomeDisplayCatalogArtifact(
   const {
     payload,
     resolveSourceImage,
+    resolveSourceImageFilePath,
+    sampleFrostPalette = sampleImageFrostPalette,
     optimizeImage,
     getSectionId = getCharacterSectionId,
     getTitleId = getCharacterTitleId,
@@ -223,8 +232,19 @@ export async function createHomeDisplayCatalogArtifact(
   const commissions: CommissionDisplayModel[] = await Promise.all(
     orderedEntries.map(async (entry) => {
       const sourceImage = resolveSourceImage(entry.commission.id)
-      const image = sourceImage
+      const optimized = sourceImage
         ? await optimizeCommissionSourceImage(sourceImage, optimizeImage)
+        : null
+      const sourceFilePath = optimized && resolveSourceImageFilePath
+        ? resolveSourceImageFilePath(entry.commission.id)
+        : null
+      const frostPalette = sourceFilePath
+        ? await sampleFrostPalette(sourceFilePath)
+        : undefined
+      const image = optimized
+        ? (frostPalette
+            ? { ...optimized, frostPalette }
+            : optimized)
         : null
 
       return createCommissionDisplayModel({
@@ -290,6 +310,7 @@ export const buildHomeDisplayCatalogArtifact: () => Promise<HomeDisplayCatalogAr
   return createHomeDisplayCatalogArtifact({
     payload,
     resolveSourceImage: resolveSourceImageByCommissionId,
+    resolveSourceImageFilePath: resolveSourceImageFilePathByCommissionId,
     optimizeImage: getImage,
   })
 })

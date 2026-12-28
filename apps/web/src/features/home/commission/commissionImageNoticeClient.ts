@@ -1,4 +1,5 @@
 import type { NoticeState, NoticeViewSnapshot, NoticeViewStore } from './commissionImageNoticeShared'
+import { AGE_GATE_STATE_EVENT } from '@features/home/warning/ageGate'
 import { ensureLazyUiStyle } from '@styles/injectLazyUiStyle'
 import { createElement } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -100,8 +101,10 @@ export function mountCommissionImageNoticeClient(
     }, NOTICE_FADE_MS)
   }
 
+  const isAgeConfirmed = () => doc.documentElement.dataset.ageConfirmed === 'true'
+
   const openNotice = (notice: NoticeState, scheduleHide: boolean) => {
-    if (disposed)
+    if (disposed || !isAgeConfirmed())
       return
     clearTimers()
 
@@ -113,8 +116,11 @@ export function mountCommissionImageNoticeClient(
     const firstId = win.requestAnimationFrame(() => {
       const secondId = win.requestAnimationFrame(() => {
         animationFrameIds = []
-        if (disposed || activeNotice !== notice)
+        if (disposed || activeNotice !== notice || !isAgeConfirmed()) {
+          if (!disposed && activeNotice === notice)
+            closeNotice()
           return
+        }
         isVisible = true
         noticeStore.setSnapshot({ notice, visible: true })
       })
@@ -150,12 +156,20 @@ export function mountCommissionImageNoticeClient(
     closeNotice()
   }
 
+  const onAgeGateStateChange = (event: Event) => {
+    const detail = (event as CustomEvent<{ open?: boolean } | undefined>).detail
+    if (detail?.open === true) {
+      closeNotice()
+    }
+  }
+
   doc.addEventListener('contextmenu', onContextMenu)
   win.addEventListener('pointerdown', onPointerDown)
   win.addEventListener('wheel', onScrollOrWheel, { passive: true })
   win.addEventListener('scroll', onScrollOrWheel, { passive: true })
+  win.addEventListener(AGE_GATE_STATE_EVENT, onAgeGateStateChange)
 
-  if (initialNotice) {
+  if (initialNotice && isAgeConfirmed()) {
     openNotice(initialNotice, true)
   }
 
@@ -167,6 +181,7 @@ export function mountCommissionImageNoticeClient(
     win.removeEventListener('pointerdown', onPointerDown)
     win.removeEventListener('wheel', onScrollOrWheel)
     win.removeEventListener('scroll', onScrollOrWheel)
+    win.removeEventListener(AGE_GATE_STATE_EVENT, onAgeGateStateChange)
     clearTimers()
     root.unmount()
     host.remove()

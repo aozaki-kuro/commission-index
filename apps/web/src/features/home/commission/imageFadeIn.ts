@@ -2,9 +2,13 @@
  * Fades commission images in once they finish loading and decoding.
  *
  * Hiding is gated on `html[data-image-fade=on]`, which is only set after this
- * module has marked already-complete images — so without JS (or on a cached
- * reload) nothing is ever transparent.
+ * module has marked already-loaded images — so without JS (or on a cached
+ * reload) nothing is ever transparent. Uses `isImageActuallyLoaded()` so
+ * default-locked `<img>` nodes without a `src` attribute are never falsely marked
+ * as loaded before age confirmation promotes them.
  */
+
+import { isImageActuallyLoaded } from './commissionImageKey'
 
 const WRAPPER_SELECTOR = '[data-commission-image]'
 const LOADED_ATTR = 'data-loaded'
@@ -19,7 +23,7 @@ export function mountImageFadeIn({
   let disposed = false
 
   for (const img of doc.querySelectorAll<HTMLImageElement>(`${WRAPPER_SELECTOR}:not([${LOADED_ATTR}]) > img`)) {
-    if (img.complete)
+    if (isImageActuallyLoaded(img))
       img.parentElement?.setAttribute(LOADED_ATTR, '')
   }
   doc.documentElement.dataset.imageFade = 'on'
@@ -43,6 +47,10 @@ export function mountImageFadeIn({
     const img = target.tagName === 'IMG'
       ? (target as HTMLImageElement)
       : null
+
+    // Ignore synthetic/stale events from locked images that have no promoted `src`.
+    if (img && !(img.currentSrc || img.getAttribute('src')))
+      return
 
     // Wait for async decoding before starting the reveal transition so the bitmap never pops in mid-fade.
     // Rejections (corrupt or aborted images) still reveal so nothing stays invisible.

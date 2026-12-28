@@ -230,13 +230,8 @@ export function SearchSpotlightIsland({
     || Boolean(activeBrowseArtists && activeBrowseArtists.creators.length > 0)
 
   // Store subscriptions
-  const storeAgeGateOpen = useHomeUiState(state => state.ageGateOpen)
   const listHydrationStatus = useHomeUiState(state => state.listHydrationStatus)
   const isListHydrationFailed = listHydrationStatus === 'failed'
-  const ageGateOpenRef = useRef(storeAgeGateOpen)
-  useIsomorphicLayoutEffect(() => {
-    ageGateOpenRef.current = storeAgeGateOpen
-  }, [storeAgeGateOpen])
 
   const shortcutLabel = useSyncExternalStore(
     subscribeNoop,
@@ -360,14 +355,6 @@ export function SearchSpotlightIsland({
     else {
       delete document.documentElement.dataset.searchPanelOpen
     }
-  }, [])
-
-  const isAgeGateBlocking = useCallback(() => {
-    if (ageGateOpenRef.current || getHomeUiState().ageGateOpen)
-      return true
-    if (typeof document !== 'undefined' && document.documentElement.dataset.ageGateOpen === 'true')
-      return true
-    return false
   }, [])
 
   const shouldAutoFocusOnPanelOpen = useCallback((explicitFocus?: boolean) => {
@@ -951,9 +938,6 @@ export function SearchSpotlightIsland({
   }, [setHtmlSearchPanelOpen])
 
   const openPanel = useCallback((detail: OpenCommissionSearchPanelDetail = {}) => {
-    if (isAgeGateBlocking())
-      return
-
     pendingStripAnimRef.current = null
     barTransitionRef.current?.cancel()
 
@@ -1034,7 +1018,6 @@ export function SearchSpotlightIsland({
     buildFreshPanelView,
     closePanel,
     focusPanelInput,
-    isAgeGateBlocking,
     prepareSearchInteraction,
     scheduleRecompute,
     setHtmlSearchPanelOpen,
@@ -1624,8 +1607,6 @@ export function SearchSpotlightIsland({
     const onGlobalKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || isImeComposingKeyEvent(event))
         return
-      if (isAgeGateBlocking())
-        return
 
       const isModK = (event.metaKey || event.ctrlKey)
         && !event.altKey
@@ -1800,7 +1781,6 @@ export function SearchSpotlightIsland({
     clearCompositionEndTimer,
     closePanel,
     hasFeaturedKeywords,
-    isAgeGateBlocking,
     openPanel,
     prepareSearchInteraction,
     requestSearchIndex,

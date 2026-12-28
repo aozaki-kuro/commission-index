@@ -33,6 +33,7 @@ export interface PreHydrationDomSnapshot {
   readonly initialLocale: WebLocale
   readonly initialViewMode: ListingViewMode
   readonly initialArchivedVisible: boolean
+  readonly initialAgeConfirmed: boolean
   readonly initialLoadedPublicIds: ReadonlySet<string>
   readonly initialDomRecordedInterestKeys: ReadonlySet<string>
   readonly initialPendingInterestKeys: ReadonlySet<string>
@@ -211,6 +212,7 @@ export function snapshotPreHydrationDomState(
 
   const characterPanel = container.querySelector<HTMLElement>('[data-commission-view-panel="character"]')
   const initialArchivedVisible = characterPanel?.dataset.archivedVisibility === 'visible'
+  const initialAgeConfirmed = doc.documentElement.dataset.ageConfirmed === 'true'
 
   const initialLoadedPublicIds = new Set<string>()
   for (const wrapper of container.querySelectorAll<HTMLElement>('[data-commission-image][data-loaded]')) {
@@ -252,6 +254,7 @@ export function snapshotPreHydrationDomState(
     initialLocale,
     initialViewMode,
     initialArchivedVisible,
+    initialAgeConfirmed,
     initialLoadedPublicIds,
     initialDomRecordedInterestKeys,
     initialPendingInterestKeys,
@@ -515,6 +518,9 @@ export async function mountCommissionListHydration(
     ...(snapshot.initialArchivedVisible && !currentStore.archivedVisible
       ? { archivedVisible: true }
       : {}),
+    ...(currentStore.ageGateOpen !== !snapshot.initialAgeConfirmed
+      ? { ageGateOpen: !snapshot.initialAgeConfirmed }
+      : {}),
   }
   if (Object.keys(storePatch).length > 0) {
     store.patch(storePatch)
@@ -563,6 +569,7 @@ export async function mountCommissionListHydration(
             initialLocale: snapshot.initialLocale,
             initialViewMode: snapshot.initialViewMode,
             initialArchivedVisible: snapshot.initialArchivedVisible,
+            initialAgeConfirmed: snapshot.initialAgeConfirmed,
             initialLocaleMessages,
             initialLoadedPublicIds: snapshot.initialLoadedPublicIds,
             initialDomRecordedInterestKeys: snapshot.initialDomRecordedInterestKeys,

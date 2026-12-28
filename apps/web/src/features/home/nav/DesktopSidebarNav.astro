@@ -52,14 +52,10 @@ const sidebarControls = {
   controls={sidebarControls}
   emptySectionIds={emptySectionIds}
 />
-{/* Block pre-hydration view-switch/disclosure clicks while the age gate is open; otherwise preserve
-    `?q=` + scroll intent on view links and record one-shot disclosure intents before hydration. */}
+{/* Preserve `?q=` + scroll intent on pre-hydration view links and record one-shot disclosure
+    intents before hydration. */}
 <script is:inline>
 document.getElementById('home-controls')?.addEventListener('click', (event) => {
-  if (document.documentElement.dataset.ageGateOpen === 'true') {
-    event.preventDefault()
-    return
-  }
   const controlsRoot = event.currentTarget
   if (!(controlsRoot instanceof HTMLElement) || controlsRoot.dataset.sidebarNavReady === 'true')
     return
@@ -136,10 +132,6 @@ document.getElementById('home-controls')?.addEventListener('click', (event) => {
   }
 })
 document.getElementById('character-list')?.addEventListener('click', (event) => {
-  if (document.documentElement.dataset.ageGateOpen === 'true') {
-    event.preventDefault()
-    return
-  }
   const controlsRoot = document.getElementById('home-controls')
   if (controlsRoot?.dataset.sidebarNavReady === 'true')
     return

@@ -59,8 +59,6 @@ const mobileControls = {
 {/* Capture taps on the floating capsule menu slot before client:idle hydrates MobileNavCapsuleAndMenu. */}
 <script is:inline>
 document.querySelector('[data-mobile-hamburger="true"]')?.addEventListener('click', (event) => {
-  if (document.documentElement.dataset.ageGateOpen === 'true')
-    return
   const root = event.currentTarget
   if (!(root instanceof HTMLElement) || root.dataset.mobileHamburgerIslandReady === 'true')
     return

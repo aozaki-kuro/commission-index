@@ -19,8 +19,6 @@ const DEFAULT_TOP_GAP = 24
 export function openCommissionSearchPanel(detail: OpenCommissionSearchPanelDetail = {}) {
   if (typeof window === 'undefined' || typeof document === 'undefined')
     return false
-  if (document.documentElement.dataset.ageGateOpen === 'true')
-    return false
 
   const event = new CustomEvent<OpenCommissionSearchPanelDetail>(
     OPEN_COMMISSION_SEARCH_PANEL_EVENT,

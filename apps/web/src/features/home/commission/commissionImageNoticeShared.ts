@@ -26,6 +26,11 @@ export function buildNoticeFromContextMenu(event: MouseEvent, win: Window): Noti
   if (!(target instanceof Element))
     return null
 
+  // Suppress copyright notice while commission images remain locked behind the AgeGate veil.
+  const doc = target.ownerDocument
+  if (doc?.documentElement.dataset.ageConfirmed !== 'true')
+    return null
+
   const trigger = target.closest<HTMLElement>(IMAGE_CONTAINER_SELECTOR)
   if (!trigger)
     return null

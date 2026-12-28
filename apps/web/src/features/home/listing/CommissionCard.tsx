@@ -9,6 +9,8 @@ export interface CommissionCardProps {
   readonly entry: CommissionDisplayModel
   readonly sectionId: string
   readonly listingMessages: HomeLocaleMessages['listing']
+  readonly lockedPreviewAlt: string
+  readonly ageConfirmed: boolean
   readonly hidden?: boolean
   readonly priority?: boolean
   readonly eager?: boolean
@@ -20,6 +22,8 @@ function CommissionCardBase({
   entry,
   sectionId,
   listingMessages,
+  lockedPreviewAlt,
+  ageConfirmed,
   hidden = false,
   priority = false,
   eager = false,
@@ -61,6 +65,8 @@ function CommissionCardBase({
           image={entry.image}
           copyrightText={presentation.copyrightText}
           imageAlt={presentation.imageAlt}
+          lockedPreviewAlt={lockedPreviewAlt}
+          ageConfirmed={ageConfirmed}
           sourceImageNotFoundLabel={listingMessages.sourceImageNotFound}
           priority={priority}
           eager={eager}
@@ -73,6 +79,7 @@ function CommissionCardBase({
           links={entry.links}
           presentation={presentation}
           listingMessages={listingMessages}
+          ageConfirmed={ageConfirmed}
         />
       </div>
     </>

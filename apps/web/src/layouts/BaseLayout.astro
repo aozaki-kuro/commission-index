@@ -12,14 +12,9 @@ interface Props {
   description?: string
   canonicalPath?: string
   lang?: string
-  priorityImage?: {
-    src: string
-    srcSet?: string
-    sizes?: string
-  }
 }
 
-const { title, fullTitle, description = SiteMeta.description, canonicalPath = '/', lang = 'en', priorityImage }
+const { title, fullTitle, description = SiteMeta.description, canonicalPath = '/', lang = 'en' }
   = Astro.props as Props
 const pageTitle = fullTitle ?? (title
 ? `${title} | ${SiteMeta.site}`
@@ -35,21 +30,6 @@ const socialImageUrl = new URL(SiteMeta.socialImage, SiteMeta.canonicalUrl).toSt
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <slot name="head-start" />
-    {
-      priorityImage
-? (
-        <link
-          rel="preload"
-          as="image"
-          type="image/webp"
-          href={priorityImage.src}
-          imagesrcset={priorityImage.srcSet}
-          imagesizes={priorityImage.sizes}
-          fetchpriority="high"
-        />
-      )
-: null
-    }
     {/* Do not preload web fonts: `<link rel="preload" as="font">` triggers Chromium's FontPreloadManager
         render-blocking hold (120–170ms cold-start blank-screen hitch). Astro's <Font> emits metric-adjusted
         fallback @font-face rules with `font-display: swap` so cold starts paint immediately with ~0 CLS and

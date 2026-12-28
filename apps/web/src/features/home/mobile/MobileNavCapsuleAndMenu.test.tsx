@@ -7,7 +7,6 @@ import { MENU_TRANSITION_MS } from '@features/home/nav/hamburger/constants'
 import {
   getHomeUiState,
   homeUiStore,
-  setAgeGateOpen,
   setListHydrationStatus,
   setSearchOpen,
   setSearchProjection,
@@ -465,11 +464,8 @@ describe('mobileNavCapsuleAndMenu', () => {
     )
 
     const root = document.querySelector<HTMLElement>('[data-mobile-hamburger="true"]')!
-    const capsule = document.querySelector<HTMLElement>('[data-mobile-floating-capsule="true"]')!
     const toggle = document.querySelector<HTMLButtonElement>('[data-mobile-hamburger-toggle="true"]')!
     const keywordTrigger = document.querySelector<HTMLButtonElement>('[data-mobile-keyword-trigger="true"]')!
-    const closeButton = document.querySelector<HTMLButtonElement>('[data-mobile-hamburger-close="true"]')!
-    const inlineToggle = document.querySelector<HTMLButtonElement>('[data-mobile-hamburger-inline-toggle="true"]')!
     const searchAction = document.querySelector<HTMLButtonElement>('[data-mobile-hamburger-search-action="true"]')!
 
     // Keyword trigger delegates to openCommissionSearchPanel and marks defaultPrevented to avoid duplicate document fallback.
@@ -507,20 +503,6 @@ describe('mobileNavCapsuleAndMenu', () => {
     await act(async () => {
       vi.advanceTimersByTime(MENU_TRANSITION_MS)
     })
-
-    // Age gate opening disables all capsule/inline controls and hides the root.
-    await act(async () => {
-      setAgeGateOpen(true)
-      window.dispatchEvent(new CustomEvent(AGE_GATE_STATE_EVENT, {
-        detail: { open: true },
-      }))
-    })
-    expect(root.className).toContain('invisible')
-    expect(capsule.hasAttribute('inert')).toBe(true)
-    expect(toggle.disabled).toBe(true)
-    expect(keywordTrigger.disabled).toBe(true)
-    expect(closeButton.disabled).toBe(true)
-    expect(inlineToggle.disabled).toBe(true)
   })
 
   it('un-hides Dialog on Frame 0 before opening on Frame 2 and keeps opacity-0 through 220ms close fade', async () => {
@@ -874,5 +856,60 @@ describe('mobileNavCapsuleAndMenu', () => {
       vi.advanceTimersByTime(MENU_TRANSITION_MS)
     })
     expect(root.dataset.mobileHamburgerMounted).toBe('false')
+  })
+
+  it('marks the hidden bottom capsule inert while age gate is locked or closing, keeps menu close disc interactive, and restores focusability on handoff', async () => {
+    document.documentElement.dataset.ageGateOpen = 'true'
+    homeUiStore.setAgeGateOpen(true)
+
+    await dom.render(
+      <MobileNavCapsuleAndMenu
+        activeNavItems={ACTIVE_NAV_ITEMS}
+        archivedNavItems={ARCHIVED_NAV_ITEMS}
+        monthNavItems={MONTH_NAV_ITEMS}
+        controls={TEST_CONTROLS}
+        locale="en"
+        localeOptions={LOCALE_OPTIONS}
+        localeSwitcherLabel="Language"
+      />,
+    )
+
+    const capsule = document.querySelector<HTMLElement>('[data-mobile-floating-capsule="true"]')!
+    const closeButton = document.querySelector<HTMLButtonElement>('[data-mobile-hamburger-close="true"]')!
+    const inlineToggle = document.querySelector<HTMLButtonElement>('[data-mobile-hamburger-inline-toggle="true"]')!
+
+    // Locked state: hidden capsule is inert so keyboard Tab skips it.
+    expect(capsule.hasAttribute('inert')).toBe(true)
+
+    // Opening via masthead inline trigger keeps the centered close button interactive (not inert).
+    await act(async () => {
+      inlineToggle.click()
+    })
+    expect(capsule.hasAttribute('inert')).toBe(true)
+    expect(closeButton.hasAttribute('inert')).toBe(false)
+    await act(async () => {
+      closeButton.click()
+      vi.advanceTimersByTime(MENU_TRANSITION_MS)
+    })
+    expect(capsule.hasAttribute('inert')).toBe(true)
+
+    // During 150ms closing handoff, store.ageGateOpen flips false at t=0ms while capsule stays inert until AGE_GATE_STATE_EVENT { open: false }.
+    await act(async () => {
+      document.documentElement.dataset.ageGateOpen = 'false'
+      document.documentElement.dataset.ageGateClosing = 'true'
+      homeUiStore.setAgeGateOpen(false)
+    })
+    expect(capsule.hasAttribute('inert')).toBe(true)
+
+    // Once dock exit finishes and dispatches AGE_GATE_STATE_EVENT { open: false }, capsule becomes focusable again.
+    await act(async () => {
+      delete document.documentElement.dataset.ageGateClosing
+      window.dispatchEvent(
+        new CustomEvent(AGE_GATE_STATE_EVENT, {
+          detail: { open: false },
+        }),
+      )
+    })
+    expect(capsule.hasAttribute('inert')).toBe(false)
   })
 })

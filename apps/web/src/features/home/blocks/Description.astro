@@ -56,8 +56,6 @@ const introductionTitle = messages.description.introductionTitle
   {/* Capture taps before DOMContentLoaded mounts HomePageClient so the first tap on slow networks opens the menu. */}
   <script is:inline>
 document.querySelector('[data-mobile-hamburger-inline-toggle="true"]')?.addEventListener('click', (event) => {
-  if (document.documentElement.dataset.ageGateOpen === 'true')
-    return
   const button = event.currentTarget
   if (button instanceof HTMLElement && button.dataset.mobileHamburgerReady !== 'true')
     button.dataset.pendingOpen = 'true'

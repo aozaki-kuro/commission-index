@@ -7,6 +7,10 @@ import { fileURLToPath } from 'node:url'
 import { JSDOM } from 'jsdom'
 import { validateGeneratedFactSourceSnapshot } from '../data/generatedFactSource'
 import { DEFAULT_WEB_LOCALE, WEB_LOCALES } from '../src/config/locales'
+import {
+  decodeDeferredImageSrc,
+  decodeDeferredImageSrcSet,
+} from '../src/features/home/commission/commissionImageKey'
 
 const FORBIDDEN_MODULEPRELOAD_RE
   = /(?:^|\/)(?:vendor-react|vendor-ui|vendor-search|homelocale|mountcommissionlisthydration)(?:[.\-_]|$)/i
@@ -149,34 +153,60 @@ async function main() {
     for (const img of document.querySelectorAll('img')) {
       collectImage(img.getAttribute('src'))
       parseSrcSet(img.getAttribute('srcset')).forEach(collectImage)
+      const deferredSrcKey = img.getAttribute('data-img-k')?.trim()
+      if (deferredSrcKey) {
+        if (/\/|\.webp\b|https?:/i.test(deferredSrcKey))
+          fail('DEFERRED_IMG_KEY_LEAK', route, `Deferred image key looks like a raw URL/extension: ${deferredSrcKey}`)
+        collectImage(decodeDeferredImageSrc(deferredSrcKey))
+      }
+      const deferredSrcSetKey = img.getAttribute('data-img-s')?.trim()
+      if (deferredSrcSetKey) {
+        if (/\/|\.webp\b|https?:/i.test(deferredSrcSetKey))
+          fail('DEFERRED_IMG_SRCSET_LEAK', route, `Deferred image srcset key looks like a raw URL/extension: ${deferredSrcSetKey}`)
+        parseSrcSet(decodeDeferredImageSrcSet(deferredSrcSetKey)).forEach(collectImage)
+      }
     }
     for (const src of document.querySelectorAll('source'))
       parseSrcSet(src.getAttribute('srcset')).forEach(collectImage)
 
-    const commissionImgs = document.querySelectorAll('[data-commission-image] img')
+    const commissionImgs = Array.from(document.querySelectorAll('[data-commission-image] img'))
     const priorityImgs = Array.from(document.querySelectorAll('img')).filter(i => i.getAttribute('fetchpriority')?.toLowerCase() === 'high')
     const imgPreloads = Array.from(document.querySelectorAll('link')).filter(l => hasRel(l, 'preload') && l.getAttribute('as')?.toLowerCase() === 'image')
-    for (const p of imgPreloads) {
-      collectImage(p.getAttribute('href'))
-      parseSrcSet(p.getAttribute('imagesrcset')).forEach(collectImage)
+
+    // Default-locked SSR invariant: unconfirmed static HTML must never emit raw `<img src>` /
+    // `<img srcset>` on commission plates or unconditional `<link rel="preload" as="image">` tags.
+    for (const img of commissionImgs) {
+      if (img.hasAttribute('src') || img.hasAttribute('srcset')) {
+        fail('DEFAULT_LOCKED_IMG_LEAK', route, 'Commission <img> in static SSR HTML must omit raw src/srcset until confirmed')
+        break
+      }
+      if (!img.getAttribute('data-img-k')?.trim()) {
+        fail('DEFERRED_IMG_KEY_MISSING', route, 'Commission <img> in static SSR HTML missing data-img-k')
+        break
+      }
+    }
+    if (imgPreloads.length > 0) {
+      fail('UNCONDITIONAL_IMG_PRELOAD', route, `Expected 0 static <link rel="preload" as="image"> in default-locked SSR HTML, found ${imgPreloads.length}`)
     }
 
     if (commissionImgs.length > 0) {
-      if (priorityImgs.length !== 1 || imgPreloads.length !== 1) {
-        fail('LCP_PRELOAD_COUNT', route, `Expected 1 priority img and 1 image preload, found ${priorityImgs.length} and ${imgPreloads.length}`)
+      if (priorityImgs.length !== 1) {
+        fail('LCP_PRIORITY_COUNT', route, `Expected 1 priority img, found ${priorityImgs.length}`)
       }
       else {
-        const [img, preload] = [priorityImgs[0]!, imgPreloads[0]!]
-        if (!document.head.contains(preload) || preload.getAttribute('fetchpriority')?.toLowerCase() !== 'high')
-          fail('LCP_PRELOAD_ATTR', route, 'Image preload must be in <head> with fetchpriority="high"')
+        const img = priorityImgs[0]!
         if (img.getAttribute('loading')?.toLowerCase() === 'lazy')
           fail('LCP_IMG_LAZY', route, 'Priority image must not be loading="lazy"')
-        if ((preload.getAttribute('href')?.trim() ?? '') !== (img.getAttribute('src')?.trim() ?? '') || normWs(preload.getAttribute('imagesrcset')) !== normWs(img.getAttribute('srcset')) || normWs(preload.getAttribute('imagesizes')) !== normWs(img.getAttribute('sizes')))
-          fail('LCP_PRELOAD_MISMATCH', route, 'Image preload href/imagesrcset/imagesizes does not match priority <img>')
+        const headScripts = Array.from(document.head.querySelectorAll('script')).map(s => s.textContent ?? '').join('\n')
+        const imgKey = img.getAttribute('data-img-k')?.trim() ?? ''
+        const imgSrcSetKey = img.getAttribute('data-img-s')?.trim() ?? ''
+        const imgSizes = normWs(img.getAttribute('sizes'))
+        if (!imgKey || !headScripts.includes(imgKey) || (imgSrcSetKey && !headScripts.includes(imgSrcSetKey)) || (imgSizes && !headScripts.includes(imgSizes)))
+          fail('LCP_PRELOAD_SCRIPT_MISMATCH', route, 'head-start dynamic preload script keys/sizes do not match priority <img>')
       }
     }
-    else if (priorityImgs.length > 0 || imgPreloads.length > 0) {
-      fail('LCP_PRELOAD_UNEXPECTED', route, 'Found priority img or image preload with 0 commission images')
+    else if (priorityImgs.length > 0) {
+      fail('LCP_PRELOAD_UNEXPECTED', route, 'Found priority img with 0 commission images')
     }
 
     for (const link of document.querySelectorAll('link')) {
