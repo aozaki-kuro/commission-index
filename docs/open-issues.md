@@ -29,6 +29,6 @@
 
 ## 已关闭的决定（防误回退）
 
-- **未来日期规则**：一律拒绝未来日期，按 UTC+14 比较（见 `apps/admin-worker/AGENTS.md`）。`PATCH /commissions/:id` 是整行替换且同样校验日期；编辑表单的日期字段只在输入、选择或失焦时做同一校验，预填值不预先提示。
-- **branch protection**：master 由 ruleset `protect-master` 保护（必须经 PR、必需检查 `Validate & Build`），设置与核验命令见 `.github/AGENTS.md`。
+- **未来日期规则**：一律拒绝未来日期，按 UTC+14 比较（见 `docs/admin-worker-reference.md`）。`PATCH /commissions/:id` 是整行替换且同样校验日期；编辑表单的日期字段只在输入、选择或失焦时做同一校验，预填值不预先提示。
+- **branch protection**：master 由 ruleset `protect-master` 保护（必须经 PR、必需检查 `Validate & Build`），设置与核验命令见 `docs/ci-deploy-reference.md`。
 - **已核实非缺陷**：D1 `batch()` 是事务（失败整体回滚）；`fuse.js` 按需加载（`vendor-search` 分块）是有意设计；`/admin` 与 `/api/admin/*` 的 404 由 `assets.not_found_handling = "404-page"` 保证；作者别名大小写敏感是有意契约。

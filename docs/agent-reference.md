@@ -53,7 +53,7 @@ On-demand technical reference split out from root `AGENTS.md` so always-on promp
 - Call repo-local `node_modules/.bin/wrangler`; extra runner wrappers have broken `d1 execute --command` argument parsing in Cloudflare Builds.
 - 发布只导出一次，将 `meta.revision` 传入 `WEB_BUILD_CACHE_TOKEN`，并设置 `FACT_SOURCE_USE_EXISTING_SNAPSHOT=1`；后续 export 依赖仅校验两份 revision 和本地图片 hash，不再访问远端。
 - 不预先 `build:web`；Wrangler custom build 是正式构建入口。工作流允许显式导出和 Astro check，二者必须绑定上述固定快照。
-- The public deployment is static-only: `/admin` and `/api/admin/*` must return 404 in production (post-deploy check in `apps/web/AGENTS.md`).
+- The public deployment is static-only: `/admin` and `/api/admin/*` must return 404 in production (post-deploy check in `docs/web-architecture.md`).
 
 ## Images
 
