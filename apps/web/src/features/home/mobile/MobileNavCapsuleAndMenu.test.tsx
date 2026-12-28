@@ -119,24 +119,31 @@ describe('mobileNavCapsuleAndMenu', () => {
     document.documentElement.className = ''
   })
 
-  it('renders SSR capsule shell with preserved data-* hooks and zero eager portal', () => {
-    const html = renderToStaticMarkup(
-      <MobileNavCapsuleAndMenu
-        activeNavItems={ACTIVE_NAV_ITEMS}
-        archivedNavItems={ARCHIVED_NAV_ITEMS}
-        monthNavItems={MONTH_NAV_ITEMS}
-        controls={TEST_CONTROLS}
-        locale="en"
-        localeOptions={LOCALE_OPTIONS}
-        localeSwitcherLabel="Language"
-      />,
-    )
+  it('renders SSR capsule shell with preserved data-* hooks, default-locked inert, and zero eager portal', () => {
+    vi.stubGlobal('document', undefined)
+    let html = ''
+    try {
+      html = renderToStaticMarkup(
+        <MobileNavCapsuleAndMenu
+          activeNavItems={ACTIVE_NAV_ITEMS}
+          archivedNavItems={ARCHIVED_NAV_ITEMS}
+          monthNavItems={MONTH_NAV_ITEMS}
+          controls={TEST_CONTROLS}
+          locale="en"
+          localeOptions={LOCALE_OPTIONS}
+          localeSwitcherLabel="Language"
+        />,
+      )
+    }
+    finally {
+      vi.unstubAllGlobals()
+    }
 
     expect(html).toContain('data-mobile-hamburger="true"')
     expect(html).toContain('data-mobile-hamburger-island="true"')
     expect(html).toContain('data-mobile-hamburger-toggle-wrap="true"')
     expect(html).toContain('data-mobile-floating-shell="true"')
-    expect(html).toContain('data-mobile-floating-capsule="true"')
+    expect(html).toMatch(/data-mobile-floating-capsule="true"[^>]*\binert(?:=""|(?=\s|>))/)
     expect(html).toContain('data-mobile-keyword-trigger="true"')
     expect(html).toContain('data-mobile-capsule-divider="true"')
     expect(html).toContain('data-mobile-hamburger-toggle="true"')

@@ -27,8 +27,8 @@ const AGE_CONFIRM_EVENT = 'age-confirm-changed'
 const BAR_ANCHOR_SELECTOR = '[data-age-gate-bar-anchor="true"]'
 const BAR_SELECTOR = '[data-age-gate-bar="true"]'
 const DOCK_EXIT_DURATION_MS = 150
-const NUDGE_DURATION_MS = 280
-const REDUCED_MOTION_NUDGE_MS = 600
+// Covers the 60ms-delayed 520ms CTA focus halo (580ms total) and the 600ms reduced-motion ring.
+const NUDGE_DURATION_MS = 600
 
 function checkIsConfirmed(win: Window): boolean {
   const memoryFlags = win as unknown as Record<string, unknown>
@@ -87,9 +87,17 @@ export function mountAgeGateController(
     }
   }
 
+  const syncPreHydrationCapsuleInert = (locked: boolean) => {
+    const hamburger = doc.querySelector<HTMLElement>('[data-mobile-hamburger="true"]')
+    if (!hamburger || hamburger.dataset.mobileHamburgerIslandReady === 'true')
+      return
+    hamburger.querySelector<HTMLElement>('[data-mobile-floating-capsule="true"]')?.toggleAttribute('inert', locked)
+  }
+
   const publishOpenState = (open: boolean) => {
     doc.documentElement.dataset.ageGateOpen = open ? 'true' : 'false'
     homeUiStore.setAgeGateOpen(open)
+    syncPreHydrationCapsuleInert(open)
     if (lastPublishedOpen === open)
       return
     lastPublishedOpen = open
@@ -194,9 +202,7 @@ export function mountAgeGateController(
     nudgeTimerId = win.setTimeout(() => {
       nudgeTimerId = null
       delete bar.dataset.nudge
-    }, prefersReducedMotion(win)
-      ? REDUCED_MOTION_NUDGE_MS
-      : NUDGE_DURATION_MS)
+    }, NUDGE_DURATION_MS)
   }
 
   const onStorage = (event: StorageEvent) => {

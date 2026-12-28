@@ -38,6 +38,9 @@ function mountNonModalDockDom() {
         <button type="button" data-age-gate-confirm="">I’m 18 or older</button>
       </div>
     </div>
+    <div data-mobile-hamburger="true">
+      <div data-mobile-floating-capsule="true" inert=""></div>
+    </div>
     <div id="${COMMISSION_LIST_ROOT_ID}">
       <div data-commission-entry="true" data-commission-public-id="pub-1">
         <div data-commission-image="true">
@@ -130,12 +133,16 @@ describe('ageGate decision and bottom floating dock controller', () => {
     expect(link.getAttribute('href')).toBeNull()
     expect(trackRybbitEvent).toHaveBeenCalledWith('age_gate', { action: 'shown' })
 
-    // Clicking a frosted plate pulses the dock and focuses Confirm without bypassing confirmation.
+    // Clicking a frosted plate pulses the dock + CTA halo (580ms) and focuses Confirm without unlocking.
+    const preHydrationCapsule = document.querySelector<HTMLElement>('[data-mobile-floating-capsule="true"]')!
+    expect(preHydrationCapsule.hasAttribute('inert')).toBe(true)
     veil.click()
     expect(bar.dataset.nudge).toBe('true')
     expect(document.activeElement).toBe(confirmBtn)
     expect(isAgeGateOpen(document)).toBe(true)
-    vi.advanceTimersByTime(290)
+    vi.advanceTimersByTime(300)
+    expect(bar.dataset.nudge).toBe('true')
+    vi.advanceTimersByTime(310)
     expect(bar.dataset.nudge).toBeUndefined()
 
     // At t = 0ms: confirms immediately, promotes images & links, starts 150ms dock exit (`data-age-gate-closing`),
@@ -156,16 +163,18 @@ describe('ageGate decision and bottom floating dock controller', () => {
     expect(trackRybbitEvent).toHaveBeenCalledTimes(2)
     expect(trackRybbitEvent).toHaveBeenNthCalledWith(2, 'age_gate', { action: 'confirmed' })
 
-    // At t = 150ms: dock exit settles and dispatches `open: false` for mobile capsule handoff.
+    // At t = 150ms: dock exit settles, dispatches `open: false`, and clears pre-hydration capsule `inert`.
     vi.advanceTimersByTime(150)
     expect(document.documentElement.dataset[AGE_GATE_CLOSING_ATTR]).toBeUndefined()
+    expect(preHydrationCapsule.hasAttribute('inert')).toBe(false)
     expect(events).toEqual([true, false])
 
-    // Cross-tab storage clear re-locks and demotes unhydrated images & external links.
+    // Cross-tab storage clear re-locks, demotes unhydrated images/links, and restores pre-hydration capsule `inert`.
     localStorage.removeItem(CONFIRMED_AGE_KEY)
     window.dispatchEvent(new StorageEvent('storage', { key: CONFIRMED_AGE_KEY }))
     expect(isAgeGateOpen(document)).toBe(true)
     expect(homeUiStore.getSnapshot().ageGateOpen).toBe(true)
+    expect(preHydrationCapsule.hasAttribute('inert')).toBe(true)
     expect(img.getAttribute('src')).toBeNull()
     expect(img.getAttribute('alt')).toBe('Age-restricted preview')
     expect(link.getAttribute('href')).toBeNull()
