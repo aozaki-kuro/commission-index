@@ -1,6 +1,5 @@
 import { HAMBURGER_MENU_MOUNTED_CHANGE_EVENT, HAMBURGER_MENU_OPEN_CHANGE_EVENT } from '@features/home/events'
-import { getHomeUiState } from '@features/home/store/homeUiStoreCore'
-import { isAgeGateOpen } from '@features/home/warning/ageGate'
+import { AGE_GATE_STATE_EVENT } from '@features/home/warning/ageGate'
 
 const HAMBURGER_SELECTOR = '[data-mobile-hamburger="true"]'
 const SEARCH_BROWSE_TRIGGER_SELECTOR = '#search-browse-trigger'
@@ -106,7 +105,7 @@ export function mountFloatingButtonsAutoHide({
     // keyboard-originated focus may pin; otherwise one toggle tap would disable auto-hide for good.
     if (activeEl && hamburger.contains(activeEl) && activeEl.matches(':focus-visible'))
       return true
-    return isAgeGateOpen(doc) || getHomeUiState().ageGateOpen
+    return false
   }
 
   const update = () => {
@@ -119,7 +118,7 @@ export function mountFloatingButtonsAutoHide({
     lastY = y
 
     const atBottom = y + win.innerHeight >= doc.documentElement.scrollHeight - BOTTOM_TOLERANCE_PX
-    if (y <= ALWAYS_SHOWN_TOP_PX || atBottom || isPinnedVisible()) {
+    if (y <= ALWAYS_SHOWN_TOP_PX || atBottom || isPinnedVisible() || doc.documentElement.dataset.ageGateOpen === 'true') {
       showNow()
       return
     }
@@ -151,6 +150,15 @@ export function mountFloatingButtonsAutoHide({
     syncSearchVisible()
   }
 
+  // When the bottom AgeGate dock finishes its 150ms exit mid-page, clear any stale
+  // `data-floating-hidden` accumulated from earlier downward scrolling so the capsule rises cleanly.
+  const onAgeGateStateChange = (event: Event) => {
+    const detail = (event as CustomEvent<{ open?: boolean } | undefined>).detail
+    if (detail?.open === false) {
+      showNow()
+    }
+  }
+
   const attachMobile = () => {
     if (active)
       return
@@ -169,6 +177,7 @@ export function mountFloatingButtonsAutoHide({
     win.addEventListener('resize', onResize, { passive: true })
     win.addEventListener(HAMBURGER_MENU_MOUNTED_CHANGE_EVENT, showNow)
     win.addEventListener(HAMBURGER_MENU_OPEN_CHANGE_EVENT, showNow)
+    win.addEventListener(AGE_GATE_STATE_EVENT, onAgeGateStateChange)
     hamburger.addEventListener('focusin', showNow)
     hamburger.addEventListener('focusout', onRootFocusOut)
   }
@@ -183,6 +192,7 @@ export function mountFloatingButtonsAutoHide({
     win.removeEventListener('resize', onResize)
     win.removeEventListener(HAMBURGER_MENU_MOUNTED_CHANGE_EVENT, showNow)
     win.removeEventListener(HAMBURGER_MENU_OPEN_CHANGE_EVENT, showNow)
+    win.removeEventListener(AGE_GATE_STATE_EVENT, onAgeGateStateChange)
     hamburger.removeEventListener('focusin', showNow)
     hamburger.removeEventListener('focusout', onRootFocusOut)
     if (rafId !== null)

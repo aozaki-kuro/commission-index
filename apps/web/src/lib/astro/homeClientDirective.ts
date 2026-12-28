@@ -1,8 +1,7 @@
 import type { ClientDirective } from 'astro'
 
 export type HomeClientDirectiveTarget
-  = | 'age-gate'
-    | 'desktop-sidebar'
+  = | 'desktop-sidebar'
     | 'mobile-menu'
     | 'mobile-tabs'
     | 'search'
@@ -18,12 +17,6 @@ const LCP_READY_TIMEOUT_MS = 4500
 const IDLE_SLICE_TIMEOUT_MS = 1200
 const IDLE_FALLBACK_DELAY_MS = 80
 const SCROLL_IDLE_DEBOUNCE_MS = 140
-const AGE_GATE_STORAGE_KEY = 'hasConfirmedAge'
-const AGE_GATE_MEMORY_FLAG = '__ageConfirmedInMemory'
-const AGE_GATE_STATE_EVENT = 'age-gate-state-change'
-const AGE_GATE_PANEL_SELECTOR = '[data-age-gate-panel]'
-const AGE_GATE_CONFIRM_DURATION_MS = 30 * 24 * 60 * 60 * 1000
-const LIGHTHOUSE_UA_TOKEN = 'lighthouse'
 const OPEN_SEARCH_PANEL_EVENT = 'commission:open-search-panel'
 const ARCHIVED_STATE_CHANGE_EVENT = 'home:archived-state-change'
 const VIEW_MODE_CHANGE_EVENT = 'commission-view-mode-change'
@@ -111,7 +104,8 @@ function waitForFirstScreenReady(): Promise<void> {
       if (settled)
         return
       const priorityImg = document.querySelector<HTMLImageElement>('img[fetchpriority="high"]')
-      if (!priorityImg) {
+      const hasPromotedSrc = Boolean(priorityImg && (priorityImg.currentSrc || priorityImg.getAttribute('src')))
+      if (!priorityImg || !hasPromotedSrc) {
         if (document.readyState === 'complete') {
           finish()
         }
@@ -192,26 +186,6 @@ function isEditableTarget(target: EventTarget | null): boolean {
   )
 }
 
-function isAgeConfirmationCurrentlyValid(): boolean {
-  const winRecord = window as unknown as Record<string, unknown>
-  if (winRecord[AGE_GATE_MEMORY_FLAG] === true)
-    return true
-  if (navigator.userAgent.toLowerCase().includes(LIGHTHOUSE_UA_TOKEN))
-    return true
-  try {
-    const confirmedAt = Number(window.localStorage.getItem(AGE_GATE_STORAGE_KEY))
-    return Boolean(confirmedAt && Date.now() - confirmedAt < AGE_GATE_CONFIRM_DURATION_MS)
-  }
-  catch {
-    return false
-  }
-}
-
-function isAgeGateCurrentlyOpen(): boolean {
-  const ds = document.documentElement.dataset
-  return ds.ageGateInitial === 'open' || ds.ageGateOpen === 'true'
-}
-
 function bindMediaGate(query: string, onActive: () => void): void {
   const mql = window.matchMedia(query)
   if (mql.matches) {
@@ -275,59 +249,9 @@ const homeClientDirective: ClientDirective = (load, options, el) => {
     })
   }
 
-  if (target === 'age-gate') {
-    const isInitialOpen = document.documentElement.dataset.ageGateInitial === 'open'
-
-    // Cross-tab reset (e.g. another tab cleared localStorage) still wakes the dialog on demand.
-    addListener(window, 'storage', (event) => {
-      const storageEvent = event as StorageEvent
-      if (storageEvent.key === null || storageEvent.key === AGE_GATE_STORAGE_KEY) {
-        hydrateOnce()
-      }
-    })
-
-    // Close the window between <head> inline read and storage listener registration: if another tab
-    // cleared or expired confirmation in that gap, hydrate immediately instead of staying closed.
-    if (!isInitialOpen) {
-      if (!isAgeConfirmationCurrentlyValid()) {
-        hydrateOnce()
-      }
-      return
-    }
-
-    // Frame-0 static shield owns instant first paint while Base UI AgeGateDialog adopts before
-    // Confirm is clicked (pointerover / focusin / Tab / post-LCP idle) to drive data-ending-style.
-    const onTabKeyDown = (event: Event) => {
-      if ((event as KeyboardEvent).key !== 'Tab')
-        return
-      if (!isAgeGateCurrentlyOpen()) {
-        document.removeEventListener('keydown', onTabKeyDown, true)
-        return
-      }
-      hydrateOnce()
-    }
-    const onAgeGateInteraction = (event: Event) => {
-      if (!isAgeGateCurrentlyOpen()) {
-        document.removeEventListener('pointerover', onAgeGateInteraction, true)
-        document.removeEventListener('focusin', onAgeGateInteraction, true)
-        return
-      }
-      if (event.target instanceof Element && event.target.closest(AGE_GATE_PANEL_SELECTOR)) {
-        hydrateOnce()
-      }
-    }
-    addListener(document, 'keydown', onTabKeyDown, true)
-    addListener(document, 'pointerover', onAgeGateInteraction, true)
-    addListener(document, 'focusin', onAgeGateInteraction, true)
-
-    scheduleAfterFirstScreen(isAgeGateCurrentlyOpen)
-    return
-  }
-
   const bindUserScrollWake = () => {
     let scrollIdleTimer: number | null = null
     let waitingForIdleCommit = false
-    let pendingScrollAfterAgeGate = false
     let lastScrollAt = 0
 
     const clearScrollIdleTimer = () => {
@@ -347,10 +271,6 @@ const homeClientDirective: ClientDirective = (load, options, el) => {
     function commitScrollHydration() {
       if (hydrated || waitingForIdleCommit)
         return
-      if (isAgeGateCurrentlyOpen()) {
-        pendingScrollAfterAgeGate = true
-        return
-      }
       if (lastScrollAt > 0) {
         const elapsed = Date.now() - lastScrollAt
         if (elapsed < SCROLL_IDLE_DEBOUNCE_MS) {
@@ -368,11 +288,6 @@ const homeClientDirective: ClientDirective = (load, options, el) => {
         enqueueStaggeredIdle(() => {
           if (hydrated)
             return
-          if (isAgeGateCurrentlyOpen()) {
-            waitingForIdleCommit = false
-            pendingScrollAfterAgeGate = true
-            return
-          }
           if (lastScrollAt > 0) {
             const quietMs = Date.now() - lastScrollAt
             if (quietMs < SCROLL_IDLE_DEBOUNCE_MS) {
@@ -392,10 +307,6 @@ const homeClientDirective: ClientDirective = (load, options, el) => {
       if (document.readyState === 'loading' || hydrated)
         return
       lastScrollAt = Date.now()
-      if (isAgeGateCurrentlyOpen()) {
-        pendingScrollAfterAgeGate = true
-        return
-      }
       // Prefetch module bytes immediately during scroll with zero DOM work, then defer hydrateRoot
       // until scroll goes idle so active wheel/touch scrolling stays jank-free.
       void preloadOnce()
@@ -406,40 +317,19 @@ const homeClientDirective: ClientDirective = (load, options, el) => {
       if (document.readyState === 'loading' || hydrated)
         return
       lastScrollAt = Date.now()
-      if (isAgeGateCurrentlyOpen()) {
-        pendingScrollAfterAgeGate = true
-        return
-      }
       // Chromium fires `scrollend` between discrete programmatic `window.scrollBy` steps, so reset
       // the quiet timer instead of committing hydration mid-scroll.
       scheduleScrollIdleCommit()
     }
 
-    function onGateStateChange(event: Event) {
-      if (hydrated || waitingForIdleCommit)
-        return
-      const detail = (event as CustomEvent<{ open?: boolean } | undefined>).detail
-      if (detail?.open === true || isAgeGateCurrentlyOpen())
-        return
-      if (pendingScrollAfterAgeGate || window.scrollY > 0) {
-        pendingScrollAfterAgeGate = false
-        commitScrollHydration()
-      }
-    }
-
     addListener(window, 'scroll', onScroll, { passive: true })
     addListener(window, 'scrollend', onScrollEnd, { passive: true })
-    addListener(window, AGE_GATE_STATE_EVENT, onGateStateChange)
     cleanups.push(clearScrollIdleTimer)
 
     const checkDeepScroll = () => {
       if (hydrated || waitingForIdleCommit)
         return
       if (window.scrollY > 0) {
-        if (isAgeGateCurrentlyOpen()) {
-          pendingScrollAfterAgeGate = true
-          return
-        }
         commitScrollHydration()
       }
     }

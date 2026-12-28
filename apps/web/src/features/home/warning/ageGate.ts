@@ -1,5 +1,5 @@
-// Single definition shared by the module script (ageGateMount.ts / HomeClientScript.astro) and the pre-paint inline
-// script in HomePage.astro (passed through define:vars), so the two decisions cannot drift apart.
+// Single definition shared by the client module (`ageGateMount.ts`) and the pre-paint inline
+// script in `HomePage.astro` (passed through `define:vars`), so both checks stay identical.
 export const CONFIRMED_AGE_KEY = 'hasConfirmedAge'
 // `window` property set when a confirmation could not be persisted. `window` survives in-place
 // language switches and resets on a full reload, which is the lifetime we want.
@@ -7,15 +7,19 @@ export const CONFIRMED_IN_MEMORY_FLAG = '__ageConfirmedInMemory'
 export const AGE_CONFIRM_DURATION = 30 * 24 * 60 * 60 * 1000
 export const LIGHTHOUSE_USER_AGENT_TOKEN = 'lighthouse'
 export const AGE_GATE_STATE_EVENT = 'age-gate-state-change'
-export const AGE_GATE_SHIELD_HANDOFF_EVENT = 'age-gate-shield-handoff'
 export const AGE_GATE_SHOWN_TRACKED_ATTR = 'ageGateShownTracked'
-export const AGE_GATE_ADOPTED_ATTR = 'ageGateAdopted'
-const AGE_GATE_ROOT_SELECTOR = '[data-age-gate-root]'
+export const AGE_CONFIRMED_ATTR = 'ageConfirmed'
+export const AGE_CONFIRMED_INITIAL_ATTR = 'ageConfirmedInitial'
+export const AGE_GATE_CLOSING_ATTR = 'ageGateClosing'
+export const AGE_GATE_EARLY_CONFIRMED_ATTR = 'ageGateEarlyConfirmed'
+export const AGE_GATE_BOUND_ATTR = 'ageGateBound'
 
+/**
+ * Default-locked polarity: returns `true` whenever `html[data-age-confirmed="true"]` is absent,
+ * so uninitialized, no-JS, and revoked states all fail closed.
+ */
 export function isAgeGateOpen(doc: Document = document): boolean {
-  if (doc.documentElement.dataset.ageGateOpen === 'true')
-    return true
-  return doc.querySelector<HTMLElement>(AGE_GATE_ROOT_SELECTOR)?.dataset.state === 'open'
+  return doc.documentElement.dataset[AGE_CONFIRMED_ATTR] !== 'true'
 }
 
 interface AgeGateDecisionInput {
@@ -27,8 +31,8 @@ interface AgeGateDecisionInput {
   confirmedInMemory?: boolean
 }
 
-// Unreadable storage (`undefined`) fails closed: the gate shows unless confirmed in memory. The pre-paint
-// script in HomePage.astro cannot import this, so keep its logic equivalent.
+// Unreadable storage (`undefined`) fails closed: the gate stays locked unless confirmed in memory.
+// The `head-start` inline script in `HomePage.astro` mirrors this exact decision.
 export function hasValidAgeConfirmation({ userAgent, storedValue, now, confirmedInMemory = false }: AgeGateDecisionInput): boolean {
   if (confirmedInMemory || userAgent.toLowerCase().includes(LIGHTHOUSE_USER_AGENT_TOKEN))
     return true
@@ -37,7 +41,7 @@ export function hasValidAgeConfirmation({ userAgent, storedValue, now, confirmed
 }
 
 // Reading `window.localStorage` itself throws when storage is blocked, hence the accessor.
-/** `undefined` = storage unreadable; `null` = nothing stored. Both open the gate unless confirmed in memory. */
+/** `undefined` = storage unreadable; `null` = nothing stored. Both keep the gate locked. */
 export function readStoredAgeConfirmation(storage: () => Storage): string | null | undefined {
   try {
     return storage().getItem(CONFIRMED_AGE_KEY)

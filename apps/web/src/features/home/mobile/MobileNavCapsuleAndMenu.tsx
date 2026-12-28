@@ -27,7 +27,6 @@ import {
   trackHomeNavUsed,
 } from '@features/home/nav/homeNavClick'
 import {
-  setAgeGateOpen,
   setArchivedVisible,
   setHomeViewMode,
   setMobileMenuOpen,
@@ -37,7 +36,7 @@ import {
   useHomeUiState,
   useIsHydrated,
 } from '@features/home/store/homeUiStore'
-import { AGE_GATE_STATE_EVENT, isAgeGateOpen } from '@features/home/warning/ageGate'
+import { AGE_GATE_STATE_EVENT } from '@features/home/warning/ageGate'
 import { trackRybbitEvent } from '@lib/analytics/track'
 import { injectLazyStyleOnce } from '@lib/dom/injectLazyStyle'
 import { getHashTarget, isUnmodifiedPrimaryClick, scrollToHashTargetFromHrefWithoutHash } from '@lib/navigation/hashAnchor'
@@ -128,6 +127,11 @@ function dispatchWindowEvent(name: string, detail: Record<string, unknown>) {
   window.dispatchEvent(new CustomEvent(name, { detail }))
 }
 
+function isAgeGateSuppressingCapsule(doc: Document): boolean {
+  const ds = doc.documentElement.dataset
+  return ds.ageGateOpen === 'true' || ds.ageGateClosing === 'true'
+}
+
 export function MobileNavCapsuleAndMenu({
   activeNavItems,
   archivedNavItems,
@@ -142,8 +146,8 @@ export function MobileNavCapsuleAndMenu({
 }: MobileNavCapsuleAndMenuProps) {
   const isClient = useIsHydrated()
   const storeViewMode = useHomeUiState(state => state.viewMode)
-  const ageGateOpen = useHomeUiState(state => state.ageGateOpen)
   const searchOpen = useHomeUiState(state => state.searchOpen)
+  const storeAgeGateOpen = useHomeUiState(state => state.ageGateOpen)
   const storeMobileMenuOpen = useHomeUiState(state => state.mobileMenuOpen)
   const storeLocale = useHomeUiState(state => state.locale)
   const storeMessages = useHomeUiState(state => state.localeMessages)
@@ -168,6 +172,7 @@ export function MobileNavCapsuleAndMenu({
   const [mounted, setMounted] = useState(false)
   const [open, setOpen] = useState(false)
   const [floatingSearchVisible, setFloatingSearchVisible] = useState(true)
+  const [ageGateSuppressingCapsule, setAgeGateSuppressingCapsule] = useState<boolean | null>(null)
   const [panelNode, setPanelNode] = useState<HTMLDivElement | null>(null)
   const [expandedSection, setExpandedSection] = useState<CharacterSectionKey | null>('active')
   const [closingSection, setClosingSection] = useState<CharacterSectionKey | null>(null)
@@ -182,7 +187,6 @@ export function MobileNavCapsuleAndMenu({
 
   const openRef = useRef(false)
   const mountedRef = useRef(false)
-  const ageGateOpenRef = useRef(false)
   const expandedSectionRef = useRef<CharacterSectionKey | null>('active')
   const closeTimerRef = useRef<number | null>(null)
   const openRafIdsRef = useRef<number[]>([])
@@ -269,14 +273,14 @@ export function MobileNavCapsuleAndMenu({
     openRafIdsRef.current = []
   }, [])
 
-  const syncInlineToggleDom = useCallback((nextOpen: boolean, nextAgeGateOpen: boolean) => {
+  const syncInlineToggleDom = useCallback((nextOpen: boolean) => {
     if (typeof document === 'undefined')
       return
     const inlineToggle = document.querySelector<HTMLButtonElement>(INLINE_TOGGLE_SELECTOR)
     if (!inlineToggle)
       return
-    inlineToggle.disabled = nextAgeGateOpen
-    inlineToggle.setAttribute('aria-hidden', String(nextAgeGateOpen))
+    inlineToggle.disabled = false
+    inlineToggle.setAttribute('aria-hidden', 'false')
     inlineToggle.setAttribute('aria-expanded', String(nextOpen))
     inlineToggle.setAttribute(
       'aria-label',
@@ -312,9 +316,16 @@ export function MobileNavCapsuleAndMenu({
     }
     setOpen(nextOpen)
     setMobileMenuOpen(nextOpen)
-    if (typeof document !== 'undefined')
+    if (typeof document !== 'undefined') {
       setHtmlScrollLocked(document, nextOpen)
-    syncInlineToggleDom(nextOpen, ageGateOpenRef.current)
+      if (nextOpen) {
+        document.documentElement.dataset.mobileMenuOpen = 'true'
+      }
+      else {
+        delete document.documentElement.dataset.mobileMenuOpen
+      }
+    }
+    syncInlineToggleDom(nextOpen)
     if (changed)
       dispatchWindowEvent(HAMBURGER_MENU_OPEN_CHANGE_EVENT, { open: nextOpen })
   }, [syncInlineToggleDom])
@@ -415,7 +426,7 @@ export function MobileNavCapsuleAndMenu({
   ])
 
   const openMenu = useCallback((opener?: HTMLButtonElement | null) => {
-    if (ageGateOpenRef.current || typeof window === 'undefined')
+    if (typeof window === 'undefined')
       return
     if (opener)
       lastOpenerRef.current = opener
@@ -445,8 +456,6 @@ export function MobileNavCapsuleAndMenu({
   ])
 
   const toggleMenu = useCallback((opener?: HTMLButtonElement | null) => {
-    if (ageGateOpenRef.current)
-      return
     if (openRef.current || mountedRef.current) {
       closeMenu()
       return
@@ -483,14 +492,6 @@ export function MobileNavCapsuleAndMenu({
     forceCloseImmediateRef.current = forceCloseImmediate
     syncInlineToggleDomRef.current = syncInlineToggleDom
   })
-
-  // Sync age-gate flag ref and force-close immediately when age gate opens.
-  useEffect(() => {
-    ageGateOpenRef.current = ageGateOpen
-    syncInlineToggleDomRef.current(openRef.current, ageGateOpen)
-    if (ageGateOpen && (openRef.current || mountedRef.current))
-      forceCloseImmediateRef.current()
-  }, [ageGateOpen])
 
   // Close immediately (cancelling pending open rAFs too) when Search Spotlight opens via shortcut
   // (Cmd/Ctrl+K, /) or an external caller explicitly closes mobileMenuOpen in homeUiStore.
@@ -578,12 +579,6 @@ export function MobileNavCapsuleAndMenu({
     const abortController = new AbortController()
     abortControllerRef.current = abortController
 
-    const initialAgeGateOpen = isAgeGateOpen(document)
-    if (initialAgeGateOpen) {
-      ageGateOpenRef.current = true
-      setAgeGateOpen(true)
-    }
-
     setHomeViewMode(toStoreViewMode(readCommissionViewMode(window)))
 
     const root = rootRef.current
@@ -593,7 +588,7 @@ export function MobileNavCapsuleAndMenu({
     const inlineToggle = document.querySelector<HTMLButtonElement>(INLINE_TOGGLE_SELECTOR)
     if (inlineToggle) {
       inlineToggle.dataset.mobileHamburgerReady = 'true'
-      syncInlineToggleDomRef.current(openRef.current, ageGateOpenRef.current)
+      syncInlineToggleDomRef.current(openRef.current)
     }
 
     const onInlineToggleClick = () => {
@@ -601,18 +596,6 @@ export function MobileNavCapsuleAndMenu({
         return
       delete inlineToggle.dataset.pendingOpen
       toggleMenuRef.current(inlineToggle)
-    }
-
-    const onAgeGateStateChanged = (event: Event) => {
-      const nextOpen
-        = event instanceof CustomEvent && event.detail && typeof event.detail === 'object'
-          ? Boolean((event.detail as { open?: unknown }).open)
-          : isAgeGateOpen(document)
-      ageGateOpenRef.current = nextOpen
-      setAgeGateOpen(nextOpen)
-      syncInlineToggleDomRef.current(openRef.current, nextOpen)
-      if (nextOpen)
-        forceCloseImmediateRef.current()
     }
 
     const onViewModeSync = () => {
@@ -636,6 +619,16 @@ export function MobileNavCapsuleAndMenu({
         closeMenuRef.current({ restoreFocus: true })
     }
 
+    const onAgeGateStateChange = (event: Event) => {
+      const detail = (event as CustomEvent<{ open?: boolean } | undefined>).detail
+      if (typeof detail?.open === 'boolean') {
+        setAgeGateSuppressingCapsule(detail.open)
+      }
+      else {
+        setAgeGateSuppressingCapsule(isAgeGateSuppressingCapsule(document))
+      }
+    }
+
     const bumpLocation = () => setLocationTick(tick => tick + 1)
     const unsubNav = getHomeNavigationTransaction().subscribe(bumpLocation)
 
@@ -643,10 +636,10 @@ export function MobileNavCapsuleAndMenu({
     document.addEventListener('keydown', onDocumentKeyDown)
     desktopMedia?.addEventListener?.('change', onDesktopMediaChange)
     window.addEventListener(COMMISSION_VIEW_MODE_CHANGE_EVENT, onViewModeSync)
+    window.addEventListener(AGE_GATE_STATE_EVENT, onAgeGateStateChange)
     window.addEventListener('popstate', onViewModeSync)
     window.addEventListener('popstate', bumpLocation)
     window.addEventListener('hashchange', bumpLocation)
-    window.addEventListener(AGE_GATE_STATE_EVENT, onAgeGateStateChanged)
 
     const cleanupAutoHide = mountFloatingButtonsAutoHide({
       win: window,
@@ -673,6 +666,7 @@ export function MobileNavCapsuleAndMenu({
       flipControllerRef.current = null
       if (root)
         delete root.dataset.mobileHamburgerIslandReady
+      delete document.documentElement.dataset.mobileMenuOpen
       if (inlineToggle) {
         delete inlineToggle.dataset.mobileHamburgerReady
         inlineToggle.removeEventListener('click', onInlineToggleClick)
@@ -680,10 +674,10 @@ export function MobileNavCapsuleAndMenu({
       document.removeEventListener('keydown', onDocumentKeyDown)
       desktopMedia?.removeEventListener?.('change', onDesktopMediaChange)
       window.removeEventListener(COMMISSION_VIEW_MODE_CHANGE_EVENT, onViewModeSync)
+      window.removeEventListener(AGE_GATE_STATE_EVENT, onAgeGateStateChange)
       window.removeEventListener('popstate', onViewModeSync)
       window.removeEventListener('popstate', bumpLocation)
       window.removeEventListener('hashchange', bumpLocation)
-      window.removeEventListener(AGE_GATE_STATE_EVENT, onAgeGateStateChanged)
     }
   }, [isClient])
 
@@ -701,8 +695,6 @@ export function MobileNavCapsuleAndMenu({
   const handleKeywordTriggerClick = useCallback((event: ReactMouseEvent<HTMLButtonElement>) => {
     // Prevent default so SearchSpotlightIsland's document-level fallback listener does not open twice.
     event.preventDefault()
-    if (ageGateOpenRef.current)
-      return
     const handled = resolvedDeps.openSearchPanel()
     if (!handled)
       setSearchOpen(true)
@@ -824,9 +816,8 @@ export function MobileNavCapsuleAndMenu({
     closeMenu({ restoreFocus: true })
   }, [closeMenu])
 
-  const rootOpacityClass = ageGateOpen
-    ? 'invisible opacity-0'
-    : 'opacity-100'
+  const capsuleInertForAgeGate = isClient
+    && (storeAgeGateOpen || (ageGateSuppressingCapsule ?? isAgeGateSuppressingCapsule(document)))
 
   return (
     <div
@@ -847,10 +838,7 @@ export function MobileNavCapsuleAndMenu({
       data-floating-search-visible={floatingSearchVisible
         ? ''
         : undefined}
-      className={cn(
-        'group pointer-events-none fixed inset-x-0 bottom-[max(1.25rem,env(safe-area-inset-bottom))] z-80 flex justify-center lg:hidden',
-        rootOpacityClass,
-      )}
+      className="group pointer-events-none fixed inset-x-0 bottom-[max(1.25rem,env(safe-area-inset-bottom))] z-80 flex justify-center opacity-100 lg:hidden"
     >
       {/* The full-screen panel covers this; it stays as the dismiss target behind it. */}
       <Button
@@ -876,7 +864,7 @@ export function MobileNavCapsuleAndMenu({
         data-mobile-hamburger-toggle-wrap="true"
         className={cn(
           'pointer-events-auto relative z-70 flex items-center justify-center',
-          'transition-[opacity,translate] duration-200',
+          'transition-[opacity,translate] duration-200 ease-(--ease-apple-spring)',
           'group-data-[floating-hidden]:pointer-events-none',
           'group-data-[floating-hidden]:translate-y-[calc(100%+2rem)]',
           'group-data-[floating-hidden]:opacity-0',
@@ -896,7 +884,7 @@ export function MobileNavCapsuleAndMenu({
           {/* Dual-slot capsule: left opens Tags (matching first-screen left All tag), right opens Menu (matching masthead right icon). */}
           <div
             data-mobile-floating-capsule="true"
-            inert={open || ageGateOpen}
+            inert={open || capsuleInertForAgeGate}
             className="absolute inset-y-0 left-1/2 flex w-24 -translate-x-1/2 items-center p-0.5"
           >
             <Button
@@ -904,10 +892,6 @@ export function MobileNavCapsuleAndMenu({
               variant="unstyled"
               size="none"
               data-mobile-keyword-trigger="true"
-              disabled={ageGateOpen}
-              aria-hidden={ageGateOpen
-                ? 'true'
-                : undefined}
               aria-label={activeControls.browseKeywordsButton}
               onClick={handleKeywordTriggerClick}
               className={STYLES.floatingCapsuleSlot}
@@ -925,10 +909,6 @@ export function MobileNavCapsuleAndMenu({
               variant="unstyled"
               size="none"
               data-mobile-hamburger-toggle="true"
-              disabled={ageGateOpen}
-              aria-hidden={ageGateOpen
-                ? 'true'
-                : undefined}
               aria-expanded={open}
               aria-controls="mobile-character-menu"
               aria-label={activeControls.openNavigationMenu}
@@ -949,13 +929,9 @@ export function MobileNavCapsuleAndMenu({
             variant="unstyled"
             size="none"
             data-mobile-hamburger-close="true"
-            disabled={ageGateOpen}
-            aria-hidden={ageGateOpen
-              ? 'true'
-              : undefined}
             aria-controls="mobile-character-menu"
             aria-label={activeControls.closeNavigationMenu}
-            inert={!open || ageGateOpen}
+            inert={!open}
             onClick={() => closeMenu({ restoreFocus: true })}
             className={cn(
               'absolute inset-0 inline-flex items-center justify-center rounded-full',

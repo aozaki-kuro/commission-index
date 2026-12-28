@@ -43,8 +43,9 @@ const STATIC_I18N_RESOLVERS: Record<string, StaticI18nResolver> = {
   'warning.srDescription': m => m.warning.srDescription,
   'warning.contentLine1': m => m.warning.contentLine1,
   'warning.contentLine2': m => m.warning.contentLine2,
+  'warning.barMessage': m => m.warning.barMessage,
+  'warning.noscriptMessage': m => m.warning.noscriptMessage,
   'warning.confirmAge': m => m.warning.confirmAge,
-  'warning.leaveNow': m => m.warning.leaveNow,
 }
 
 function setMetaContent(doc: Document, selector: string, value: string): void {
@@ -119,6 +120,12 @@ export function applyHomeLocaleToDocument(locale: WebLocale, doc: Document = doc
     if (resolver) {
       el.textContent = resolver(messages, el)
     }
+  }
+
+  const ageGateBarAnchor = doc.querySelector<HTMLElement>('[data-age-gate-bar-anchor="true"]')
+  if (ageGateBarAnchor) {
+    ageGateBarAnchor.setAttribute('aria-label', messages.warning.barAriaLabel)
+    ageGateBarAnchor.dataset.ageGateLockedAlt = messages.warning.lockedPreviewAlt
   }
 
   const inlineToggle = doc.querySelector<HTMLButtonElement>('[data-mobile-hamburger-inline-toggle="true"]')

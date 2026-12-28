@@ -6,6 +6,7 @@ const MODULE_TYPE_ATTR_PATTERN = /\btype=["']module["']/i
 const SCRIPT_SRC_ATTR_PATTERN = /\bsrc=["'](\/_astro\/[^"']+\.js)["']/i
 const EXISTING_MODULEPRELOAD_TAG_PATTERN = /<link\b[^>]+?\brel=["']modulepreload["'][^>]*>/gi
 const IMAGE_PRELOAD_TAG_PATTERN = /<link\b[^>]+?\brel=["']preload["'][^>]*>/gi
+const VIEWPORT_META_TAG_PATTERN = /<meta\b[^>]+?\bname=["']viewport["'][^>]*>/i
 const LINK_AS_IMAGE_ATTR_PATTERN = /\bas=["']image["']/i
 const LINK_HREF_ATTR_PATTERN = /\bhref=["']([^"']+)["']/i
 
@@ -118,14 +119,21 @@ export function injectModulePreloadsIntoHtml(
   const preloadTags = preloadUrls.map(href => `<link rel="modulepreload" href="${href}">`).join('')
 
   // Insert right after the early LCP `<link rel="preload" as="image">` tag in `<head>` (when
-  // present) so critical boot modules begin downloading in the first TCP window alongside the
-  // priority artwork instead of waiting behind ~70 KB of inlined `<style>` tags.
+  // present), or right after `<meta name="viewport">` when image preloads are dynamically injected
+  // by the age-gate head-start script, so critical boot modules stay inside the first TCP window
+  // ahead of ~57 KB of inlined `<style>` tags.
   const headHtml = html.slice(0, headCloseIndex)
   let insertIndex = headCloseIndex
   for (const match of headHtml.matchAll(IMAGE_PRELOAD_TAG_PATTERN)) {
     if (match.index !== undefined && LINK_AS_IMAGE_ATTR_PATTERN.test(match[0])) {
       insertIndex = match.index + match[0].length
       break
+    }
+  }
+  if (insertIndex === headCloseIndex) {
+    const viewportMatch = VIEWPORT_META_TAG_PATTERN.exec(headHtml)
+    if (viewportMatch?.index !== undefined) {
+      insertIndex = viewportMatch.index + viewportMatch[0].length
     }
   }
 

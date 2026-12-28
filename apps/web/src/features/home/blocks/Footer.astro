@@ -10,11 +10,11 @@ const messages = getHomeLocaleMessages(normalizeHomeLocale(locale))
 const currentYear = new Date().getFullYear()
 ---
 
-<!-- Below lg the floating menu buttons stay shown at page bottom (124px tall column); pb-36 keeps DMCA clear of them. -->
+<!-- Below lg the floating menu buttons stay shown at page bottom (124px tall column); pb-36 keeps DMCA clear of them, while lg:pb-24 keeps desktop DMCA unobstructed above the fixed AgeGate dock with zero bottom shift on unlock. -->
 <footer class="
   mt-12 border-t border-gray-300/80 pt-8 pb-36 text-xs
   md:mt-16 md:pt-10
-  lg:pb-10
+  lg:pb-24
   dark:border-gray-800
 "
 >

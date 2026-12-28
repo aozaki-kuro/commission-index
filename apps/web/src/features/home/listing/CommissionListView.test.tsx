@@ -9,6 +9,7 @@ import {
   ARCHIVED_CHARACTERS_SHOW_REQUEST_EVENT,
   ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT,
 } from '@features/home/commission/archivedCharactersState'
+import { promoteLockedCommissionDom } from '@features/home/commission/commissionImageKey'
 import { mountImageFadeIn } from '@features/home/commission/imageFadeIn'
 import { getHomeLocaleMessages } from '@features/home/i18n/homeLocale'
 import { createHomeUiStore } from '@features/home/store/homeUiStoreCore'
@@ -289,6 +290,7 @@ describe('commissionListView SSR & zero-mismatch hydration', () => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
     document.body.innerHTML = ''
     delete document.documentElement.dataset.imageFade
+    delete document.documentElement.dataset.ageConfirmed
     window.history.replaceState(null, '', '/')
     window.localStorage.clear()
     consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -307,19 +309,26 @@ describe('commissionListView SSR & zero-mismatch hydration', () => {
   it('strips React 19 auto-emitted <link rel="preload" as="image"> tags while preserving exact image priority attributes', () => {
     const catalog = createTestCatalog()
 
-    // Confirm real React 19 renderToString actually emits image preload links before stripping.
+    // Confirm real React 19 renderToString emits image preload links when ageConfirmed=true before stripping.
     const rawReactHtml = renderToString(
       createElement(CommissionListView, {
         catalog,
         initialLocale: 'en',
         initialViewMode: 'character',
-        store: createHomeUiStore({ locale: 'en', viewMode: 'character', archivedVisible: false }),
+        initialAgeConfirmed: true,
+        store: createHomeUiStore({
+          locale: 'en',
+          viewMode: 'character',
+          archivedVisible: false,
+          ageGateOpen: false,
+        }),
         win: null,
       }),
     )
     expect(rawReactHtml).toMatch(/<link\b[^>]+rel="preload"[^>]+as="image"/i)
 
-    // Verify our SSR wrapper cleanly strips all image preload links across both views.
+    // Verify our SSR wrapper renders default-locked plates (no raw src/srcset, no <link preload>)
+    // while preserving exact priority/loading/decoding attributes and encoded deferred keys.
     for (const viewMode of ['character', 'timeline'] as const) {
       const ssrHtml = renderCommissionListServer({
         catalog,
@@ -335,11 +344,16 @@ describe('commissionListView SSR & zero-mismatch hydration', () => {
       const imgs = [
         ...wrapper.querySelectorAll('img'),
       ]
+      for (const img of imgs) {
+        expect(img.getAttribute('src')).toBeNull()
+        expect(img.getAttribute('srcset')).toBeNull()
+        expect(img.dataset.imgK).toBeTruthy()
+      }
       const highPriorityImgs = imgs.filter(img => img.getAttribute('fetchpriority') === 'high')
       expect(highPriorityImgs).toHaveLength(1)
       expect(highPriorityImgs[0].getAttribute('loading')).toBe('eager')
       expect(highPriorityImgs[0].getAttribute('decoding')).toBe('async')
-      expect(highPriorityImgs[0].closest('[data-commission-image]')?.hasAttribute('data-loaded')).toBe(true)
+      expect(highPriorityImgs[0].closest('[data-commission-image]')?.hasAttribute('data-loaded')).toBe(false)
 
       const eagerOnlyImgs = imgs.filter(
         img => img.getAttribute('loading') === 'eager' && img.getAttribute('fetchpriority') !== 'high',
@@ -427,6 +441,11 @@ describe('commissionListView SSR & zero-mismatch hydration', () => {
     const catalog = createTestCatalog()
     const container = mountSsrContainer({ catalog, locale: 'en', viewMode: 'character' })
 
+    // Simulate pre-paint age-confirmed promotion before imageFadeIn and hydration run.
+    document.documentElement.dataset.ageConfirmed = 'true'
+    promoteLockedCommissionDom(container)
+    container.querySelector('img[fetchpriority="high"]')?.parentElement?.setAttribute('data-loaded', '')
+
     // Simulate non-priority image #2 already complete when mountImageFadeIn runs before hydration.
     const secondImg = container.querySelector<HTMLImageElement>('#alice-2222222 img')!
     const fourthImg = container.querySelector<HTMLImageElement>('#bob-archived-4444444 img')!
@@ -455,6 +474,49 @@ describe('commissionListView SSR & zero-mismatch hydration', () => {
     expect(consoleWarnSpy).not.toHaveBeenCalled()
     expect(container.querySelector('#alice-2222222 [data-commission-image]')?.hasAttribute('data-loaded')).toBe(true)
 
+    delete document.documentElement.dataset.ageConfirmed
+    await act(async () => {
+      handle?.dispose()
+    })
+  })
+
+  it('hydrates with zero mismatch when age confirmation promoted an unhydrated priority image that has not finished loading yet', async () => {
+    const catalog = createTestCatalog()
+    const container = mountSsrContainer({ catalog, locale: 'en', viewMode: 'character' })
+
+    // Simulate unlocking via ageGateMount (promoteLockedCommissionDom without pre-setting data-loaded)
+    // followed immediately by React hydration before the hero image finishes downloading.
+    document.documentElement.dataset.ageConfirmed = 'true'
+    promoteLockedCommissionDom(container)
+    const priorityImg = container.querySelector<HTMLImageElement>('img[fetchpriority="high"]')!
+    Object.defineProperty(priorityImg, 'complete', { configurable: true, value: false })
+
+    const onRecoverableError = vi.fn()
+    const handle = await hydrateInAct({
+      container,
+      store: createHomeUiStore(),
+      fetchImpl: createCatalogFetchMock(catalog),
+      onRecoverableError,
+    })
+
+    expect(handle.hydrated).toBe(true)
+    expect(onRecoverableError).not.toHaveBeenCalled()
+    expect(consoleErrorSpy).not.toHaveBeenCalled()
+    expect(consoleWarnSpy).not.toHaveBeenCalled()
+    expect(priorityImg.parentElement?.hasAttribute('data-loaded')).toBe(false)
+
+    // Once the promoted priority image finishes loading post-hydration, React marks data-loaded cleanly.
+    Object.defineProperty(priorityImg, 'decode', {
+      configurable: true,
+      value: vi.fn(() => Promise.resolve()),
+    })
+    await act(async () => {
+      priorityImg.dispatchEvent(new Event('load'))
+      await Promise.resolve()
+    })
+    expect(priorityImg.parentElement?.hasAttribute('data-loaded')).toBe(true)
+
+    delete document.documentElement.dataset.ageConfirmed
     await act(async () => {
       handle?.dispose()
     })
@@ -740,6 +802,10 @@ describe('commissionListView SSR & zero-mismatch hydration', () => {
     const container = mountSsrContainer({ catalog, locale: 'en', viewMode: 'character' })
     const store = createHomeUiStore()
 
+    document.documentElement.dataset.ageConfirmed = 'true'
+    promoteLockedCommissionDom(container)
+    container.querySelector('img[fetchpriority="high"]')?.parentElement?.setAttribute('data-loaded', '')
+
     // Ensure non-priority images start incomplete in jsdom.
     for (const img of container.querySelectorAll<HTMLImageElement>('img')) {
       const isPriority = img.getAttribute('fetchpriority') === 'high'
@@ -907,6 +973,10 @@ describe('commissionListView SSR & zero-mismatch hydration', () => {
     const container = mountSsrContainer({ catalog, locale: 'en', viewMode: 'character' })
     const store = createHomeUiStore()
 
+    document.documentElement.dataset.ageConfirmed = 'true'
+    promoteLockedCommissionDom(container)
+    container.querySelector('img[fetchpriority="high"]')?.parentElement?.setAttribute('data-loaded', '')
+
     // Keep all non-priority images incomplete in Character view so image #4 is never added to loadedPublicIdsRef.
     for (const img of container.querySelectorAll<HTMLImageElement>('img')) {
       const isPriority = img.getAttribute('fetchpriority') === 'high'
@@ -939,6 +1009,7 @@ describe('commissionListView SSR & zero-mismatch hydration', () => {
       if (originalCompleteDesc) {
         Object.defineProperty(HTMLImageElement.prototype, 'complete', originalCompleteDesc)
       }
+      delete document.documentElement.dataset.ageConfirmed
     }
 
     await act(async () => {

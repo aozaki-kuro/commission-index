@@ -9,12 +9,14 @@
 @source not '../features/home/i18n';
 @source not '../features/home/store';
 @source not '../components/shared/NotFoundPage.astro';
-@source not '../features/home/warning/AgeGateDialog.tsx';
+@source not '../features/home/commission/commissionImageKey.ts';
 @source not '../features/home/commission/ImageCopyrightNotice.tsx';
 @source not '../features/home/mobile/MobileNavMenuDialog.tsx';
 @source not '../features/home/search/SearchSpotlightDialog.tsx';
+@source not '../features/home/warning/ageGate.ts';
+@source not '../features/home/warning/ageGateMount.ts';
 /* Scan only the shared @commission-index/ui modules rendered in initial SSR HTML so Admin-only and
-   closed-modal components (`alert-dialog`, `combobox`, `dialog`, `toggle` -> `lazyUi.css`) never
+   closed-modal components (`combobox`, `dialog`, `toggle` -> `lazyUi.css`) never
    inflate Web's inlined `<head>` stylesheet. */
 @source '../../../../packages/ui/src/lib/cn.ts';
 @source '../../../../packages/ui/src/components/badge.tsx';

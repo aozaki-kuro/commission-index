@@ -55,8 +55,11 @@ export interface HomeLocaleMessages {
     srDescription: string
     contentLine1: string
     contentLine2: string
+    barAriaLabel: string
+    barMessage: string
+    noscriptMessage: string
+    lockedPreviewAlt: string
     confirmAge: string
-    leaveNow: string
   }
   controls: {
     search: string
@@ -134,8 +137,11 @@ const HOME_LOCALE_MESSAGES: Record<HomeLocale, HomeLocaleMessages> = {
       srDescription: 'Age confirmation required before viewing the full content.',
       contentLine1: 'You must be 18 or older to view this site.',
       contentLine2: 'If you are under 18, please leave now.',
-      confirmAge: 'I am over 18',
-      leaveNow: 'Leave Now',
+      barAriaLabel: 'Age confirmation',
+      barMessage: 'Confirm your age to view the artwork.',
+      noscriptMessage: 'Enable JavaScript to confirm your age and view the artwork.',
+      lockedPreviewAlt: 'Age-restricted preview',
+      confirmAge: 'I’m 18 or older',
     },
     controls: {
       search: 'Search',
@@ -214,8 +220,11 @@ const HOME_LOCALE_MESSAGES: Record<HomeLocale, HomeLocaleMessages> = {
       srDescription: '查看完整內容前需要年齡確認。',
       contentLine1: '你必須年滿 18 歲才能瀏覽內容。',
       contentLine2: '若未滿 18 歲，請立即離開。',
+      barAriaLabel: '年齡確認',
+      barMessage: '請確認年齡以瀏覽作品。',
+      noscriptMessage: '請啟用 JavaScript 以確認年齡並顯示作品預覽。',
+      lockedPreviewAlt: '年齡限制預覽',
       confirmAge: '我已滿 18 歲',
-      leaveNow: '立即離開',
     },
     controls: {
       search: '搜尋',
@@ -291,8 +300,11 @@ const HOME_LOCALE_MESSAGES: Record<HomeLocale, HomeLocaleMessages> = {
       srDescription: '閲覧前に年齢確認が必要です。',
       contentLine1: '閲覧には 18 歳以上である必要があります。',
       contentLine2: '18 歳未満の方は今すぐ退出してください。',
+      barAriaLabel: '年齢確認',
+      barMessage: '作品を閲覧するには年齢確認が必要です。',
+      noscriptMessage: '年齢確認を行い作品を表示するには JavaScript を有効にしてください。',
+      lockedPreviewAlt: '年齢制限プレビュー',
       confirmAge: '18歳以上です',
-      leaveNow: '退出する',
     },
     controls: {
       search: '検索',

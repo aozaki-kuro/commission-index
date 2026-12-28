@@ -35,15 +35,10 @@ const {
     knownSectionIds={knownSectionIds}
   />
 </div>
-{/* Block pre-hydration link taps while the age-gate shield is open; otherwise capture a one-shot
-    scroll-preserve intent for ultra-early taps before the tabs island hydrates so native navigation
-    keeps the tab bar anchored under the user's thumb. */}
+{/* Capture a one-shot scroll-preserve intent for ultra-early taps before the tabs island hydrates
+    so native navigation keeps the tab bar anchored under the user's thumb. */}
 <script is:inline>
 document.querySelector('[data-mobile-view-tabs="true"]')?.addEventListener('click', (event) => {
-  if (document.documentElement.dataset.ageGateOpen === 'true') {
-    event.preventDefault()
-    return
-  }
   const container = event.currentTarget
   if (!(container instanceof HTMLElement) || container.dataset.mobileViewTabsReady === 'true')
     return

@@ -11,7 +11,6 @@ import {
   getHomeUiState,
   homeUiStore,
   mountHomeUiStoreBridge,
-  setAgeGateOpen,
   setHomeLocale,
   setListHydrationStatus,
   setMobileMenuOpen,
@@ -472,20 +471,6 @@ describe('searchSpotlightIsland', () => {
 
     expect(closeBtn).not.toBeNull()
     expect(closeIcon).not.toBeNull()
-
-    // Age gate blocks opening
-    await act(async () => {
-      setAgeGateOpen(true)
-      document.documentElement.dataset.ageGateOpen = 'true'
-    })
-    await act(async () => {
-      document.getElementById('search-browse-trigger')!.click()
-    })
-    expect(panel.hidden).toBe(true)
-    await act(async () => {
-      setAgeGateOpen(false)
-      delete document.documentElement.dataset.ageGateOpen
-    })
 
     // 1. Open via mobile Tags button -> no input auto-focus; closes any open mobile menu
     await act(async () => {
@@ -1390,5 +1375,41 @@ describe('searchSpotlightIsland', () => {
 
     catalogIdsSpy.mockRestore()
     consoleErrorSpy.mockRestore()
+  })
+
+  it('opens Spotlight via openCommissionSearchPanel and Cmd/Ctrl+K or / even while the non-modal age gate is open', async () => {
+    document.documentElement.dataset.ageGateOpen = 'true'
+    mountCommissionsListingDom()
+    await dom.render(<SearchSpotlightIsland {...DEFAULT_PROPS} />)
+    await flushFrames()
+
+    const { openCommissionSearchPanel } = await import('@lib/navigation/jumpToCommissionSearch')
+    let handled = false
+    await act(async () => {
+      handled = openCommissionSearchPanel({ focusInput: true })
+    })
+    await flushFrames()
+    expect(handled).toBe(true)
+    expect(document.documentElement.dataset.searchPanelOpen).toBe('true')
+
+    // Close and verify Cmd+K opens it while ageGateOpen === 'true'.
+    await act(async () => {
+      document.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'k',
+          metaKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      )
+    })
+    await flushFrames()
+    expect(document.documentElement.dataset.searchPanelOpen).toBeUndefined()
+
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true }))
+    })
+    await flushFrames()
+    expect(document.documentElement.dataset.searchPanelOpen).toBe('true')
   })
 })

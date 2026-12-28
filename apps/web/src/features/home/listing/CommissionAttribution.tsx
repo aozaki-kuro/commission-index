@@ -10,6 +10,7 @@ export interface CommissionAttributionProps {
   readonly links: CommissionDisplayLinks
   readonly presentation: CommissionPresentation
   readonly listingMessages: HomeLocaleMessages['listing']
+  readonly ageConfirmed?: boolean
   readonly className?: string
 }
 
@@ -22,6 +23,7 @@ function CommissionAttributionBase({
   links,
   presentation,
   listingMessages,
+  ageConfirmed = true,
   className = 'mt-6 mb-2 md:mt-8 md:mb-4',
 }: CommissionAttributionProps) {
   const rootClass = className
@@ -74,7 +76,12 @@ function CommissionAttributionBase({
         {links.mainLinks.map(link => (
           <a
             key={`${link.type}:${link.url}`}
-            href={link.url}
+            href={ageConfirmed ? link.url : undefined}
+            data-locked-href={link.url}
+            aria-disabled={ageConfirmed ? undefined : 'true'}
+            tabIndex={ageConfirmed
+              ? undefined
+              : -1}
             className={COMMISSION_LINK_TEXT_CLASS}
             target="_blank"
             rel="noopener noreferrer"
@@ -85,7 +92,12 @@ function CommissionAttributionBase({
         {links.designLink
           ? (
               <a
-                href={links.designLink}
+                href={ageConfirmed ? links.designLink : undefined}
+                data-locked-href={links.designLink}
+                aria-disabled={ageConfirmed ? undefined : 'true'}
+                tabIndex={ageConfirmed
+                  ? undefined
+                  : -1}
                 className={COMMISSION_LINK_TEXT_CLASS}
                 target="_blank"
                 rel="noopener noreferrer"

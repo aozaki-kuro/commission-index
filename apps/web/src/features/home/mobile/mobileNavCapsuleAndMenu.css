@@ -12,6 +12,9 @@
 
 [data-mobile-hamburger-open='true'] [data-mobile-floating-shell],
 [data-mobile-hamburger][data-floating-search-visible][data-mobile-hamburger-mounted='true']
+  [data-mobile-floating-shell],
+html:not([data-age-confirmed='true'])
+  [data-mobile-hamburger][data-mobile-hamburger-mounted='true']
   [data-mobile-floating-shell] {
   width: 2.5rem;
 }
@@ -58,12 +61,18 @@
 
 [data-mobile-hamburger-open='true'] [data-mobile-floating-capsule],
 [data-mobile-hamburger][data-floating-search-visible][data-mobile-hamburger-mounted='true']
+  [data-mobile-floating-capsule],
+html:not([data-age-confirmed='true'])
+  [data-mobile-hamburger][data-mobile-hamburger-mounted='true']
   [data-mobile-floating-capsule] {
   pointer-events: none;
 }
 
 [data-mobile-hamburger-open='true'] [data-mobile-keyword-trigger],
 [data-mobile-hamburger][data-floating-search-visible][data-mobile-hamburger-mounted='true']
+  [data-mobile-keyword-trigger],
+html:not([data-age-confirmed='true'])
+  [data-mobile-hamburger][data-mobile-hamburger-mounted='true']
   [data-mobile-keyword-trigger] {
   opacity: 0;
   scale: 0.78;
@@ -77,6 +86,9 @@
 
 [data-mobile-hamburger-open='true'] [data-mobile-hamburger-toggle],
 [data-mobile-hamburger][data-floating-search-visible][data-mobile-hamburger-mounted='true']
+  [data-mobile-hamburger-toggle],
+html:not([data-age-confirmed='true'])
+  [data-mobile-hamburger][data-mobile-hamburger-mounted='true']
   [data-mobile-hamburger-toggle] {
   opacity: 0;
   scale: 0.78;
@@ -90,6 +102,9 @@
 
 [data-mobile-hamburger-open='true'] [data-mobile-capsule-divider],
 [data-mobile-hamburger][data-floating-search-visible][data-mobile-hamburger-mounted='true']
+  [data-mobile-capsule-divider],
+html:not([data-age-confirmed='true'])
+  [data-mobile-hamburger][data-mobile-hamburger-mounted='true']
   [data-mobile-capsule-divider] {
   opacity: 0;
   scale: 1 0.3;
@@ -137,8 +152,9 @@
     rotate 260ms cubic-bezier(0.32, 0.72, 0, 1) 60ms;
 }
 
-/* On first-screen mount/close (while off-screen or gliding out), snap inner morph state with zero transition so
-   opening from the masthead trigger rises as a pure 40px circle rather than shrinking mid-flight from ~79px. */
+/* On first-screen mount/close (or while the AgeGate dock owns the bottom slot), snap inner morph
+   state with zero transition so opening from the masthead trigger rises as a pure 40px circle
+   rather than shrinking mid-flight from a hidden 96px capsule. */
 [data-mobile-hamburger][data-floating-search-visible][data-mobile-hamburger-mounted='true']
   [data-mobile-floating-shell],
 [data-mobile-hamburger][data-floating-search-visible][data-mobile-hamburger-mounted='true']
@@ -150,16 +166,40 @@
 [data-mobile-hamburger][data-floating-search-visible][data-mobile-hamburger-mounted='true']
   [data-mobile-hamburger-close],
 [data-mobile-hamburger][data-floating-search-visible][data-mobile-hamburger-mounted='true']
+  [data-mobile-hamburger-close-icon],
+html:not([data-age-confirmed='true'])
+  [data-mobile-hamburger][data-mobile-hamburger-mounted='true']
+  [data-mobile-floating-shell],
+html:not([data-age-confirmed='true'])
+  [data-mobile-hamburger][data-mobile-hamburger-mounted='true']
+  [data-mobile-keyword-trigger],
+html:not([data-age-confirmed='true'])
+  [data-mobile-hamburger][data-mobile-hamburger-mounted='true']
+  [data-mobile-hamburger-toggle],
+html:not([data-age-confirmed='true'])
+  [data-mobile-hamburger][data-mobile-hamburger-mounted='true']
+  [data-mobile-capsule-divider],
+html:not([data-age-confirmed='true'])
+  [data-mobile-hamburger][data-mobile-hamburger-mounted='true']
+  [data-mobile-hamburger-close],
+html:not([data-age-confirmed='true'])
+  [data-mobile-hamburger][data-mobile-hamburger-mounted='true']
   [data-mobile-hamburger-close-icon] {
   transition: none;
 }
 
 [data-mobile-hamburger][data-floating-search-visible][data-mobile-hamburger-mounted='true']
+  [data-mobile-hamburger-close],
+html:not([data-age-confirmed='true'])
+  [data-mobile-hamburger][data-mobile-hamburger-mounted='true']
   [data-mobile-hamburger-close] {
   opacity: 1;
 }
 
 [data-mobile-hamburger][data-floating-search-visible][data-mobile-hamburger-mounted='true']
+  [data-mobile-hamburger-close-icon],
+html:not([data-age-confirmed='true'])
+  [data-mobile-hamburger][data-mobile-hamburger-mounted='true']
   [data-mobile-hamburger-close-icon] {
   scale: none;
   rotate: none;

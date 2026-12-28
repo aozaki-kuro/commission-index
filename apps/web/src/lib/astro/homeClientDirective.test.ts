@@ -45,7 +45,7 @@ describe('homeClientDirective', () => {
   beforeEach(() => {
     vi.resetModules()
     document.body.innerHTML = ''
-    document.documentElement.removeAttribute('data-age-gate-initial')
+    document.documentElement.removeAttribute('data-age-confirmed')
     document.documentElement.removeAttribute('data-age-gate-open')
     document.documentElement.removeAttribute('data-search-pending-keyword')
     document.documentElement.removeAttribute('data-search-pending-open')
@@ -61,127 +61,6 @@ describe('homeClientDirective', () => {
       writable: true,
       value: 0,
     })
-  })
-
-  it('skips AgeGateDialog hydration completely when age gate is already confirmed, wakes on storage event, and catches pre-listener cross-tab clears', async () => {
-    mockMatchMedia({ '(min-width: 64rem)': true, '(max-width: 63.999rem)': false })
-    localStorage.setItem('hasConfirmedAge', String(Date.now()))
-    const { default: directive } = await import('./homeClientDirective')
-
-    const hydrate = vi.fn(async () => {})
-    const load = vi.fn(async () => hydrate)
-    const el = document.createElement('astro-island')
-
-    directive(load, { name: 'AgeGateDialog', value: 'age-gate' }, el)
-    await new Promise(resolve => setTimeout(resolve, 100))
-    expect(load).not.toHaveBeenCalled()
-
-    // Cross-tab storage reset wakes the dialog on demand.
-    window.dispatchEvent(new StorageEvent('storage', { key: 'hasConfirmedAge' }))
-    await vi.waitFor(() => expect(hydrate).toHaveBeenCalledOnce())
-
-    // If another tab cleared localStorage between <head> and directive registration, re-check wakes immediately.
-    localStorage.removeItem('hasConfirmedAge')
-    const raceHydrate = vi.fn(async () => {})
-    const raceLoad = vi.fn(async () => raceHydrate)
-    directive(raceLoad, { name: 'AgeGateDialog', value: 'age-gate' }, el)
-    await vi.waitFor(() => expect(raceHydrate).toHaveBeenCalledOnce())
-  })
-
-  it('does not hydrate AgeGateDialog on Tab after the visitor already confirmed via the static shield, and wakes on panel pointerover/focusin while open', async () => {
-    mockMatchMedia({ '(min-width: 64rem)': true, '(max-width: 63.999rem)': false })
-    document.documentElement.dataset.ageGateInitial = 'open'
-    document.documentElement.dataset.ageGateOpen = 'true'
-    vi.spyOn(document, 'readyState', 'get').mockReturnValue('interactive')
-    const img = document.createElement('img')
-    img.setAttribute('fetchpriority', 'high')
-    Object.defineProperty(img, 'complete', { value: false, configurable: true })
-    document.body.appendChild(img)
-
-    const { default: directive } = await import('./homeClientDirective')
-    const confirmedHydrate = vi.fn(async () => {})
-    const confirmedLoad = vi.fn(async () => confirmedHydrate)
-    const el = document.createElement('astro-island')
-    directive(confirmedLoad, { name: 'AgeGateDialog', value: 'age-gate' }, el)
-
-    // Visitor confirms via static shield before Tab or LCP completion.
-    delete document.documentElement.dataset.ageGateInitial
-    document.documentElement.dataset.ageGateOpen = 'false'
-
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }))
-    img.dispatchEvent(new Event('load'))
-    await new Promise(resolve => setTimeout(resolve, 150))
-    expect(confirmedLoad).not.toHaveBeenCalled()
-
-    // While still open, hovering or focusing the static shield panel wakes Base UI AgeGateDialog immediately.
-    document.documentElement.dataset.ageGateInitial = 'open'
-    document.documentElement.dataset.ageGateOpen = 'true'
-    const panel = document.createElement('section')
-    panel.setAttribute('data-age-gate-panel', '')
-    const confirmBtn = document.createElement('button')
-    panel.appendChild(confirmBtn)
-    document.body.appendChild(panel)
-
-    const hoverHydrate = vi.fn(async () => {})
-    const hoverLoad = vi.fn(async () => hoverHydrate)
-    directive(hoverLoad, { name: 'AgeGateDialog', value: 'age-gate' }, el)
-    confirmBtn.dispatchEvent(new Event('pointerover', { bubbles: true }))
-    await vi.waitFor(() => expect(hoverHydrate).toHaveBeenCalledOnce())
-
-    const focusHydrate = vi.fn(async () => {})
-    const focusLoad = vi.fn(async () => focusHydrate)
-    directive(focusLoad, { name: 'AgeGateDialog', value: 'age-gate' }, el)
-    confirmBtn.dispatchEvent(new Event('focusin', { bubbles: true }))
-    await vi.waitFor(() => expect(focusHydrate).toHaveBeenCalledOnce())
-  })
-
-  it('skips scroll wake while AgeGate is open and commits after close if scrolled or deep', async () => {
-    mockMatchMedia({ '(min-width: 64rem)': true, '(max-width: 63.999rem)': false })
-    Object.defineProperty(window, 'scrollY', { configurable: true, writable: true, value: 0 })
-    vi.spyOn(document, 'readyState', 'get').mockReturnValue('interactive')
-    document.documentElement.dataset.ageGateInitial = 'open'
-    document.documentElement.dataset.ageGateOpen = 'true'
-
-    const img = document.createElement('img')
-    img.setAttribute('fetchpriority', 'high')
-    Object.defineProperty(img, 'complete', { value: true, configurable: true })
-    img.decode = vi.fn(async () => {})
-    document.body.appendChild(img)
-
-    const { default: directive } = await import('./homeClientDirective')
-    const hydrate = vi.fn(async () => {})
-    const load = vi.fn(async () => hydrate)
-    const el = document.createElement('astro-island')
-    document.body.appendChild(el)
-
-    directive(load, { name: 'DesktopSidebarNav', value: 'desktop-sidebar' }, el)
-
-    window.dispatchEvent(new Event('scroll'))
-    window.dispatchEvent(new Event('scrollend'))
-    await new Promise(resolve => setTimeout(resolve, 160))
-    expect(load).not.toHaveBeenCalled()
-
-    // Closing the gate commits the deferred scroll wake recorded while the gate was open.
-    delete document.documentElement.dataset.ageGateInitial
-    document.documentElement.dataset.ageGateOpen = 'false'
-    window.dispatchEvent(new CustomEvent('age-gate-state-change', {
-      detail: { open: false },
-    }))
-    await vi.waitFor(() => expect(hydrate).toHaveBeenCalledOnce(), { timeout: 2000 })
-
-    // If the visitor did NOT scroll while AgeGate was open (and scrollY === 0), closing stays idle.
-    document.documentElement.dataset.ageGateInitial = 'open'
-    document.documentElement.dataset.ageGateOpen = 'true'
-    const idleHydrate = vi.fn(async () => {})
-    const idleLoad = vi.fn(async () => idleHydrate)
-    directive(idleLoad, { name: 'DesktopSidebarNav', value: 'desktop-sidebar' }, el)
-    delete document.documentElement.dataset.ageGateInitial
-    document.documentElement.dataset.ageGateOpen = 'false'
-    window.dispatchEvent(new CustomEvent('age-gate-state-change', {
-      detail: { open: false },
-    }))
-    await new Promise(resolve => setTimeout(resolve, 160))
-    expect(idleLoad).not.toHaveBeenCalled()
   })
 
   it('skips DesktopSidebarNav on mobile viewports and skips mobile islands on desktop viewports', async () => {
@@ -278,6 +157,7 @@ describe('homeClientDirective', () => {
     const { default: directive } = await import('./homeClientDirective')
 
     const img = document.createElement('img')
+    img.setAttribute('src', '/_astro/hero.webp')
     img.setAttribute('fetchpriority', 'high')
     Object.defineProperty(img, 'complete', { value: true, configurable: true })
     img.decode = vi.fn(async () => {})
@@ -336,6 +216,7 @@ describe('homeClientDirective', () => {
       resolveDecode = resolve
     })
     const img = document.createElement('img')
+    img.setAttribute('src', '/_astro/hero.webp')
     img.setAttribute('fetchpriority', 'high')
     Object.defineProperty(img, 'complete', { value: true, configurable: true })
     img.decode = vi.fn(() => decodePromise)
@@ -366,6 +247,7 @@ describe('homeClientDirective', () => {
       resolveDecode = resolve
     })
     const img = document.createElement('img')
+    img.setAttribute('src', '/_astro/hero.webp')
     img.setAttribute('fetchpriority', 'high')
     Object.defineProperty(img, 'complete', { value: true, configurable: true })
     img.decode = vi.fn(() => decodePromise)

@@ -41,6 +41,8 @@ export interface CommissionListViewProps {
   readonly initialLocale: WebLocale
   readonly initialViewMode: ListingViewMode
   readonly initialArchivedVisible?: boolean
+  /** True when the live DOM already promoted images (confirmed returning visitor or pre-hydration confirm). */
+  readonly initialAgeConfirmed?: boolean
   readonly initialLocaleMessages?: HomeLocaleMessages
   readonly initialLoadedPublicIds?: ReadonlySet<string>
   readonly initialDomRecordedInterestKeys?: ReadonlySet<string>
@@ -61,6 +63,7 @@ function buildRouteServerSnapshot(
   initialLocale: WebLocale,
   initialViewMode: ListingViewMode,
   initialArchivedVisible: boolean,
+  initialAgeConfirmed: boolean,
   initialLocaleMessages: HomeLocaleMessages,
 ): HomeUiState {
   return Object.freeze({
@@ -69,6 +72,7 @@ function buildRouteServerSnapshot(
     localeMessages: initialLocaleMessages,
     viewMode: toStoreViewMode(initialViewMode),
     archivedVisible: initialArchivedVisible,
+    ageGateOpen: !initialAgeConfirmed,
   })
 }
 
@@ -77,6 +81,7 @@ export function CommissionListView({
   initialLocale,
   initialViewMode,
   initialArchivedVisible = false,
+  initialAgeConfirmed = false,
   initialLocaleMessages,
   initialLoadedPublicIds,
   initialDomRecordedInterestKeys,
@@ -101,6 +106,7 @@ export function CommissionListView({
       initialLocale,
       initialViewMode,
       initialArchivedVisible,
+      initialAgeConfirmed,
       resolvedInitialMessages,
     ),
     [
@@ -108,6 +114,7 @@ export function CommissionListView({
       initialLocale,
       initialViewMode,
       initialArchivedVisible,
+      initialAgeConfirmed,
       resolvedInitialMessages,
     ],
   )
@@ -197,6 +204,9 @@ export function CommissionListView({
   const effectiveLocale = hasHydrated ? liveSlice.locale : initialLocale
   const effectiveViewMode = hasHydrated ? liveSlice.viewMode : initialViewMode
   const effectiveArchivedVisible = hasHydrated ? liveSlice.archivedVisible : initialArchivedVisible
+  const effectiveAgeConfirmed = hasHydrated
+    ? !storeState.ageGateOpen
+    : initialAgeConfirmed
   const effectiveHasActiveSearch = hasHydrated ? liveSlice.hasActiveSearch : false
   const effectiveMatchedPublicIds = hasHydrated ? liveSlice.matchedPublicIds : null
 
@@ -471,6 +481,8 @@ export function CommissionListView({
               section={section}
               commissionsById={commissionsById}
               listingMessages={localeMessages.listing}
+              lockedPreviewAlt={localeMessages.warning.lockedPreviewAlt}
+              ageConfirmed={effectiveAgeConfirmed}
               hidden={effectiveHasActiveSearch && !listingResult.visibleSectionIds.has(section.sectionId)}
               hasActiveSearch={effectiveHasActiveSearch}
               matchedPublicIds={effectiveMatchedPublicIds}
@@ -499,6 +511,8 @@ export function CommissionListView({
             section={section}
             commissionsById={commissionsById}
             listingMessages={localeMessages.listing}
+            lockedPreviewAlt={localeMessages.warning.lockedPreviewAlt}
+            ageConfirmed={effectiveAgeConfirmed}
             hidden={effectiveHasActiveSearch && !listingResult.visibleSectionIds.has(section.sectionId)}
             hasActiveSearch={effectiveHasActiveSearch}
             matchedPublicIds={effectiveMatchedPublicIds}
@@ -525,6 +539,8 @@ export function CommissionListView({
                     section={section}
                     commissionsById={commissionsById}
                     listingMessages={localeMessages.listing}
+                    lockedPreviewAlt={localeMessages.warning.lockedPreviewAlt}
+                    ageConfirmed={effectiveAgeConfirmed}
                     hidden={effectiveHasActiveSearch && !listingResult.matchedSectionIds.has(section.sectionId)}
                     hasActiveSearch={effectiveHasActiveSearch}
                     matchedPublicIds={effectiveMatchedPublicIds}

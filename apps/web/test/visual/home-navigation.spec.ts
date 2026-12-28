@@ -592,8 +592,8 @@ test.describe('mobile navigation and restore', () => {
   })
 })
 
-test.describe('age gate first-visit handoff', () => {
-  test('adopts the frame-0 shield once without re-animating or stacking backdrops', async ({ browser }) => {
+test.describe('non-modal frosted age gate', () => {
+  test('locks artwork and adult links by default, nudges bar on plate click, unlocks with 0 CLS, and preloads on confirmed reload', async ({ browser }) => {
     const context = await browser.newContext({
       viewport: { width: 1440, height: 900 },
       colorScheme: 'light',
@@ -601,136 +601,123 @@ test.describe('age gate first-visit handoff', () => {
     })
     const page = await context.newPage()
     const unexpectedRequests: string[] = []
+    const lockedArtworkRequests: string[] = []
+    let confirmed = false
+
     page.on('request', (request) => {
-      if (/SearchSpotlightIsland|home-display-catalog/i.test(request.url())) {
-        unexpectedRequests.push(request.url())
+      const url = request.url()
+      if (/SearchSpotlightIsland|home-display-catalog/i.test(url)) {
+        unexpectedRequests.push(url)
+      }
+      if (!confirmed && /\/_astro\/.+\.webp(?:\?|$)/i.test(url)) {
+        lockedArtworkRequests.push(url)
       }
     })
 
     try {
       await page.addInitScript(() => {
-        const win = window as unknown as {
-          __ageGateTransitions: string[]
-          __ageGateGlitches: string[]
-          __ageGateShieldRect: { x: number, y: number, w: number, h: number } | null
-        }
-        win.__ageGateTransitions = []
-        win.__ageGateGlitches = []
-        win.__ageGateShieldRect = null
-
-        let hasSeenVisibleGate = false
-        let observingHandoff = true
-
-        const recordState = () => {
-          if (!observingHandoff)
-            return
-          const shield = document.querySelector<HTMLElement>('[data-age-gate-shield]')
-          const shieldPanel = shield?.querySelector<HTMLElement>('[data-age-gate-panel]')
-          const root = document.querySelector<HTMLElement>('[data-age-gate-root]')
-          const backdrop = document.querySelector<HTMLElement>('[data-slot="alert-dialog-backdrop"]')
-
-          const shieldVisible = Boolean(shield && getComputedStyle(shield).display !== 'none')
-          if (shieldVisible && shieldPanel && !win.__ageGateShieldRect) {
-            const rect = shieldPanel.getBoundingClientRect()
-            if (rect.width > 0 && rect.height > 0) {
-              win.__ageGateShieldRect = {
-                x: Math.round(rect.x),
-                y: Math.round(rect.y),
-                w: Math.round(rect.width),
-                h: Math.round(rect.height),
+        const win = window as unknown as { __clsScore: number }
+        win.__clsScore = 0
+        if (typeof PerformanceObserver === 'function') {
+          try {
+            new PerformanceObserver((list) => {
+              for (const entry of list.getEntries() as Array<PerformanceEntry & { value?: number, hadRecentInput?: boolean }>) {
+                if (!entry.hadRecentInput && typeof entry.value === 'number') {
+                  win.__clsScore += entry.value
+                }
               }
-            }
+            }).observe({ type: 'layout-shift', buffered: true })
           }
-
-          const rootVisible = Boolean(root && getComputedStyle(root).display !== 'none' && Number(getComputedStyle(root).opacity) > 0)
-          if (shieldVisible || rootVisible) {
-            hasSeenVisibleGate = true
-          }
-          else if (hasSeenVisibleGate) {
-            win.__ageGateGlitches.push('neither-visible')
-          }
-          if (shieldVisible && rootVisible) {
-            win.__ageGateGlitches.push('both-visible')
-          }
-          if (root && Number(getComputedStyle(root).opacity) < 1) {
-            win.__ageGateGlitches.push(`root-opacity:${getComputedStyle(root).opacity}`)
-          }
-          if (backdrop && Number(getComputedStyle(backdrop).opacity) < 1) {
-            win.__ageGateGlitches.push(`backdrop-opacity:${getComputedStyle(backdrop).opacity}`)
+          catch {
+            // Ignore unsupported entry type.
           }
         }
-
-        const observer = new MutationObserver(recordState)
-        observer.observe(document, { attributes: true, childList: true, subtree: true })
-        document.addEventListener('DOMContentLoaded', recordState)
-
-        const sampleFrame = () => {
-          if (!observingHandoff)
-            return
-          recordState()
-          requestAnimationFrame(sampleFrame)
-        }
-        requestAnimationFrame(sampleFrame)
-
-        document.addEventListener('click', (event) => {
-          const target = event.target
-          if (target instanceof Element && target.closest('[data-age-gate-confirm]')) {
-            observingHandoff = false
-          }
-        }, true)
-
-        document.addEventListener('transitionstart', (event) => {
-          const target = event.target
-          if (target instanceof Element && target.matches('[data-age-gate-root], [data-slot="alert-dialog-backdrop"]')) {
-            win.__ageGateTransitions.push(`${target.getAttribute('data-slot')}:${event.propertyName}`)
-          }
-        }, true)
       })
 
       await page.goto('/')
-      await expect(page.locator('[data-age-gate-root]')).toBeVisible()
-      // Wait for Base UI's post-mount rAF (`data-starting-style` removal) and any erroneous transition.
-      await expect.poll(() =>
-        page.evaluate(() => document.querySelector('[data-age-gate-root]')?.hasAttribute('data-starting-style') ?? true),
-      ).toBe(false)
-      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(undefined)))))
+      const bar = page.locator('[data-age-gate-bar="true"]')
+      const confirmBtn = page.locator('[data-age-gate-confirm]')
+      const firstVeil = page.locator('[data-commission-veil="true"]').first()
 
-      const handoff = await page.evaluate(() => {
-        const win = window as unknown as {
-          __ageGateTransitions: string[]
-          __ageGateGlitches: string[]
-          __ageGateShieldRect: { x: number, y: number, w: number, h: number } | null
-        }
-        const root = document.querySelector<HTMLElement>('[data-age-gate-root]')!
-        const rect = root.getBoundingClientRect()
+      await expect(bar).toBeVisible()
+      if (await firstVeil.count() > 0) {
+        await expect(firstVeil).toBeVisible()
+      }
+      expect(lockedArtworkRequests).toEqual([])
+      expect(unexpectedRequests).toEqual([])
+
+      // Verify default-locked DOM isolation: no raw <img src> or external link href before confirm.
+      const lockedState = await page.evaluate(() => {
+        const imgs = Array.from(document.querySelectorAll<HTMLImageElement>('[data-commission-image="true"] img'))
+        const links = Array.from(document.querySelectorAll<HTMLAnchorElement>('a[data-locked-href]'))
         return {
-          transitions: win.__ageGateTransitions,
-          glitches: win.__ageGateGlitches,
-          shieldRect: win.__ageGateShieldRect,
-          rootRect: {
-            x: Math.round(rect.x),
-            y: Math.round(rect.y),
-            w: Math.round(rect.width),
-            h: Math.round(rect.height),
-          },
-          initial: document.documentElement.dataset.ageGateInitial ?? null,
-          adopted: document.documentElement.dataset.ageGateAdopted ?? null,
-          shieldDisplay: getComputedStyle(document.querySelector('[data-age-gate-shield]')!).display,
+          ageConfirmed: document.documentElement.dataset.ageConfirmed ?? null,
+          imgsWithSrc: imgs.filter(img => img.hasAttribute('src') || img.hasAttribute('srcset')).length,
+          linksWithHref: links.filter(link => link.hasAttribute('href')).length,
+          staticPreloads: document.querySelectorAll('link[rel="preload"][as="image"]').length,
         }
       })
+      expect(lockedState.ageConfirmed).toBeNull()
+      expect(lockedState.imgsWithSrc).toBe(0)
+      expect(lockedState.linksWithHref).toBe(0)
+      expect(lockedState.staticPreloads).toBe(0)
 
-      expect(handoff.transitions).toEqual([])
-      expect(handoff.glitches).toEqual([])
-      expect(handoff.initial).toBeNull()
-      expect(handoff.adopted).toBe('true')
-      expect(handoff.shieldDisplay).toBe('none')
-      expect(handoff.shieldRect).not.toBeNull()
-      expect(handoff.rootRect).toEqual(handoff.shieldRect)
+      // Clicking a frosted plate nudges the sticky bar and focuses Confirm without unlocking.
+      if (await firstVeil.count() > 0) {
+        await firstVeil.click()
+        expect(await page.evaluate(() => document.querySelector<HTMLElement>('[data-age-gate-bar="true"]')?.dataset.nudge ?? null)).toBe('true')
+        expect(await page.evaluate(() => document.activeElement?.hasAttribute('data-age-gate-confirm') ?? false)).toBe(true)
+        expect(await page.evaluate(() => document.documentElement.dataset.ageConfirmed ?? null)).toBeNull()
+      }
 
-      await page.locator('[data-age-gate-root] [data-age-gate-confirm]').click()
-      await expect(page.locator('[data-age-gate-root]')).toHaveCount(0)
-      expect(await page.evaluate(() => document.documentElement.dataset.ageGateAdopted ?? null)).toBeNull()
-      expect(await page.evaluate(() => document.documentElement.dataset.ageGateOpen ?? null)).toBe('false')
+      // Clicking Confirm unlocks in-place with 0 CLS and promotes images & external links.
+      confirmed = true
+      await confirmBtn.click()
+      await expect(bar).toBeHidden()
+
+      const unlockedState = await page.evaluate(() => {
+        const imgs = Array.from(document.querySelectorAll<HTMLImageElement>('[data-commission-image="true"] img'))
+        const links = Array.from(document.querySelectorAll<HTMLAnchorElement>('a[data-locked-href]'))
+        const win = window as unknown as { __clsScore: number }
+        return {
+          ageConfirmed: document.documentElement.dataset.ageConfirmed ?? null,
+          ageGateOpen: document.documentElement.dataset.ageGateOpen ?? null,
+          imgsTotal: imgs.length,
+          imgsWithSrc: imgs.filter(img => Boolean(img.getAttribute('src'))).length,
+          linksTotal: links.length,
+          linksWithHref: links.filter(link => Boolean(link.getAttribute('href'))).length,
+          clsScore: win.__clsScore,
+        }
+      })
+      expect(unlockedState.ageConfirmed).toBe('true')
+      expect(unlockedState.ageGateOpen).toBe('false')
+      expect(unlockedState.imgsWithSrc).toBe(unlockedState.imgsTotal)
+      expect(unlockedState.linksWithHref).toBe(unlockedState.linksTotal)
+      expect(unlockedState.clsScore).toBeLessThanOrEqual(0.001)
+
+      // Confirmed reload: bar & veils stay `display: none` from Frame 0 (0 CLS) and head-start
+      // injects the hero preload link when artworks are present.
+      await page.reload()
+      const reloadState = await page.evaluate(() => {
+        const win = window as unknown as { __clsScore: number }
+        const barAnchor = document.querySelector<HTMLElement>('[data-age-gate-bar-anchor="true"]')
+        const imgsCount = document.querySelectorAll('[data-commission-image="true"] img').length
+        return {
+          ageConfirmedInitial: document.documentElement.dataset.ageConfirmedInitial ?? null,
+          barDisplay: barAnchor
+            ? getComputedStyle(barAnchor).display
+            : null,
+          preloadCount: document.querySelectorAll('link[rel="preload"][as="image"]').length,
+          imgsCount,
+          clsScore: win.__clsScore,
+        }
+      })
+      expect(reloadState.ageConfirmedInitial).toBe('true')
+      expect(reloadState.barDisplay).toBe('none')
+      if (reloadState.imgsCount > 0) {
+        expect(reloadState.preloadCount).toBe(1)
+      }
+      expect(reloadState.clsScore).toBeLessThanOrEqual(0.001)
       expect(unexpectedRequests).toEqual([])
     }
     finally {

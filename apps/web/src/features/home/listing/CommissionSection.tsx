@@ -7,6 +7,8 @@ export interface CommissionSectionProps {
   readonly section: ListingSectionProjection
   readonly commissionsById: ReadonlyMap<string, CommissionDisplayModel>
   readonly listingMessages: HomeLocaleMessages['listing']
+  readonly lockedPreviewAlt: string
+  readonly ageConfirmed: boolean
   readonly hidden?: boolean
   readonly hasActiveSearch: boolean
   readonly matchedPublicIds: ReadonlySet<string> | null
@@ -23,6 +25,8 @@ function CommissionSectionBase({
   section,
   commissionsById,
   listingMessages,
+  lockedPreviewAlt,
+  ageConfirmed,
   hidden = false,
   hasActiveSearch,
   matchedPublicIds,
@@ -44,6 +48,8 @@ function CommissionSectionBase({
         entry={entry}
         sectionId={section.sectionId}
         listingMessages={listingMessages}
+        lockedPreviewAlt={lockedPreviewAlt}
+        ageConfirmed={ageConfirmed}
         hidden={cardHidden}
         priority={priorityPublicId === publicId}
         eager={eagerPublicId === publicId}

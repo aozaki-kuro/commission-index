@@ -22,22 +22,25 @@ describe('mountImageFadeIn', () => {
     document.body.innerHTML = ''
   })
 
-  it('marks already-complete images before enabling fade and handles load/error without leaving blanks', () => {
+  it('marks already-complete promoted images before enabling fade, skips src-less locked images, and handles load/error without leaving blanks', () => {
     document.body.innerHTML = `
-      <div id="w1" data-commission-image><img id="img1" /></div>
-      <div id="w2" data-commission-image><img id="img2" /></div>
-      <div id="w3" data-commission-image><img id="img3" /></div>
+      <div id="w1" data-commission-image><img id="img1" src="/_astro/1.webp" /></div>
+      <div id="w2" data-commission-image><img id="img2" src="/_astro/2.webp" /></div>
+      <div id="w3" data-commission-image><img id="img3" src="/_astro/3.webp" /></div>
+      <div id="wLocked" data-commission-image><img id="imgLocked" /></div>
       <div id="missing" data-commission-image><div>missing</div></div>
     `
     Object.defineProperty(document.getElementById('img1')!, 'complete', { value: true })
     Object.defineProperty(document.getElementById('img2')!, 'complete', { value: false })
     Object.defineProperty(document.getElementById('img3')!, 'complete', { value: false })
+    Object.defineProperty(document.getElementById('imgLocked')!, 'complete', { value: true })
 
     const cleanup = mountImageFadeIn()
     expect(document.documentElement.dataset.imageFade).toBe('on')
     expect(document.getElementById('w1')?.hasAttribute('data-loaded')).toBe(true)
     expect(document.getElementById('w2')?.hasAttribute('data-loaded')).toBe(false)
     expect(document.getElementById('w3')?.hasAttribute('data-loaded')).toBe(false)
+    expect(document.getElementById('wLocked')?.hasAttribute('data-loaded')).toBe(false)
 
     document.getElementById('img2')!.dispatchEvent(new Event('load'))
     document.getElementById('img3')!.dispatchEvent(new Event('error'))
@@ -48,8 +51,8 @@ describe('mountImageFadeIn', () => {
 
   it('waits for img.decode() before revealing and still reveals when decode rejects', async () => {
     document.body.innerHTML = `
-      <div id="w1" data-commission-image><img id="img1" /></div>
-      <div id="w2" data-commission-image><img id="img2" /></div>
+      <div id="w1" data-commission-image><img id="img1" src="/_astro/1.webp" /></div>
+      <div id="w2" data-commission-image><img id="img2" src="/_astro/2.webp" /></div>
     `
     const img1 = document.getElementById('img1') as HTMLImageElement
     const img2 = document.getElementById('img2') as HTMLImageElement
@@ -85,8 +88,8 @@ describe('mountImageFadeIn', () => {
 
   it('ignores late decode resolution and events after cleanup', async () => {
     document.body.innerHTML = `
-      <div id="w1" data-commission-image><img id="img1" /></div>
-      <div id="w2" data-commission-image><img id="img2" /></div>
+      <div id="w1" data-commission-image><img id="img1" src="/_astro/1.webp" /></div>
+      <div id="w2" data-commission-image><img id="img2" src="/_astro/2.webp" /></div>
     `
     const img1 = document.getElementById('img1') as HTMLImageElement
     const img2 = document.getElementById('img2') as HTMLImageElement

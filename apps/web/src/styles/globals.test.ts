@@ -121,7 +121,6 @@ describe('apps/web/src/styles/globals.css Tailwind @source scope', () => {
 
     // Closed-modal primitives stay in lazyUi.css so they never inflate SSR <head>.
     for (const lazyOnly of [
-      '../../../../packages/ui/src/components/alert-dialog.tsx',
       '../../../../packages/ui/src/components/combobox.tsx',
       '../../../../packages/ui/src/components/dialog.tsx',
       '../../../../packages/ui/src/components/toggle.tsx',

@@ -8,12 +8,16 @@ export type ListingViewMode = 'character' | 'timeline'
 
 export const HOME_DISPLAY_CATALOG_SCHEMA_VERSION = 1 as const
 
+export type FrostPalette = readonly [string, string, string, string]
+
 export interface OptimizedImageDescriptor {
   readonly src: string
   readonly srcSet: string
   readonly sizes: string
   readonly width: number
   readonly height: number
+  /** Build-time 2x2 quadrant ambient hex colors (`[tl, tr, bl, br]`) for default-locked frosted plates. */
+  readonly frostPalette?: FrostPalette
 }
 
 export interface CommissionDisplayLink {
@@ -708,9 +712,20 @@ function isValidDisplayLinks(value: unknown): value is CommissionDisplayLinks {
   return true
 }
 
+const FROST_HEX_COLOR_PATTERN = /^#[\da-f]{3,6}$/i
+
+function isValidFrostPalette(value: unknown): value is FrostPalette {
+  return (
+    Array.isArray(value)
+    && value.length === 4
+    && value.every(entry => typeof entry === 'string' && FROST_HEX_COLOR_PATTERN.test(entry))
+  )
+}
+
 function isValidOptimizedImageDescriptor(value: unknown): value is OptimizedImageDescriptor {
   if (!isRecord(value))
     return false
+  const validFrost = value.frostPalette === undefined || isValidFrostPalette(value.frostPalette)
   return (
     isNonEmptyString(value.src)
     && typeof value.srcSet === 'string'
@@ -721,6 +736,7 @@ function isValidOptimizedImageDescriptor(value: unknown): value is OptimizedImag
     && typeof value.height === 'number'
     && Number.isFinite(value.height)
     && value.height > 0
+    && validFrost
   )
 }
 

@@ -43,6 +43,7 @@ export function renderCommissionListServer({
     localeMessages: resolvedMessages,
     viewMode: toStoreViewMode(viewMode),
     archivedVisible,
+    ageGateOpen: true,
   })
 
   const rawHtml = renderToString(
@@ -51,6 +52,7 @@ export function renderCommissionListServer({
       initialLocale: resolvedLocale,
       initialViewMode: viewMode,
       initialArchivedVisible: archivedVisible,
+      initialAgeConfirmed: false,
       initialLocaleMessages: resolvedMessages,
       store: serverStore,
       win: null,

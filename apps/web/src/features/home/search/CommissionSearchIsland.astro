@@ -54,7 +54,7 @@ const {
   }
 
   keywordList?.addEventListener('click', (event) => {
-    if (root.dataset.searchHydrated === 'true' || htmlDataset.ageGateOpen === 'true')
+    if (root.dataset.searchHydrated === 'true')
       return
     const chip = event.target instanceof Element
       ? event.target.closest('[data-keyword]')
@@ -64,8 +64,6 @@ const {
   })
 
   root.querySelector('#search-browse-trigger')?.addEventListener('click', () => {
-    if (document.documentElement.dataset.ageGateOpen === 'true')
-      return
     queueOpen({ toggle: false })
   })
 
@@ -74,8 +72,6 @@ const {
       document.removeEventListener('click', onEarlyDocClick)
       return
     }
-    if (document.documentElement.dataset.ageGateOpen === 'true')
-      return
     const trigger = event.target instanceof Element
       ? event.target.closest('[data-mobile-keyword-trigger="true"]')
       : null
@@ -89,8 +85,6 @@ const {
       return
     }
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229)
-      return
-    if (document.documentElement.dataset.ageGateOpen === 'true')
       return
 
     const isModK = (event.metaKey || event.ctrlKey)

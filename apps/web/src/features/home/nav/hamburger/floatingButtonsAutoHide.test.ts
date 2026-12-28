@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { HAMBURGER_MENU_MOUNTED_CHANGE_EVENT, HAMBURGER_MENU_OPEN_CHANGE_EVENT } from '@features/home/events'
 import { homeUiStore } from '@features/home/store/homeUiStoreCore'
+import { AGE_GATE_STATE_EVENT } from '@features/home/warning/ageGate'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mountFloatingButtonsAutoHide } from './floatingButtonsAutoHide'
 
@@ -275,5 +276,23 @@ describe('floatingButtonsAutoHide', () => {
     expect(hamburger.hasAttribute('data-floating-hidden')).toBe(false)
 
     disposeFirst()
+  })
+
+  it('clears stale data-floating-hidden when the bottom AgeGate dock finishes closing mid-page', () => {
+    const hamburger = document.querySelector<HTMLElement>('[data-mobile-hamburger="true"]')!
+    const dispose = mountFloatingButtonsAutoHide()
+
+    triggerTop = -40
+    scrollY = 920
+    window.dispatchEvent(new Event('scroll'))
+    flushRaf()
+    expect(hamburger.hasAttribute('data-floating-hidden')).toBe(true)
+
+    window.dispatchEvent(new CustomEvent(AGE_GATE_STATE_EVENT, {
+      detail: { open: false },
+    }))
+    expect(hamburger.hasAttribute('data-floating-hidden')).toBe(false)
+
+    dispose()
   })
 })
