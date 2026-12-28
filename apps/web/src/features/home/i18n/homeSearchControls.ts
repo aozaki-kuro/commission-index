@@ -3,7 +3,7 @@ import { normalizeWebLocale } from '../../../config/locales'
 
 type HomeSearchLocale = WebLocale
 
-interface HomeSearchControls {
+export interface HomeSearchControls {
   searchInputPlaceholder: string
   searchCommissions: string
   searchAndTagsLabel: string

@@ -1,8 +1,11 @@
 import type { NoticeState, NoticeViewSnapshot, NoticeViewStore } from './commissionImageNoticeShared'
+import { ensureLazyUiStyle } from '@styles/injectLazyUiStyle'
 import { createElement } from 'react'
 import { createRoot } from 'react-dom/client'
 import { buildNoticeFromContextMenu } from './commissionImageNoticeShared'
 import { ImageCopyrightNotice } from './ImageCopyrightNotice'
+
+ensureLazyUiStyle()
 
 const NOTICE_FADE_MS = 180
 const NOTICE_HIDE_MS = 2200

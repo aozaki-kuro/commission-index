@@ -12,6 +12,7 @@ import { Button } from '@commission-index/ui/button'
 import { homeUiStore, useHomeUiState } from '@features/home/store/homeUiStore'
 import { ANALYTICS_EVENTS } from '@lib/analytics/events'
 import { trackRybbitEvent } from '@lib/analytics/track'
+import { ensureLazyUiStyle } from '@styles/injectLazyUiStyle'
 import { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
 import {
   AGE_GATE_ADOPTED_ATTR,
@@ -24,6 +25,8 @@ import {
   readStoredAgeConfirmation,
   writeStoredAgeConfirmation,
 } from './ageGate'
+
+ensureLazyUiStyle()
 
 const useIsomorphicLayoutEffect = typeof window !== 'undefined'
   ? useLayoutEffect
@@ -205,7 +208,7 @@ export function AgeGateDialog({ messages }: AgeGateDialogProps) {
         data-age-gate-panel=""
         data-state={open ? 'open' : 'closed'}
         initialFocus={confirmButtonRef}
-        backdropClassName="z-90 bg-black/25 backdrop-blur-xl dark:bg-white/5"
+        backdropClassName="z-90 bg-gray-100 backdrop-blur-none dark:bg-gray-950"
         viewportClassName="z-90"
         className="text-center"
       >

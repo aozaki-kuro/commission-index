@@ -56,6 +56,46 @@ test.describe('desktop deep links and sidebar', () => {
     viewport: { width: 1440, height: 1000 },
   })
 
+  test('injecting lazy-ui styles on desktop preserves sidebar lg:block, hides mobile capsule lg:hidden, and styles Spotlight', async ({ page }) => {
+    await page.goto('/')
+
+    // Verify pre-injection desktop responsive display values.
+    const before = await page.evaluate(() => ({
+      controls: getComputedStyle(document.getElementById('home-controls')!).display,
+      characterList: getComputedStyle(document.getElementById('character-list')!).display,
+      mobileRoot: getComputedStyle(document.querySelector('[data-mobile-hamburger="true"]')!).display,
+      lazyStylePresent: Boolean(document.head.querySelector('style[data-lazy-css="web-lazy-ui"]')),
+    }))
+    expect(before.controls).toBe('block')
+    expect(before.characterList).toBe('block')
+    expect(before.mobileRoot).toBe('none')
+    expect(before.lazyStylePresent).toBe(false)
+
+    // Open Spotlight to trigger lazy-ui stylesheet injection.
+    await page.locator('#search-browse-trigger').click()
+    await expect(page.locator('#search-browse-popover')).toBeVisible()
+
+    const after = await page.evaluate(() => {
+      const popover = document.getElementById('search-browse-popover')!
+      const footer = popover.querySelector<HTMLElement>('[data-search-panel-footer="true"]')!
+      const mobileCloseWrap = popover.querySelector<HTMLElement>('[data-browse-close="true"]')!.parentElement!
+      return {
+        controls: getComputedStyle(document.getElementById('home-controls')!).display,
+        characterList: getComputedStyle(document.getElementById('character-list')!).display,
+        mobileRoot: getComputedStyle(document.querySelector('[data-mobile-hamburger="true"]')!).display,
+        spotlightFooter: getComputedStyle(footer).display,
+        spotlightMobileCloseWrap: getComputedStyle(mobileCloseWrap).display,
+        lazyStylePresent: Boolean(document.head.querySelector('style[data-lazy-css="web-lazy-ui"]')),
+      }
+    })
+    expect(after.lazyStylePresent).toBe(true)
+    expect(after.controls).toBe('block')
+    expect(after.characterList).toBe('block')
+    expect(after.mobileRoot).toBe('none')
+    expect(after.spotlightFooter).toBe('flex')
+    expect(after.spotlightMobileCloseWrap).toBe('none')
+  })
+
   test('deep link to a deferred active entry lands on it', async ({ page }) => {
     await page.goto('/')
     await expectFixtureData(page)

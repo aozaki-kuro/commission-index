@@ -1,17 +1,26 @@
 @import 'tailwindcss' source('../');
 @import '@commission-index/ui/styles/theme.css';
 @source not '../**/*.test.{ts,tsx}';
-/* Scan only the shared @commission-index/ui modules actually imported by apps/web so Admin-only UI
-   components (calendar, toast, select, etc.) never inflate Web's inlined <head> stylesheet. */
+/* Exclude non-UI modules, closed-modal / client-only islands, and the standalone /404 page from
+   SSR `<head>` CSS so plain words in TS comments never generate dead utilities and closed-modal
+   utilities compile into `lazyUi.css` (injected on island evaluation) / `notFound.css` (/404 only). */
+@source not '../lib';
+@source not '../config';
+@source not '../features/home/i18n';
+@source not '../features/home/store';
+@source not '../components/shared/NotFoundPage.astro';
+@source not '../features/home/warning/AgeGateDialog.tsx';
+@source not '../features/home/commission/ImageCopyrightNotice.tsx';
+@source not '../features/home/mobile/MobileNavMenuDialog.tsx';
+@source not '../features/home/search/SearchSpotlightDialog.tsx';
+/* Scan only the shared @commission-index/ui modules rendered in initial SSR HTML so Admin-only and
+   closed-modal components (`alert-dialog`, `combobox`, `dialog`, `toggle` -> `lazyUi.css`) never
+   inflate Web's inlined `<head>` stylesheet. */
 @source '../../../../packages/ui/src/lib/cn.ts';
-@source '../../../../packages/ui/src/components/alert-dialog.tsx';
 @source '../../../../packages/ui/src/components/badge.tsx';
 @source '../../../../packages/ui/src/components/button.tsx';
 @source '../../../../packages/ui/src/components/collapsible.tsx';
-@source '../../../../packages/ui/src/components/combobox.tsx';
-@source '../../../../packages/ui/src/components/dialog.tsx';
 @source '../../../../packages/ui/src/components/tabs.tsx';
-@source '../../../../packages/ui/src/components/toggle.tsx';
 
 /* Metric-adjusted Linux/Android fallback faces for IBM Plex Sans & Berkeley Mono so headless
    Linux environments without Arial / Courier New (e.g. PageSpeed Insights) match both regular
