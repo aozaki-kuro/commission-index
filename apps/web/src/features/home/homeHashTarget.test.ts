@@ -10,12 +10,14 @@ import { mountHomeHashTarget } from './homeHashTarget'
 describe('homeHashTarget', () => {
   beforeEach(() => {
     document.body.innerHTML = ''
+    delete document.documentElement.dataset.homeCvBypass
     history.replaceState(null, '', '/')
     homeUiStore.reset()
     resetHashAnchorState()
   })
 
   afterEach(() => {
+    delete document.documentElement.dataset.homeCvBypass
     homeUiStore.reset()
     resetHashAnchorState()
     vi.restoreAllMocks()
@@ -118,6 +120,7 @@ describe('homeHashTarget', () => {
     document.body.innerHTML = `
       <a id="same" href="#item-1">Same</a>
       <a id="other" href="#item-2">Other</a>
+      <a id="disabled" href="#item-2" aria-disabled="true">Disabled</a>
       <div id="item-1"></div>
       <div id="item-2"></div>
     `
@@ -136,15 +139,25 @@ describe('homeHashTarget', () => {
     const ctrlClick = new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true })
     sameLink.dispatchEvent(ctrlClick)
     expect(ctrlClick.defaultPrevented).toBe(false)
+    expect(document.documentElement.dataset.homeCvBypass).toBeUndefined()
+
+    const disabledClick = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 })
+    document.getElementById('disabled')!.dispatchEvent(disabledClick)
+    expect(disabledClick.defaultPrevented).toBe(false)
+    expect(document.documentElement.dataset.homeCvBypass).toBeUndefined()
 
     const primarySameClick = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 })
     sameLink.dispatchEvent(primarySameClick)
     expect(primarySameClick.defaultPrevented).toBe(true)
+    expect(document.documentElement.dataset.homeCvBypass).toBe('true')
     expect(scrollToHashWithoutWrite).toHaveBeenCalledWith('#item-1', document)
 
+    // Cross-hash click bypasses offscreen content-visibility synchronously before native jump.
+    delete document.documentElement.dataset.homeCvBypass
     const otherClick = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 })
     document.getElementById('other')!.dispatchEvent(otherClick)
     expect(otherClick.defaultPrevented).toBe(false)
+    expect(document.documentElement.dataset.homeCvBypass).toBe('true')
     cleanup()
   })
 

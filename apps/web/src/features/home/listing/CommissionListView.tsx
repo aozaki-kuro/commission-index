@@ -12,6 +12,7 @@ import {
 } from '@features/home/commission/archivedCharactersState'
 import { getHomeLocaleMessages } from '@features/home/i18n/homeLocale'
 import { homeUiStore, useIsHydrated } from '@features/home/store/homeUiStore'
+import { bypassHomeContentVisibility } from '@lib/navigation/hashAnchor'
 import { getHomeNavigationTransaction } from '@lib/navigation/homeNavigationTransaction'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { ArchivedDisclosure } from './ArchivedDisclosure'
@@ -430,7 +431,10 @@ export function CommissionListView({
     if (target && resolvedWindow) {
       resolvedWindow.requestAnimationFrame(() => {
         const targetEl = resolvedWindow.document.getElementById(target.elementId)
-        targetEl?.scrollIntoView()
+        if (!targetEl)
+          return
+        bypassHomeContentVisibility(resolvedWindow.document)
+        targetEl.scrollIntoView()
       })
     }
   }, [

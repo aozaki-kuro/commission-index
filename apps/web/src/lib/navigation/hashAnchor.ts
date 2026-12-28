@@ -220,6 +220,16 @@ function getHashFromHref(rawHref: string | null): string {
   }
 }
 
+/**
+ * Disables offscreen `content-visibility: auto` before in-page or programmatic `#hash` jumps so
+ * skipped cards above the target cannot shrink on the next frame and shift the heading offscreen.
+ */
+export function bypassHomeContentVisibility(doc: Document = document): void {
+  if (doc.documentElement.dataset.homeCvBypass !== 'true') {
+    doc.documentElement.dataset.homeCvBypass = 'true'
+  }
+}
+
 export function scrollToHashTargetFromHrefWithoutHash(
   rawHref: string | null,
   doc: Document = document,
@@ -232,6 +242,7 @@ export function scrollToHashTargetFromHrefWithoutHash(
   if (!target)
     return false
 
+  bypassHomeContentVisibility(doc)
   target.scrollIntoView()
   return true
 }

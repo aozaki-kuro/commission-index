@@ -19,6 +19,7 @@ import {
 describe('hashAnchor', () => {
   beforeEach(() => {
     document.body.innerHTML = ''
+    delete document.documentElement.dataset.homeCvBypass
     resetHashAnchorState()
     resetHomeNavigationTransaction()
     history.replaceState(null, '', '/')
@@ -64,9 +65,13 @@ describe('hashAnchor', () => {
     active.scrollIntoView = activeSpy
 
     expect(scrollToHashTargetFromHrefWithoutHash('https://example.com/#comm-1')).toBe(true)
+    expect(document.documentElement.dataset.homeCvBypass).toBe('true')
     expect(inactiveSpy).not.toHaveBeenCalled()
     expect(activeSpy).toHaveBeenCalledOnce()
+
+    delete document.documentElement.dataset.homeCvBypass
     expect(scrollToHashTargetFromHrefWithoutHash('#missing')).toBe(false)
+    expect(document.documentElement.dataset.homeCvBypass).toBeUndefined()
   })
 
   it('clears the hash when target is missing or scrolled offscreen beyond tolerance, but keeps it within tolerance', () => {

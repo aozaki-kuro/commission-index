@@ -201,11 +201,13 @@
   }
   /* Skip style, layout, and paint for below-the-fold commission entries and the archived placeholder
      on Frame 0 so initial render only lays out the first viewport; `auto` caches exact measured
-     height after scroll. Bypass on deep reload restore / `#hash` jumps (`data-home-cv-bypass`) so
-     offscreen height estimates never shift restored or anchored coordinates. */
+     height after scroll. Values are content-box heights (excluding the card's `pt-6` 24px padding)
+     so skipped cards match rendered cards (`344 + 24 = 368px` on desktop). Bypass on deep reload
+     restore and `#hash` jumps (`data-home-cv-bypass`) so offscreen estimates or wrapped lines
+     never shift restored or anchored coordinates. */
   html:not([data-home-cv-bypass='true']) [data-commission-entry='true'][data-offscreen-cv='true']:not(.hidden) {
     content-visibility: auto;
-    contain-intrinsic-block-size: auto calc((100vw - 2rem) * 525 / 1280 + 76px);
+    contain-intrinsic-block-size: auto calc((100vw - 2rem) * 525 / 1280 + 52px);
   }
   html:not([data-home-cv-bypass='true']) [data-archived-sections-placeholder='true']:not(.hidden) {
     content-visibility: auto;
@@ -213,7 +215,7 @@
   }
   @media (width >= 44rem) {
     html:not([data-home-cv-bypass='true']) [data-commission-entry='true'][data-offscreen-cv='true']:not(.hidden) {
-      contain-intrinsic-block-size: auto 368px;
+      contain-intrinsic-block-size: auto 344px;
     }
   }
 }

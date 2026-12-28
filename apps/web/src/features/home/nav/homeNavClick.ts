@@ -10,7 +10,10 @@ import { COMMISSION_VIEW_MODE_CHANGE_EVENT } from '@features/home/events'
 import { COMMISSION_LIST_ROOT_ID } from '@features/home/listing/listingConstants'
 import { homeUiStore, toStoreViewMode } from '@features/home/store/homeUiStoreCore'
 import { ANALYTICS_EVENTS } from '@lib/analytics/events'
-import { isUnmodifiedPrimaryClick } from '@lib/navigation/hashAnchor'
+import {
+  bypassHomeContentVisibility,
+  isUnmodifiedPrimaryClick,
+} from '@lib/navigation/hashAnchor'
 import {
   buildHomeLocaleSwitchUrl,
   buildHomeLocation,
@@ -256,6 +259,8 @@ export function handleHomeNavCharacterLinkClick({
     event.preventDefault()
     return 'disabled'
   }
+
+  bypassHomeContentVisibility(doc)
 
   if (isArchivedLink && !homeUiStore.getSnapshot().archivedVisible && !isArchivedCharactersVisible(doc)) {
     event.preventDefault()

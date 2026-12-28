@@ -10,6 +10,7 @@ import {
 } from '@features/home/listing/listingConstants'
 import { homeUiStore } from '@features/home/store/homeUiStoreCore'
 import {
+  bypassHomeContentVisibility,
   clearHashIfTargetOffscreen,
   getHashAnchorLifecycle,
   getHashTarget,
@@ -166,7 +167,8 @@ export function mountHomeHashTarget({
     scrollToTarget(hash, target, options)
   }
 
-  // Re-clicking a link to the current hash fires no hashchange; resolve and scroll cleanly.
+  // Bypass offscreen `content-visibility: auto` synchronously before any same-page `#hash` jump,
+  // and re-scroll cleanly when re-clicking the current hash (which fires no hashchange).
   const onDocumentClick = (event: MouseEvent) => {
     if (
       !isUnmodifiedPrimaryClick(event)
@@ -176,16 +178,34 @@ export function mountHomeHashTarget({
     }
 
     const link = event.target.closest<HTMLAnchorElement>('a[href]')
-    if (!link || (link.target && link.target !== '_self') || link.hasAttribute('download'))
+    if (
+      !link
+      || (link.target && link.target !== '_self')
+      || link.hasAttribute('download')
+      || link.getAttribute('aria-disabled') === 'true'
+    ) {
       return
+    }
 
     const url = new URL(link.href, win.location.href)
     const { hash, origin, pathname, search } = win.location
-    if (!hash || url.hash !== hash || url.origin !== origin || url.pathname !== pathname || url.search !== search)
+    if (
+      !url.hash
+      || url.hash === '#'
+      || url.origin !== origin
+      || url.pathname !== pathname
+      || url.search !== search
+    ) {
+      return
+    }
+
+    const target = getHashTarget(url.hash, doc)
+    if (!target)
       return
 
-    const target = getHashTarget(hash, doc)
-    if (!target)
+    bypassHomeContentVisibility(doc)
+
+    if (!hash || url.hash !== hash)
       return
 
     event.preventDefault()
