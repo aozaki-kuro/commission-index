@@ -4,6 +4,7 @@
 - **Target:** `https://crystallize.cc/` (`builtAt: 2026-12-27T13:38:35.578Z`, `dataRevision: 647508aab82ed0e8b9034026c68214205ff69c84b322e32b23af7d316a5dfcf1`)
 - **Edge & Transfer:** Cloudflare (`cf-cache-status: HIT`, `content-encoding: br`, `Cache-Control: no-cache`, HTTP/2; `alt-svc: h3=":443"`)
 - **Review:** Cross-checked with Astra (`gpt-6.3-astra`, medium reasoning) on both compliance and live trace findings.
+- **Resolution & Follow-Up:** Implemented across PRs `#571`–`#574`; see [`docs/web-agegate-redesign-postmortem.md`](./web-agegate-redesign-postmortem.md) for the architectural selection, rejected detours, real-device mobile fixes, and 3-round desktop nudge postmortem.
 
 ## Executive Summary
 
