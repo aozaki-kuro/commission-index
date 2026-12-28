@@ -172,7 +172,13 @@ export function MobileNavCapsuleAndMenu({
   const [mounted, setMounted] = useState(false)
   const [open, setOpen] = useState(false)
   const [floatingSearchVisible, setFloatingSearchVisible] = useState(true)
-  const [ageGateSuppressingCapsule, setAgeGateSuppressingCapsule] = useState<boolean | null>(null)
+  // Default-locked SSR renders the hidden capsule `inert` (typeof document === 'undefined' -> true);
+  // client hydration reads the reconciled DOM state so confirmed/locked visits never mismatch.
+  const [ageGateSuppressingCapsule, setAgeGateSuppressingCapsule] = useState<boolean>(() => (
+    typeof document === 'undefined'
+      ? true
+      : isAgeGateSuppressingCapsule(document)
+  ))
   const [panelNode, setPanelNode] = useState<HTMLDivElement | null>(null)
   const [expandedSection, setExpandedSection] = useState<CharacterSectionKey | null>('active')
   const [closingSection, setClosingSection] = useState<CharacterSectionKey | null>(null)
@@ -816,8 +822,7 @@ export function MobileNavCapsuleAndMenu({
     closeMenu({ restoreFocus: true })
   }, [closeMenu])
 
-  const capsuleInertForAgeGate = isClient
-    && (storeAgeGateOpen || (ageGateSuppressingCapsule ?? isAgeGateSuppressingCapsule(document)))
+  const capsuleInertForAgeGate = storeAgeGateOpen || ageGateSuppressingCapsule
 
   return (
     <div

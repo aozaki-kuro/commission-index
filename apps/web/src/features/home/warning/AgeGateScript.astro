@@ -127,13 +127,23 @@ const messages = getHomeLocaleMessages(normalizeHomeLocale(locale))
 
     const reducedMotion = typeof window.matchMedia === 'function'
       && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    const releasePreHydrationCapsule = () => {
+      const root = document.querySelector('[data-mobile-hamburger="true"]')
+      if (root instanceof HTMLElement && root.dataset.mobileHamburgerIslandReady === 'true')
+        return
+      root?.querySelector('[data-mobile-floating-capsule="true"]')?.removeAttribute('inert')
+    }
     if (!reducedMotion) {
       html.dataset.ageGateClosing = 'true'
       window.setTimeout(() => {
         if (anchor.dataset.ageGateBound === 'true')
           return
         delete document.documentElement.dataset.ageGateClosing
+        releasePreHydrationCapsule()
       }, 150)
+    }
+    else {
+      releasePreHydrationCapsule()
     }
   })
 })()
@@ -151,11 +161,27 @@ const messages = getHomeLocaleMessages(normalizeHomeLocale(locale))
   /* Classic frosted-glass surface inherited directly from `menu-glass` (pure achromatic neutral,
      zero `backdrop-saturate-*`), paired with crisp ease-out / Apple-spring motion. */
   [data-age-gate-bar='true'] {
+    --age-gate-accent: 157 55 87;
     transition:
       opacity 150ms var(--ease-enter),
       transform 150ms var(--ease-apple-spring),
       box-shadow 180ms var(--ease-enter),
       border-color 180ms var(--ease-enter);
+  }
+
+  @media (prefers-color-scheme: dark) {
+    [data-age-gate-bar='true'] {
+      --age-gate-accent: 196 77 112;
+    }
+  }
+
+  /* Focus halo layer matching the confirm button's border radius (`::after` owns the 48px hit area). */
+  [data-age-gate-confirm]::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
   }
 
   /* Expand confirm button touch hit area to 48px vertical (exceeding Apple HIG 44pt) without
@@ -197,43 +223,47 @@ const messages = getHomeLocaleMessages(normalizeHomeLocale(locale))
     pointer-events: none;
   }
 
-  /* Peripheral nudge when clicking a blurred plate while locked: 240ms Apple spring lift (no
-     scale so 688px dock text stays razor sharp) + ruby border ring (#c44d70 in dark mode). */
+  /* Attention cue when clicking a locked plate: dock lifts 3px while the CTA button gently pops
+     and radiates a single soft ruby focus halo (guiding eye to the CTA rather than scolding). */
   [data-age-gate-bar='true'][data-nudge='true'] {
-    animation: age-gate-dock-nudge 240ms var(--ease-apple-spring);
+    animation: age-gate-dock-lift 240ms var(--ease-apple-spring);
   }
 
-  @keyframes age-gate-dock-nudge {
-    0% {
-      transform: translateY(0);
-    }
-    35% {
-      transform: translateY(-2px);
-      border-color: rgb(157 55 87 / 0.72);
-      box-shadow:
-        0 0 0 1.5px #9d3757,
-        0 10px 28px rgb(157 55 87 / 0.16);
-    }
+  [data-age-gate-bar='true'][data-nudge='true'] [data-age-gate-confirm] {
+    animation: age-gate-cta-pop 240ms var(--ease-apple-spring);
+  }
+
+  [data-age-gate-bar='true'][data-nudge='true'] [data-age-gate-confirm]::before {
+    animation: age-gate-cta-halo 520ms var(--ease-enter) 60ms both;
+  }
+
+  @keyframes age-gate-dock-lift {
+    0%,
     100% {
       transform: translateY(0);
     }
+    40% {
+      transform: translateY(-3px);
+    }
   }
 
-  @media (prefers-color-scheme: dark) {
-    @keyframes age-gate-dock-nudge {
-      0% {
-        transform: translateY(0);
-      }
-      35% {
-        transform: translateY(-2px);
-        border-color: rgb(196 77 112 / 0.78);
-        box-shadow:
-          0 0 0 1.5px #c44d70,
-          0 12px 32px rgb(196 77 112 / 0.24);
-      }
-      100% {
-        transform: translateY(0);
-      }
+  /* Uses standalone `scale` (same property as `active:scale-[0.97]`) so it never fights `transform`. */
+  @keyframes age-gate-cta-pop {
+    0%,
+    100% {
+      scale: 1;
+    }
+    45% {
+      scale: 1.045;
+    }
+  }
+
+  @keyframes age-gate-cta-halo {
+    0% {
+      box-shadow: 0 0 0 0 rgb(var(--age-gate-accent) / 0.5);
+    }
+    100% {
+      box-shadow: 0 0 0 10px rgb(var(--age-gate-accent) / 0);
     }
   }
 
@@ -370,11 +400,16 @@ const messages = getHomeLocaleMessages(normalizeHomeLocale(locale))
   }
 
   /* `globals.css` caps all `@keyframes` to 0.01ms under reduced-motion, so render a static
-     ruby ring during `[data-nudge='true']` instead of an animation, and skip transform motion. */
+     ruby ring on the confirm button during `[data-nudge='true']` and skip transform motion. */
   @media (prefers-reduced-motion: reduce) {
-    [data-age-gate-bar='true'][data-nudge='true'] {
+    [data-age-gate-bar='true'][data-nudge='true'],
+    [data-age-gate-bar='true'][data-nudge='true'] [data-age-gate-confirm],
+    [data-age-gate-bar='true'][data-nudge='true'] [data-age-gate-confirm]::before {
       animation: none;
-      box-shadow: 0 0 0 2px #9d3757;
+    }
+
+    [data-age-gate-bar='true'][data-nudge='true'] [data-age-gate-confirm]::before {
+      box-shadow: 0 0 0 3px rgb(var(--age-gate-accent) / 0.45);
     }
 
     html[data-age-gate-closing='true'] [data-age-gate-bar='true'],
@@ -385,12 +420,6 @@ const messages = getHomeLocaleMessages(normalizeHomeLocale(locale))
 
     html[data-age-gate-closing='true'] [data-mobile-hamburger='true']:not([data-mobile-hamburger-open='true']) [data-mobile-hamburger-toggle-wrap='true'] {
       transition-delay: 0ms;
-    }
-
-    @media (prefers-color-scheme: dark) {
-      [data-age-gate-bar='true'][data-nudge='true'] {
-        box-shadow: 0 0 0 2px #c44d70;
-      }
     }
   }
 

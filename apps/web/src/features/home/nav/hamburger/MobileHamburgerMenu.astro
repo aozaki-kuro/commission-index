@@ -56,14 +56,22 @@ const mobileControls = {
   emptySectionIds={emptySectionIds}
 />
 
-{/* Capture taps on the floating capsule menu slot before client:idle hydrates MobileNavCapsuleAndMenu. */}
+{/* Reconcile SSR default-locked `inert` for returning confirmed visitors and capture pre-hydration capsule taps. */}
 <script is:inline>
-document.querySelector('[data-mobile-hamburger="true"]')?.addEventListener('click', (event) => {
-  const root = event.currentTarget
-  if (!(root instanceof HTMLElement) || root.dataset.mobileHamburgerIslandReady === 'true')
+(() => {
+  const root = document.querySelector('[data-mobile-hamburger="true"]')
+  if (!(root instanceof HTMLElement))
     return
-  const target = event.target
-  if (target instanceof Element && target.closest('[data-mobile-hamburger-toggle="true"]'))
-    root.dataset.pendingOpenSource = 'capsule'
-})
+  const ds = document.documentElement.dataset
+  if (ds.ageConfirmed === 'true' && ds.ageGateClosing !== 'true') {
+    root.querySelector('[data-mobile-floating-capsule="true"]')?.removeAttribute('inert')
+  }
+  root.addEventListener('click', (event) => {
+    if (root.dataset.mobileHamburgerIslandReady === 'true')
+      return
+    const target = event.target
+    if (target instanceof Element && target.closest('[data-mobile-hamburger-toggle="true"]'))
+      root.dataset.pendingOpenSource = 'capsule'
+  })
+})()
 </script>
