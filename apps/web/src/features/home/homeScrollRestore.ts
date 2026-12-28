@@ -74,6 +74,9 @@ const HOME_SCROLL_STATE_STORAGE_KEY = 'home:scroll-state'
 const HOME_SCROLL_RESTORING_ATTRIBUTE = 'data-home-scroll-restoring'
 const HOME_SCROLL_PREPAINTED_ATTRIBUTE = 'data-home-scroll-prepainted'
 const HOME_VIEW_SWITCH_PREPAINTED_ATTRIBUTE = 'data-home-view-switch-prepainted'
+const HOME_SCROLL_RESTORE_TIMED_OUT_ATTRIBUTE = 'data-home-scroll-restore-timed-out'
+const HOME_SCROLL_EXPECT_LINK_SELECTOR = 'link[data-home-scroll-expect="true"]'
+const HOME_SCROLL_EXPECT_TIMER_FLAG = '__homeScrollRestoreExpectTimer'
 const HOME_SCROLL_RESTORE_FAILSAFE_MS = 1500
 const PREPAINTED_REFINE_TOLERANCE_PX = 2
 const DEFAULT_COMMIT_FALLBACK_TIMEOUT_MS = 250
@@ -263,7 +266,23 @@ function clearSavedState(win: Window) {
 }
 
 export function revealRestoringShell(win: Window) {
+  const winRecord = win as unknown as Record<string, unknown>
+  const timerId = winRecord[HOME_SCROLL_EXPECT_TIMER_FLAG]
+  if (timerId !== null && timerId !== undefined) {
+    win.clearTimeout(timerId as number)
+    winRecord[HOME_SCROLL_EXPECT_TIMER_FLAG] = null
+  }
+  win.document.head?.querySelector(HOME_SCROLL_EXPECT_LINK_SELECTOR)?.remove()
   win.document.documentElement.removeAttribute(HOME_SCROLL_RESTORING_ATTRIBUTE)
+}
+
+function consumeTimedOutMarker(win: Window): boolean {
+  const root = win.document.documentElement
+  const didTimeOut = root.getAttribute(HOME_SCROLL_RESTORE_TIMED_OUT_ATTRIBUTE) === 'true'
+  if (didTimeOut) {
+    root.removeAttribute(HOME_SCROLL_RESTORE_TIMED_OUT_ATTRIBUTE)
+  }
+  return didTimeOut
 }
 
 function consumePrepaintedMarker(win: Window): boolean {
@@ -928,6 +947,7 @@ export function mountHomeScrollRestore({
 
   const wasPrepainted = consumePrepaintedMarker(win)
   const wasViewSwitchPrepainted = consumeViewSwitchPrepaintedMarker(win)
+  const wasTimedOut = consumeTimedOutMarker(win)
   const savedReloadState = readSavedState(win)
   const navigationType = deps.readNavigationType(win)
   const currentLocation = parseHomeLocation(win.location.href)
@@ -973,6 +993,24 @@ export function mountHomeScrollRestore({
       cancelRestore()
       detachBaseListeners()
     }
+  }
+
+  // If the <head> render-blocking `rel="expect"` guard timed out (for either reload restore or
+  // pre-hydration view-switch scroll intent) and already unveiled the page, cancel all late forced
+  // scrolling across Tiers 3-5 so the viewport never jumps after the visitor starts reading.
+  if (wasTimedOut) {
+    const isMatchingReload = navigationType === 'reload' && matchesLocation(savedReloadState, win)
+    if (isMatchingReload) {
+      clearSavedState(win)
+    }
+    coordinator.tier = isMatchingReload
+      ? 'reload'
+      : 'none'
+    coordinator.userCancelled = true
+    coordinator.completed = true
+    revealRestoringShell(win)
+    deps.onRestoreTierSelected?.(coordinator.tier)
+    return detachBaseListeners
   }
 
   // Tier 3: Reload snapshot matching pathname + search + view/locale/query.

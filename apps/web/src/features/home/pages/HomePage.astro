@@ -20,6 +20,7 @@ import {
   CONFIRMED_IN_MEMORY_FLAG,
   LIGHTHOUSE_USER_AGENT_TOKEN,
 } from '@features/home/warning/ageGate'
+import { AgeGateDialog } from '@features/home/warning/AgeGateDialog'
 import AgeGateScript from '@features/home/warning/AgeGateScript.astro'
 import BaseLayout from '@layouts/BaseLayout.astro'
 import { getHomePageSharedData } from '@lib/home/buildSitePayload'
@@ -275,14 +276,17 @@ try {
       document.documentElement.dataset.homeScrollRestoring = 'true'
       document.documentElement.dataset.homeCvBypass = 'true'
 
+      let expectLink = null
       try {
-        const expectLink = document.createElement('link')
+        expectLink = document.createElement('link')
         expectLink.rel = 'expect'
         expectLink.href = '#home-scroll-restore-ready'
         expectLink.setAttribute('blocking', 'render')
+        expectLink.dataset.homeScrollExpect = 'true'
         document.head.appendChild(expectLink)
       }
       catch {
+        expectLink = null
         // Fallback CSS rule above handles browsers without rel="expect".
       }
 
@@ -292,6 +296,23 @@ try {
       catch {
         // Ignore unsupported browsers.
       }
+
+      // Hard time budget for render-blocking `rel="expect"` so slow networks or discarded-tab
+      // reloads never stall a blank screen waiting for byte 437 KB, and cancel late forced scroll.
+      window.__homeScrollRestoreExpectTimer = window.setTimeout(() => {
+        window.__homeScrollRestoreExpectTimer = null
+        if (document.documentElement.dataset.homeScrollRestoring !== 'true')
+          return
+        document.documentElement.dataset.homeScrollRestoreTimedOut = 'true'
+        delete document.documentElement.dataset.homeScrollRestoring
+        expectLink?.remove()
+        try {
+          window.history.scrollRestoration = 'auto'
+        }
+        catch {
+          // Ignore unsupported browsers.
+        }
+      }, 220)
     }
   }
 }
@@ -456,15 +477,24 @@ catch {
             }
           }
 
+          const clearScrollRestoreExpectGuard = () => {
+            if (window.__homeScrollRestoreExpectTimer != null) {
+              window.clearTimeout(window.__homeScrollRestoreExpectTimer)
+              window.__homeScrollRestoreExpectTimer = null
+            }
+            document.head?.querySelector('link[data-home-scroll-expect="true"]')?.remove()
+          }
+
           // Consume one-shot pre-hydration view-switch scroll intent synchronously before first paint
           // ONLY when <head> validated it for a normal navigation (never overriding Reload / Back-Forward / #hash).
           let handledViewSwitchIntent = false
+          const scrollRestoreTimedOut = document.documentElement.dataset.homeScrollRestoreTimedOut === 'true'
           const shouldApplyViewSwitchIntent = document.documentElement.dataset.homeViewSwitchIntent === 'true'
           try {
             const rawViewIntent = window.sessionStorage.getItem('home:view-switch-scroll-intent')
             if (rawViewIntent) {
               window.sessionStorage.removeItem('home:view-switch-scroll-intent')
-              if (shouldApplyViewSwitchIntent && !window.location.hash) {
+              if (shouldApplyViewSwitchIntent && !scrollRestoreTimedOut && !window.location.hash) {
                 const parsedIntent = JSON.parse(rawViewIntent)
                 const ageMs = Date.now() - Number(parsedIntent?.createdAt || 0)
                 if (
@@ -499,7 +529,8 @@ catch {
           }
           finally {
             delete document.documentElement.dataset.homeViewSwitchIntent
-            if (handledViewSwitchIntent) {
+            if (handledViewSwitchIntent || scrollRestoreTimedOut) {
+              clearScrollRestoreExpectGuard()
               delete document.documentElement.dataset.homeScrollRestoring
             }
           }
@@ -507,7 +538,11 @@ catch {
           // Synchronously restore reload scroll position right after the SSR listing (and any
           // pre-paint archived expansion) is in the DOM, then immediately reveal the shell so
           // Frame 0 paints at the restored position with zero blank pause.
-          if (!handledViewSwitchIntent && document.documentElement.dataset.homeScrollRestoring === 'true') {
+          if (
+            !handledViewSwitchIntent
+            && !scrollRestoreTimedOut
+            && document.documentElement.dataset.homeScrollRestoring === 'true'
+          ) {
             try {
               const rawScrollState = window.sessionStorage.getItem('home:scroll-state')
               if (rawScrollState) {
@@ -547,8 +582,12 @@ catch {
               // Ignore malformed sessionStorage or scroll errors and reveal immediately.
             }
             finally {
+              clearScrollRestoreExpectGuard()
               delete document.documentElement.dataset.homeScrollRestoring
             }
+          }
+          else {
+            clearScrollRestoreExpectGuard()
           }
 
           // Answer pre-hydration archived expand/collapse requests synchronously (e.g. from
@@ -689,6 +728,9 @@ catch {
         localeSwitcherLabel={messages.localeSwitcherLabel}
         emptySectionIds={emptySectionIds}
       />
+      {/* Keep the interactive AgeGateDialog island after hero/listing so Astro's inline island
+          bootstrap never precedes <CommissionDescription>; the static frame-0 shield stays first. */}
+      <AgeGateDialog client:home="age-gate" messages={messages.warning} />
     </div>
   </div>
 </BaseLayout>

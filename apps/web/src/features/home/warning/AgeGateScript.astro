@@ -1,6 +1,5 @@
 ---
 import { getHomeLocaleMessages, normalizeHomeLocale } from '@features/home/i18n/homeLocale'
-import { AgeGateDialog } from './AgeGateDialog'
 
 interface AgeGateScriptProps {
   locale?: string
@@ -8,10 +7,9 @@ interface AgeGateScriptProps {
 
 const { locale } = Astro.props as AgeGateScriptProps
 const messages = getHomeLocaleMessages(normalizeHomeLocale(locale))
-// Static frame-0 pre-paint shield: renders opaque immediately when HomePage.astro's inline head
-// script sets `html[data-age-gate-initial="open"]`, then hands off seamlessly to the `client:idle`
-// Base UI AlertDialog island with identical monochrome layout and crystal mark (zero flash, zero
-// eager React/Base UI modulepreload ahead of the LCP image).
+// Static frame-0 pre-paint shield: renders an opaque matte shield immediately when HomePage.astro's
+// inline head script sets `html[data-age-gate-initial="open"]`, while `<AgeGateDialog>` sits at
+// the end of `<main>` so Astro's inline island bootstrap stays past the hero heading.
 ---
 
 <div
@@ -20,7 +18,7 @@ const messages = getHomeLocaleMessages(normalizeHomeLocale(locale))
 >
   <div
     data-age-gate-overlay
-    class="absolute inset-0 z-0 bg-black/25 backdrop-blur-xl dark:bg-white/5"
+    class="absolute inset-0 z-0 bg-gray-100 dark:bg-gray-950"
   />
 
   <section
@@ -106,8 +104,6 @@ const messages = getHomeLocaleMessages(normalizeHomeLocale(locale))
     </div>
   </section>
 </div>
-
-<AgeGateDialog client:home="age-gate" messages={messages.warning} />
 
 <style is:global>
   /* Pre-paint state: the inline script in HomePage.astro sets the attribute before first paint so

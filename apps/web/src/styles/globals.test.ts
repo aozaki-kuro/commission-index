@@ -8,6 +8,17 @@ const webSrcDir = path.resolve(stylesDir, '..')
 const uiPkgDir = path.resolve(stylesDir, '../../../../packages/ui')
 const uiPkgJsonPath = path.join(uiPkgDir, 'package.json')
 const globalsCssPath = path.join(stylesDir, 'globals.css')
+const lazyUiCssPath = path.join(stylesDir, 'lazyUi.css')
+
+function extractUiSources(css: string): Set<string> {
+  return new Set(
+    [
+      ...css.matchAll(/@source\s+['"]([^'"]*packages\/ui\/src\/[^'"]+)['"];/g),
+    ]
+      .map(match => match[1]!)
+      .filter(Boolean),
+  )
+}
 
 function collectSourceFiles(dir: string): string[] {
   const results: string[] = []
@@ -93,25 +104,41 @@ function collectWebUiSourcePaths(): Set<string> {
 }
 
 describe('apps/web/src/styles/globals.css Tailwind @source scope', () => {
-  it('scans every @commission-index/ui file used by apps/web without broad Admin glob bloat', () => {
-    const css = fs.readFileSync(globalsCssPath, 'utf8')
+  it('scans every @commission-index/ui file used by apps/web across globals.css + lazyUi.css without Admin glob bloat', () => {
+    const globalsCss = fs.readFileSync(globalsCssPath, 'utf8')
+    const lazyUiCss = fs.readFileSync(lazyUiCssPath, 'utf8')
 
     // Keep base scan scoped to apps/web/src and exclude unit tests.
-    expect(css).toMatch(/@import\s+['"]tailwindcss['"]\s+source\(['"]\.\.\/['"]\);/)
-    expect(css).toMatch(/@source\s+not\s+['"]\.\.\/\*\*\/\*\.test\.\{ts,tsx\}['"];/)
+    expect(globalsCss).toMatch(/@import\s+['"]tailwindcss['"]\s+source\(['"]\.\.\/['"]\);/)
+    expect(globalsCss).toMatch(/@source\s+not\s+['"]\.\.\/\*\*\/\*\.test\.\{ts,tsx\}['"];/)
 
     // Never re-introduce a wildcard glob over all of packages/ui/src (pulls Admin-only components into <head>).
-    expect(css).not.toMatch(/@source\s+['"][^'"]*packages\/ui\/src\/\*\*/)
+    expect(globalsCss).not.toMatch(/@source\s+['"][^'"]*packages\/ui\/src\/\*\*/)
+    expect(lazyUiCss).not.toMatch(/@source\s+['"][^'"]*packages\/ui\/src\/\*\*/)
 
-    const declaredUiSources = new Set(
-      [
-        ...css.matchAll(/@source\s+['"]([^'"]*packages\/ui\/src\/[^'"]+)['"];/g),
-      ]
-        .map(match => match[1]!)
-        .filter(Boolean),
-    )
+    const globalsUiSources = extractUiSources(globalsCss)
+    const lazyUiSources = extractUiSources(lazyUiCss)
 
+    // Closed-modal primitives stay in lazyUi.css so they never inflate SSR <head>.
+    for (const lazyOnly of [
+      '../../../../packages/ui/src/components/alert-dialog.tsx',
+      '../../../../packages/ui/src/components/combobox.tsx',
+      '../../../../packages/ui/src/components/dialog.tsx',
+      '../../../../packages/ui/src/components/toggle.tsx',
+    ]) {
+      expect(globalsUiSources.has(lazyOnly)).toBe(false)
+      expect(lazyUiSources.has(lazyOnly)).toBe(true)
+    }
+
+    // No duplicate @commission-index/ui @source entries across both sheets.
+    const overlap = [...globalsUiSources].filter(source => lazyUiSources.has(source))
+    expect(overlap).toEqual([])
+
+    const combinedUiSources = new Set([
+      ...globalsUiSources,
+      ...lazyUiSources,
+    ])
     const expectedUiSources = collectWebUiSourcePaths()
-    expect([...declaredUiSources].sort()).toEqual([...expectedUiSources].sort())
+    expect([...combinedUiSources].sort()).toEqual([...expectedUiSources].sort())
   })
 })

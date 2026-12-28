@@ -832,4 +832,85 @@ describe('mountHomeScrollRestore', () => {
     expect(restoreScrollPosition).toHaveBeenCalledTimes(1)
     cleanup2()
   })
+
+  it('cancels late forced reload scroll when the render-blocking rel="expect" guard timed out and cleans up expect link on reveal', () => {
+    history.replaceState(null, '', '/')
+    const expectLink = document.createElement('link')
+    expectLink.rel = 'expect'
+    expectLink.href = '#home-scroll-restore-ready'
+    expectLink.dataset.homeScrollExpect = 'true'
+    document.head.appendChild(expectLink)
+
+    const timerFired = vi.fn()
+    const winRecord = window as unknown as Record<string, unknown>
+    winRecord.__homeScrollRestoreExpectTimer = window.setTimeout(timerFired, 5000)
+
+    document.documentElement.dataset.homeScrollRestoring = 'true'
+    document.documentElement.dataset.homeScrollRestoreTimedOut = 'true'
+    sessionStorage.setItem('home:scroll-state', JSON.stringify({
+      pathname: '/',
+      search: '',
+      view: 'character',
+      locale: 'en',
+      query: '',
+      archivedVisible: false,
+      anchorPublicId: null,
+      anchorOffset: null,
+      x: 0,
+      y: 1200,
+    }))
+
+    const restoreScrollPosition = vi.fn()
+    const cleanup = mountHomeScrollRestore({
+      deps: {
+        readNavigationType: () => 'reload',
+        restoreScrollPosition,
+      },
+    })
+
+    expect(restoreScrollPosition).not.toHaveBeenCalled()
+    expect(document.documentElement.dataset.homeScrollRestoring).toBeUndefined()
+    expect(document.documentElement.dataset.homeScrollRestoreTimedOut).toBeUndefined()
+    expect(document.head.querySelector('link[data-home-scroll-expect="true"]')).toBeNull()
+    expect(winRecord.__homeScrollRestoreExpectTimer).toBeNull()
+    expect(sessionStorage.getItem('home:scroll-state')).toBeNull()
+    expect(getHomeScrollRestoreState()).toMatchObject({
+      tier: 'reload',
+      userCancelled: true,
+      completed: true,
+    })
+
+    cleanup()
+  })
+
+  it('cancels Tier 4 (?q=) and Tier 5 (view-memory) late forced scrolling when a view-switch rel="expect" guard timed out', () => {
+    history.replaceState(null, '', '/timeline/?q=alice')
+    document.documentElement.dataset.homeScrollRestoring = 'true'
+    document.documentElement.dataset.homeScrollRestoreTimedOut = 'true'
+
+    const focusInitialSearch = vi.fn()
+    const restoreScrollPosition = vi.fn()
+    const cleanup = mountHomeScrollRestore({
+      deps: {
+        readNavigationType: () => 'navigate',
+        focusInitialSearch,
+        restoreScrollPosition,
+        readSavedViewScrollY: () => 900,
+      },
+    })
+
+    expect(restoreScrollPosition).not.toHaveBeenCalled()
+    expect(notifyInitialSearchQueryReady({ query: 'alice' })).toBe(false)
+    expect(focusInitialSearch).not.toHaveBeenCalled()
+    expect(document.documentElement.dataset.homeScrollRestoring).toBeUndefined()
+    expect(document.documentElement.dataset.homeScrollRestoreTimedOut).toBeUndefined()
+    expect(getHomeScrollRestoreState()).toMatchObject({
+      tier: 'none',
+      initialSearchEligible: false,
+      userCancelled: true,
+      completed: true,
+    })
+
+    cleanup()
+  })
 })
