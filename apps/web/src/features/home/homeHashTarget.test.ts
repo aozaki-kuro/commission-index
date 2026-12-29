@@ -287,6 +287,61 @@ describe('homeHashTarget', () => {
     cleanup()
   })
 
+  it('keeps an unresolved hash pending while lazy archived sections are unhydrated, then resolves after commit', () => {
+    document.body.innerHTML = `
+      <div id="--------Commissions--------" data-catalog-version="v1-test">
+        <div data-commission-view-panel="character" data-archived-visibility="hidden" data-commission-view-active="true">
+          <section id="alpha" data-character-section="true"></section>
+          <div data-archived-sections-container="true" class="hidden"></div>
+        </div>
+      </div>
+    `
+    history.replaceState(null, '', '/#bob-archived-4444444')
+
+    const scrollToHashWithoutWrite = vi.fn(() => true)
+    const cleanup = mountHomeHashTarget({
+      deps: { scrollToHashWithoutWrite },
+    })
+
+    // Must stay `pending` (never `unknown`) so offscreen cleanup and scroll restore wait for lazy archived hydration.
+    expect(getHashAnchorLifecycle()).toMatchObject({ hash: '#bob-archived-4444444', state: 'pending', filteredOut: false })
+    expect(scrollToHashWithoutWrite).not.toHaveBeenCalled()
+
+    // Simulate React hydrating and mounting archived sections into the container.
+    const root = document.getElementById('--------Commissions--------')!
+    const panel = document.querySelector<HTMLElement>('[data-commission-view-panel="character"]')!
+    const archivedContainer = document.querySelector<HTMLElement>('[data-archived-sections-container="true"]')!
+    root.dataset.commissionListHydrated = 'true'
+    panel.dataset.archivedVisibility = 'visible'
+    archivedContainer.classList.remove('hidden')
+    archivedContainer.innerHTML = '<section id="bob-archived" data-character-section="true"><article id="bob-archived-4444444" data-commission-entry="true"></article></section>'
+    window.dispatchEvent(new CustomEvent('home:commission-list-committed'))
+
+    expect(scrollToHashWithoutWrite).toHaveBeenCalledWith('#bob-archived-4444444', document)
+    expect(getHashAnchorLifecycle()).toMatchObject({ hash: '#bob-archived-4444444', state: 'resolved', filteredOut: false })
+    cleanup()
+
+    // Hydration failure while waiting for a lazy archived hash settles out of `pending`.
+    document.body.innerHTML = `
+      <div id="--------Commissions--------" data-catalog-version="v1-test">
+        <div data-commission-view-panel="character" data-archived-visibility="hidden" data-commission-view-active="true">
+          <section id="alpha" data-character-section="true"></section>
+          <div data-archived-sections-container="true" class="hidden"></div>
+        </div>
+      </div>
+    `
+    history.replaceState(null, '', '/#bob-archived-4444444')
+    const cleanupFailed = mountHomeHashTarget({
+      deps: { scrollToHashWithoutWrite },
+    })
+    expect(getHashAnchorLifecycle()).toMatchObject({ hash: '#bob-archived-4444444', state: 'pending', filteredOut: false })
+
+    document.getElementById('--------Commissions--------')!.dataset.commissionListHydrated = 'failed'
+    homeUiStore.patch({ listHydrationStatus: 'failed' })
+    expect(getHashAnchorLifecycle()).toMatchObject({ hash: '#bob-archived-4444444', state: 'unknown', filteredOut: false })
+    cleanupFailed()
+  })
+
   it('cancels a pending animation frame on cleanup', () => {
     document.body.innerHTML = '<div id="item-1"></div>'
     history.replaceState(null, '', '/#item-1')

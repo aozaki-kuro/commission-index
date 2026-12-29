@@ -7,7 +7,10 @@ import type { ViewSwitchScrollPlan, ViewSwitchTriggerSource } from '@lib/navigat
 import { isArchivedCharactersVisible } from '@features/home/commission/archivedCharactersState'
 import { readCommissionViewMode } from '@features/home/commission/viewModeState'
 import { COMMISSION_VIEW_MODE_CHANGE_EVENT } from '@features/home/events'
-import { COMMISSION_LIST_ROOT_ID } from '@features/home/listing/listingConstants'
+import {
+  COMMISSION_LIST_RETRY_EVENT,
+  COMMISSION_LIST_ROOT_ID,
+} from '@features/home/listing/listingConstants'
 import { homeUiStore, toStoreViewMode } from '@features/home/store/homeUiStoreCore'
 import { ANALYTICS_EVENTS } from '@lib/analytics/events'
 import {
@@ -262,11 +265,22 @@ export function handleHomeNavCharacterLinkClick({
 
   bypassHomeContentVisibility(doc)
 
-  if (isArchivedLink && !homeUiStore.getSnapshot().archivedVisible && !isArchivedCharactersVisible(doc)) {
+  const listRoot = doc.getElementById(COMMISSION_LIST_ROOT_ID)
+  const isListHydrated = listRoot?.dataset.commissionListHydrated === 'true'
+  const isHydrationFailed = listRoot?.dataset.commissionListHydrated === 'failed'
+  const archivedContainer = doc.querySelector<HTMLElement>('[data-archived-sections-container="true"]')
+  const hasArchivedSectionsInDom = Boolean(archivedContainer && archivedContainer.children.length > 0)
+  const needsArchivedMount = Boolean(archivedContainer) && !hasArchivedSectionsInDom
+  const shouldRevealArchived
+    = isArchivedLink
+      && (
+        needsArchivedMount
+        || (!isArchivedCharactersVisible(doc) && (!homeUiStore.getSnapshot().archivedVisible || isHydrationFailed))
+      )
+
+  if (shouldRevealArchived) {
     event.preventDefault()
-    const listRoot = doc.getElementById(COMMISSION_LIST_ROOT_ID)
-    const isListHydrated = listRoot?.dataset.commissionListHydrated === 'true'
-    if (isListHydrated) {
+    if (isListHydrated || !hasArchivedSectionsInDom) {
       revealArchivedHomeNavTarget({
         onVisible: () => {
           deps.scrollToHashWithoutWrite(href)
@@ -274,7 +288,13 @@ export function handleHomeNavCharacterLinkClick({
         },
         requestArchivedVisibility: (targetWin, visibility) => {
           homeUiStore.setArchivedVisible(visibility === 'visible')
+          if (listRoot && !isListHydrated && visibility === 'visible') {
+            listRoot.dataset.archivedPendingExpand = 'true'
+          }
           deps.requestArchivedVisibility(targetWin, visibility)
+          if (listRoot?.dataset.commissionListHydrated === 'failed' && visibility === 'visible') {
+            targetWin.dispatchEvent(new Event(COMMISSION_LIST_RETRY_EVENT))
+          }
         },
         win,
         signal,

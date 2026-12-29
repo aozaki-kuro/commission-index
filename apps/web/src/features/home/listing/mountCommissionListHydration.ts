@@ -33,6 +33,7 @@ export interface PreHydrationDomSnapshot {
   readonly initialLocale: WebLocale
   readonly initialViewMode: ListingViewMode
   readonly initialArchivedVisible: boolean
+  readonly pendingArchivedExpand: boolean
   readonly initialAgeConfirmed: boolean
   readonly initialLoadedPublicIds: ReadonlySet<string>
   readonly initialDomRecordedInterestKeys: ReadonlySet<string>
@@ -114,12 +115,26 @@ function doesCatalogMatchSsrDom(
   initialViewMode: ListingViewMode,
   container: HTMLElement,
 ): boolean {
+  const archivedContainer = container.querySelector<HTMLElement>('[data-archived-sections-container="true"]')
+  const hasSsrArchivedSections = Boolean(
+    archivedContainer?.querySelector('[data-character-section="true"]'),
+  )
+  if (
+    initialViewMode === 'character'
+    && catalog.projection.archivedCharacterSections.length > 0
+    && !archivedContainer
+  ) {
+    return false
+  }
+
   const sections = initialViewMode === 'timeline'
     ? catalog.projection.timelineSections
-    : [
-        ...catalog.projection.activeCharacterSections,
-        ...catalog.projection.archivedCharacterSections,
-      ]
+    : hasSsrArchivedSections
+      ? [
+          ...catalog.projection.activeCharacterSections,
+          ...catalog.projection.archivedCharacterSections,
+        ]
+      : catalog.projection.activeCharacterSections
 
   const domSections = container.querySelectorAll<HTMLElement>('[data-character-section="true"]')
   if (domSections.length !== sections.length)
@@ -211,7 +226,15 @@ export function snapshotPreHydrationDomState(
   const initialViewMode = resolveInitialViewModeFromContainer(container)
 
   const characterPanel = container.querySelector<HTMLElement>('[data-commission-view-panel="character"]')
-  const initialArchivedVisible = characterPanel?.dataset.archivedVisibility === 'visible'
+  const archivedContainer = characterPanel?.querySelector<HTMLElement>('[data-archived-sections-container="true"]')
+  const hasSsrArchivedSections = Boolean(
+    archivedContainer?.querySelector('[data-character-section="true"]'),
+  )
+  const panelShowsArchived = characterPanel?.dataset.archivedVisibility === 'visible'
+  const initialArchivedVisible = hasSsrArchivedSections && panelShowsArchived
+  const pendingArchivedExpand
+    = container.dataset.archivedPendingExpand === 'true'
+      || panelShowsArchived
   const initialAgeConfirmed = doc.documentElement.dataset.ageConfirmed === 'true'
 
   const initialLoadedPublicIds = new Set<string>()
@@ -254,6 +277,7 @@ export function snapshotPreHydrationDomState(
     initialLocale,
     initialViewMode,
     initialArchivedVisible,
+    pendingArchivedExpand,
     initialAgeConfirmed,
     initialLoadedPublicIds,
     initialDomRecordedInterestKeys,
@@ -442,6 +466,7 @@ export async function mountCommissionListHydration(
       }
     }
     // Leave SSR HTML untouched and keep vanilla imageFadeIn active; static <a href> navigation still works.
+    delete container.dataset.archivedPendingExpand
     container.setAttribute(COMMISSION_LIST_HYDRATED_ATTR, 'failed')
     syncStoreListHydrationStatus(store, 'failed')
     return {
@@ -471,6 +496,7 @@ export async function mountCommissionListHydration(
     if (isCurrentAttempt()) {
       activeAttemptByContainer.delete(container)
     }
+    delete container.dataset.archivedPendingExpand
     container.setAttribute(COMMISSION_LIST_HYDRATED_ATTR, 'failed')
     syncStoreListHydrationStatus(store, 'failed')
     return {
@@ -490,6 +516,7 @@ export async function mountCommissionListHydration(
     if (isCurrentAttempt()) {
       activeAttemptByContainer.delete(container)
     }
+    delete container.dataset.archivedPendingExpand
     container.setAttribute(COMMISSION_LIST_HYDRATED_ATTR, 'failed')
     syncStoreListHydrationStatus(store, 'failed')
     return {
@@ -515,7 +542,7 @@ export async function mountCommissionListHydration(
           viewMode: toStoreViewMode(snapshot.initialViewMode),
         }
       : {}),
-    ...(snapshot.initialArchivedVisible && !currentStore.archivedVisible
+    ...(snapshot.pendingArchivedExpand && !currentStore.archivedVisible
       ? { archivedVisible: true }
       : {}),
     ...(currentStore.ageGateOpen !== !snapshot.initialAgeConfirmed
@@ -606,6 +633,7 @@ export async function mountCommissionListHydration(
       activeAttemptByContainer.delete(container)
     }
     console.error('[listing] React hydration failed', error)
+    delete container.dataset.archivedPendingExpand
     container.setAttribute(COMMISSION_LIST_HYDRATED_ATTR, 'failed')
     syncStoreListHydrationStatus(store, 'failed')
     return {

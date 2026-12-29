@@ -33,6 +33,25 @@ function isCommissionListHydrated(doc: Document): boolean {
   return doc.getElementById(COMMISSION_LIST_ROOT_ID)?.dataset.commissionListHydrated === 'true'
 }
 
+function hasUnmountedArchivedSections(doc: Document): boolean {
+  const archivedContainer = doc.querySelector<HTMLElement>(ARCHIVED_CONTAINER_SELECTOR)
+  return Boolean(archivedContainer && archivedContainer.children.length === 0)
+}
+
+function isAwaitingLazyArchivedHydration(doc: Document): boolean {
+  if (!hasUnmountedArchivedSections(doc))
+    return false
+  const listRoot = doc.getElementById(COMMISSION_LIST_ROOT_ID)
+  if (!listRoot?.dataset.catalogVersion)
+    return false
+  const status = listRoot.dataset.commissionListHydrated
+  if (status === 'failed')
+    return false
+  if (status === 'true')
+    return homeUiStore.getSnapshot().archivedVisible
+  return true
+}
+
 function isTargetInsideCollapsedArchived(target: HTMLElement, doc: Document): boolean {
   const archivedContainer = target.closest<HTMLElement>(ARCHIVED_CONTAINER_SELECTOR)
   if (!archivedContainer)
@@ -61,6 +80,7 @@ export function mountHomeHashTarget({
   let lastArchivedVisible = homeUiStore.getSnapshot().archivedVisible
   let lastHasActiveSearch = homeUiStore.getSnapshot().hasActiveSearch
   let lastMatchedPublicIds = homeUiStore.getSnapshot().matchedPublicIds
+  let lastListHydrationStatus = homeUiStore.getSnapshot().listHydrationStatus
 
   const cancelPendingScroll = () => {
     if (rafId !== null) {
@@ -70,7 +90,7 @@ export function mountHomeHashTarget({
   }
 
   const expandArchivedForTarget = (hash: string) => {
-    if (!isCommissionListHydrated(doc)) {
+    if (!isCommissionListHydrated(doc) && !hasUnmountedArchivedSections(doc)) {
       const panel = doc.querySelector<HTMLElement>('[data-commission-view-panel="character"]')
       const archivedContainer = panel?.querySelector<HTMLElement>(ARCHIVED_CONTAINER_SELECTOR)
       if (panel && archivedContainer) {
@@ -84,7 +104,7 @@ export function mountHomeHashTarget({
       return false
     }
 
-    // Wait for React's post-commit DOM event before scrolling so the archived container is guaranteed unhidden.
+    // Wait for React's post-commit DOM event before scrolling so the archived container is guaranteed mounted & unhidden.
     pendingArchivedHash = hash
     awaitingDomCommit = true
     homeUiStore.setArchivedVisible(true)
@@ -159,6 +179,10 @@ export function mountHomeHashTarget({
     setHashAnchorState(hash, 'pending', { filteredOut: false })
     const target = getHashTarget(hash, doc)
     if (!target) {
+      if (isAwaitingLazyArchivedHydration(doc)) {
+        awaitingDomCommit = true
+        return
+      }
       if (!awaitingDomCommit) {
         setHashAnchorState(hash, 'unknown', { filteredOut: false })
       }
@@ -250,6 +274,7 @@ export function mountHomeHashTarget({
   // When the React list is hydrated, wait for `home:commission-list-committed` instead of reading stale pre-commit DOM.
   const unsubStore = homeUiStore.subscribe(() => {
     const next = homeUiStore.getSnapshot()
+    const hydrationFailed = next.listHydrationStatus === 'failed' && lastListHydrationStatus !== 'failed'
     const changed = next.viewMode !== lastViewMode
       || next.archivedVisible !== lastArchivedVisible
       || next.hasActiveSearch !== lastHasActiveSearch
@@ -259,6 +284,14 @@ export function mountHomeHashTarget({
     lastArchivedVisible = next.archivedVisible
     lastHasActiveSearch = next.hasActiveSearch
     lastMatchedPublicIds = next.matchedPublicIds
+    lastListHydrationStatus = next.listHydrationStatus
+
+    if (hydrationFailed && win.location.hash && awaitingDomCommit) {
+      awaitingDomCommit = false
+      pendingArchivedHash = null
+      syncHashTarget()
+      return
+    }
 
     if (!changed || !win.location.hash)
       return

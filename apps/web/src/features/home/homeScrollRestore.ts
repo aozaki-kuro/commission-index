@@ -78,6 +78,7 @@ const HOME_SCROLL_RESTORE_TIMED_OUT_ATTRIBUTE = 'data-home-scroll-restore-timed-
 const HOME_SCROLL_EXPECT_LINK_SELECTOR = 'link[data-home-scroll-expect="true"]'
 const HOME_SCROLL_EXPECT_TIMER_FLAG = '__homeScrollRestoreExpectTimer'
 const HOME_SCROLL_RESTORE_FAILSAFE_MS = 1500
+const ARCHIVED_MOUNT_WAIT_TIMEOUT_MS = 10000
 const PREPAINTED_REFINE_TOLERANCE_PX = 2
 const DEFAULT_COMMIT_FALLBACK_TIMEOUT_MS = 250
 const RELOAD_SEARCH_REALIGN_TIMEOUT_MS = 2500
@@ -105,6 +106,16 @@ export interface MountHomeScrollRestoreOptions {
 
 function isCommissionListHydrated(doc: Document): boolean {
   return doc.getElementById(COMMISSION_LIST_ROOT_ID)?.dataset.commissionListHydrated === 'true'
+}
+
+function isAwaitingLazyArchivedMount(doc: Document): boolean {
+  const listRoot = doc.getElementById(COMMISSION_LIST_ROOT_ID)
+  if (!listRoot?.dataset.catalogVersion)
+    return false
+  if (listRoot.dataset.commissionListHydrated === 'failed')
+    return false
+  const archivedContainer = doc.querySelector<HTMLElement>(ARCHIVED_CONTAINER_SELECTOR)
+  return Boolean(archivedContainer && archivedContainer.children.length === 0)
 }
 
 function findEntryByPublicId(publicId: string, doc: Document): HTMLElement | null {
@@ -611,7 +622,9 @@ function doesCurrentDomSatisfyExpectedState(
   if (targetView === 'character' && targetArchivedVisible !== undefined) {
     const archivedContainer = doc.querySelector<HTMLElement>(ARCHIVED_CONTAINER_SELECTOR)
     const domArchivedVisible = archivedContainer
-      ? !archivedContainer.classList.contains('hidden') && isArchivedCharactersVisible(doc)
+      ? !archivedContainer.classList.contains('hidden')
+      && isArchivedCharactersVisible(doc)
+      && (!targetArchivedVisible || archivedContainer.children.length > 0)
       : isArchivedCharactersVisible(doc)
     if (domArchivedVisible !== targetArchivedVisible)
       return false
@@ -772,8 +785,11 @@ export function restoreHistoryScrollSnapshot(
     }
     if (snapshot.archivedVisible && snapshot.view === 'character') {
       const archivedContainer = doc.querySelector<HTMLElement>(ARCHIVED_CONTAINER_SELECTOR)
-      if (archivedContainer?.classList.contains('hidden')) {
-        // View switched to character first; request archived expansion and wait for the follow-up commit.
+      if (
+        archivedContainer
+        && (archivedContainer.classList.contains('hidden') || archivedContainer.children.length === 0)
+      ) {
+        // View switched to character first or lazy archived sections are still loading; wait for the mount commit.
         requestArchivedVisible(win)
         return
       }
@@ -805,6 +821,133 @@ export function restoreHistoryScrollSnapshot(
   else {
     scheduleApply()
   }
+
+  return cancel
+}
+
+function scheduleArchivedMountRestore({
+  win,
+  doc,
+  snapshot,
+  revealAfter,
+  restoreScrollPosition,
+  onCancelled,
+  onComplete,
+}: {
+  win: Window
+  doc: Document
+  snapshot: HomeScrollSnapshot
+  revealAfter: boolean
+  restoreScrollPosition: (win: Window, position: { x: number, y: number }) => void
+  onCancelled?: () => void
+  onComplete?: () => void
+}): Cleanup {
+  let disposed = false
+  let rafId: number | null = null
+  let revealFailsafeTimer: ReturnType<typeof setTimeout> | null = null
+  let waitTimeoutTimer: ReturnType<typeof setTimeout> | null = null
+  let detachUserCancel: Cleanup | null = null
+  let unsubStore: Cleanup | null = null
+
+  const detachAll = () => {
+    if (rafId !== null) {
+      win.cancelAnimationFrame(rafId)
+      rafId = null
+    }
+    if (revealFailsafeTimer !== null) {
+      clearTimeout(revealFailsafeTimer)
+      revealFailsafeTimer = null
+    }
+    if (waitTimeoutTimer !== null) {
+      clearTimeout(waitTimeoutTimer)
+      waitTimeoutTimer = null
+    }
+    win.removeEventListener(COMMISSION_LIST_COMMITTED_EVENT, onCommitted)
+    win.removeEventListener(ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT, onCommitted)
+    unsubStore?.()
+    unsubStore = null
+    detachUserCancel?.()
+    detachUserCancel = null
+  }
+
+  const cancel = () => {
+    if (disposed)
+      return
+    disposed = true
+    detachAll()
+    if (revealAfter) {
+      revealRestoringShell(win)
+    }
+    onCancelled?.()
+  }
+
+  const finish = () => {
+    if (disposed)
+      return
+    disposed = true
+    detachAll()
+    const position = resolveSnapshotScrollPosition(snapshot, win, doc)
+    restoreScrollPosition(win, position)
+    if (revealAfter) {
+      revealRestoringShell(win)
+    }
+    onComplete?.()
+  }
+
+  function onCommitted(event: Event) {
+    if (disposed)
+      return
+    if (event.type === ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT) {
+      const detail = (event as CustomEvent<{ visibility?: string } | undefined>).detail
+      if (detail?.visibility !== 'visible')
+        return
+    }
+    else {
+      const detail = (event as CustomEvent<CommissionListCommittedDetailLike | undefined>).detail
+      if (detail?.viewMode && detail.viewMode !== 'character')
+        return
+      if (detail?.archivedVisible === false)
+        return
+    }
+    const archivedContainer = doc.querySelector<HTMLElement>(ARCHIVED_CONTAINER_SELECTOR)
+    if (archivedContainer && (archivedContainer.classList.contains('hidden') || archivedContainer.children.length === 0)) {
+      return
+    }
+    win.removeEventListener(COMMISSION_LIST_COMMITTED_EVENT, onCommitted)
+    win.removeEventListener(ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT, onCommitted)
+    unsubStore?.()
+    unsubStore = null
+    rafId = win.requestAnimationFrame(() => {
+      rafId = null
+      finish()
+    })
+  }
+
+  detachUserCancel = attachUserScrollCancellation(win, cancel)
+  win.addEventListener(COMMISSION_LIST_COMMITTED_EVENT, onCommitted)
+  win.addEventListener(ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT, onCommitted)
+  unsubStore = homeUiStore.subscribe(() => {
+    if (disposed)
+      return
+    if (homeUiStore.getSnapshot().listHydrationStatus === 'failed') {
+      cancel()
+    }
+  })
+
+  // Reveal the shell after the short visual budget while keeping the user-cancellable commit
+  // listener alive so slow catalog loads still land on the archived anchor once mounted.
+  if (revealAfter) {
+    revealFailsafeTimer = setTimeout(() => {
+      revealFailsafeTimer = null
+      revealRestoringShell(win)
+    }, HOME_SCROLL_RESTORE_FAILSAFE_MS)
+  }
+
+  // Upper-bound leak guard so a never-answering expand cannot leave listeners behind.
+  waitTimeoutTimer = setTimeout(() => {
+    waitTimeoutTimer = null
+    cancel()
+  }, ARCHIVED_MOUNT_WAIT_TIMEOUT_MS)
 
   return cancel
 }
@@ -970,25 +1113,43 @@ export function mountHomeScrollRestore({
     : null
   if (matchesLocation(historySnapshot, win)) {
     coordinator.tier = 'history'
-    if (historySnapshot.archivedVisible && historySnapshot.view === 'character' && !isArchivedCharactersVisible(doc)) {
+    const needsArchivedWait = historySnapshot.archivedVisible
+      && historySnapshot.view === 'character'
+      && isAwaitingLazyArchivedMount(doc)
+    if (historySnapshot.archivedVisible && historySnapshot.view === 'character' && (!isArchivedCharactersVisible(doc) || needsArchivedWait)) {
       deps.requestArchivedVisible(win)
     }
     deps.onRestoreTierSelected?.('history')
-    const cancelRestore = scheduleManagedRestore({
-      win,
-      revealAfter: true,
-      onCancelled: () => {
-        coordinator.userCancelled = true
-        coordinator.completed = true
-      },
-      onComplete: () => {
-        coordinator.completed = true
-      },
-      run: () => {
-        const position = resolveSnapshotScrollPosition(historySnapshot, win, doc)
-        deps.restoreScrollPosition(win, position)
-      },
-    })
+    const cancelRestore = needsArchivedWait
+      ? scheduleArchivedMountRestore({
+          win,
+          doc,
+          snapshot: historySnapshot,
+          revealAfter: true,
+          restoreScrollPosition: deps.restoreScrollPosition,
+          onCancelled: () => {
+            coordinator.userCancelled = true
+            coordinator.completed = true
+          },
+          onComplete: () => {
+            coordinator.completed = true
+          },
+        })
+      : scheduleManagedRestore({
+          win,
+          revealAfter: true,
+          onCancelled: () => {
+            coordinator.userCancelled = true
+            coordinator.completed = true
+          },
+          onComplete: () => {
+            coordinator.completed = true
+          },
+          run: () => {
+            const position = resolveSnapshotScrollPosition(historySnapshot, win, doc)
+            deps.restoreScrollPosition(win, position)
+          },
+        })
     return () => {
       cancelRestore()
       detachBaseListeners()
@@ -1026,7 +1187,10 @@ export function mountHomeScrollRestore({
       return detachBaseListeners
     }
 
-    if (savedReloadState.archivedVisible && savedReloadState.view === 'character' && !isArchivedCharactersVisible(doc)) {
+    const needsArchivedWait = savedReloadState.archivedVisible
+      && savedReloadState.view === 'character'
+      && isAwaitingLazyArchivedMount(doc)
+    if (savedReloadState.archivedVisible && savedReloadState.view === 'character' && (!isArchivedCharactersVisible(doc) || needsArchivedWait)) {
       deps.requestArchivedVisible(win)
     }
     deps.onRestoreTierSelected?.('reload')
@@ -1078,22 +1242,38 @@ export function mountHomeScrollRestore({
       }
     }
 
-    const cancelRestore = scheduleManagedRestore({
-      win,
-      revealAfter: true,
-      onCancelled: () => {
-        coordinator.userCancelled = true
-        coordinator.completed = true
-      },
-      onComplete: () => {
-        coordinator.completed = true
-        maybeScheduleSearchRealign()
-      },
-      run: () => {
-        const position = resolveSnapshotScrollPosition(savedReloadState, win, doc)
-        deps.restoreScrollPosition(win, position)
-      },
-    })
+    const cancelRestore = needsArchivedWait
+      ? scheduleArchivedMountRestore({
+          win,
+          doc,
+          snapshot: savedReloadState,
+          revealAfter: true,
+          restoreScrollPosition: deps.restoreScrollPosition,
+          onCancelled: () => {
+            coordinator.userCancelled = true
+            coordinator.completed = true
+          },
+          onComplete: () => {
+            coordinator.completed = true
+            maybeScheduleSearchRealign()
+          },
+        })
+      : scheduleManagedRestore({
+          win,
+          revealAfter: true,
+          onCancelled: () => {
+            coordinator.userCancelled = true
+            coordinator.completed = true
+          },
+          onComplete: () => {
+            coordinator.completed = true
+            maybeScheduleSearchRealign()
+          },
+          run: () => {
+            const position = resolveSnapshotScrollPosition(savedReloadState, win, doc)
+            deps.restoreScrollPosition(win, position)
+          },
+        })
     return () => {
       cancelRestore()
       cancelSearchRealign?.()

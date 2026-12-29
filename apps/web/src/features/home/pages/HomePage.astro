@@ -509,11 +509,22 @@ catch {
     }
   }
 
+  const hasSsrArchivedSections = () => Boolean(
+    root.querySelector('[data-archived-sections-container="true"] [data-character-section="true"]'),
+  )
+
   const setArchivedDomVisibility = (visible) => {
     const panel = root.querySelector('[data-commission-view-panel="character"]')
     const archivedContainer = panel?.querySelector('[data-archived-sections-container="true"]')
     if (!(panel instanceof HTMLElement) || !(archivedContainer instanceof HTMLElement))
       return false
+    if (visible && !hasSsrArchivedSections()) {
+      root.dataset.archivedPendingExpand = 'true'
+      return false
+    }
+    if (!visible) {
+      delete root.dataset.archivedPendingExpand
+    }
     archivedContainer.classList.toggle('hidden', !visible)
     panel.querySelector('[data-archived-divider="true"]')?.classList.toggle('hidden', !visible)
     panel.querySelector('[data-archived-sections-placeholder="true"]')?.classList.toggle('hidden', visible)
@@ -682,28 +693,31 @@ catch {
           && parsed.pathname === window.location.pathname
           && parsed.search === window.location.search
         ) {
-          let targetX = Number(parsed.x)
-          let targetY = Number(parsed.y)
-          if (!Number.isFinite(targetX) || targetX < 0)
-            targetX = 0
-          if (!Number.isFinite(targetY) || targetY < 0)
-            targetY = 0
+          const archivedPendingLazyMount = Boolean(parsed.archivedVisible && !hasSsrArchivedSections())
+          if (!archivedPendingLazyMount) {
+            let targetX = Number(parsed.x)
+            let targetY = Number(parsed.y)
+            if (!Number.isFinite(targetX) || targetX < 0)
+              targetX = 0
+            if (!Number.isFinite(targetY) || targetY < 0)
+              targetY = 0
 
-          if (typeof parsed.anchorPublicId === 'string' && parsed.anchorPublicId) {
-            const escapedPublicId = parsed.anchorPublicId.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
-            const anchorEl = root.querySelector(`[data-commission-public-id="${escapedPublicId}"]`)
-              ?? root.querySelector(`[data-commission-search-key$="::${escapedPublicId}"]`)
-            if (anchorEl instanceof HTMLElement && !anchorEl.closest('.hidden')) {
-              const anchorOffset = Number(parsed.anchorOffset)
-              const rect = anchorEl.getBoundingClientRect()
-              if (Number.isFinite(anchorOffset) && rect.height > 0) {
-                targetY = Math.max(0, Math.round(window.scrollY + rect.top - anchorOffset))
+            if (typeof parsed.anchorPublicId === 'string' && parsed.anchorPublicId) {
+              const escapedPublicId = parsed.anchorPublicId.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
+              const anchorEl = root.querySelector(`[data-commission-public-id="${escapedPublicId}"]`)
+                ?? root.querySelector(`[data-commission-search-key$="::${escapedPublicId}"]`)
+              if (anchorEl instanceof HTMLElement && !anchorEl.closest('.hidden')) {
+                const anchorOffset = Number(parsed.anchorOffset)
+                const rect = anchorEl.getBoundingClientRect()
+                if (Number.isFinite(anchorOffset) && rect.height > 0) {
+                  targetY = Math.max(0, Math.round(window.scrollY + rect.top - anchorOffset))
+                }
               }
             }
-          }
 
-          window.scrollTo(targetX, targetY)
-          document.documentElement.dataset.homeScrollPrepainted = 'true'
+            window.scrollTo(targetX, targetY)
+            document.documentElement.dataset.homeScrollPrepainted = 'true'
+          }
         }
       }
     }
@@ -796,6 +810,12 @@ catch {
         window.dispatchEvent(new CustomEvent('home:archived-state-change', {
           detail: { visibility: 'visible' },
         }))
+      }
+      else if (root.dataset.commissionListHydrated === 'failed') {
+        window.dispatchEvent(new Event('home:commission-list-retry'))
+      }
+      else {
+        window.dispatchEvent(new Event('home:archived-show-request'))
       }
       return
     }
