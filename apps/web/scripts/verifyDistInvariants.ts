@@ -81,8 +81,14 @@ async function main() {
     factBase = factSourceDir
   const factContent = await readJson(path.join(factBase, 'content.json'))
   validateGeneratedFactSourceSnapshot(factContent, await readJson(path.join(factBase, 'source-images-manifest.json')))
-  const visible = (factContent as GeneratedFactSourceContent).characters.flatMap(c => c.commissions).filter(c => c.Hidden !== true)
+  const characters = (factContent as GeneratedFactSourceContent).characters
+  const visible = characters.flatMap(c => c.commissions).filter(c => c.Hidden !== true)
+  const activeVisible = characters
+    .filter(c => c.status === 'active')
+    .flatMap(c => c.commissions)
+    .filter(c => c.Hidden !== true)
   const expectedPublicIds = new Set(visible.map(c => c.publicId))
+  const expectedActivePublicIds = new Set(activeVisible.map(c => c.publicId))
   const expectedDatedIds = new Set(visible.filter(c => Boolean(c.commissionDate)).map(c => c.publicId))
   const routes = WEB_LOCALES.flatMap((locale) => {
     const dir = locale === DEFAULT_WEB_LOCALE
@@ -147,7 +153,7 @@ async function main() {
     }
     const targetIds = viewMode === 'timeline'
       ? expectedDatedIds
-      : expectedPublicIds
+      : expectedActivePublicIds
     checkSetEqual(routeIds, targetIds, m => fail('COMMISSION_SET', route, m), 'Rendered commissions')
 
     for (const img of document.querySelectorAll('img')) {
