@@ -447,16 +447,15 @@ describe('commissionListView SSR & zero-mismatch hydration', () => {
     container.querySelector('img[fetchpriority="high"]')?.parentElement?.setAttribute('data-loaded', '')
 
     // Simulate non-priority image #2 already complete when mountImageFadeIn runs before hydration.
+    // Archived sections are lazy-mounted on expand and omitted from initial collapsed SSR HTML.
     const secondImg = container.querySelector<HTMLImageElement>('#alice-2222222 img')!
-    const fourthImg = container.querySelector<HTMLImageElement>('#bob-archived-4444444 img')!
+    expect(container.querySelector('#bob-archived-4444444')).toBeNull()
     Object.defineProperty(secondImg, 'complete', { configurable: true, value: true })
-    Object.defineProperty(fourthImg, 'complete', { configurable: true, value: false })
 
     const rawDisposeImageFadeIn = mountImageFadeIn({ doc: document })
     const disposeImageFadeInSpy = vi.fn(rawDisposeImageFadeIn)
 
     expect(secondImg.parentElement?.hasAttribute('data-loaded')).toBe(true)
-    expect(fourthImg.parentElement?.hasAttribute('data-loaded')).toBe(false)
 
     const onRecoverableError = vi.fn()
     const handle = await hydrateInAct({
@@ -522,17 +521,15 @@ describe('commissionListView SSR & zero-mismatch hydration', () => {
     })
   })
 
-  it('hydrates pre-expanded archived state (pre-paint script mutation) with zero hydration mismatch', async () => {
+  it('hydrates pre-hydration pending archived expand (and pre-rendered archived SSR) with zero hydration mismatch', async () => {
     const catalog = createTestCatalog()
     const container = mountSsrContainer({ catalog, locale: 'en', viewMode: 'character' })
 
-    // Exact DOM mutations performed by the pre-paint inline script for archived deep links.
-    const panel = container.querySelector<HTMLElement>('[data-commission-view-panel="character"]')!
-    panel.querySelector('[data-archived-sections-container="true"]')?.classList.remove('hidden')
-    panel.querySelector('[data-archived-divider="true"]')?.classList.remove('hidden')
-    panel.querySelector('[data-archived-sections-placeholder="true"]')?.classList.add('hidden')
-    panel.dataset.archivedVisibility = 'visible'
+    // Lazy SSR omits archived sections; pre-hydration click/restore queues expand on the outer root.
+    expect(container.querySelector('#bob-archived-4444444')).toBeNull()
+    container.dataset.archivedPendingExpand = 'true'
 
+    const panel = container.querySelector<HTMLElement>('[data-commission-view-panel="character"]')!
     const store = createHomeUiStore()
     const onRecoverableError = vi.fn()
     const handle = await hydrateInAct({
@@ -545,9 +542,68 @@ describe('commissionListView SSR & zero-mismatch hydration', () => {
     expect(handle.hydrated).toBe(true)
     expect(store.getSnapshot().archivedVisible).toBe(true)
     expect(panel.dataset.archivedVisibility).toBe('visible')
+    expect(container.dataset.archivedPendingExpand).toBeUndefined()
+    expect(container.querySelector('#bob-archived-4444444')).not.toBeNull()
     expect(onRecoverableError).not.toHaveBeenCalled()
     expect(consoleErrorSpy).not.toHaveBeenCalled()
     expect(consoleWarnSpy).not.toHaveBeenCalled()
+
+    await act(async () => {
+      handle?.dispose()
+    })
+
+    // Also verify SSR rendered with archivedVisible: true still hydrates cleanly.
+    const expandedContainer = mountSsrContainer({
+      catalog,
+      locale: 'en',
+      viewMode: 'character',
+      archivedVisible: true,
+    })
+    expect(expandedContainer.querySelector('#bob-archived-4444444')).not.toBeNull()
+    const expandedStore = createHomeUiStore()
+    const expandedHandle = await hydrateInAct({
+      container: expandedContainer,
+      store: expandedStore,
+      fetchImpl: createCatalogFetchMock(catalog),
+      onRecoverableError,
+    })
+    expect(expandedHandle.hydrated).toBe(true)
+    expect(expandedStore.getSnapshot().archivedVisible).toBe(true)
+    expect(onRecoverableError).not.toHaveBeenCalled()
+    expect(consoleErrorSpy).not.toHaveBeenCalled()
+    expect(consoleWarnSpy).not.toHaveBeenCalled()
+
+    await act(async () => {
+      expandedHandle?.dispose()
+    })
+  })
+
+  it('auto-expands lazy archived sections for an archived #hash on hydration without re-opening after manual collapse', async () => {
+    const catalog = createTestCatalog()
+    const container = mountSsrContainer({ catalog, locale: 'en', viewMode: 'character' })
+    const store = createHomeUiStore()
+    window.history.replaceState(null, '', '/#bob-archived-4444444')
+
+    expect(container.querySelector('#bob-archived-4444444')).toBeNull()
+
+    const handle = await hydrateInAct({
+      container,
+      store,
+      fetchImpl: createCatalogFetchMock(catalog),
+    })
+
+    expect(handle.hydrated).toBe(true)
+    expect(store.getSnapshot().archivedVisible).toBe(true)
+    expect(container.querySelector('#bob-archived-4444444')).not.toBeNull()
+
+    // Manually collapsing archived while the same hash remains must stay collapsed (no bounce-open).
+    await act(async () => {
+      store.setArchivedVisible(false)
+    })
+    expect(store.getSnapshot().archivedVisible).toBe(false)
+    expect(container.querySelector('[data-archived-sections-container="true"]')?.classList.contains('hidden')).toBe(true)
+    // Mounted archived DOM stays preserved across collapse so images never re-decode on re-expand.
+    expect(container.querySelector('#bob-archived-4444444')).not.toBeNull()
 
     await act(async () => {
       handle?.dispose()
@@ -818,7 +874,7 @@ describe('commissionListView SSR & zero-mismatch hydration', () => {
       fetchImpl: createCatalogFetchMock(catalog),
     })
 
-    // Trigger load + decode on image #2 and error on image #4.
+    // Trigger load + decode on image #2; archived image #4 stays unmounted until archived expands.
     const img2 = container.querySelector<HTMLImageElement>('#alice-2222222 img')!
     Object.defineProperty(img2, 'decode', {
       configurable: true,
@@ -829,12 +885,7 @@ describe('commissionListView SSR & zero-mismatch hydration', () => {
       await Promise.resolve()
     })
     expect(container.querySelector('#alice-2222222 [data-commission-image]')?.hasAttribute('data-loaded')).toBe(true)
-
-    const img4 = container.querySelector<HTMLImageElement>('#bob-archived-4444444 img')!
-    await act(async () => {
-      img4.dispatchEvent(new Event('error'))
-    })
-    expect(container.querySelector('#bob-archived-4444444 [data-commission-image]')?.hasAttribute('data-loaded')).toBe(true)
+    expect(container.querySelector('#bob-archived-4444444')).toBeNull()
 
     // Switch locale in place to Japanese without unmounting img2.
     await act(async () => {
@@ -875,6 +926,14 @@ describe('commissionListView SSR & zero-mismatch hydration', () => {
         panelVisibilityAttr: 'visible',
       },
     ])
+
+    // Once expanded, archived image #4 mounts and marks data-loaded on error without losing state across collapse/view switch.
+    const img4 = container.querySelector<HTMLImageElement>('#bob-archived-4444444 img')!
+    expect(img4).not.toBeNull()
+    await act(async () => {
+      img4.dispatchEvent(new Event('error'))
+    })
+    expect(container.querySelector('#bob-archived-4444444 [data-commission-image]')?.hasAttribute('data-loaded')).toBe(true)
 
     await act(async () => {
       window.dispatchEvent(new Event(ARCHIVED_CHARACTERS_COLLAPSE_REQUEST_EVENT))
@@ -989,7 +1048,7 @@ describe('commissionListView SSR & zero-mismatch hydration', () => {
       fetchImpl: createCatalogFetchMock(catalog),
     })
 
-    expect(container.querySelector('#bob-archived-4444444 [data-commission-image]')?.hasAttribute('data-loaded')).toBe(false)
+    expect(container.querySelector('#bob-archived-4444444')).toBeNull()
 
     // Simulate browser HTTP cache returning `img.complete === true` for newly mounted Timeline images.
     // CommissionImage's useLayoutEffect must synchronously mark `data-loaded` before paint without waiting for onLoad.

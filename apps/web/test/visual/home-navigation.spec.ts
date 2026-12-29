@@ -117,30 +117,16 @@ test.describe('desktop deep links and sidebar', () => {
     await expectNearTop(characterPanel(page).locator(hash))
   })
 
-  test('short and legacy UUID deep links to an archived entry expand archived pre-paint and land on it', async ({ page }) => {
+  test('short and legacy UUID deep links to an archived entry lazy-load archived sections and land on it', async ({ page }) => {
     await page.goto('/')
     await expectFixtureData(page)
+    // Verify archived sections are omitted from initial collapsed SSR HTML.
+    await expect(characterPanel(page).locator('[data-archived-sections-container="true"] [data-character-section="true"]')).toHaveCount(0)
+
     const shortHash = await entryHash(page, 'Orion Vale', 302)
     const legacyHash = await legacyEntryHash(page, 'Orion Vale', 302)
 
     for (const targetHash of [shortHash, legacyHash]) {
-      // Block script requests to isolate pre-paint expand in StaticCommissionSections.astro.
-      await page.route('**/*', route => route.request().resourceType() === 'script'
-        ? route.abort()
-        : route.continue())
-      await gotoFreshDocument(page, `/${targetHash}`)
-      await expectFixtureData(page)
-      const inlineOnly = await page.evaluate(() => ({
-        visibility: document.querySelector<HTMLElement>('[data-commission-view-panel="character"]')
-          ?.dataset
-          .archivedVisibility,
-        scrollY: window.scrollY,
-      }))
-      expect(inlineOnly.visibility).toBe('visible')
-      expect(inlineOnly.scrollY).toBeGreaterThan(0)
-      await expectNearTop(characterPanel(page).locator(shortHash))
-      await page.unrouteAll()
-
       await gotoFreshDocument(page, `/${targetHash}`)
       await expectFixtureData(page)
       await expect(characterPanel(page)).toHaveAttribute('data-archived-visibility', 'visible')
@@ -222,13 +208,16 @@ test.describe('desktop deep links and sidebar', () => {
     await catalogRequested
     await expect(root).not.toHaveAttribute('data-commission-list-hydrated', 'true')
 
-    await expandArchived(page)
+    // Click expand while catalog fetch is still in flight; it queues expansion until catalog hydration commits.
+    await characterPanel(page).locator('[data-load-archived-characters="true"]').click()
+    await expect(root).toHaveAttribute('data-archived-pending-expand', 'true')
 
     releaseCatalog()
     await expect(root).toHaveAttribute('data-commission-list-hydrated', 'true')
     await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
 
     await expect(characterPanel(page)).toHaveAttribute('data-archived-visibility', 'visible')
+    await expect(characterPanel(page).locator('[data-archived-sections-container="true"] [data-character-section="true"]').first()).toBeVisible()
     const hydratedInterestButton = page.locator(`button[data-commission-interest-key="${earlyInterestKey}"]`).first()
     await expect(hydratedInterestButton).toHaveAttribute('aria-pressed', 'true')
     await expect(hydratedInterestButton).toBeDisabled()

@@ -837,6 +837,83 @@ describe('mountHomeScrollRestore', () => {
     cleanup2()
   })
 
+  it('waits for lazy archived sections to mount on reload before resolving an archived anchorPublicId', () => {
+    document.body.innerHTML = `
+      <div id="--------Commissions--------" data-catalog-version="v1-test">
+        <div data-commission-view-panel="character" data-archived-visibility="hidden" data-commission-view-active="true">
+          <div data-archived-sections-container="true" class="hidden"></div>
+        </div>
+      </div>
+    `
+    history.replaceState(null, '', '/')
+    sessionStorage.setItem('home:scroll-state', JSON.stringify({
+      pathname: '/',
+      search: '',
+      view: 'character',
+      locale: 'en',
+      query: '',
+      archivedVisible: true,
+      anchorPublicId: 'pub-archived-lazy',
+      anchorOffset: 24,
+      x: 0,
+      y: 4200,
+    }))
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      cb(0)
+      return 1
+    })
+
+    vi.useFakeTimers({
+      toFake: ['setTimeout', 'clearTimeout'],
+    })
+    try {
+      document.documentElement.dataset.homeScrollRestoring = 'true'
+      const requestArchivedVisible = vi.fn()
+      const restoreScrollPosition = vi.fn()
+      const cleanup = mountHomeScrollRestore({
+        deps: {
+          readNavigationType: () => 'reload',
+          requestArchivedVisible,
+          restoreScrollPosition,
+        },
+      })
+
+      expect(requestArchivedVisible).toHaveBeenCalledWith(window)
+      // Must not prematurely clamp-scroll before lazy archived sections mount.
+      expect(restoreScrollPosition).not.toHaveBeenCalled()
+
+      // Past 1.5s visual failsafe: reveals the shell without firing a premature clamped scroll,
+      // and keeps the commit listener alive for a slow catalog mount.
+      vi.advanceTimersByTime(1500)
+      expect(document.documentElement.dataset.homeScrollRestoring).toBeUndefined()
+      expect(restoreScrollPosition).not.toHaveBeenCalled()
+
+      // React mounts archived sections and fires list commit -> restores exact anchor position.
+      const panel = document.querySelector<HTMLElement>('[data-commission-view-panel="character"]')!
+      const archivedContainer = document.querySelector<HTMLElement>('[data-archived-sections-container="true"]')!
+      panel.dataset.archivedVisibility = 'visible'
+      archivedContainer.classList.remove('hidden')
+      archivedContainer.innerHTML = '<section id="bob" data-character-section="true"><article data-commission-entry="true" data-commission-public-id="pub-archived-lazy"></article></section>'
+      const entry = archivedContainer.querySelector<HTMLElement>('[data-commission-public-id="pub-archived-lazy"]')!
+      vi.spyOn(entry, 'getBoundingClientRect').mockReturnValue({
+        top: 524,
+        bottom: 824,
+        height: 300,
+      } as DOMRect)
+
+      window.dispatchEvent(new CustomEvent('home:commission-list-committed', {
+        detail: { viewMode: 'character', archivedVisible: true, hasActiveSearch: false },
+      }))
+
+      expect(restoreScrollPosition).toHaveBeenCalledTimes(1)
+      expect(restoreScrollPosition).toHaveBeenCalledWith(window, { x: 0, y: 500 })
+      cleanup()
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('cancels late forced reload scroll when the render-blocking rel="expect" guard timed out and cleans up expect link on reveal', () => {
     history.replaceState(null, '', '/')
     const expectLink = document.createElement('link')

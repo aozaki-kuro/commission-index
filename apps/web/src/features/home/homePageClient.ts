@@ -21,6 +21,7 @@ import {
 import { homeUiStore, setListHydrationStatus } from '@features/home/store/homeUiStoreCore'
 import { ANALYTICS_EVENTS } from '@lib/analytics/events'
 import { trackRybbitEvent } from '@lib/analytics/track'
+import { getHashTarget } from '@lib/navigation/hashAnchor'
 import { getHomeRoutePathname, parseHomeLocation } from '@lib/navigation/homeLocation'
 import { getHomeNavigationTransaction } from '@lib/navigation/homeNavigationTransaction'
 import { OPEN_COMMISSION_SEARCH_PANEL_EVENT } from '@lib/navigation/jumpToCommissionSearch'
@@ -306,6 +307,7 @@ export function mountHomePageClient({ deps: depsOverrides }: MountHomePageClient
     window.removeEventListener(ARCHIVED_CHARACTERS_COLLAPSE_REQUEST_EVENT, startDeferredLoad)
     window.removeEventListener(HOME_LOCALE_SWITCHED_EVENT, startDeferredLoad)
     window.removeEventListener('popstate', startDeferredLoad)
+    window.removeEventListener('hashchange', onEarlyHashChange)
   }
 
   const runListHydration = (mode: 'mount' | 'retry') => {
@@ -408,6 +410,15 @@ export function mountHomePageClient({ deps: depsOverrides }: MountHomePageClient
     }
   }
 
+  function onEarlyHashChange() {
+    const hash = window.location.hash
+    if (!hash || getHashTarget(hash, document))
+      return
+    if (document.querySelector('[data-archived-sections-container="true"]')) {
+      startDeferredLoad()
+    }
+  }
+
   try {
     cleanups.push(
       deps.mountHomeHashTarget(),
@@ -493,15 +504,26 @@ export function mountHomePageClient({ deps: depsOverrides }: MountHomePageClient
     window.addEventListener(ARCHIVED_CHARACTERS_COLLAPSE_REQUEST_EVENT, startDeferredLoad)
     window.addEventListener(HOME_LOCALE_SWITCHED_EVENT, startDeferredLoad)
     window.addEventListener('popstate', startDeferredLoad)
+    window.addEventListener('hashchange', onEarlyHashChange)
 
+    const initialLocation = parseHomeLocation(window.location.href)
+    const listRoot = document.getElementById(COMMISSION_LIST_ROOT_ID)
+    const hasUnresolvedArchivedHash = Boolean(
+      initialLocation.viewMode === 'character'
+      && initialLocation.hash
+      && !getHashTarget(initialLocation.hash, document)
+      && document.querySelector('[data-archived-sections-container="true"]'),
+    )
     const hasPendingPreHydrationIntent
-      = parseHomeLocation(window.location.href).query.trim().length > 0
+      = initialLocation.query.trim().length > 0
         || Boolean(document.documentElement.dataset.searchPendingKeyword)
         || Boolean(document.documentElement.dataset.searchPendingOpen)
         || document.querySelector<HTMLElement>(INLINE_HAMBURGER_TOGGLE_SELECTOR)?.dataset.pendingOpen === 'true'
         || Boolean(document.querySelector<HTMLElement>(MOBILE_HAMBURGER_ROOT_SELECTOR)?.dataset.pendingOpenSource)
         || Boolean(document.querySelector('[data-commission-interest-key][data-pending-interest="true"]'))
         || Boolean(document.querySelector('[data-commission-view-panel="character"][data-archived-visibility="visible"]'))
+        || listRoot?.dataset.archivedPendingExpand === 'true'
+        || hasUnresolvedArchivedHash
 
     if (hasPendingPreHydrationIntent) {
       startDeferredLoad()

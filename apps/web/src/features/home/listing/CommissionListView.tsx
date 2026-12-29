@@ -202,9 +202,16 @@ export function CommissionListView({
   }, [interestStore, unpublishedPublicIds])
 
   const liveSlice = readHomeUiListingSlice(storeState)
+  const [archivedEverExpanded, setArchivedEverExpanded] = useState(initialArchivedVisible)
   const effectiveLocale = hasHydrated ? liveSlice.locale : initialLocale
   const effectiveViewMode = hasHydrated ? liveSlice.viewMode : initialViewMode
   const effectiveArchivedVisible = hasHydrated ? liveSlice.archivedVisible : initialArchivedVisible
+  if (effectiveArchivedVisible && !archivedEverExpanded) {
+    setArchivedEverExpanded(true)
+  }
+  const shouldMountArchivedSections = hasHydrated
+    ? (effectiveArchivedVisible || archivedEverExpanded)
+    : initialArchivedVisible
   const effectiveAgeConfirmed = hasHydrated
     ? !storeState.ageGateOpen
     : initialAgeConfirmed
@@ -276,9 +283,17 @@ export function CommissionListView({
 
     if (!didCommitHydrationRef.current) {
       didCommitHydrationRef.current = true
+      const rootEl = resolvedWindow.document.getElementById(COMMISSION_LIST_ROOT_ID)
+      const hasPendingArchivedExpand = rootEl?.dataset.archivedPendingExpand === 'true'
+      if (rootEl && 'archivedPendingExpand' in rootEl.dataset) {
+        delete rootEl.dataset.archivedPendingExpand
+      }
       if (!initialArchivedVisible) {
         const characterPanel = resolvedWindow.document.querySelector<HTMLElement>('[data-commission-view-panel="character"]')
-        if (characterPanel?.dataset.archivedVisibility === 'visible' && !store.getSnapshot().archivedVisible) {
+        if (
+          (hasPendingArchivedExpand || characterPanel?.dataset.archivedVisibility === 'visible')
+          && !store.getSnapshot().archivedVisible
+        ) {
           store.setArchivedVisible(true)
         }
       }
@@ -332,11 +347,76 @@ export function CommissionListView({
     onArchivedVisibilityChange,
   ])
 
+  const lastAutoExpandedHashRef = useRef<string | null>(null)
+
+  // Auto-expand lazy archived sections when an explicit `#hash` targets an archived section or
+  // commission (and is not currently hidden by an active search filter). Guarded per-hash so
+  // manually collapsing archived afterward does not bounce back open.
+  useIsomorphicLayoutEffect(() => {
+    if (!hasHydrated)
+      return
+    if (!activeHash) {
+      lastAutoExpandedHashRef.current = null
+      return
+    }
+    if (effectiveViewMode !== 'character' || effectiveArchivedVisible)
+      return
+    if (lastAutoExpandedHashRef.current === activeHash)
+      return
+
+    const resolved = resolveListingAnchor(
+      catalog.projection,
+      commissionsById,
+      'character',
+      activeHash,
+    )
+    if (!resolved)
+      return
+
+    const isArchivedTarget = resolved.kind === 'commission'
+      ? resolved.characterStatus === 'archived'
+      : resolved.status === 'archived'
+    if (!isArchivedTarget)
+      return
+
+    const isFilteredOut = effectiveHasActiveSearch && (
+      resolved.kind === 'commission'
+        ? (effectiveMatchedPublicIds !== null && !effectiveMatchedPublicIds.has(resolved.publicId))
+        : !listingResult.matchedSectionIds.has(resolved.sectionId)
+    )
+    if (isFilteredOut)
+      return
+
+    lastAutoExpandedHashRef.current = activeHash
+    store.setArchivedVisible(true)
+  }, [
+    hasHydrated,
+    activeHash,
+    effectiveViewMode,
+    effectiveArchivedVisible,
+    effectiveHasActiveSearch,
+    effectiveMatchedPublicIds,
+    catalog.projection,
+    commissionsById,
+    listingResult.matchedSectionIds,
+    store,
+  ])
+
   // Notify hash/scroll-restore controllers AFTER React commits viewMode, archivedVisible, or search
   // filter changes to the DOM so target lookups and `scrollIntoView()` never race pre-commit DOM.
   useIsomorphicLayoutEffect(() => {
     if (!hasHydrated || !resolvedWindow)
       return
+    // If an earlier layout effect in this commit just requested archived expansion (e.g. for an
+    // archived `#hash` or pre-hydration pending click), defer the committed event until the
+    // follow-up commit actually mounts the archived sections into the DOM.
+    if (
+      effectiveViewMode === 'character'
+      && !effectiveArchivedVisible
+      && store.getSnapshot().archivedVisible
+    ) {
+      return
+    }
 
     resolvedWindow.dispatchEvent(
       new CustomEvent<CommissionListCommittedDetail>(COMMISSION_LIST_COMMITTED_EVENT, {
@@ -356,6 +436,7 @@ export function CommissionListView({
     effectiveMatchedPublicIds,
     effectiveLocale,
     resolvedWindow,
+    store,
   ])
 
   const handleShowArchived = useCallback(() => {
@@ -537,23 +618,25 @@ export function CommissionListView({
                 controls={localeMessages.controls}
                 onShowArchived={handleShowArchived}
               >
-                {catalog.projection.archivedCharacterSections.map(section => (
-                  <CommissionSection
-                    key={section.sectionId}
-                    section={section}
-                    commissionsById={commissionsById}
-                    listingMessages={localeMessages.listing}
-                    lockedPreviewAlt={localeMessages.warning.lockedPreviewAlt}
-                    ageConfirmed={effectiveAgeConfirmed}
-                    hidden={effectiveHasActiveSearch && !listingResult.matchedSectionIds.has(section.sectionId)}
-                    hasActiveSearch={effectiveHasActiveSearch}
-                    matchedPublicIds={effectiveMatchedPublicIds}
-                    priorityPublicId={imagePriority.priorityPublicId}
-                    eagerPublicId={imagePriority.eagerPublicId}
-                    isImageInitiallyLoaded={isImageInitiallyLoaded}
-                    onImageLoaded={markImageLoaded}
-                  />
-                ))}
+                {shouldMountArchivedSections
+                  ? catalog.projection.archivedCharacterSections.map(section => (
+                      <CommissionSection
+                        key={section.sectionId}
+                        section={section}
+                        commissionsById={commissionsById}
+                        listingMessages={localeMessages.listing}
+                        lockedPreviewAlt={localeMessages.warning.lockedPreviewAlt}
+                        ageConfirmed={effectiveAgeConfirmed}
+                        hidden={effectiveHasActiveSearch && !listingResult.matchedSectionIds.has(section.sectionId)}
+                        hasActiveSearch={effectiveHasActiveSearch}
+                        matchedPublicIds={effectiveMatchedPublicIds}
+                        priorityPublicId={imagePriority.priorityPublicId}
+                        eagerPublicId={imagePriority.eagerPublicId}
+                        isImageInitiallyLoaded={isImageInitiallyLoaded}
+                        onImageLoaded={markImageLoaded}
+                      />
+                    ))
+                  : null}
               </ArchivedDisclosure>
             )
           : null}
