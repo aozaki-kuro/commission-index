@@ -7,6 +7,7 @@ import {
   animateThemeGlyphFlip,
   consumeOpeningPlateFlipSuppression,
   createArchivedDirectoryFlipController,
+  createIndexArchivedFlipController,
   createOpeningPlateFlipController,
   runAfterlightViewTransition,
   suppressNextOpeningPlateFlip,
@@ -291,6 +292,246 @@ describe('afterlightMotion', () => {
     await Promise.resolve()
     await Promise.resolve()
     expect(list.hidden).toBe(false)
+  })
+
+  it('runs GPU counter-translated curtain + adaptive sheet FLIP for #index-archived-list on desktop and mobile with mid-flight reversal', async () => {
+    document.body.innerHTML = `
+      <dialog id="index-dialog" open>
+        <div class="index-sheet-inner">
+          <div class="index-sheet-top"></div>
+          <nav class="index-sheet-modes"></nav>
+          <div class="index-sheet-chapters">
+            <div id="index-names-character"></div>
+            <div id="index-archived-annex">
+              <button id="index-archived-toggle" type="button" data-toggle-index-archived="true" aria-expanded="false"></button>
+              <div id="index-archived-list" data-index-archived-clip="true" hidden>
+                <div data-index-archived-content="true"><a id="index-archived-link" href="#orion">Orion</a></div>
+              </div>
+            </div>
+          </div>
+          <div class="index-sheet-foot"></div>
+        </div>
+      </dialog>
+    `
+    const dialog = document.getElementById('index-dialog')!
+    const top = dialog.querySelector<HTMLElement>('.index-sheet-top')!
+    const modes = dialog.querySelector<HTMLElement>('.index-sheet-modes')!
+    const activeNames = document.getElementById('index-names-character')!
+    const annex = document.getElementById('index-archived-annex')!
+    const clip = document.getElementById('index-archived-list')!
+    const content = clip.querySelector<HTMLElement>('[data-index-archived-content="true"]')!
+    const foot = dialog.querySelector<HTMLElement>('.index-sheet-foot')!
+
+    const created: ReturnType<typeof createFakeAnimation>[] = []
+    const attachMockAnimate = (el: HTMLElement) => {
+      el.animate = vi.fn((keyframes) => {
+        for (const frame of keyframes as Array<Record<string, unknown>>) {
+          expect(frame).not.toHaveProperty('height')
+          expect(frame).not.toHaveProperty('blockSize')
+          expect(frame).not.toHaveProperty('gridTemplateRows')
+        }
+        const fake = createFakeAnimation()
+        created.push(fake)
+        return fake.anim
+      })
+    }
+    for (const el of [
+      dialog,
+      top,
+      modes,
+      activeNames,
+      annex,
+      clip,
+      content,
+      foot,
+    ]) {
+      attachMockAnimate(el)
+    }
+
+    const makeRect = (topVal: number, heightVal: number) => ({
+      top: topVal,
+      bottom: topVal + heightVal,
+      left: 0,
+      right: 390,
+      width: 390,
+      height: heightVal,
+      x: 0,
+      y: topVal,
+      toJSON: () => ({}),
+    })
+
+    // 1. Desktop 100dvh sidebar: dialog height is constant (800), footer stays pinned (740), clip is 160px.
+    let mobileAdaptive = false
+    vi.spyOn(dialog, 'getBoundingClientRect').mockImplementation(() =>
+      makeRect(0, mobileAdaptive
+        ? (clip.hidden ? 340 : 500)
+        : 800))
+    vi.spyOn(clip, 'getBoundingClientRect').mockImplementation(() =>
+      makeRect(260, clip.hidden ? 0 : 160))
+    vi.spyOn(foot, 'getBoundingClientRect').mockImplementation(() =>
+      makeRect(mobileAdaptive
+        ? (clip.hidden ? 280 : 440)
+        : 740, 48))
+
+    const controller = createIndexArchivedFlipController({
+      dialogId: 'index-dialog',
+      listId: 'index-archived-list',
+    })
+
+    controller.toggle(true)
+    expect(clip.hidden).toBe(false)
+    expect(clip.dataset.animating).toBe('true')
+    expect(dialog.dataset.archivedAnimating).toBeUndefined()
+    // Desktop dialog height didn't change -> dialog & top carriers untouched; clip/content counter-translate.
+    expect(dialog.animate).not.toHaveBeenCalled()
+    expect(annex.animate).not.toHaveBeenCalled()
+    expect((clip.animate as ReturnType<typeof vi.fn>).mock.calls[0]?.[0]).toEqual([
+      { transform: 'translateY(-160px)' },
+      { transform: 'translateY(0)' },
+    ])
+    expect((content.animate as ReturnType<typeof vi.fn>).mock.calls[0]?.[0]).toEqual([
+      { transform: 'translateY(160px)' },
+      { transform: 'translateY(0)' },
+    ])
+    for (const item of created) item.finish()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(clip.dataset.animating).toBeUndefined()
+
+    // Collapse on desktop: evacuates focus from inside the list BEFORE hiding/measuring, stays visible until WAAPI finishes.
+    const archivedLink = document.getElementById('index-archived-link')!
+    const toggleBtn = document.getElementById('index-archived-toggle')!
+    archivedLink.focus()
+    expect(document.activeElement).toBe(archivedLink)
+    const collapseStart = created.length
+    controller.toggle(false)
+    expect(document.activeElement).toBe(toggleBtn)
+    expect(clip.hidden).toBe(false)
+    expect(clip.dataset.animating).toBe('true')
+    for (const item of created.slice(collapseStart)) item.finish()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(clip.hidden).toBe(true)
+    expect(clip.dataset.animating).toBeUndefined()
+
+    // 2. Mobile adaptive-height sheet: dialog grows 340 -> 500 (+160), top carriers counter-translate +160.
+    mobileAdaptive = true
+    const mobileExpandStart = created.length
+    controller.toggle(true)
+    expect(clip.hidden).toBe(false)
+    expect(dialog.dataset.archivedAnimating).toBe('true')
+    expect((dialog.animate as ReturnType<typeof vi.fn>).mock.calls[0]?.[0]).toEqual([
+      { transform: 'translateY(-160px)' },
+      { transform: 'translateY(0)' },
+    ])
+    expect((annex.animate as ReturnType<typeof vi.fn>).mock.calls[0]?.[0]).toEqual([
+      { transform: 'translateY(160px)' },
+      { transform: 'translateY(0)' },
+    ])
+
+    // Mid-flight reversal halfway through mobile expand: sample live transforms & distinct opacity (0.25)
+    // directly so slide & fade never flicker or jump.
+    const origGetComputedStyle = window.getComputedStyle
+    const computedStyleSpy = vi.spyOn(window, 'getComputedStyle').mockImplementation((el) => {
+      if (el === dialog) {
+        return { transform: 'matrix(1, 0, 0, 1, 0, -80)', opacity: '1' } as CSSStyleDeclaration
+      }
+      if (el === annex) {
+        return { transform: 'matrix(1, 0, 0, 1, 0, 80)', opacity: '1' } as CSSStyleDeclaration
+      }
+      if (el === clip) {
+        return { transform: 'matrix(1, 0, 0, 1, 0, -80)', opacity: '1' } as CSSStyleDeclaration
+      }
+      if (el === content) {
+        return { transform: 'matrix(1, 0, 0, 1, 0, 80)', opacity: '0.25' } as CSSStyleDeclaration
+      }
+      return origGetComputedStyle(el)
+    })
+    const dialogCallsBeforeReverse = (dialog.animate as ReturnType<typeof vi.fn>).mock.calls.length
+    const contentCallsBeforeReverse = (content.animate as ReturnType<typeof vi.fn>).mock.calls.length
+    controller.toggle(false)
+    computedStyleSpy.mockRestore()
+
+    expect(clip.hasAttribute('inert')).toBe(true)
+    expect(created[mobileExpandStart]!.cancel).toHaveBeenCalled()
+    expect((dialog.animate as ReturnType<typeof vi.fn>).mock.calls[dialogCallsBeforeReverse]?.[0]).toEqual([
+      { transform: 'translateY(-80px)' },
+      { transform: 'translateY(-160px)' },
+    ])
+    // Opacity fade starts from exact sampled 0.25 rather than openFraction (0.5).
+    expect((content.animate as ReturnType<typeof vi.fn>).mock.calls[contentCallsBeforeReverse + 1]?.[0]).toEqual([
+      { opacity: 0.25 },
+      { opacity: 0 },
+    ])
+    for (const item of created.slice(mobileExpandStart)) item.finish()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(clip.hidden).toBe(true)
+    expect(clip.hasAttribute('inert')).toBe(false)
+    expect(dialog.dataset.archivedAnimating).toBeUndefined()
+
+    // 3. Scroll-clamped collapse -> mid-flight expand reversal preserves sampled scrollShift on carriers & footer.
+    mobileAdaptive = false
+    const scrollExpandStart = created.length
+    controller.toggle(true)
+    for (const item of created.slice(scrollExpandStart)) item.finish()
+    await Promise.resolve()
+    await Promise.resolve()
+
+    const scrollCollapseStart = created.length
+    controller.toggle(false)
+    expect(clip.hasAttribute('inert')).toBe(true)
+
+    const reverseScrollSpy = vi.spyOn(window, 'getComputedStyle').mockImplementation((el) => {
+      if (el === annex) {
+        return { transform: 'matrix(1, 0, 0, 1, 0, 50)', opacity: '1' } as CSSStyleDeclaration
+      }
+      if (el === foot) {
+        return { transform: 'matrix(1, 0, 0, 1, 0, -30)', opacity: '1' } as CSSStyleDeclaration
+      }
+      if (el === clip) {
+        return { transform: 'matrix(1, 0, 0, 1, 0, -80)', opacity: '1' } as CSSStyleDeclaration
+      }
+      if (el === content) {
+        return { transform: 'matrix(1, 0, 0, 1, 0, 80)', opacity: '0.1' } as CSSStyleDeclaration
+      }
+      return origGetComputedStyle(el)
+    })
+    const annexCallsBeforeScrollReverse = (annex.animate as ReturnType<typeof vi.fn>).mock.calls.length
+    const footCallsBeforeScrollReverse = (foot.animate as ReturnType<typeof vi.fn>).mock.calls.length
+    controller.toggle(true)
+    reverseScrollSpy.mockRestore()
+
+    expect(clip.hasAttribute('inert')).toBe(false)
+    expect((annex.animate as ReturnType<typeof vi.fn>).mock.calls[annexCallsBeforeScrollReverse]?.[0]).toEqual([
+      { transform: 'translateY(50px)' },
+      { transform: 'translateY(0)' },
+    ])
+    expect((foot.animate as ReturnType<typeof vi.fn>).mock.calls[footCallsBeforeScrollReverse]?.[0]).toEqual([
+      { transform: 'translateY(-30px)' },
+      { transform: 'translateY(0)' },
+    ])
+    for (const item of created.slice(scrollCollapseStart)) item.finish()
+    await Promise.resolve()
+    await Promise.resolve()
+    controller.toggle(false)
+    for (const item of created.slice(scrollCollapseStart)) item.finish()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(clip.hidden).toBe(true)
+
+    // 4. Reduced motion toggles hidden synchronously without creating WAAPI animations and evacuates focus.
+    mockReducedMotion(true)
+    const countBeforeReduced = created.length
+    controller.toggle(true)
+    expect(clip.hidden).toBe(false)
+    expect(created.length).toBe(countBeforeReduced)
+    archivedLink.focus()
+    expect(document.activeElement).toBe(archivedLink)
+    controller.toggle(false)
+    expect(document.activeElement).toBe(toggleBtn)
+    expect(clip.hidden).toBe(true)
+    expect(created.length).toBe(countBeforeReduced)
   })
 
   it('animates the theme glyph flip and incoming commission panel via WAAPI while guarding viewMode and reduced motion', () => {

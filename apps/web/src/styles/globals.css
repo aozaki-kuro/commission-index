@@ -1765,6 +1765,27 @@ html[data-theme='dark'],
     display: none;
   }
 
+  /* Pure GPU counter-translated clip box for #index-archived-list (zero height/grid-row layout animation).
+     Clipping is scoped to [data-animating='true'] so keyboard focus rings are never clipped at rest. */
+  .index-sheet-archived-clip {
+    inline-size: 100%;
+  }
+
+  .index-sheet-archived-clip[hidden] {
+    display: none;
+  }
+
+  .index-sheet-archived-clip[data-animating='true'] {
+    overflow: hidden;
+    overflow: clip;
+    pointer-events: none;
+  }
+
+  /* Suppress phantom vertical scrollbar flash while mobile adaptive sheet counter-translates children */
+  dialog.index-sheet[data-archived-animating='true'] {
+    overflow-y: hidden;
+  }
+
   .index-archived-toggle {
     min-block-size: max(var(--target), 44px);
   }
