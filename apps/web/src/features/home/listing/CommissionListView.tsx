@@ -14,6 +14,10 @@ import {
   ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT,
 } from '@features/home/commission/archivedCharactersState'
 import { getHomeLocaleMessages } from '@features/home/i18n/homeLocale'
+import {
+  animateSearchPanelTransition,
+  suppressNextOpeningPlateFlip,
+} from '@features/home/motion/afterlightMotion'
 import { homeUiStore, useIsHydrated } from '@features/home/store/homeUiStore'
 import { bypassHomeContentVisibility } from '@lib/navigation/hashAnchor'
 import { getHomeNavigationTransaction } from '@lib/navigation/homeNavigationTransaction'
@@ -254,8 +258,10 @@ export function CommissionListView({
     ],
   )
 
-  // Keep `#--------Commissions--------[data-search-active]` synchronized.
-  useEffect(() => {
+  // Keep `#--------Commissions--------[data-search-active]` synchronized and softly dissolve the
+  // active gallery panel when toggling between exhibition mode and search results (never on each keystroke).
+  const prevSearchActiveRef = useRef<boolean | null>(null)
+  useIsomorphicLayoutEffect(() => {
     if (!resolvedWindow)
       return
     const rootEl = resolvedWindow.document.getElementById(COMMISSION_LIST_ROOT_ID)
@@ -269,7 +275,20 @@ export function CommissionListView({
     else if ('searchActive' in rootEl.dataset) {
       delete rootEl.dataset.searchActive
     }
-  }, [resolvedWindow, effectiveHasActiveSearch])
+
+    if (!hasHydrated)
+      return
+    const prevSearchActive = prevSearchActiveRef.current
+    prevSearchActiveRef.current = effectiveHasActiveSearch
+    if (prevSearchActive !== null && prevSearchActive !== effectiveHasActiveSearch) {
+      animateSearchPanelTransition(effectiveViewMode, resolvedWindow, resolvedWindow.document)
+    }
+  }, [
+    hasHydrated,
+    resolvedWindow,
+    effectiveHasActiveSearch,
+    effectiveViewMode,
+  ])
 
   const didCommitHydrationRef = useRef(false)
   const lastAutoExpandedHashRef = useRef<string | null>(null)
@@ -510,6 +529,11 @@ export function CommissionListView({
 
   const handleClearFilterForHash = useCallback(() => {
     const target = hiddenHashTarget
+    // Restore `#opening-plate` synchronously (no FLIP transform on the listing shell) so
+    // `targetEl.scrollIntoView()` below measures the true final layout offset.
+    if (resolvedWindow) {
+      suppressNextOpeningPlateFlip(resolvedWindow.document)
+    }
     if (onClearSearchFilter) {
       onClearSearchFilter()
     }
@@ -638,6 +662,11 @@ export function CommissionListView({
   const hasArchivedSearchMatches = listingResult.visibleArchivedSectionCount > 0
     || listingResult.hiddenArchivedMatchedCount > 0
   const showArchivedDisclosure = !effectiveHasActiveSearch || hasArchivedSearchMatches
+  // During active search:
+  // - Hide the `<summary>` header once archived search results are expanded (no redundant folio above matches).
+  // - Suppress the top gap/divider when 0 active sections are visible above (no double gap beneath `.filter-band`).
+  const hideArchivedSummary = effectiveHasActiveSearch && effectiveArchivedVisible
+  const showArchivedTopDivider = !effectiveHasActiveSearch || listingResult.visibleActiveSectionCount > 0
 
   let displayedArchivedCharacterCount = catalog.projection.archivedCharacterCount
   let displayedArchivedCommissionCount = catalog.projection.archivedCommissionCount
@@ -692,6 +721,8 @@ export function CommissionListView({
               <ArchivedDisclosure
                 archivedVisible={effectiveArchivedVisible}
                 showDisclosure={showArchivedDisclosure}
+                hideSummary={hideArchivedSummary}
+                showTopDivider={showArchivedTopDivider}
                 archivedCharacterCount={displayedArchivedCharacterCount}
                 archivedCommissionCount={displayedArchivedCommissionCount}
                 controls={localeMessages.controls}

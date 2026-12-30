@@ -17,7 +17,7 @@ import type {
 } from '@features/home/search/SearchSpotlightDialog'
 import type { SearchIndexStatus } from '@features/home/store/homeUiStore'
 import type { OpenCommissionSearchPanelDetail } from '@lib/navigation/jumpToCommissionSearch'
-import type { CompositionEvent, FormEvent, KeyboardEvent as ReactKeyboardEvent } from 'react'
+import type { CompositionEvent, FormEvent, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from 'react'
 import { normalizeWebLocale } from '@config/locales'
 import {
   ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT,
@@ -49,9 +49,12 @@ import {
 } from '@features/home/search/paperDialogTransition'
 import {
   extractActivePositiveTerms,
+  formatBrowseChipQuery,
   isEditableElement,
   isFocusableVisible,
   isImeComposingKeyEvent,
+  shouldUseTapLikeFocus,
+  toggleBrowseChipInQuery,
 } from '@features/home/search/searchQueryHelpers'
 import { SearchSpotlightDialog } from '@features/home/search/SearchSpotlightDialog'
 import {
@@ -74,11 +77,28 @@ import { OPEN_COMMISSION_SEARCH_PANEL_EVENT } from '@lib/navigation/jumpToCommis
 import {
   applySuggestionToQuery,
   normalizeQuery,
+  normalizeQuotedTokenBoundary,
 } from '@lib/search/index'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { prefersReducedMotion } from '@lib/utils/prefersReducedMotion'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+
+const useIsomorphicLayoutEffect = typeof window !== 'undefined'
+  ? useLayoutEffect
+  : useEffect
 
 const RECOMPUTE_DEBOUNCE_MS = 100
 const DIALOG_ENTER_STAGGER_WINDOW_MS = 420
+const FILTER_BAND_EXIT_FALLBACK_MS = 220
+
+interface FilterBandSnapshot {
+  hasActiveFilter: boolean
+  activeQuery: string
+  filterCountLabel: string
+  showHiddenArchivedInBand: boolean
+  hiddenArchivedCount: number
+  hasIndexError: boolean
+  isListHydrationFailed: boolean
+}
 
 const FALLBACK_SYNTAX_EXAMPLES: Record<'en' | 'zh-tw' | 'ja', readonly SearchSyntaxExample[]> = {
   'en': [
@@ -143,6 +163,8 @@ const FALLBACK_AFTERLIGHT_LABELS: Record<'en' | 'zh-tw' | 'ja', {
 const EMPTY_PANEL_VIEW: SearchSpotlightDialogView = {
   shouldShowSuggestions: false,
   suggestionViewModels: [],
+  suggestionIsExclusion: false,
+  suggestionOperator: null,
   shouldShowHiddenArchivedNotice: false,
   hiddenArchivedNoticeMessage: '',
   visibleStatusMessage: '',
@@ -219,6 +241,10 @@ export function SearchSpotlightIsland({
   const [activeMatchedCount, setActiveMatchedCount] = useState<number | undefined>(undefined)
   const [hiddenArchivedCount, setHiddenArchivedCount] = useState(0)
   const [panelView, setPanelView] = useState<SearchSpotlightDialogView>(EMPTY_PANEL_VIEW)
+  const [highlightedSuggestionIndex, setHighlightedSuggestionIndex] = useState(-1)
+  const isTypingInPanelRef = useRef(false)
+  const visibleSuggestionsRef = useRef<SearchSpotlightDialogView['suggestionViewModels']>([])
+  const highlightedSuggestionIndexRef = useRef(-1)
 
   // Refs
   const rootRef = useRef<HTMLDivElement | null>(null)
@@ -565,6 +591,10 @@ export function SearchSpotlightIsland({
     setActiveQuery(queryRef.current)
 
     const hasInputText = queryRef.current.trim().length > 0
+    const nextSuggestions = model.shouldShowSuggestionPanel && isTypingInPanelRef.current
+      ? model.suggestionViewModels
+      : []
+    const shouldShowSuggestions = nextSuggestions.length > 0
     const showEmptyHint = !model.hasIndexError
       && !model.isDegradedFuseResult
       && !listFailed
@@ -573,9 +603,22 @@ export function SearchSpotlightIsland({
       && model.visibleMatchedCount === 0
       && model.hiddenArchivedMatchedCount === 0
 
+    visibleSuggestionsRef.current = nextSuggestions.slice(0, 12)
+    setHighlightedSuggestionIndex((prev) => {
+      const len = visibleSuggestionsRef.current.length
+      if (len === 0 || prev < 0 || prev >= len) {
+        highlightedSuggestionIndexRef.current = -1
+        return -1
+      }
+      highlightedSuggestionIndexRef.current = prev
+      return prev
+    })
+
     setPanelView({
-      shouldShowSuggestions: model.shouldShowSuggestionPanel && model.suggestionViewModels.length > 0,
-      suggestionViewModels: model.suggestionViewModels,
+      shouldShowSuggestions,
+      suggestionViewModels: nextSuggestions,
+      suggestionIsExclusion: model.suggestionIsExclusion,
+      suggestionOperator: model.suggestionOperator,
       shouldShowHiddenArchivedNotice: model.shouldShowHiddenArchivedNotice,
       hiddenArchivedNoticeMessage: model.hiddenArchivedNoticeMessage,
       visibleStatusMessage: model.visibleStatusMessage,
@@ -635,6 +678,9 @@ export function SearchSpotlightIsland({
 
   const closeDialog = useCallback(() => {
     clearDialogEntering()
+    isTypingInPanelRef.current = false
+    highlightedSuggestionIndexRef.current = -1
+    setHighlightedSuggestionIndex(-1)
     const dialog = dialogRef.current
     if (!dialog || !dialog.open) {
       setSearchOpen(false)
@@ -685,6 +731,9 @@ export function SearchSpotlightIsland({
 
     // Find dialog focuses the underline <input type="search"> by default (`focusInput !== false`).
     const shouldFocusInput = detail.focusInput !== false
+    isTypingInPanelRef.current = Boolean(detail.showSuggestions && normalizeQuery(queryRef.current))
+    highlightedSuggestionIndexRef.current = -1
+    setHighlightedSuggestionIndex(-1)
     setInputText(queryRef.current)
     prepareSearchInteraction()
     clearDialogEntering()
@@ -712,7 +761,13 @@ export function SearchSpotlightIsland({
     else {
       dialog.focus({ preventScroll: true })
     }
-  }, [clearDialogEntering, closeDialog, prepareSearchInteraction])
+    scheduleRecompute({ immediate: true })
+  }, [
+    clearDialogEntering,
+    closeDialog,
+    prepareSearchInteraction,
+    scheduleRecompute,
+  ])
 
   const handleInputChange = useCallback((nextValue: string) => {
     // During CJK IME composition, update only the local input draft so partial kana/pinyin
@@ -722,8 +777,9 @@ export function SearchSpotlightIsland({
       return
     }
     querySourceRef.current = 'input'
+    isTypingInPanelRef.current = nextValue.trim().length > 0
     prepareSearchInteraction()
-    setInputQuery(nextValue)
+    setInputQuery(normalizeQuotedTokenBoundary(nextValue))
     scheduleRecompute({ immediate: false })
   }, [
     prepareSearchInteraction,
@@ -733,6 +789,9 @@ export function SearchSpotlightIsland({
 
   const handleClearInPanel = useCallback(() => {
     querySourceRef.current = 'input'
+    isTypingInPanelRef.current = false
+    highlightedSuggestionIndexRef.current = -1
+    setHighlightedSuggestionIndex(-1)
     setInputQuery('')
     getHomeNavigationTransaction().clearSearchQuery()
     scheduleRecompute({ immediate: true })
@@ -740,36 +799,133 @@ export function SearchSpotlightIsland({
   }, [scheduleRecompute, setInputQuery])
 
   const handleClearExternal = useCallback(() => {
+    // Move keyboard focus off the closing `.filter-band` before it becomes `inert` / hidden.
+    const rootEl = rootRef.current
+    if (rootEl && document.activeElement instanceof HTMLElement && rootEl.contains(document.activeElement)) {
+      const cornerFind = document.getElementById('corner-find')
+      const spineCount = document.getElementById('spine-count')
+      const fallbackTarget = isFocusableVisible(cornerFind)
+        ? cornerFind
+        : (isFocusableVisible(spineCount)
+            ? spineCount
+            : null)
+      fallbackTarget?.focus({ preventScroll: true })
+    }
     querySourceRef.current = 'input'
     setInputQuery('')
     getHomeNavigationTransaction().clearSearchQuery()
     scheduleRecompute({ immediate: true })
   }, [scheduleRecompute, setInputQuery])
 
+  const applySuggestionTerm = useCallback((term: string, options: { keepPanelOpen?: boolean } = {}) => {
+    prepareSearchInteraction()
+    querySourceRef.current = 'input'
+    const nextValue = options.keepPanelOpen
+      ? applySuggestionToQuery(queryRef.current, term)
+      : applySuggestionToQuery(queryRef.current, term).trim()
+
+    if (options.keepPanelOpen) {
+      isTypingInPanelRef.current = true
+      setInputQuery(nextValue)
+      window.requestAnimationFrame(() => {
+        const input = inputRef.current
+        if (!input)
+          return
+        const cursor = nextValue.length
+        input.setSelectionRange?.(cursor, cursor)
+        if (!shouldUseTapLikeFocus()) {
+          input.focus({ preventScroll: true })
+        }
+      })
+      scheduleRecompute({ immediate: true })
+      return
+    }
+
+    setInputQuery(nextValue)
+    scheduleRecompute({ immediate: true })
+    closeDialog()
+  }, [
+    closeDialog,
+    prepareSearchInteraction,
+    scheduleRecompute,
+    setInputQuery,
+  ])
+
   const handleFormSubmit = useCallback((event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     if (isComposingRef.current || compositionJustEndedRef.current)
       return
-    const trimmed = (inputRef.current?.value ?? queryRef.current).trim()
+    const rawValue = inputRef.current?.value ?? queryRef.current
+    const normalized = normalizeQuotedTokenBoundary(rawValue).trim()
     querySourceRef.current = 'input'
-    setInputQuery(trimmed)
-    if (!trimmed) {
+    setInputQuery(normalized)
+    if (!normalized) {
       getHomeNavigationTransaction().clearSearchQuery()
     }
     scheduleRecompute({ immediate: true })
     closeDialog()
   }, [closeDialog, scheduleRecompute, setInputQuery])
 
-  const handlePickTerm = useCallback((term: string, source: 'keyword' | 'input') => {
+  const handlePickSuggestion = useCallback((term: string) => {
+    applySuggestionTerm(term, { keepPanelOpen: false })
+  }, [applySuggestionTerm])
+
+  const handlePickBrowseTerm = useCallback((
+    event: ReactMouseEvent<HTMLButtonElement>,
+    term: string,
+  ) => {
     prepareSearchInteraction()
-    const nextValue = source === 'input'
-      ? applySuggestionToQuery(queryRef.current, term).trim()
-      : term
-    querySourceRef.current = source
-    setInputQuery(nextValue)
-    if (source === 'keyword') {
-      trackRybbitEvent(ANALYTICS_EVENTS.popularKeywordClicked, { from: 'all' })
+    querySourceRef.current = 'keyword'
+    isTypingInPanelRef.current = false
+    trackRybbitEvent(ANALYTICS_EVENTS.popularKeywordClicked, { keyword: term, from: 'all' })
+
+    // Desktop Shift/Cmd/Ctrl-click stacks or toggles AND terms while keeping Find open.
+    if (event.shiftKey || event.metaKey || event.ctrlKey) {
+      const nextValue = toggleBrowseChipInQuery(queryRef.current, term)
+      setInputQuery(nextValue)
+      if (!nextValue.trim()) {
+        getHomeNavigationTransaction().clearSearchQuery()
+      }
+      if (!shouldUseTapLikeFocus()) {
+        window.requestAnimationFrame(() => {
+          const input = inputRef.current
+          if (!input)
+            return
+          const cursor = nextValue.length
+          input.focus({ preventScroll: true })
+          input.setSelectionRange?.(cursor, cursor)
+        })
+      }
+      scheduleRecompute({ immediate: true })
+      return
     }
+
+    // Normal click: clicking the sole active browse term clears it; otherwise apply exact-quoted term & close.
+    const chipQuery = formatBrowseChipQuery(term).trim()
+    if (normalizeQuery(queryRef.current).toLowerCase() === normalizeQuery(chipQuery).toLowerCase()) {
+      setInputQuery('')
+      getHomeNavigationTransaction().clearSearchQuery()
+      scheduleRecompute({ immediate: true })
+      closeDialog()
+      return
+    }
+
+    setInputQuery(chipQuery)
+    scheduleRecompute({ immediate: true })
+    closeDialog()
+  }, [
+    closeDialog,
+    prepareSearchInteraction,
+    scheduleRecompute,
+    setInputQuery,
+  ])
+
+  const handlePickExample = useCallback((query: string) => {
+    prepareSearchInteraction()
+    isTypingInPanelRef.current = false
+    querySourceRef.current = 'keyword'
+    setInputQuery(query.trim())
+    trackRybbitEvent(ANALYTICS_EVENTS.popularKeywordClicked, { from: 'all' })
     scheduleRecompute({ immediate: true })
     closeDialog()
   }, [
@@ -812,8 +968,9 @@ export function SearchSpotlightIsland({
 
     const finalized = event.currentTarget.value
     querySourceRef.current = 'input'
+    isTypingInPanelRef.current = finalized.trim().length > 0
     prepareSearchInteraction()
-    setInputQuery(finalized)
+    setInputQuery(normalizeQuotedTokenBoundary(finalized))
     scheduleRecompute({ immediate: false })
   }, [
     prepareSearchInteraction,
@@ -833,8 +990,56 @@ export function SearchSpotlightIsland({
       // Close native modal dialog on first Escape across browsers (including Chromium search input clear quirk).
       event.preventDefault()
       closeDialog()
+      return
     }
-  }, [closeDialog])
+
+    const suggestions = visibleSuggestionsRef.current
+    if (suggestions.length > 0) {
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault()
+        const delta = event.key === 'ArrowDown'
+          ? 1
+          : -1
+        setHighlightedSuggestionIndex((prev) => {
+          const base = prev < 0
+            ? (delta > 0
+                ? -1
+                : 0)
+            : prev
+          const next = (base + delta + suggestions.length) % suggestions.length
+          highlightedSuggestionIndexRef.current = next
+          return next
+        })
+        return
+      }
+
+      if (
+        event.key === 'Tab'
+        && !event.shiftKey
+        && !event.altKey
+        && !event.ctrlKey
+        && !event.metaKey
+      ) {
+        const idx = highlightedSuggestionIndexRef.current >= 0
+          ? highlightedSuggestionIndexRef.current
+          : 0
+        const target = suggestions[idx]
+        if (target) {
+          event.preventDefault()
+          applySuggestionTerm(target.term, { keepPanelOpen: true })
+        }
+        return
+      }
+
+      if (event.key === 'Enter' && highlightedSuggestionIndexRef.current >= 0) {
+        const target = suggestions[highlightedSuggestionIndexRef.current]
+        if (target) {
+          event.preventDefault()
+          applySuggestionTerm(target.term, { keepPanelOpen: false })
+        }
+      }
+    }
+  }, [applySuggestionTerm, closeDialog])
 
   // Mount lifecycle: bind native <dialog> close/cancel/Safari light-dismiss, keyboard shortcuts,
   // store/URL listeners, and replay any pre-hydration triggers.
@@ -1020,7 +1225,16 @@ export function SearchSpotlightIsland({
     if (htmlDataset.searchPendingKeyword) {
       const pendingKeyword = htmlDataset.searchPendingKeyword
       delete htmlDataset.searchPendingKeyword
-      handlePickTerm(pendingKeyword, 'keyword')
+      const normalizedPending = formatBrowseChipQuery(pendingKeyword).trim()
+      if (normalizedPending) {
+        prepareSearchInteraction()
+        isTypingInPanelRef.current = false
+        querySourceRef.current = 'keyword'
+        inputQueryRef.current = normalizedPending
+        queryRef.current = normalizedPending
+        setSearchQuery(normalizedPending)
+        trackRybbitEvent(ANALYTICS_EVENTS.popularKeywordClicked, { from: 'all' })
+      }
     }
     const winQueue = (window as Window & {
       __homePreBootQueue?: {
@@ -1081,7 +1295,6 @@ export function SearchSpotlightIsland({
   }, [
     clearDialogEntering,
     closeDialog,
-    handlePickTerm,
     openDialog,
     prepareSearchInteraction,
     revalidateLoadedSearchEntries,
@@ -1101,15 +1314,150 @@ export function SearchSpotlightIsland({
     && activeViewMode === 'character'
   const showFilterBand = hasActiveFilter || panelView.hasIndexError || isListHydrationFailed
 
+  const [closingBandSnapshot, setClosingBandSnapshot] = useState<FilterBandSnapshot | null>(null)
+  const prevShowFilterBandRef = useRef(showFilterBand)
+  const lastBandSnapshotRef = useRef<FilterBandSnapshot | null>(null)
+  const lastBandHeightRef = useRef(0)
+
+  if (showFilterBand) {
+    lastBandSnapshotRef.current = {
+      hasActiveFilter,
+      activeQuery,
+      filterCountLabel,
+      showHiddenArchivedInBand,
+      hiddenArchivedCount,
+      hasIndexError: panelView.hasIndexError,
+      isListHydrationFailed,
+    }
+  }
+
+  useIsomorphicLayoutEffect(() => {
+    const wasShowing = prevShowFilterBandRef.current
+    prevShowFilterBandRef.current = showFilterBand
+    const rootEl = rootRef.current
+    if (!rootEl)
+      return
+
+    if (showFilterBand) {
+      rootEl.style.removeProperty('--filter-band-exit-offset')
+      const measuredHeight = rootEl.getBoundingClientRect().height
+      if (measuredHeight > 0) {
+        lastBandHeightRef.current = measuredHeight
+      }
+      if (closingBandSnapshot !== null) {
+        setClosingBandSnapshot(null)
+      }
+      return
+    }
+
+    if (!wasShowing)
+      return
+
+    // Use the height captured while content was still mounted & visible (never re-measure an
+    // emptied or `display: none` container after `showFilterBand` flipped false).
+    const cachedHeight = lastBandHeightRef.current
+    const canAnimateExit = !prefersReducedMotion(window)
+      && typeof rootEl.getAnimations === 'function'
+      && cachedHeight > 0
+      && lastBandSnapshotRef.current !== null
+
+    if (!canAnimateExit) {
+      rootEl.style.removeProperty('--filter-band-exit-offset')
+      lastBandHeightRef.current = 0
+      if (closingBandSnapshot !== null) {
+        setClosingBandSnapshot(null)
+      }
+      return
+    }
+
+    // Offset the band's layout height synchronously at t=0 so the exit fade stays visible
+    // over 180ms without causing a secondary vertical jump when `display: none` applies.
+    rootEl.style.setProperty('--filter-band-exit-offset', `${-Math.round(cachedHeight)}px`)
+    setClosingBandSnapshot(lastBandSnapshotRef.current)
+  }, [
+    showFilterBand,
+    closingBandSnapshot,
+    activeQuery,
+    filterCountLabel,
+    showHiddenArchivedInBand,
+  ])
+
+  useEffect(() => {
+    if (closingBandSnapshot === null)
+      return
+    const rootEl = rootRef.current
+    if (!rootEl) {
+      setClosingBandSnapshot(null)
+      return
+    }
+
+    let cancelled = false
+    let rafId = 0
+    let timerId: ReturnType<typeof setTimeout> | null = null
+
+    const finishExit = () => {
+      if (cancelled)
+        return
+      cancelled = true
+      rootEl.style.removeProperty('--filter-band-exit-offset')
+      setClosingBandSnapshot(null)
+    }
+
+    rafId = window.requestAnimationFrame(() => {
+      if (cancelled)
+        return
+      const anims = typeof rootEl.getAnimations === 'function'
+        ? rootEl.getAnimations()
+        : []
+      if (anims.length === 0) {
+        finishExit()
+        return
+      }
+      timerId = setTimeout(finishExit, FILTER_BAND_EXIT_FALLBACK_MS)
+      void Promise.allSettled(anims.map(anim => anim.finished)).then(finishExit)
+    })
+
+    return () => {
+      cancelled = true
+      if (rafId) {
+        window.cancelAnimationFrame(rafId)
+      }
+      if (timerId !== null) {
+        clearTimeout(timerId)
+      }
+    }
+  }, [closingBandSnapshot])
+
+  const isBandClosing = !showFilterBand && closingBandSnapshot !== null
+  const isBandActive = showFilterBand || isBandClosing
+  const renderedBand = isBandClosing
+    ? closingBandSnapshot
+    : {
+        hasActiveFilter,
+        activeQuery,
+        filterCountLabel,
+        showHiddenArchivedInBand,
+        hiddenArchivedCount,
+        hasIndexError: panelView.hasIndexError,
+        isListHydrationFailed,
+      }
+
   return (
     <>
       <div
         ref={rootRef}
         id="commission-search"
         className="filter-band"
-        data-active={showFilterBand
+        data-active={isBandActive
           ? 'true'
           : 'false'}
+        data-closing={isBandClosing
+          ? 'true'
+          : undefined}
+        aria-hidden={isBandClosing
+          ? 'true'
+          : undefined}
+        inert={isBandClosing}
         role="status"
         aria-live="polite"
       >
@@ -1121,33 +1469,39 @@ export function SearchSpotlightIsland({
             flexWrap: 'wrap',
           }}
         >
-          {hasActiveFilter && (
+          {renderedBand.hasActiveFilter && (
             <button
               type="button"
               id="filter-q"
+              tabIndex={isBandClosing
+                ? -1
+                : undefined}
               style={{ fontFamily: 'var(--font-serif)', fontWeight: 500 }}
               onClick={event => openDialog({
                 focusInput: true,
-                focusCursor: 'select',
+                focusCursor: 'end',
                 triggerEl: event.currentTarget,
               })}
             >
-              {activeQuery}
+              {renderedBand.activeQuery}
             </button>
           )}
-          {filterCountLabel && (
+          {renderedBand.filterCountLabel && (
             <span className="num" id="filter-count" style={{ color: 'var(--mist)' }}>
-              {filterCountLabel}
+              {renderedBand.filterCountLabel}
             </span>
           )}
-          {showHiddenArchivedInBand && (
+          {renderedBand.showHiddenArchivedInBand && (
             <span style={{ display: 'inline-flex', alignItems: 'baseline', gap: '0.5rem' }}>
               <span style={{ color: 'var(--mist)' }}>
-                {controls.formatHiddenArchivedResultsNotice(hiddenArchivedCount)}
+                {controls.formatHiddenArchivedResultsNotice(renderedBand.hiddenArchivedCount)}
               </span>
               <button
                 type="button"
                 id="reveal-arch-btn"
+                tabIndex={isBandClosing
+                  ? -1
+                  : undefined}
                 style={{ color: 'var(--water)' }}
                 onClick={handleRevealArchived}
               >
@@ -1155,36 +1509,45 @@ export function SearchSpotlightIsland({
               </button>
             </span>
           )}
-          {!hasActiveFilter && panelView.hasIndexError && (
+          {!renderedBand.hasActiveFilter && renderedBand.hasIndexError && (
             <span style={{ color: 'var(--mist)' }}>{controls.searchIndexLoadFailed}</span>
           )}
-          {!hasActiveFilter && !panelView.hasIndexError && isListHydrationFailed && (
+          {!renderedBand.hasActiveFilter && !renderedBand.hasIndexError && renderedBand.isListHydrationFailed && (
             <span style={{ color: 'var(--mist)' }}>{controls.listHydrationFailed}</span>
           )}
         </div>
         <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.75rem' }}>
-          {panelView.hasIndexError && (
+          {renderedBand.hasIndexError && (
             <button
               type="button"
+              tabIndex={isBandClosing
+                ? -1
+                : undefined}
               style={{ color: 'var(--water)', minBlockSize: '36px' }}
               onClick={() => requestSearchIndex({ retry: true })}
             >
               {controls.retrySearchIndex}
             </button>
           )}
-          {isListHydrationFailed && (
+          {renderedBand.isListHydrationFailed && (
             <button
               type="button"
+              tabIndex={isBandClosing
+                ? -1
+                : undefined}
               style={{ color: 'var(--water)', minBlockSize: '36px' }}
               onClick={retryListHydration}
             >
               {controls.retrySearchIndex}
             </button>
           )}
-          {hasActiveFilter && (
+          {renderedBand.hasActiveFilter && (
             <button
               type="button"
               id="clear-q-btn"
+              tabIndex={isBandClosing
+                ? -1
+                : undefined}
               style={{ color: 'var(--mist)', minBlockSize: '36px' }}
               onClick={handleClearExternal}
             >
@@ -1211,6 +1574,7 @@ export function SearchSpotlightIsland({
         controls={controls}
         inputText={inputText}
         liveMatchHint={liveMatchHint}
+        highlightedSuggestionIndex={highlightedSuggestionIndex}
         panelView={panelView}
         isListHydrationFailed={isListHydrationFailed}
         artistItems={artistIndexItems}
@@ -1224,7 +1588,9 @@ export function SearchSpotlightIsland({
         onCompositionEnd={handleCompositionEnd}
         onInputKeyDown={handleInputKeyDown}
         onClearInPanel={handleClearInPanel}
-        onPickTerm={handlePickTerm}
+        onPickSuggestion={handlePickSuggestion}
+        onPickBrowseTerm={handlePickBrowseTerm}
+        onPickExample={handlePickExample}
         onRevealArchived={handleRevealArchived}
         onRetryListHydration={retryListHydration}
         onRetrySearchIndex={() => requestSearchIndex({ retry: true })}

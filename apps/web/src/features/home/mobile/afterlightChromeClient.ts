@@ -28,6 +28,7 @@ import {
 import { revealArchivedHomeNavTarget } from '@features/home/nav/homeNavTargetClient'
 import {
   attachDialogLightDismissFallback,
+  canTransitionDisplay,
   closeDialogAnimated,
   supportsTopLayerExit,
 } from '@features/home/search/paperDialogTransition'
@@ -311,8 +312,10 @@ export function mountAfterlightChrome({
         cornerFindCount.hidden = false
       }
       else {
-        cornerFindCount.textContent = ''
         cornerFindCount.hidden = true
+        if (!canTransitionDisplay(win, doc) || prefersReducedMotion(win)) {
+          cornerFindCount.textContent = ''
+        }
       }
     }
 
@@ -381,22 +384,40 @@ export function mountAfterlightChrome({
       }
     }
 
-    const hideArchivedDirectory = activeViewMode !== 'character' || !hasArchivedMatch
+    const isTimelineView = activeViewMode !== 'character'
+    const disableArchivedDirectory = !isTimelineView && !hasArchivedMatch
+
+    const syncArchivedToggleState = (btn: HTMLButtonElement | null, expanded: boolean) => {
+      if (!btn)
+        return
+      btn.hidden = isTimelineView
+      if (disableArchivedDirectory) {
+        btn.disabled = true
+        btn.setAttribute('aria-disabled', 'true')
+        btn.setAttribute('aria-expanded', 'false')
+        btn.style.opacity = '0.35'
+        btn.style.pointerEvents = 'none'
+      }
+      else {
+        btn.disabled = false
+        btn.removeAttribute('aria-disabled')
+        btn.setAttribute('aria-expanded', expanded
+          ? 'true'
+          : 'false')
+        btn.style.removeProperty('opacity')
+        btn.style.removeProperty('pointer-events')
+      }
+    }
 
     const archivedDirAnnex = doc.getElementById(ARCHIVED_DIR_ANNEX_ID)
     const archivedToggleBtn = doc.querySelector<HTMLButtonElement>('[data-toggle-archived-dir="true"]')
     const archivedDirList = doc.getElementById(ARCHIVED_DIR_LIST_ID)
     if (archivedDirAnnex) {
-      archivedDirAnnex.hidden = hideArchivedDirectory
+      archivedDirAnnex.hidden = isTimelineView
     }
-    if (archivedToggleBtn) {
-      archivedToggleBtn.hidden = hideArchivedDirectory
-      archivedToggleBtn.setAttribute('aria-expanded', archivedDirExpanded
-        ? 'true'
-        : 'false')
-    }
+    syncArchivedToggleState(archivedToggleBtn, archivedDirExpanded)
     if (archivedDirList) {
-      const shouldHideArchivedList = hideArchivedDirectory || !archivedDirExpanded
+      const shouldHideArchivedList = isTimelineView || disableArchivedDirectory || !archivedDirExpanded
       if (shouldHideArchivedList !== archivedDirList.hidden) {
         archivedDirFlip.cancel()
         archivedDirList.hidden = shouldHideArchivedList
@@ -407,16 +428,11 @@ export function mountAfterlightChrome({
     const indexArchivedToggleBtn = doc.querySelector<HTMLButtonElement>('[data-toggle-index-archived="true"]')
     const indexArchivedList = doc.getElementById(INDEX_ARCHIVED_LIST_ID)
     if (indexArchivedAnnex) {
-      indexArchivedAnnex.hidden = hideArchivedDirectory
+      indexArchivedAnnex.hidden = isTimelineView
     }
-    if (indexArchivedToggleBtn) {
-      indexArchivedToggleBtn.hidden = hideArchivedDirectory
-      indexArchivedToggleBtn.setAttribute('aria-expanded', indexArchivedExpanded
-        ? 'true'
-        : 'false')
-    }
+    syncArchivedToggleState(indexArchivedToggleBtn, indexArchivedExpanded)
     if (indexArchivedList) {
-      indexArchivedList.hidden = hideArchivedDirectory || !indexArchivedExpanded
+      indexArchivedList.hidden = isTimelineView || disableArchivedDirectory || !indexArchivedExpanded
     }
 
     // Backwards-compatible guard if a legacy jump link is rendered in isolation.
