@@ -568,7 +568,7 @@ describe('listingDisplayModel', () => {
     })
     expect(archivedOnly.visibleMatchedCount).toBe(0)
     expect(archivedOnly.hiddenArchivedMatchedCount).toBe(1)
-    expect(archivedOnly.shouldAutoShowArchived).toBe(true)
+    expect(archivedOnly.shouldAutoShowArchived).toBe(false)
     expect(archivedOnly.showArchivedPlaceholder).toBe(true)
     expect([...archivedOnly.availableNavSectionIds]).toEqual(['clara'])
 

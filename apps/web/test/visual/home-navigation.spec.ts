@@ -212,7 +212,9 @@ test.describe('desktop book spine, gallery geometry, and deep links', () => {
     await expectNearTop(page.locator('h2').filter({ hasText: '枫霜 Kaede' }).first())
 
     await page.evaluate(() => window.scrollTo(0, 0))
-    const archivedToggle = page.locator('#dir-names-character button[data-toggle-archived-dir="true"]')
+    // Archived toggle lives in its own `.dir-annex` below `#dir-names-character` (active characters only).
+    await expect(page.locator('#dir-names-character button[data-toggle-archived-dir="true"]')).toHaveCount(0)
+    const archivedToggle = page.locator('#dir-archived-annex button[data-toggle-archived-dir="true"]')
     const archivedList = page.locator('#dir-archived-list')
     await expect(archivedToggle).toHaveAttribute('aria-expanded', 'false')
     await expect(archivedList).toBeHidden()
@@ -234,9 +236,14 @@ test.describe('desktop book spine, gallery geometry, and deep links', () => {
     const orionHeading = page.locator('h2').filter({ hasText: 'Orion Vale' }).first()
     await expectNearTop(orionHeading)
 
-    // Clicking the <summary> collapses archived sections again cleanly.
-    await archivedDetails.locator('> summary').click()
+    // Clicking the bottom `.archived-tail` button collapses and unmounts archived sections cleanly,
+    // bringing `#archived-sec` back into view and returning focus to `<summary>`.
+    const tailBtn = page.locator('#archived-sec [data-collapse-archived-tail="true"]')
+    await expect(tailBtn).toBeVisible()
+    await tailBtn.click()
     await expect(characterPanel(page)).toHaveAttribute('data-archived-visibility', 'hidden')
+    await expect(characterPanel(page).locator('[data-archived-sections-container="true"] [data-character-section="true"]')).toHaveCount(0)
+    await expect(archivedDetails.locator('> summary')).toBeFocused()
   })
 
   test('preserves early pre-hydration clicks during slow catalog loading without hydration errors', async ({ page }) => {
@@ -454,11 +461,28 @@ test.describe('mobile bare corners, directory, and restore', () => {
     await expectNearTop(timelineCopy)
   })
 
-  test('reload restores expanded archived position', async ({ page }) => {
+  test('reload restores expanded archived position when inside archived, and resets collapsed when scrolled back to top', async ({ page }) => {
     await page.goto('/')
     await expectFixtureData(page)
     const hash = await entryHash(page, 'Orion Vale', 301)
     await expandArchived(page)
+
+    // Mobile archived plate width must match active plate width (370px, never double-padded 330px).
+    const plateWidths = await page.evaluate(() => {
+      const activeArt = document.querySelector<HTMLElement>('#--------Commissions-------- .room-section:not([data-character-status="archived"]) .art-surface')
+      const archivedArt = document.querySelector<HTMLElement>('[data-archived-sections-container="true"] .art-surface')
+      return {
+        active: activeArt
+          ? Math.round(activeArt.getBoundingClientRect().width)
+          : 0,
+        archived: archivedArt
+          ? Math.round(archivedArt.getBoundingClientRect().width)
+          : 0,
+      }
+    })
+    expect(plateWidths.active).toBe(370)
+    expect(plateWidths.archived).toBe(370)
+
     const entry = characterPanel(page).locator(hash)
     await entry.evaluate(el => el.scrollIntoView({ block: 'start' }))
     await expectNearTop(entry)
@@ -470,6 +494,19 @@ test.describe('mobile bare corners, directory, and restore', () => {
     await expect(characterPanel(page)).toHaveAttribute('data-archived-visibility', 'visible')
     await expect.poll(async () => Math.abs((await page.evaluate(() => window.scrollY)) - before)).toBeLessThanOrEqual(40)
     await expectNearTop(entry)
+
+    // Scroll back up to top (outside archived, focus not in archived) and reload -> archived resets collapsed.
+    await page.evaluate(() => {
+      if (document.activeElement instanceof HTMLElement)
+        document.activeElement.blur()
+      window.scrollTo(0, 0)
+    })
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve(undefined))))
+    await page.reload()
+    await expectFixtureData(page)
+    await expect(characterPanel(page)).toHaveAttribute('data-archived-visibility', 'hidden')
+    await expect(page.locator('#archived-sec')).not.toHaveAttribute('open', '')
+    await expect(characterPanel(page).locator('[data-archived-sections-container="true"] [data-character-section="true"]')).toHaveCount(0)
   })
 
   test('expanding archived from the bottom expands downward without scroll-anchoring to the footer', async ({ page }) => {

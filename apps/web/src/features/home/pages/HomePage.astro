@@ -814,35 +814,41 @@ catch {
 
   if (isCharacterView) {
     let expandedPrePaint = false
-
-    // 1. Back/Forward history snapshot with archivedVisible === true
+    let navigationType = ''
     try {
-      const historyState = window.history.state
-      if (
-        historyState
-        && typeof historyState === 'object'
-        && matchesCurrentLocation(historyState.__homeNavScroll)
-      ) {
-        expandedPrePaint = expandArchivedDom()
-      }
+      const navigationEntry = window.performance.getEntriesByType('navigation')[0]
+      navigationType
+        = navigationEntry && 'type' in navigationEntry
+          ? String(navigationEntry.type)
+          : ''
     }
     catch {
-      // Ignore unreadable history state.
+      navigationType = ''
     }
 
-    // 2. Reload scroll snapshot with archivedVisible === true
-    if (!expandedPrePaint) {
+    // 1. Back/Forward history snapshot with archivedVisible === true (explicit #hash always wins)
+    if (navigationType === 'back_forward' && !window.location.hash) {
       try {
-        const navigationEntry = window.performance.getEntriesByType('navigation')[0]
-        const navigationType
-          = navigationEntry && 'type' in navigationEntry
-            ? String(navigationEntry.type)
-            : ''
-        if (navigationType === 'reload') {
-          const rawScrollState = window.sessionStorage.getItem('home:scroll-state')
-          if (rawScrollState && matchesCurrentLocation(JSON.parse(rawScrollState))) {
-            expandedPrePaint = expandArchivedDom()
-          }
+        const historyState = window.history.state
+        if (
+          historyState
+          && typeof historyState === 'object'
+          && matchesCurrentLocation(historyState.__homeNavScroll)
+        ) {
+          expandedPrePaint = expandArchivedDom()
+        }
+      }
+      catch {
+        // Ignore unreadable history state.
+      }
+    }
+
+    // 2. Reload scroll snapshot with archivedVisible === true (explicit #hash always wins)
+    if (!expandedPrePaint && navigationType === 'reload' && !window.location.hash) {
+      try {
+        const rawScrollState = window.sessionStorage.getItem('home:scroll-state')
+        if (rawScrollState && matchesCurrentLocation(JSON.parse(rawScrollState))) {
+          expandedPrePaint = expandArchivedDom()
         }
       }
       catch {

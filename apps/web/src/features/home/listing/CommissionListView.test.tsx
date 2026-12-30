@@ -618,8 +618,9 @@ describe('commissionListView SSR & zero-mismatch hydration', () => {
     })
     expect(store.getSnapshot().archivedVisible).toBe(false)
     expect(container.querySelector('[data-archived-sections-container="true"]')?.classList.contains('hidden')).toBe(true)
-    // Mounted archived DOM stays preserved across collapse so images never re-decode on re-expand.
-    expect(container.querySelector('#bob-archived-4444444')).not.toBeNull()
+    // Archived sections unmount cleanly on collapse while the catalog stays cached in memory.
+    expect(container.querySelector('#bob-archived-4444444')).toBeNull()
+    expect(container.querySelector('[data-archived-sections-container="true"]')?.children.length).toBe(0)
 
     await act(async () => {
       handle?.dispose()
@@ -1782,6 +1783,25 @@ describe('commissionListView SSR & zero-mismatch hydration', () => {
     expect(details.open).toBe(true)
     expect(details.dataset.resettingPreHydration).toBeUndefined()
     expect(container.querySelector('#bob-archived-4444444')).not.toBeNull()
+
+    // Bottom `.archived-tail` button collapses without exit animation, unmounts archived sections,
+    // re-centers `#archived-sec`, and returns focus to `#archived-sec > summary`.
+    const summaryEl = details.querySelector<HTMLElement>('summary')!
+    const scrollIntoViewSpy = vi.fn()
+    const focusSpy = vi.spyOn(summaryEl, 'focus')
+    details.scrollIntoView = scrollIntoViewSpy
+
+    const tailBtn = container.querySelector<HTMLButtonElement>('[data-collapse-archived-tail="true"]')!
+    expect(tailBtn).not.toBeNull()
+    await act(async () => {
+      tailBtn.click()
+    })
+
+    expect(store.getSnapshot().archivedVisible).toBe(false)
+    expect(container.querySelector('#bob-archived-4444444')).toBeNull()
+    expect(container.querySelector('[data-collapse-archived-tail="true"]')).toBeNull()
+    expect(scrollIntoViewSpy).toHaveBeenCalledWith({ behavior: 'auto', block: 'center' })
+    expect(focusSpy).toHaveBeenCalledWith({ preventScroll: true })
 
     await act(async () => {
       handle.dispose()

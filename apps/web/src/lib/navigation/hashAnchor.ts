@@ -21,6 +21,16 @@ const LEGACY_DATE_HASH_ID_PATTERN
   = /^.+-\d{4}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])$/
 // Absorbs subpixel offsets left by the browser's own jump to the target.
 const HASH_TOP_TOLERANCE_PX = 2
+// Keep `data-home-cv-bypass` active long enough for programmatic anchor jumps + ResizeObserver
+// last-remembered-size recording to settle, then clear cleanly after the next user scroll settles.
+const CV_BYPASS_MIN_SETTLE_MS = 350
+const CV_BYPASS_POST_SCROLL_IDLE_MS = 180
+
+interface CvBypassController {
+  cleanup: () => void
+}
+
+const cvBypassControllers = new WeakMap<Document, CvBypassController>()
 
 type LifecycleListener = (snapshot: HashAnchorLifecycleSnapshot | null) => void
 
@@ -133,6 +143,9 @@ export function setHashAnchorState(
 }
 
 export function resetHashAnchorState(): void {
+  if (typeof document !== 'undefined') {
+    cancelScheduledCvBypassClear(document)
+  }
   if (lifecycleSnapshot === null)
     return
   lifecycleSnapshot = null
@@ -219,14 +232,86 @@ function getHashFromHref(rawHref: string | null): string {
   }
 }
 
+function cancelScheduledCvBypassClear(doc: Document): void {
+  const active = cvBypassControllers.get(doc)
+  if (!active)
+    return
+  cvBypassControllers.delete(doc)
+  active.cleanup()
+}
+
 /**
  * Disables offscreen `content-visibility: auto` before in-page or programmatic `#hash` jumps so
  * skipped cards above the target cannot shrink on the next frame and shift the heading offscreen.
+ * Schedules clearing the bypass cleanly after the jump settles and the next user scroll finishes
+ * (safe because `contain-intrinsic-size: auto ...` stays attached and caches each plate's height).
  */
 export function bypassHomeContentVisibility(doc: Document = document): void {
   if (doc.documentElement.dataset.homeCvBypass !== 'true') {
     doc.documentElement.dataset.homeCvBypass = 'true'
   }
+
+  cancelScheduledCvBypassClear(doc)
+
+  const win = doc.defaultView
+  if (!win)
+    return
+
+  let settled = false
+  let minSettleTimer: ReturnType<typeof setTimeout> | null = null
+  let postScrollTimer: ReturnType<typeof setTimeout> | null = null
+  let listenersAttached = false
+
+  const detachListeners = () => {
+    if (!listenersAttached)
+      return
+    listenersAttached = false
+    win.removeEventListener('wheel', onUserScroll)
+    win.removeEventListener('touchmove', onUserScroll)
+    win.removeEventListener('scroll', onUserScroll)
+  }
+
+  const cleanup = () => {
+    if (minSettleTimer !== null) {
+      clearTimeout(minSettleTimer)
+      minSettleTimer = null
+    }
+    if (postScrollTimer !== null) {
+      clearTimeout(postScrollTimer)
+      postScrollTimer = null
+    }
+    detachListeners()
+  }
+
+  const controller: CvBypassController = { cleanup }
+  cvBypassControllers.set(doc, controller)
+
+  function onUserScroll() {
+    if (!settled)
+      return
+    if (postScrollTimer !== null) {
+      clearTimeout(postScrollTimer)
+    }
+    postScrollTimer = setTimeout(() => {
+      postScrollTimer = null
+      if (cvBypassControllers.get(doc) !== controller)
+        return
+      cvBypassControllers.delete(doc)
+      detachListeners()
+      delete doc.documentElement.dataset.homeCvBypass
+    }, CV_BYPASS_POST_SCROLL_IDLE_MS)
+  }
+
+  minSettleTimer = setTimeout(() => {
+    minSettleTimer = null
+    if (cvBypassControllers.get(doc) !== controller)
+      return
+    settled = true
+    listenersAttached = true
+    win.addEventListener('wheel', onUserScroll, { passive: true })
+    win.addEventListener('touchmove', onUserScroll, { passive: true })
+    win.addEventListener('scroll', onUserScroll, { passive: true })
+  }, CV_BYPASS_MIN_SETTLE_MS)
 }
 
 export function scrollToHashTargetFromHrefWithoutHash(

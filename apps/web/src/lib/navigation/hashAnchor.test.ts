@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  bypassHomeContentVisibility,
   clearHashIfTargetOffscreen,
   clearLocationHash,
   getHashAnchorLifecycle,
@@ -278,5 +279,32 @@ describe('hashAnchor', () => {
       },
     ])
     unsub()
+  })
+
+  it('clears data-home-cv-bypass cleanly after anchor settle and subsequent user scroll idle', () => {
+    vi.useFakeTimers()
+    try {
+      bypassHomeContentVisibility(document)
+      expect(document.documentElement.dataset.homeCvBypass).toBe('true')
+
+      // Scroll events before settle completes do not prematurely clear cv-bypass.
+      vi.advanceTimersByTime(100)
+      window.dispatchEvent(new Event('scroll'))
+      vi.advanceTimersByTime(200)
+      expect(document.documentElement.dataset.homeCvBypass).toBe('true')
+
+      // Once settle completes and the user scrolls, cv-bypass clears after scroll idle.
+      vi.advanceTimersByTime(100)
+      window.dispatchEvent(new WheelEvent('wheel'))
+      vi.advanceTimersByTime(100)
+      expect(document.documentElement.dataset.homeCvBypass).toBe('true')
+
+      vi.advanceTimersByTime(100)
+      expect(document.documentElement.dataset.homeCvBypass).toBeUndefined()
+    }
+    finally {
+      resetHashAnchorState()
+      vi.useRealTimers()
+    }
   })
 })

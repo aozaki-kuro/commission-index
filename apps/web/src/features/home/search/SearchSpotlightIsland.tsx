@@ -40,7 +40,6 @@ import {
   computeSearchModel,
   createSearchUsageTracker,
   getUrlQuerySnapshot,
-  normalizeAutoShownArchivedQuery,
   startSearchIndexFuseHydration,
 } from '@features/home/search/commissionSearchModel'
 import {
@@ -117,7 +116,7 @@ const FALLBACK_AFTERLIGHT_LABELS: Record<'en' | 'zh-tw' | 'ja', {
     characters: 'Characters',
     artists: 'Artists',
     syntaxTitle: 'Search syntax',
-    revealArchived: 'Show archived',
+    revealArchived: 'Show works',
   },
   'zh-tw': {
     find: '搜尋',
@@ -127,7 +126,7 @@ const FALLBACK_AFTERLIGHT_LABELS: Record<'en' | 'zh-tw' | 'ja', {
     characters: '角色',
     artists: '繪師',
     syntaxTitle: '搜尋語法',
-    revealArchived: '顯示停更角色',
+    revealArchived: '展開作品',
   },
   'ja': {
     find: '探す',
@@ -137,7 +136,7 @@ const FALLBACK_AFTERLIGHT_LABELS: Record<'en' | 'zh-tw' | 'ja', {
     characters: 'キャラクター',
     artists: '作者',
     syntaxTitle: '検索のヒント',
-    revealArchived: '停止中を表示',
+    revealArchived: '作品をひらく',
   },
 }
 
@@ -533,27 +532,14 @@ export function SearchSpotlightIsland({
       querySource: querySourceRef.current,
     })
 
-    const shouldAutoRevealArchived = !listFailed && model.shouldAutoShowArchived
-    if (shouldAutoRevealArchived) {
-      autoShownArchivedQueryRef.current = normalizeAutoShownArchivedQuery(queryRef.current)
-      setArchivedVisible(true)
-      requestArchivedCharactersVisibility(window, 'visible')
-    }
-
     if (listFailed) {
       clearSearchProjection()
     }
     else {
       setSearchProjection({
-        matchedPublicIds: shouldAutoRevealArchived
-          ? null
-          : model.matchedPublicIds,
-        visibleSectionIds: shouldAutoRevealArchived
-          ? null
-          : model.visibleSectionIds,
-        hasActiveSearch: shouldAutoRevealArchived
-          ? false
-          : model.hasActiveSearch,
+        matchedPublicIds: model.matchedPublicIds,
+        visibleSectionIds: model.visibleSectionIds,
+        hasActiveSearch: model.hasActiveSearch,
         hiddenArchivedMatchedCount: model.hiddenArchivedMatchedCount,
       })
     }
@@ -1161,14 +1147,19 @@ export function SearchSpotlightIsland({
             </span>
           )}
           {showHiddenArchivedInBand && (
-            <button
-              type="button"
-              id="reveal-arch-btn"
-              style={{ color: 'var(--water)', textDecoration: 'underline', textUnderlineOffset: '4px' }}
-              onClick={handleRevealArchived}
-            >
-              {`${controls.formatHiddenArchivedResultsNotice(hiddenArchivedCount)} (${revealArchivedLabel})`}
-            </button>
+            <span style={{ display: 'inline-flex', alignItems: 'baseline', gap: '0.5rem' }}>
+              <span style={{ color: 'var(--mist)' }}>
+                {controls.formatHiddenArchivedResultsNotice(hiddenArchivedCount)}
+              </span>
+              <button
+                type="button"
+                id="reveal-arch-btn"
+                style={{ color: 'var(--water)' }}
+                onClick={handleRevealArchived}
+              >
+                {revealArchivedLabel}
+              </button>
+            </span>
           )}
           {!hasActiveFilter && panelView.hasIndexError && (
             <span style={{ color: 'var(--mist)' }}>{controls.searchIndexLoadFailed}</span>

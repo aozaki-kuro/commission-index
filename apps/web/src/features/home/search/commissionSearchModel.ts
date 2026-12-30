@@ -19,7 +19,6 @@ import {
   filterSuggestions,
   getMatchedEntryIds,
   hydrateSearchIndexFuse,
-  isExactSuggestionMatch,
   normalizeQuery,
   parseSuggestionInputState,
   resolveSuggestionContextMatchedIds,
@@ -267,7 +266,6 @@ export function computeSearchModel(input: SearchModelInput): SearchModelOutput {
     autoShownArchivedQuery = null,
     controls,
     suggestionAliasGroups,
-    querySource,
   } = input
 
   const { archivedVisible } = panelState
@@ -377,24 +375,9 @@ export function computeSearchModel(input: SearchModelInput): SearchModelOutput {
     isExclusionSuggestion: suggestionIsExclusion,
   })
 
-  // Auto-show archived only when the query looks "complete":
-  // - Ends with a space (user finished typing a keyword, clicked a chip, or picked a suggestion)
-  // - Came from a shared `?q=` URL
-  // - Or exactly matches a suggestion term (including masked character names like "nayuta" -> "n*yuta")
-  const queryLooksComplete
-    = query.endsWith(' ')
-      || querySource === 'url_query'
-      || filteredSuggestions.some(s => isExactSuggestionMatch(s.term, normalizedQuery))
-
-  const shouldAutoShowArchived
-    = !isDegradedFuseResult
-      && normalizedAutoShown !== normalizedQuery
-      && mode === 'character'
-      && !archivedVisible
-      && hasQuery
-      && visibleMatchedCount === 0
-      && hiddenArchivedMatchedCount > 0
-      && queryLooksComplete
+  // Never implicitly auto-expand archived sections during search; surface the hidden archived
+  // match count with an explicit reveal action so archived content only mounts on user choice.
+  const shouldAutoShowArchived = false
 
   const suggestionSourceLabels = getSuggestionSourceLabels(controls)
   const hasSuggestionResults = filteredSuggestions.length > 0

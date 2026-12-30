@@ -629,10 +629,7 @@ export function deriveListingResult({
   }
 
   const hasArchived = projection.archivedCharacterCount > 0
-  const shouldAutoShowArchived = effectiveSearch
-    && !archivedVisible
-    && visibleMatchedCount === 0
-    && hiddenArchivedMatchedCount > 0
+  const shouldAutoShowArchived = false
   const showArchivedPlaceholder = hasArchived
     && !archivedVisible
     && (!effectiveSearch || hiddenArchivedMatchedCount > 0)

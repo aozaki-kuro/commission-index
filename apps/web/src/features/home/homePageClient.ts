@@ -27,6 +27,7 @@ import { getHomeRoutePathname, parseHomeLocation } from '@lib/navigation/homeLoc
 import { getHomeNavigationTransaction } from '@lib/navigation/homeNavigationTransaction'
 import { OPEN_COMMISSION_SEARCH_PANEL_EVENT } from '@lib/navigation/jumpToCommissionSearch'
 import { restoreScrollPosition } from '@lib/navigation/restoreScrollPosition'
+import { resolveListEntryScrollY } from '@lib/navigation/viewSwitchScroll'
 
 type Cleanup = () => void
 type Mount = () => Cleanup
@@ -214,10 +215,12 @@ export function mountHomePageClient({ deps: depsOverrides }: MountHomePageClient
     targetY,
     expectedViewMode,
     expectedNavSeq,
+    recomputeListEntry = false,
   }: {
     targetY: number
     expectedViewMode: CommissionViewMode
     expectedNavSeq: number
+    recomputeListEntry?: boolean
   }) => {
     cancelPendingViewScroll()
     const listRoot = document.getElementById(COMMISSION_LIST_ROOT_ID)
@@ -245,7 +248,10 @@ export function mountHomePageClient({ deps: depsOverrides }: MountHomePageClient
       }
       done = true
       cleanupListeners()
-      deps.restoreScrollPosition(window, { x: window.scrollX, y: targetY })
+      const resolvedTargetY = recomputeListEntry
+        ? (resolveListEntryScrollY(window, document) || targetY)
+        : targetY
+      deps.restoreScrollPosition(window, { x: window.scrollX, y: resolvedTargetY })
     }
 
     function onListCommitted(event: Event) {
@@ -503,6 +509,7 @@ export function mountHomePageClient({ deps: depsOverrides }: MountHomePageClient
           targetY: event.restoreScrollY,
           expectedViewMode: event.location.viewMode,
           expectedNavSeq: event.seq,
+          recomputeListEntry: event.reason === 'view',
         })
       }
       else if (event.reason === 'view' || event.reason === 'popstate') {

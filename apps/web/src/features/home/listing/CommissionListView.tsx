@@ -213,17 +213,11 @@ export function CommissionListView({
   }, [interestStore, unpublishedPublicIds])
 
   const liveSlice = readHomeUiListingSlice(storeState)
-  const [archivedEverExpanded, setArchivedEverExpanded] = useState(initialArchivedVisible)
 
   const effectiveLocale = hasHydrated ? liveSlice.locale : initialLocale
   const effectiveViewMode = hasHydrated ? liveSlice.viewMode : initialViewMode
   const effectiveArchivedVisible = hasHydrated ? liveSlice.archivedVisible : initialArchivedVisible
-  if (effectiveArchivedVisible && !archivedEverExpanded) {
-    setArchivedEverExpanded(true)
-  }
-  const shouldMountArchivedSections = hasHydrated
-    ? (effectiveArchivedVisible || archivedEverExpanded)
-    : initialArchivedVisible
+  const shouldMountArchivedSections = effectiveArchivedVisible
   const effectiveAgeConfirmed = hasHydrated
     ? !storeState.ageGateOpen
     : initialAgeConfirmed
@@ -645,6 +639,27 @@ export function CommissionListView({
     || listingResult.hiddenArchivedMatchedCount > 0
   const showArchivedDisclosure = !effectiveHasActiveSearch || hasArchivedSearchMatches
 
+  let displayedArchivedCharacterCount = catalog.projection.archivedCharacterCount
+  let displayedArchivedCommissionCount = catalog.projection.archivedCommissionCount
+  if (effectiveHasActiveSearch && effectiveMatchedPublicIds !== null) {
+    let matchedArchivedCharacters = 0
+    let matchedArchivedWorks = 0
+    for (const section of catalog.projection.archivedCharacterSections) {
+      let sectionMatches = 0
+      for (const publicId of section.commissionPublicIds) {
+        if (effectiveMatchedPublicIds.has(publicId)) {
+          sectionMatches += 1
+        }
+      }
+      if (sectionMatches > 0) {
+        matchedArchivedCharacters += 1
+        matchedArchivedWorks += sectionMatches
+      }
+    }
+    displayedArchivedCharacterCount = matchedArchivedCharacters
+    displayedArchivedCommissionCount = matchedArchivedWorks
+  }
+
   return (
     <UnpublishedInterestContext value={interestStore}>
       <div
@@ -677,8 +692,8 @@ export function CommissionListView({
               <ArchivedDisclosure
                 archivedVisible={effectiveArchivedVisible}
                 showDisclosure={showArchivedDisclosure}
-                archivedCharacterCount={catalog.projection.archivedCharacterCount}
-                archivedCommissionCount={catalog.projection.archivedCommissionCount}
+                archivedCharacterCount={displayedArchivedCharacterCount}
+                archivedCommissionCount={displayedArchivedCommissionCount}
                 controls={localeMessages.controls}
                 onToggleArchived={handleToggleArchived}
               >

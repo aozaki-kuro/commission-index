@@ -106,9 +106,10 @@ describe('pure commissionSearchIndex and commissionSearchModel', () => {
       querySource: 'input',
     })
     expect(exactArchived.hiddenArchivedMatchedCount).toBe(1)
-    expect(exactArchived.shouldAutoShowArchived).toBe(true)
+    expect(exactArchived.shouldAutoShowArchived).toBe(false)
+    expect(exactArchived.shouldShowHiddenArchivedNotice).toBe(true)
 
-    // Passing recorded autoShownArchivedQuery suppresses duplicate auto-reveal purely.
+    // Passing recorded autoShownArchivedQuery keeps auto-reveal disabled.
     const afterManualCollapse = computeSearchModel({
       query: 'Winter',
       mode: 'character',
@@ -124,7 +125,7 @@ describe('pure commissionSearchIndex and commissionSearchModel', () => {
     })
     expect(afterManualCollapse.shouldAutoShowArchived).toBe(false)
 
-    // Shared ?q= URL still auto-reveals a different query.
+    // Shared ?q= URL also requires explicit user reveal instead of implicit auto-expand.
     const urlArchived = computeSearchModel({
       query: 'wint',
       mode: 'character',
@@ -138,7 +139,8 @@ describe('pure commissionSearchIndex and commissionSearchModel', () => {
       suggestionAliasGroups: [],
       querySource: 'url_query',
     })
-    expect(urlArchived.shouldAutoShowArchived).toBe(true)
+    expect(urlArchived.shouldAutoShowArchived).toBe(false)
+    expect(urlArchived.shouldShowHiddenArchivedNotice).toBe(true)
 
     // Once archived is expanded, archived entries count as visible (not hidden).
     // Crucially, autoShownArchivedQuery MUST NOT be reset just because visibleMatchedCount > 0,
@@ -232,7 +234,7 @@ describe('pure commissionSearchIndex and commissionSearchModel', () => {
 
     let autoShownArchivedQuery: string | null = null
 
-    // Step 1: Searching "nayuta" matches archived masked character "N*yuta" and requests auto-expand.
+    // Step 1: Searching "nayuta" matches archived masked character "N*yuta" and surfaces explicit reveal notice without implicit auto-expand.
     const step1 = computeSearchModel({
       query: 'nayuta',
       mode: 'character',
@@ -248,7 +250,8 @@ describe('pure commissionSearchIndex and commissionSearchModel', () => {
     })
     expect(step1.visibleMatchedCount).toBe(0)
     expect(step1.hiddenArchivedMatchedCount).toBe(1)
-    expect(step1.shouldAutoShowArchived).toBe(true)
+    expect(step1.shouldShowHiddenArchivedNotice).toBe(true)
+    expect(step1.shouldAutoShowArchived).toBe(false)
     autoShownArchivedQuery = normalizeAutoShownArchivedQuery('nayuta')
 
     // Step 2: Archived expands -> visibleMatchedCount becomes 1, but guard MUST NOT be reset.
