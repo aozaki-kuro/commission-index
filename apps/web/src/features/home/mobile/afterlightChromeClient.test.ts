@@ -586,4 +586,36 @@ describe('afterlightChromeClient', () => {
 
     cleanup()
   })
+
+  it('marks pointer-restored focus on Index close with data-pointer-focus and preserves keyboard focus rings', () => {
+    const cleanup = mountAfterlightChrome()
+    const indexDialog = document.getElementById('index-dialog') as HTMLDialogElement
+    const indexBtn = document.getElementById('open-index-btn')!
+    const closeBtn = document.getElementById('close-index-btn')!
+
+    // Pointer open + pointer close -> restores DOM focus with data-pointer-focus="true" (zero blue ring).
+    indexBtn.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    indexBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }))
+    expect(indexDialog.open).toBe(true)
+    closeBtn.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    closeBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }))
+    expect(indexDialog.open).toBe(false)
+    expect(document.activeElement).toBe(indexBtn)
+    expect(indexBtn.dataset.pointerFocus).toBe('true')
+
+    // Pressing Tab clears data-pointer-focus immediately so keyboard focus rings resume.
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }))
+    expect(indexBtn.dataset.pointerFocus).toBeUndefined()
+
+    // Keyboard open + keyboard close -> restores focus WITHOUT data-pointer-focus.
+    indexBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 0 }))
+    expect(indexDialog.open).toBe(true)
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    closeBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 0 }))
+    expect(indexDialog.open).toBe(false)
+    expect(document.activeElement).toBe(indexBtn)
+    expect(indexBtn.dataset.pointerFocus).toBeUndefined()
+
+    cleanup()
+  })
 })

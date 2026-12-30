@@ -218,10 +218,12 @@ export function promoteLockedCommissionDom(root: ParentNode): void {
       if (slot.dataset.leadSlot !== String(activeIdx)) {
         img.setAttribute('fetchpriority', 'low')
         img.setAttribute('loading', 'lazy')
+        img.setAttribute('decoding', 'async')
         continue
       }
       img.setAttribute('fetchpriority', 'high')
       img.setAttribute('loading', 'eager')
+      img.setAttribute('decoding', 'sync')
     }
 
     const srcKey = img.dataset.imgK
@@ -283,6 +285,7 @@ export function demoteLockedCommissionDom(root: ParentNode, lockedAltLabel: stri
       const isDefaultSlot = slot.dataset.leadSlot === '0'
       img.setAttribute('fetchpriority', isDefaultSlot ? 'high' : 'low')
       img.setAttribute('loading', isDefaultSlot ? 'eager' : 'lazy')
+      img.setAttribute('decoding', isDefaultSlot ? 'sync' : 'async')
     }
   }
 

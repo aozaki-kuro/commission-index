@@ -8,6 +8,7 @@ export interface OpenCommissionSearchPanelDetail {
   showSuggestions?: boolean
   toggle?: boolean
   triggerEl?: HTMLElement | null
+  openedByPointer?: boolean
 }
 
 interface JumpToCommissionSearchOptions {

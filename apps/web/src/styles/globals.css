@@ -245,6 +245,12 @@ html[data-theme='dark'],
     cursor: pointer;
   }
 
+  a,
+  button,
+  summary {
+    -webkit-tap-highlight-color: transparent;
+  }
+
   button {
     background: none;
     border: 0;
@@ -279,6 +285,11 @@ html[data-theme='dark'],
     outline-offset: 3px;
     border-radius: 3px;
   }
+
+  :where(a, button, input, summary, [tabindex])[data-pointer-focus='true']:focus,
+  :where(a, button, input, summary, [tabindex])[data-pointer-focus='true']:focus-visible {
+    outline: none;
+  }
 }
 
 @layer components {
@@ -286,7 +297,9 @@ html[data-theme='dark'],
     font-variant-numeric: tabular-nums;
   }
 
-  /* Bare floating corner typography on mobile (zero App navbar, zero chip background at top) */
+  /* Bare floating corner typography on mobile (zero App navbar, zero chip background at top).
+     Transitions are gated behind `html[data-corner-transitions='on']` so initial Frame-0 boot
+     and scroll-restoration class sync never animate a corner fade flash on refresh. */
   .corner-left,
   .corner-right {
     position: fixed;
@@ -301,6 +314,10 @@ html[data-theme='dark'],
     padding-inline: 0.375rem;
     background: transparent;
     border-radius: 0;
+  }
+
+  html[data-corner-transitions='on'] .corner-left,
+  html[data-corner-transitions='on'] .corner-right {
     transition:
       transform 240ms var(--ease-enter),
       opacity 220ms var(--ease-enter),
@@ -316,6 +333,12 @@ html[data-theme='dark'],
   }
 
   @media (max-width: 63.99rem) {
+    html[data-corner-boot='hide-left'] .corner-left:not(:focus-within) {
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+    }
+
     .corner-left.is-scrolled,
     .corner-right.is-scrolled {
       background: color-mix(in oklab, var(--paper) 88%, transparent);
@@ -329,10 +352,26 @@ html[data-theme='dark'],
       pointer-events: none;
     }
 
+    .corner-left.is-directory-visible:has(> [data-pointer-focus='true']) {
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+    }
+
     .corner-left.is-scroll-hidden:not(:focus-within),
     .corner-right.is-scroll-hidden:not(:focus-within) {
       opacity: 0;
       pointer-events: none;
+    }
+
+    .corner-left.is-scroll-hidden:has(> [data-pointer-focus='true']),
+    .corner-right.is-scroll-hidden:has(> [data-pointer-focus='true']) {
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    html[data-corner-transitions='on'] .corner-left.is-scroll-hidden:not(:focus-within),
+    html[data-corner-transitions='on'] .corner-right.is-scroll-hidden:not(:focus-within) {
       transition:
         transform 260ms var(--ease-exit),
         opacity 220ms var(--ease-exit),
@@ -344,13 +383,18 @@ html[data-theme='dark'],
       .corner-right.is-scroll-hidden:not(:focus-within) {
         transform: translateY(-10px);
       }
+
+      .corner-left.is-scroll-hidden:has(> [data-pointer-focus='true']),
+      .corner-right.is-scroll-hidden:has(> [data-pointer-focus='true']) {
+        transform: translateY(-10px);
+      }
     }
 
     @media (prefers-reduced-motion: reduce) {
-      .corner-left,
-      .corner-right,
-      .corner-left.is-scroll-hidden:not(:focus-within),
-      .corner-right.is-scroll-hidden:not(:focus-within) {
+      html[data-corner-transitions='on'] .corner-left,
+      html[data-corner-transitions='on'] .corner-right,
+      html[data-corner-transitions='on'] .corner-left.is-scroll-hidden:not(:focus-within),
+      html[data-corner-transitions='on'] .corner-right.is-scroll-hidden:not(:focus-within) {
         transition:
           opacity 120ms var(--ease-exit),
           background-color 120ms var(--ease-exit);
@@ -1196,7 +1240,11 @@ html[data-theme='dark'],
   .art-surface {
     position: relative;
     aspect-ratio: 1280 / 525;
-    background: var(--wall);
+    background:
+      radial-gradient(circle at 18% 22%, var(--lq-a, var(--wall)), transparent 65%),
+      radial-gradient(circle at 82% 22%, var(--lq-b, var(--wall)), transparent 65%),
+      radial-gradient(circle at 18% 80%, var(--lq-c, var(--wall)), transparent 65%),
+      radial-gradient(circle at 82% 80%, var(--lq-d, var(--wall)), transparent 65%), var(--wall);
     overflow: clip;
   }
 
@@ -1720,6 +1768,20 @@ html[data-theme='dark'],
     transition-duration: var(--dur-exit);
     transition-timing-function: var(--ease-exit);
     transition-behavior: allow-discrete;
+  }
+
+  dialog.index-sheet:focus-visible,
+  dialog.paper-dialog:focus-visible {
+    outline: 2px solid var(--water);
+    outline-offset: -2px;
+    border-radius: 0;
+  }
+
+  dialog.index-sheet[data-pointer-focus='true']:focus,
+  dialog.index-sheet[data-pointer-focus='true']:focus-visible,
+  dialog.paper-dialog[data-pointer-focus='true']:focus,
+  dialog.paper-dialog[data-pointer-focus='true']:focus-visible {
+    outline: none;
   }
 
   @media (prefers-reduced-motion: no-preference) {
@@ -2278,6 +2340,10 @@ html[data-theme='dark'],
   }
 
   @media (prefers-reduced-transparency: reduce) {
+    .art-surface {
+      background: var(--wall);
+    }
+
     .copyright-notice {
       background: var(--paper);
       -webkit-backdrop-filter: none;

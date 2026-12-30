@@ -34,6 +34,7 @@ import {
   attachDialogLightDismissFallback,
   canTransitionDisplay,
   closeDialogAnimated,
+  restoreFocusToOpener,
   supportsTopLayerExit,
 } from '@features/home/search/paperDialogTransition'
 import {
@@ -69,6 +70,7 @@ const DIR_BOUND_DATASET_KEY = 'afterlightDirBound'
 interface HomePreBootQueue {
   indexOpen?: {
     triggerEl?: HTMLElement | null
+    openedByPointer?: boolean
   } | null
   searchOpen?: {
     focusInput?: boolean
@@ -217,6 +219,19 @@ export function mountAfterlightChrome({
   const indexDialog = doc.getElementById(INDEX_DIALOG_ID) as HTMLDialogElement | null
   let lastIndexOpener: HTMLElement | null = null
   let restoreFocusOnIndexClose = true
+  let indexOpenedByPointer = false
+  let lastInputModality: 'pointer' | 'keyboard' = 'keyboard'
+
+  const onTrackPointerModality = () => {
+    lastInputModality = 'pointer'
+  }
+  const onTrackKeyboardModality = (event: KeyboardEvent) => {
+    if (event.key === 'Shift' || event.key === 'Control' || event.key === 'Alt' || event.key === 'Meta')
+      return
+    lastInputModality = 'keyboard'
+  }
+  doc.addEventListener('pointerdown', onTrackPointerModality, { capture: true, passive: true })
+  doc.addEventListener('keydown', onTrackKeyboardModality, true)
 
   const cleanupCornerAutoHide = mountFloatingButtonsAutoHide({ win, doc })
 
@@ -576,7 +591,7 @@ export function mountAfterlightChrome({
     void closeDialogAnimated(indexDialog, { win, doc })
   }
 
-  const openIndexDialog = (triggerEl: HTMLElement | null) => {
+  const openIndexDialog = (triggerEl: HTMLElement | null, openedByPointer = false) => {
     if (!indexDialog) {
       // Defensive fallback if an isolated test mounts chrome without `#index-dialog`.
       openCommissionSearchPanel({
@@ -609,6 +624,7 @@ export function mountAfterlightChrome({
     if (resolvedOpener) {
       lastIndexOpener = resolvedOpener
     }
+    indexOpenedByPointer = openedByPointer
     restoreFocusOnIndexClose = true
     indexArchivedExpanded = false
     indexArchivedFlip.cancel()
@@ -619,6 +635,14 @@ export function mountAfterlightChrome({
 
     indexDialog.removeAttribute('data-closing')
     delete indexDialog.dataset.suppressFocusRestore
+    if (openedByPointer) {
+      // Suppress browser `autofocus` / programmatic `:focus-visible` outline during `showModal()`
+      // on pointer taps while keeping keyboard-opened dialog focus rings visible.
+      indexDialog.setAttribute('data-pointer-focus', 'true')
+    }
+    else {
+      indexDialog.removeAttribute('data-pointer-focus')
+    }
     if (!indexDialog.open) {
       indexDialog.dataset.opening = 'true'
       try {
@@ -634,7 +658,7 @@ export function mountAfterlightChrome({
       }
     }
     setMobileMenuOpen(true)
-    indexDialog.focus({ preventScroll: true })
+    restoreFocusToOpener(indexDialog, { suppressFocusRing: openedByPointer, doc })
   }
 
   const onIndexDialogClose = () => {
@@ -650,8 +674,10 @@ export function mountAfterlightChrome({
     restoreFocusOnIndexClose = true
     const opener = lastIndexOpener
     lastIndexOpener = null
+    const suppressFocusRing = indexOpenedByPointer && lastInputModality === 'pointer'
+    indexOpenedByPointer = false
     if (shouldRestore && isFocusableVisible(opener, win)) {
-      opener.focus({ preventScroll: true })
+      restoreFocusToOpener(opener, { suppressFocusRing, doc })
     }
   }
 
@@ -676,6 +702,7 @@ export function mountAfterlightChrome({
       focusInput: true,
       focusCursor: 'select',
       toggle: false,
+      openedByPointer: false,
       triggerEl: handoffOpener,
     })
   }
@@ -803,7 +830,7 @@ export function mountAfterlightChrome({
     const indexTrigger = target.closest<HTMLElement>('[data-open-index="true"]')
     if (indexTrigger) {
       event.preventDefault()
-      openIndexDialog(indexTrigger)
+      openIndexDialog(indexTrigger, event.detail > 0 || lastInputModality === 'pointer')
       return
     }
 
@@ -820,11 +847,13 @@ export function mountAfterlightChrome({
     if (indexToFindBtn) {
       event.preventDefault()
       const handoffOpener = lastIndexOpener
+      const handoffPointer = indexOpenedByPointer && (event.detail > 0 || lastInputModality === 'pointer')
       closeIndexDialog({ restoreFocus: false, immediate: true })
       openCommissionSearchPanel({
         focusInput: true,
         focusCursor: 'select',
         toggle: false,
+        openedByPointer: handoffPointer,
         triggerEl: handoffOpener,
       })
       return
@@ -854,6 +883,7 @@ export function mountAfterlightChrome({
         focusInput: true,
         focusCursor: 'select',
         toggle: false,
+        openedByPointer: event.detail > 0 || lastInputModality === 'pointer',
         triggerEl: findTrigger,
       })
       return
@@ -1045,7 +1075,7 @@ export function mountAfterlightChrome({
   if (preBoot?.indexOpen) {
     const queuedIndex = preBoot.indexOpen
     preBoot.indexOpen = null
-    openIndexDialog(queuedIndex.triggerEl ?? null)
+    openIndexDialog(queuedIndex.triggerEl ?? null, Boolean(queuedIndex.openedByPointer))
   }
   if (preBoot?.archivedJump && preBoot.archivedState !== 'closed') {
     preBoot.archivedJump = false
@@ -1086,6 +1116,8 @@ export function mountAfterlightChrome({
     indexDialog?.removeEventListener('keydown', onIndexDialogKeyDown)
     unsubStore()
     unsubNav()
+    doc.removeEventListener('pointerdown', onTrackPointerModality, true)
+    doc.removeEventListener('keydown', onTrackKeyboardModality, true)
     doc.removeEventListener('click', onDocumentClick)
     doc.removeEventListener('pointerover', onWarmLocale, true)
     doc.removeEventListener('focusin', onWarmLocale, true)

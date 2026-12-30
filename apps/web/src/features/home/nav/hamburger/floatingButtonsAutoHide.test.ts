@@ -211,4 +211,48 @@ describe('floatingButtonsAutoHide (Afterlight corner triggers)', () => {
     expect(disconnectSpy).toHaveBeenCalled()
     expect(left.classList.contains('is-directory-visible')).toBe(false)
   })
+
+  it('preserves pre-applied is-directory-visible without flashing off before measuring #directory and gates transitions until post-mount rAF', () => {
+    const dir = document.createElement('section')
+    dir.id = 'directory'
+    const left = document.getElementById('corner-left')!
+    left.classList.add('is-directory-visible')
+    document.documentElement.dataset.cornerBoot = 'hide-left'
+
+    let classDuringMeasure: boolean | null = null
+    dir.getBoundingClientRect = () => {
+      classDuringMeasure = left.classList.contains('is-directory-visible')
+      return {
+        top: 340,
+        bottom: 520,
+        left: 0,
+        right: 390,
+        width: 390,
+        height: 180,
+        x: 0,
+        y: 340,
+        toJSON: () => ({}),
+      }
+    }
+    document.body.appendChild(dir)
+
+    const rafCallbacks: FrameRequestCallback[] = []
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      rafCallbacks.push(cb)
+      return rafCallbacks.length
+    })
+
+    const dispose = mountFloatingButtonsAutoHide()
+    expect(classDuringMeasure).toBe(true)
+    expect(left.classList.contains('is-directory-visible')).toBe(true)
+    expect(document.documentElement.dataset.cornerBoot).toBeUndefined()
+    expect(document.documentElement.dataset.cornerTransitions).toBeUndefined()
+
+    for (const cb of rafCallbacks)
+      cb(16)
+    expect(document.documentElement.dataset.cornerTransitions).toBe('on')
+
+    dispose()
+    expect(document.documentElement.dataset.cornerTransitions).toBeUndefined()
+  })
 })
