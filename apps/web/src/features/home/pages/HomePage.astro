@@ -22,6 +22,7 @@ import {
 import CornerTriggers from '@features/home/mobile/CornerTriggers.astro'
 import DesktopSidebarNav from '@features/home/nav/DesktopSidebarNav.astro'
 import ExhibitionDirectory from '@features/home/nav/ExhibitionDirectory.astro'
+import IndexSheetDialog from '@features/home/nav/IndexSheetDialog.astro'
 import CommissionSearchIsland from '@features/home/search/CommissionSearchIsland.astro'
 import {
   AGE_CONFIRM_DURATION,
@@ -60,30 +61,10 @@ const {
   activeCharacterNavItems,
   archivedCharacterNavItems,
   homeUpdateSummary,
-  featuredSearchKeywords,
   suggestionAliasGroups,
-  keywordBrowseGroups,
-  activeCharacterNameSet,
-  keywordBrowseCreators,
+  tagBrowseItems,
   missingSourceImages,
 } = getHomePageSharedData()
-
-const keywordBrowseSections = [
-  {
-    kind: 'active' as const,
-    label: messages.controls.activeCharacters,
-    groups: keywordBrowseGroups.filter(group => activeCharacterNameSet.has(group.character)),
-  },
-  {
-    kind: 'archived' as const,
-    label: messages.controls.archivedCharacters,
-    groups: keywordBrowseGroups.filter(group => !activeCharacterNameSet.has(group.character)),
-  },
-].filter(section => section.groups.length > 0)
-const keywordBrowseArtists = {
-  label: messages.controls.browseArtists,
-  creators: keywordBrowseCreators,
-}
 
 if (missingSourceImages.length > 0) {
   const message = `Missing source images for ${missingSourceImages.length} commissions: ${missingSourceImages.join(', ')}`
@@ -175,6 +156,8 @@ const knownSectionIds = [
 
 const characterTitle = getHomePageTitle(messages, 'character')
 const timelineTitle = getHomePageTitle(messages, 'timeline')
+const workCountTemplateOne = messages.listing.formatWorkCount(1).replace('1', '{n}')
+const workCountTemplateOther = messages.listing.formatWorkCount(2).replace('2', '{n}')
 const pageTitle = resolvedViewMode === 'timeline'
   ? timelineTitle
   : characterTitle
@@ -476,6 +459,7 @@ catch {
       next.focusCursor = detail.focusCursor
       serialized.focusCursor = detail.focusCursor
     }
+    queue.indexOpen = null
     queue.searchOpen = next
     htmlDataset.searchPendingOpen = JSON.stringify(serialized)
   }
@@ -505,8 +489,18 @@ catch {
     if (!target)
       return
 
+    if (htmlDataset.afterlightChromeReady !== 'true') {
+      const indexTrigger = target.closest('[data-open-index="true"]')
+      if (indexTrigger instanceof HTMLElement) {
+        queue.searchOpen = null
+        delete htmlDataset.searchPendingOpen
+        queue.indexOpen = { triggerEl: indexTrigger }
+        return
+      }
+    }
+
     if (!isSearchHydrated()) {
-      const findTrigger = target.closest('[data-open-find="true"]')
+      const findTrigger = target.closest('[data-open-find="true"], [data-index-to-find="true"], [data-index-edit-find="true"], [data-mobile-keyword-trigger="true"]')
       if (findTrigger instanceof HTMLElement) {
         recordSearchOpen({
           focusInput: true,
@@ -514,11 +508,6 @@ catch {
           toggle: false,
           triggerEl: findTrigger,
         })
-        return
-      }
-      const indexTrigger = target.closest('[data-open-index="true"], [data-mobile-keyword-trigger="true"]')
-      if (indexTrigger instanceof HTMLElement) {
-        recordSearchOpen({ focusInput: false, toggle: false, triggerEl: indexTrigger })
         return
       }
     }
@@ -679,14 +668,25 @@ catch {
       knownSectionIds={knownSectionIds}
     />
 
+    <IndexSheetDialog
+      locale={resolvedLocale}
+      viewMode={resolvedViewMode}
+      localeOptions={localeOptions}
+      localeSwitcherLabel={messages.localeSwitcherLabel}
+      controls={messages.controls}
+      workCountTemplateOne={workCountTemplateOne}
+      workCountTemplateOther={workCountTemplateOther}
+      activeCharacters={directoryActiveCharacters}
+      archivedCharacters={directoryArchivedCharacters}
+      archivedCharacterCount={catalogArtifact.catalog.projection.archivedCharacterCount}
+      timelineYears={directoryTimelineYears}
+    />
+
     <CommissionSearchIsland
       locale={resolvedLocale}
       viewMode={resolvedViewMode}
-      featuredKeywords={featuredSearchKeywords}
       suggestionAliasGroups={suggestionAliasGroups}
-      keywordBrowseCharactersLabel={messages.controls.browseCharacters}
-      keywordBrowseSections={keywordBrowseSections}
-      keywordBrowseArtists={keywordBrowseArtists}
+      tagIndexItems={tagBrowseItems}
       characterIndexItems={characterIndexItems}
       artistIndexItems={artistIndexItems}
     />

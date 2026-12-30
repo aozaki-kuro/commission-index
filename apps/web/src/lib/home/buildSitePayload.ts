@@ -1,5 +1,5 @@
 import type { CharacterNavItem, SearchSuggestionAliasGroup } from '@commission-index/domain'
-import type { KeywordBrowseGroup } from '@lib/home/keywordBrowseGroups'
+import type { BrowseTermCount, KeywordBrowseGroup } from '@lib/home/keywordBrowseGroups'
 import type { HomeUpdateSummary } from '@lib/home/updateSummary'
 import type { SitePayload } from '@lib/sitePayload'
 import { buildCommissionTimeline } from '@commission-index/domain'
@@ -12,7 +12,11 @@ import { getCreatorAliases } from '@data/creatorAliases'
 import { getHomeFeaturedSearchKeywords } from '@data/homeFeaturedSearchKeywords'
 import { getKeywordAliases } from '@data/keywordAliases'
 import { buildCharacterNavItems } from '@lib/characters/nav'
-import { buildCreatorBrowseTerms, buildKeywordBrowseGroups } from '@lib/home/keywordBrowseGroups'
+import {
+  buildCreatorBrowseTerms,
+  buildKeywordBrowseGroups,
+  buildTagBrowseTerms,
+} from '@lib/home/keywordBrowseGroups'
 import { buildHomeUpdateSummary } from '@lib/home/updateSummary'
 import { listMissingSourceImages } from '@lib/images/sourceImageRegistry'
 
@@ -24,6 +28,7 @@ export interface HomePageSharedData {
   featuredSearchKeywords: string[]
   suggestionAliasGroups: SearchSuggestionAliasGroup[]
   keywordBrowseGroups: KeywordBrowseGroup[]
+  tagBrowseItems: BrowseTermCount[]
   activeCharacterNameSet: Set<string>
   keywordBrowseCreators: string[]
   missingSourceImages: string[]
@@ -73,16 +78,22 @@ function loadHomePageSharedData(): HomePageSharedData {
 
   // Sidebar order and sections: active characters first, then archived. Built in one pass so a co-appearance tag
   // can name a character from either section.
+  const orderedCharacters = [
+    ...payload.characterStatus.active,
+    ...payload.characterStatus.archived,
+  ].flatMap((item) => {
+    const character = commissionMap.get(item.DisplayName)
+    return character
+      ? [character]
+      : []
+  })
   const keywordBrowseGroups = buildKeywordBrowseGroups(
-    [
-      ...payload.characterStatus.active,
-      ...payload.characterStatus.archived,
-    ].flatMap((item) => {
-      const character = commissionMap.get(item.DisplayName)
-      return character
-        ? [character]
-        : []
-    }),
+    orderedCharacters,
+    keywordAliases,
+    characterAliases,
+  )
+  const tagBrowseItems = buildTagBrowseTerms(
+    orderedCharacters,
     keywordAliases,
     characterAliases,
   )
@@ -99,6 +110,7 @@ function loadHomePageSharedData(): HomePageSharedData {
     featuredSearchKeywords,
     suggestionAliasGroups,
     keywordBrowseGroups,
+    tagBrowseItems,
     activeCharacterNameSet,
     keywordBrowseCreators,
     missingSourceImages,

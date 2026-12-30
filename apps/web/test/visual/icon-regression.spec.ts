@@ -119,6 +119,19 @@ test.describe('Afterlight desktop exhibition shell', () => {
       caret: 'hide',
     })
   })
+
+  test('desktop spine Index sheet stays visually stable when open', async ({ page }) => {
+    await page.goto('/')
+    await prepareStablePage(page)
+
+    await page.locator('#spine-count').click()
+    await expect(page.locator('#index-dialog')).toBeVisible()
+
+    await expect(page.locator('#index-dialog')).toHaveScreenshot('desktop-index-sheet.png', {
+      animations: 'disabled',
+      caret: 'hide',
+    })
+  })
 })
 
 test.describe('Afterlight mobile exhibition shell', () => {
@@ -134,21 +147,38 @@ test.describe('Afterlight mobile exhibition shell', () => {
     expect(hasOverflow).toBe(false)
 
     await expectUnionToMatchSnapshot(page, 'mobile-opening-directory.png', [
-      page.locator('#corner-left'),
       page.locator('#corner-right'),
       page.locator('#--------Description--------'),
       page.locator('#directory'),
     ])
   })
 
-  test('mobile full-paper Index dialog stays visually stable when open', async ({ page }) => {
+  test('mobile full-paper Find dialog stays visually stable when open', async ({ page }) => {
     await page.goto('/')
     await prepareStablePage(page)
 
-    await page.locator('#open-index-btn').click()
+    await page.locator('#corner-find').click()
     await expect(page.locator('#find-dialog')).toBeVisible()
 
     await expect(page.locator('#find-dialog')).toHaveScreenshot('mobile-find-dialog.png', {
+      animations: 'disabled',
+      caret: 'hide',
+    })
+  })
+
+  test('mobile adaptive-height Index sheet stays visually stable when open mid-page', async ({ page }) => {
+    await page.goto('/')
+    await prepareStablePage(page)
+
+    await page.evaluate(() => window.scrollTo(0, 950))
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve(undefined))))
+    await page.evaluate(() => window.scrollTo(0, 880))
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve(undefined))))
+
+    await page.locator('#open-index-btn').click()
+    await expect(page.locator('#index-dialog')).toBeVisible()
+
+    await expect(page.locator('#index-dialog')).toHaveScreenshot('mobile-index-sheet.png', {
       animations: 'disabled',
       caret: 'hide',
     })

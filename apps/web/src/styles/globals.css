@@ -37,6 +37,7 @@
   --glass-shadow-l:
     inset 0 1px 0 rgb(255 255 255 / 0.78), inset 0 -1px 0 rgb(38 44 58 / 0.06), 0 10px 28px -8px rgb(20 24 36 / 0.18),
     0 2px 6px rgb(20 24 36 / 0.08);
+  --scrim-l: rgb(20 23 32 / 0.16);
 
   --paper-d: #141720;
   --wall-d: #1c202c;
@@ -51,6 +52,7 @@
   --glass-border-d: rgb(255 255 255 / 0.16);
   --glass-shadow-d:
     inset 0 1px 0 rgb(255 255 255 / 0.18), 0 12px 32px -8px rgb(0 0 0 / 0.48), 0 2px 6px rgb(0 0 0 / 0.24);
+  --scrim-d: rgb(0 0 0 / 0.46);
 
   /* Baseline fallback tokens */
   --paper: var(--paper-l);
@@ -65,6 +67,7 @@
   --glass-blur: var(--glass-blur-l);
   --glass-border: var(--glass-border-l);
   --glass-shadow: var(--glass-shadow-l);
+  --scrim: var(--scrim-l);
 
   /* Strictly 3 body font sizes (h1 & vertical seal exempt) */
   --text-sm: 0.8125rem;
@@ -97,6 +100,7 @@
     --glass-blur: var(--glass-blur-d);
     --glass-border: var(--glass-border-d);
     --glass-shadow: var(--glass-shadow-d);
+    --scrim: var(--scrim-d);
   }
 }
 
@@ -128,6 +132,7 @@ html[data-theme='light'],
   --glass-blur: var(--glass-blur-l);
   --glass-border: var(--glass-border-l);
   --glass-shadow: var(--glass-shadow-l);
+  --scrim: var(--scrim-l);
 }
 
 html[data-theme='dark'],
@@ -145,6 +150,7 @@ html[data-theme='dark'],
   --glass-blur: var(--glass-blur-d);
   --glass-border: var(--glass-border-d);
   --glass-shadow: var(--glass-shadow-d);
+  --scrim: var(--scrim-d);
 }
 
 @media (pointer: coarse) {
@@ -300,6 +306,12 @@ html[data-theme='dark'],
       backdrop-filter: blur(12px);
     }
 
+    .corner-left.is-directory-visible:not(:focus-within) {
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+    }
+
     .corner-left.is-scroll-hidden:not(:focus-within),
     .corner-right.is-scroll-hidden:not(:focus-within) {
       opacity: 0;
@@ -355,6 +367,19 @@ html[data-theme='dark'],
 
   .bare-trigger:active {
     opacity: 0.65;
+  }
+
+  .corner-find-trigger {
+    gap: 0.35rem;
+  }
+
+  .corner-find-count {
+    color: var(--rose);
+    font-weight: 500;
+  }
+
+  .corner-find-count[hidden] {
+    display: none;
   }
 
   /* Desktop vertical Japanese exhibition book spine */
@@ -1170,6 +1195,187 @@ html[data-theme='dark'],
     }
   }
 
+  /* Adaptive-height editorial Index sheet (`目次笺`): pure SSR chapter jump & order/locale sheet */
+  dialog.index-sheet {
+    margin: 0;
+    inset: 0 0 auto 0;
+    inline-size: 100%;
+    max-inline-size: none;
+    block-size: auto;
+    max-block-size: 78dvh;
+    border: 0;
+    border-bottom: 1px solid var(--rule);
+    border-radius: 0;
+    background: color-mix(in oklab, var(--paper) 96%, transparent);
+    -webkit-backdrop-filter: blur(18px);
+    backdrop-filter: blur(18px);
+    color: var(--ink);
+    padding: max(1rem, var(--safe-t)) 1.25rem 1.25rem;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    opacity: 0;
+    transition-property: opacity, transform, display, overlay;
+    transition-duration: 210ms;
+    transition-timing-function: var(--ease);
+    transition-behavior: allow-discrete;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    dialog.index-sheet {
+      transform: translateY(-10px);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    dialog.index-sheet {
+      transition-duration: 100ms;
+    }
+  }
+
+  dialog.index-sheet[open]:where(:not([data-closing])) {
+    opacity: 1;
+    @starting-style {
+      opacity: 0;
+    }
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    dialog.index-sheet[open]:where(:not([data-closing])) {
+      transform: translateY(0);
+      @starting-style {
+        transform: translateY(-10px);
+      }
+    }
+  }
+
+  dialog.index-sheet::backdrop {
+    overflow: hidden;
+    overscroll-behavior: contain;
+    background: transparent;
+    transition-property: background-color, display, overlay;
+    transition-duration: 210ms;
+    transition-timing-function: var(--ease);
+    transition-behavior: allow-discrete;
+  }
+
+  dialog.index-sheet[open]:where(:not([data-closing]))::backdrop {
+    background: var(--scrim);
+    @starting-style {
+      background: transparent;
+    }
+  }
+
+  .index-sheet-inner {
+    max-inline-size: 44rem;
+    margin-inline: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+  }
+
+  .index-sheet-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+  }
+
+  .index-sheet-top h2 {
+    margin: 0;
+    font-family: var(--font-serif);
+    font-weight: 500;
+    font-size: var(--text-lg);
+    color: var(--ink);
+  }
+
+  .index-sheet-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 1rem;
+    font-size: var(--text-sm);
+  }
+
+  .index-sheet-find-btn {
+    display: none;
+    color: var(--water);
+  }
+
+  .index-sheet-filter {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding-bottom: 0.625rem;
+    border-bottom: 1px solid var(--rule);
+    font-size: var(--text-sm);
+  }
+
+  .index-sheet-filter[hidden] {
+    display: none;
+  }
+
+  .index-sheet-filter-meta {
+    display: inline-flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 0.25rem 0.625rem;
+    min-inline-size: 0;
+  }
+
+  .index-sheet-filter-query {
+    font-family: var(--font-serif);
+    font-weight: 500;
+    color: var(--ink);
+    min-block-size: var(--target);
+    display: inline-flex;
+    align-items: center;
+    transition: color 150ms var(--ease);
+  }
+
+  .index-sheet-filter-query:hover {
+    color: var(--water);
+  }
+
+  .index-sheet-filter-count {
+    color: var(--mist);
+  }
+
+  .index-sheet-clear-btn {
+    color: var(--mist);
+    min-inline-size: var(--target);
+    min-block-size: var(--target);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    transition: color 150ms var(--ease);
+  }
+
+  .index-sheet-clear-btn:hover {
+    color: var(--ink);
+  }
+
+  .index-sheet-chapters {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+  }
+
+  .index-section-link[aria-current='location'] {
+    color: var(--ink);
+  }
+
+  .index-section-link[aria-current='location'] > span:first-child {
+    text-decoration: underline;
+    text-underline-offset: 4px;
+    text-decoration-color: var(--rose);
+  }
+
+  .index-sheet-foot {
+    border-top: 1px solid var(--rule);
+    padding-top: 0.75rem;
+  }
+
   /* Full-paper modal <dialog> with top-layer entry/exit transitions */
   dialog.paper-dialog {
     margin: 0;
@@ -1272,7 +1478,7 @@ html[data-theme='dark'],
     background: transparent;
     padding: 0.625rem 0;
     font-family: var(--font-serif);
-    font-size: 1.375rem;
+    font-size: clamp(1.0625rem, 4.5vw, 1.375rem);
     color: var(--ink);
   }
 
@@ -1604,13 +1810,53 @@ html[data-theme='dark'],
       min-block-size: var(--target);
     }
 
-    .dir-modes,
-    .dir-foot .lang-links {
+    .directory-band .dir-modes,
+    .directory-band .dir-foot .lang-links {
       display: none;
     }
 
-    .dir-foot {
+    .directory-band .dir-foot {
       justify-content: flex-end;
+    }
+
+    /* Desktop Index sheet folds out beside the 60px Japanese book spine */
+    dialog.index-sheet {
+      inset: 0 auto 0 3.75rem;
+      inline-size: min(24rem, calc(100vw - 3.75rem));
+      block-size: 100dvh;
+      max-block-size: none;
+      border-bottom: 0;
+      border-right: 1px solid var(--rule);
+      padding: 1.75rem 1.75rem 2rem;
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+      dialog.index-sheet {
+        transform: translateX(-10px);
+      }
+
+      dialog.index-sheet[open]:where(:not([data-closing])) {
+        transform: translateX(0);
+        @starting-style {
+          transform: translateX(-10px);
+        }
+      }
+    }
+
+    .index-sheet-inner {
+      min-block-size: 100%;
+    }
+
+    .index-sheet-find-btn {
+      display: inline-flex;
+    }
+
+    .index-sheet-chapters {
+      flex: 1;
+    }
+
+    .index-sheet-foot {
+      margin-top: auto;
     }
 
     .filter-band {
@@ -1662,6 +1908,7 @@ html[data-theme='dark'],
   @media (forced-colors: active) {
     .gate-wrap,
     .updates-pop,
+    dialog.index-sheet,
     dialog.paper-dialog {
       border: 1px solid CanvasText;
     }

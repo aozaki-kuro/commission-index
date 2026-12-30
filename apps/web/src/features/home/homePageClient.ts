@@ -33,10 +33,14 @@ type Mount = () => Cleanup
 
 const EARLY_DEFERRED_TRIGGER_SELECTOR = [
   '#home-controls',
-  '#directory',
+  '#directory [data-view-mode]',
+  '#directory [data-locale]',
+  '#index-dialog [data-view-mode]',
+  '#index-dialog [data-locale]',
   '#commission-search',
   '[data-open-find]',
-  '[data-open-index]',
+  '[data-index-to-find]',
+  '[data-index-edit-find]',
   '[data-archived-directory-char-link]',
   '[data-mobile-hamburger]',
   '[data-mobile-hamburger-inline-toggle]',
@@ -396,7 +400,13 @@ export function mountHomePageClient({ deps: depsOverrides }: MountHomePageClient
   }
 
   function onEarlyInteraction(event: Event) {
-    if (!(event.target instanceof Element) || !event.target.closest(EARLY_DEFERRED_TRIGGER_SELECTOR))
+    if (!(event.target instanceof Element))
+      return
+    if (event.target.closest('[data-open-index="true"]'))
+      return
+    if (event.type === 'focusin' && event.target.closest('#index-dialog[data-opening="true"]'))
+      return
+    if (!event.target.closest(EARLY_DEFERRED_TRIGGER_SELECTOR))
       return
     if (event.type === 'click') {
       const inlineTrigger = event.target.closest<HTMLElement>(INLINE_HAMBURGER_TOGGLE_SELECTOR)
@@ -412,7 +422,7 @@ export function mountHomePageClient({ deps: depsOverrides }: MountHomePageClient
       startDeferredLoad()
       return
     }
-    if (event.target instanceof Element && event.target.closest(EARLY_DEFERRED_TRIGGER_SELECTOR)) {
+    if (event.target instanceof Element && !event.target.closest('[data-open-index="true"]') && event.target.closest(EARLY_DEFERRED_TRIGGER_SELECTOR)) {
       startDeferredLoad()
     }
   }

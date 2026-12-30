@@ -13,7 +13,11 @@ import {
   preloadHomeLocaleSwitch,
   switchHomeLocale,
 } from '@features/home/i18n/localeSwitchTrigger'
-import { COMMISSION_LIST_RETRY_EVENT, COMMISSION_LIST_ROOT_ID } from '@features/home/listing/listingConstants'
+import {
+  COMMISSION_LIST_COMMITTED_EVENT,
+  COMMISSION_LIST_RETRY_EVENT,
+  COMMISSION_LIST_ROOT_ID,
+} from '@features/home/listing/listingConstants'
 import { mountFloatingButtonsAutoHide } from '@features/home/nav/hamburger/floatingButtonsAutoHide'
 import {
   buildNavLocaleSwitchHref,
@@ -22,9 +26,17 @@ import {
 } from '@features/home/nav/homeNavClick'
 import { revealArchivedHomeNavTarget } from '@features/home/nav/homeNavTargetClient'
 import {
+  attachDialogLightDismissFallback,
+  closeDialogAnimated,
+  supportsTopLayerExit,
+} from '@features/home/search/paperDialogTransition'
+import {
+  clearSearchProjection,
   homeUiStore,
   setArchivedVisible,
   setHomeViewMode,
+  setMobileMenuOpen,
+  setSearchQuery,
   toCommissionViewMode,
   toStoreViewMode,
 } from '@features/home/store/homeUiStoreCore'
@@ -42,10 +54,15 @@ type Cleanup = () => void
 
 const ARCHIVED_DETAILS_ID = 'archived-sec'
 const ARCHIVED_DIR_LIST_ID = 'dir-archived-list'
+const INDEX_DIALOG_ID = 'index-dialog'
+const INDEX_ARCHIVED_LIST_ID = 'index-archived-list'
 const CHROME_READY_DATASET_KEY = 'afterlightChromeReady'
 const DIR_BOUND_DATASET_KEY = 'afterlightDirBound'
 
 interface HomePreBootQueue {
+  indexOpen?: {
+    triggerEl?: HTMLElement | null
+  } | null
   searchOpen?: {
     focusInput?: boolean
     focusCursor?: 'select' | 'end'
@@ -94,14 +111,71 @@ function openAndScrollToArchivedDetails(doc: Document): void {
   }
 }
 
+function isFocusableVisible(el: HTMLElement | null, win: Window): el is HTMLElement {
+  if (!el || !el.isConnected)
+    return false
+  if (el.hasAttribute('hidden') || el.getAttribute('aria-hidden') === 'true')
+    return false
+  const style = win.getComputedStyle(el)
+  if (style.display === 'none' || style.visibility === 'hidden')
+    return false
+  return true
+}
+
+function formatIndexFilterCount(
+  count: number,
+  countEl: HTMLElement,
+  messages: ReturnType<typeof homeUiStore.getSnapshot>['localeMessages'],
+): string {
+  if (messages) {
+    return messages.listing.formatWorkCount(count)
+  }
+  const template = count === 1
+    ? countEl.dataset.templateOne
+    : countEl.dataset.templateOther
+  if (template && template.includes('{n}')) {
+    return template.replace('{n}', String(count))
+  }
+  return String(count)
+}
+
+function resolveCurrentSectionId(doc: Document, win: Window, viewMode: CommissionViewMode): string | null {
+  const activePanel = doc.querySelector<HTMLElement>('[data-commission-view-panel][data-commission-view-active="true"]')
+    ?? doc.querySelector<HTMLElement>(`[data-commission-view-panel="${viewMode}"]`)
+  if (!activePanel)
+    return null
+
+  const threshold = Math.max(120, Math.round((win.innerHeight || 800) * 0.35))
+  const sections = activePanel.querySelectorAll<HTMLElement>('section[id]')
+  let currentId: string | null = null
+  for (const section of sections) {
+    if (section.classList.contains('hidden'))
+      continue
+    const archivedContainer = section.closest<HTMLElement>('[data-archived-sections-container="true"]')
+    if (archivedContainer?.classList.contains('hidden'))
+      continue
+    const rect = section.getBoundingClientRect()
+    if (rect.height <= 0 && rect.top === 0 && rect.bottom === 0)
+      continue
+    if (rect.top <= threshold) {
+      currentId = section.id
+    }
+    else {
+      break
+    }
+  }
+  return currentId
+}
+
 /**
  * Pure vanilla TS runtime controller for Afterlight navigation chrome:
- * - Corner triggers (`Index`, `Find`, `EN / 繁 / 日`, `◐` theme toggle, passive scroll auto-hide)
+ * - Corner triggers (`Index` hidden while `#directory` is on-screen, `Find 31` filter count, `EN / 繁 / 日`, `◐` theme toggle, passive scroll auto-hide)
  * - Desktop 60px vertical book spine (`crystallize.cc`, `Characters`/`Chronology`, upright `147`)
- * - Borderless exhibition directory (`.dir-modes`, `.dir-names`, `Archived N` jump, `.lang-links`)
+ * - Pure SSR `Index` sheet (`#index-dialog` — chapter jump, view/locale switch, zero React hydration)
+ * - Borderless exhibition directory (`.dir-modes`, `.dir-names`, `Archived N` disclosure, `.lang-links`)
  *
- * Imports ONLY `homeUiStoreCore.ts` (zero React / `@commission-index/ui`) so Frame-0 chrome works
- * immediately without waking any React island at `scrollY === 0`.
+ * Imports ONLY `homeUiStoreCore.ts` (zero React / `@commission-index/ui` / `homeLocale.ts`) so
+ * Frame-0 chrome and `Index` work immediately without waking any React island.
  */
 export function mountAfterlightChrome({
   win = window,
@@ -118,8 +192,37 @@ export function mountAfterlightChrome({
 
   const initialArchivedToggle = doc.querySelector<HTMLButtonElement>('[data-toggle-archived-dir="true"]')
   let archivedDirExpanded = initialArchivedToggle?.getAttribute('aria-expanded') === 'true'
+  const initialIndexArchivedToggle = doc.querySelector<HTMLButtonElement>('[data-toggle-index-archived="true"]')
+  let indexArchivedExpanded = initialIndexArchivedToggle?.getAttribute('aria-expanded') === 'true'
+
+  const indexDialog = doc.getElementById(INDEX_DIALOG_ID) as HTMLDialogElement | null
+  let lastIndexOpener: HTMLElement | null = null
+  let restoreFocusOnIndexClose = true
 
   const cleanupCornerAutoHide = mountFloatingButtonsAutoHide({ win, doc })
+
+  const syncIndexCurrentSection = (activeViewMode: CommissionViewMode) => {
+    if (!indexDialog)
+      return
+    const currentId = resolveCurrentSectionId(doc, win, activeViewMode)
+    let currentIsArchived = false
+    for (const link of indexDialog.querySelectorAll<HTMLAnchorElement>('a.index-section-link')) {
+      const sectionId = link.dataset.indexSectionId ?? link.dataset.sectionId ?? ''
+      const isCurrent = Boolean(currentId && sectionId === currentId)
+      if (isCurrent) {
+        link.setAttribute('aria-current', 'location')
+        if (link.dataset.archivedDirectoryCharLink === 'true') {
+          currentIsArchived = true
+        }
+      }
+      else {
+        link.removeAttribute('aria-current')
+      }
+    }
+    if (currentIsArchived && activeViewMode === 'character') {
+      indexArchivedExpanded = true
+    }
+  }
 
   const syncChromeFromState = () => {
     const state = homeUiStore.getSnapshot()
@@ -127,7 +230,7 @@ export function mountAfterlightChrome({
     const activeLocale: WebLocale = normalizeWebLocale(state.locale)
     const activeQuery = state.searchQuery
 
-    // 1. Sync active state & dynamic hrefs on all view-mode links (desktop spine + directory).
+    // 1. Sync active state & dynamic hrefs on all view-mode links (desktop spine + directory + Index sheet).
     const characterHref = buildNavViewSwitchHref({
       isHydrated: true,
       locale: activeLocale,
@@ -169,17 +272,55 @@ export function mountAfterlightChrome({
         : characterHref)
     }
 
-    // 2. Toggle character vs timeline directory name strips.
-    const charNames = doc.querySelector<HTMLElement>('[data-directory-names="character"]')
-    const timelineNames = doc.querySelector<HTMLElement>('[data-directory-names="timeline"]')
-    if (charNames) {
-      charNames.hidden = activeViewMode !== 'character'
+    // 2. Toggle character vs timeline directory name strips across BOTH inline #directory and #index-dialog.
+    for (const el of doc.querySelectorAll<HTMLElement>('[data-directory-names="character"]')) {
+      el.hidden = activeViewMode !== 'character'
     }
-    if (timelineNames) {
-      timelineNames.hidden = activeViewMode !== 'timeline'
+    for (const el of doc.querySelectorAll<HTMLElement>('[data-directory-names="timeline"]')) {
+      el.hidden = activeViewMode !== 'timeline'
     }
 
-    // 3. Sync section availability during active search (and hide Archived directory disclosure when 0 archived matches).
+    // 3. Sync active filter feedback on `#corner-find` (`Find 13`) and inside `#index-dialog`
+    // using the exact visible matched count (excluding hidden archived matches, matching `#filter-count`).
+    const hasFilterCount = state.listHydrationStatus !== 'failed'
+      && state.hasActiveSearch
+      && Boolean(activeQuery.trim())
+      && state.matchedPublicIds !== null
+    const matchedCount = hasFilterCount
+      ? Math.max(0, state.matchedPublicIds!.size - state.hiddenArchivedMatchedCount)
+      : null
+
+    const cornerFindCount = doc.getElementById('corner-find-count')
+    if (cornerFindCount) {
+      if (matchedCount !== null) {
+        cornerFindCount.textContent = String(matchedCount)
+        cornerFindCount.hidden = false
+      }
+      else {
+        cornerFindCount.textContent = ''
+        cornerFindCount.hidden = true
+      }
+    }
+
+    const indexFilterStrip = doc.getElementById('index-sheet-filter')
+    const indexFilterQuery = doc.getElementById('index-sheet-filter-q')
+    const indexFilterCount = doc.getElementById('index-sheet-filter-count')
+    const showIndexFilter = state.listHydrationStatus !== 'failed' && Boolean(activeQuery.trim())
+    if (indexFilterStrip) {
+      indexFilterStrip.hidden = !showIndexFilter
+    }
+    if (indexFilterQuery) {
+      indexFilterQuery.textContent = showIndexFilter
+        ? activeQuery.trim()
+        : ''
+    }
+    if (indexFilterCount) {
+      indexFilterCount.textContent = matchedCount !== null
+        ? formatIndexFilterCount(matchedCount, indexFilterCount, state.localeMessages)
+        : ''
+    }
+
+    // 4. Sync section availability during active search (and hide Archived disclosure when 0 archived matches).
     const filterSections = state.listHydrationStatus !== 'failed'
       && state.hasActiveSearch
       && state.visibleSectionIds !== null
@@ -226,9 +367,10 @@ export function mountAfterlightChrome({
       }
     }
 
+    const hideArchivedDirectory = activeViewMode !== 'character' || !hasArchivedMatch
+
     const archivedToggleBtn = doc.querySelector<HTMLButtonElement>('[data-toggle-archived-dir="true"]')
     const archivedDirList = doc.getElementById(ARCHIVED_DIR_LIST_ID)
-    const hideArchivedDirectory = activeViewMode !== 'character' || !hasArchivedMatch
     if (archivedToggleBtn) {
       archivedToggleBtn.hidden = hideArchivedDirectory
       archivedToggleBtn.setAttribute('aria-expanded', archivedDirExpanded
@@ -239,13 +381,25 @@ export function mountAfterlightChrome({
       archivedDirList.hidden = hideArchivedDirectory || !archivedDirExpanded
     }
 
+    const indexArchivedToggleBtn = doc.querySelector<HTMLButtonElement>('[data-toggle-index-archived="true"]')
+    const indexArchivedList = doc.getElementById(INDEX_ARCHIVED_LIST_ID)
+    if (indexArchivedToggleBtn) {
+      indexArchivedToggleBtn.hidden = hideArchivedDirectory
+      indexArchivedToggleBtn.setAttribute('aria-expanded', indexArchivedExpanded
+        ? 'true'
+        : 'false')
+    }
+    if (indexArchivedList) {
+      indexArchivedList.hidden = hideArchivedDirectory || !indexArchivedExpanded
+    }
+
     // Backwards-compatible guard if a legacy jump link is rendered in isolation.
     const archivedJumpLink = doc.querySelector<HTMLAnchorElement>('a[data-open-archived-jump="true"]')
     if (archivedJumpLink) {
       archivedJumpLink.hidden = !hasArchivedMatch
     }
 
-    // 4. Sync locale links (`aria-current="page"` + href preserving view/query/hash).
+    // 5. Sync locale links (`aria-current="page"` + href preserving view/query/hash).
     for (const link of doc.querySelectorAll<HTMLAnchorElement>('a[data-locale]')) {
       const targetLocale = normalizeWebLocale(link.dataset.locale)
       const isCurrent = targetLocale === activeLocale
@@ -275,7 +429,7 @@ export function mountAfterlightChrome({
       link.setAttribute('href', nextHref)
     }
 
-    // 5. Patch localized chrome labels when client locale switch updates `localeMessages`.
+    // 6. Patch localized chrome labels when client locale switch updates `localeMessages`.
     const messages = state.localeMessages
     if (messages) {
       const controls = messages.controls as Record<string, unknown>
@@ -296,6 +450,162 @@ export function mountAfterlightChrome({
       }
     }
   }
+
+  const closeIndexDialog = (options: { restoreFocus?: boolean, immediate?: boolean } = {}) => {
+    restoreFocusOnIndexClose = options.restoreFocus !== false
+    if (!indexDialog || !indexDialog.open) {
+      setMobileMenuOpen(false)
+      return
+    }
+    if (options.immediate) {
+      indexDialog.removeAttribute('data-closing')
+      if (typeof indexDialog.close === 'function') {
+        indexDialog.close()
+      }
+      else {
+        indexDialog.removeAttribute('open')
+        indexDialog.dispatchEvent(new Event('close'))
+      }
+      return
+    }
+    void closeDialogAnimated(indexDialog, { win, doc })
+  }
+
+  const openIndexDialog = (triggerEl: HTMLElement | null) => {
+    if (!indexDialog) {
+      // Defensive fallback if an isolated test mounts chrome without `#index-dialog`.
+      openCommissionSearchPanel({
+        focusInput: false,
+        toggle: false,
+        triggerEl,
+      })
+      return
+    }
+
+    // Never stack `#index-dialog` over an open `#find-dialog` (e.g. reverse pre-boot replay).
+    const openFindDialog = doc.getElementById('find-dialog')
+    if (openFindDialog instanceof HTMLDialogElement && openFindDialog.open) {
+      openFindDialog.removeAttribute('data-closing')
+      if (typeof openFindDialog.close === 'function') {
+        openFindDialog.close()
+      }
+      else {
+        openFindDialog.removeAttribute('open')
+        openFindDialog.dispatchEvent(new Event('close'))
+      }
+    }
+
+    const activeEl = doc.activeElement
+    const resolvedOpener = triggerEl && !indexDialog.contains(triggerEl)
+      ? triggerEl
+      : (activeEl instanceof HTMLElement && !indexDialog.contains(activeEl)
+          ? activeEl
+          : null)
+    if (resolvedOpener) {
+      lastIndexOpener = resolvedOpener
+    }
+    restoreFocusOnIndexClose = true
+
+    const activeViewMode = toCommissionViewMode(homeUiStore.getSnapshot().viewMode)
+    syncIndexCurrentSection(activeViewMode)
+    syncChromeFromState()
+
+    indexDialog.removeAttribute('data-closing')
+    delete indexDialog.dataset.suppressFocusRestore
+    if (!indexDialog.open) {
+      indexDialog.dataset.opening = 'true'
+      try {
+        if (typeof indexDialog.showModal === 'function') {
+          indexDialog.showModal()
+        }
+        else {
+          indexDialog.setAttribute('open', '')
+        }
+      }
+      finally {
+        delete indexDialog.dataset.opening
+      }
+    }
+    setMobileMenuOpen(true)
+    indexDialog.focus({ preventScroll: true })
+  }
+
+  const onIndexDialogClose = () => {
+    setMobileMenuOpen(false)
+    if (indexDialog?.dataset.suppressFocusRestore === 'true') {
+      delete indexDialog.dataset.suppressFocusRestore
+      restoreFocusOnIndexClose = false
+    }
+    const shouldRestore = restoreFocusOnIndexClose
+    restoreFocusOnIndexClose = true
+    const opener = lastIndexOpener
+    lastIndexOpener = null
+    if (shouldRestore && isFocusableVisible(opener, win)) {
+      opener.focus({ preventScroll: true })
+    }
+  }
+
+  const onIndexDialogKeyDown = (event: KeyboardEvent) => {
+    if (!indexDialog?.open || event.defaultPrevented || event.isComposing || event.keyCode === 229)
+      return
+    const isModK = (event.metaKey || event.ctrlKey)
+      && !event.altKey
+      && !event.shiftKey
+      && event.key.toLowerCase() === 'k'
+    const isSlash = event.key === '/'
+      && !event.metaKey
+      && !event.ctrlKey
+      && !event.altKey
+    if (!isModK && !isSlash)
+      return
+    event.preventDefault()
+    event.stopPropagation()
+    const handoffOpener = lastIndexOpener
+    closeIndexDialog({ restoreFocus: false, immediate: true })
+    openCommissionSearchPanel({
+      focusInput: true,
+      focusCursor: 'select',
+      toggle: false,
+      triggerEl: handoffOpener,
+    })
+  }
+
+  let postCommitSyncRafId: number | null = null
+  const schedulePostCommitIndexSync = () => {
+    if (!indexDialog?.open)
+      return
+    if (postCommitSyncRafId !== null) {
+      win.cancelAnimationFrame(postCommitSyncRafId)
+    }
+    // Wait one animation frame after list commit so view-switch scroll restoration finishes first.
+    postCommitSyncRafId = win.requestAnimationFrame(() => {
+      postCommitSyncRafId = null
+      if (!indexDialog.open)
+        return
+      syncIndexCurrentSection(toCommissionViewMode(homeUiStore.getSnapshot().viewMode))
+      syncChromeFromState()
+    })
+  }
+
+  const onIndexDialogCancel = (event: Event) => {
+    restoreFocusOnIndexClose = true
+    if (!indexDialog)
+      return
+    if (!supportsTopLayerExit(win, doc) && event.cancelable) {
+      event.preventDefault()
+      void closeDialogAnimated(indexDialog, { win, doc })
+    }
+  }
+
+  const detachIndexLightDismiss = indexDialog
+    ? attachDialogLightDismissFallback(indexDialog, {
+        onDismiss: () => closeIndexDialog({ restoreFocus: true }),
+      })
+    : () => {}
+
+  indexDialog?.addEventListener('close', onIndexDialogClose)
+  indexDialog?.addEventListener('cancel', onIndexDialogCancel)
+  indexDialog?.addEventListener('keydown', onIndexDialogKeyDown)
 
   const revealArchivedAndScrollToHref = (href: string | null) => {
     bypassHomeContentVisibility(doc)
@@ -378,19 +688,54 @@ export function mountAfterlightChrome({
       return
     }
 
-    // 2. Index triggers (`Index` mobile corner / desktop spine `147`) -> open dialog WITHOUT input focus
+    // 2. Index triggers (`Index` mobile corner / desktop spine `147`) -> open pure SSR `#index-dialog`
     const indexTrigger = target.closest<HTMLElement>('[data-open-index="true"]')
     if (indexTrigger) {
       event.preventDefault()
+      openIndexDialog(indexTrigger)
+      return
+    }
+
+    // 2b. Close button inside `#index-dialog`
+    const closeIndexBtn = target.closest<HTMLElement>('[data-close-index="true"]')
+    if (closeIndexBtn) {
+      event.preventDefault()
+      closeIndexDialog({ restoreFocus: true })
+      return
+    }
+
+    // 2c. Switch from `#index-dialog` to `#find-dialog` (desktop `Find` action or active query edit)
+    const indexToFindBtn = target.closest<HTMLElement>('[data-index-to-find="true"], [data-index-edit-find="true"]')
+    if (indexToFindBtn) {
+      event.preventDefault()
+      const handoffOpener = lastIndexOpener
+      closeIndexDialog({ restoreFocus: false, immediate: true })
       openCommissionSearchPanel({
-        focusInput: false,
+        focusInput: true,
+        focusCursor: 'select',
         toggle: false,
-        triggerEl: indexTrigger,
+        triggerEl: handoffOpener,
       })
       return
     }
 
-    // 3. Find triggers (`Find` mobile & desktop corner) -> open dialog WITH search input focus
+    // 2d. Clear active search query directly inside `#index-dialog`
+    const indexClearSearchBtn = target.closest<HTMLElement>('[data-index-clear-search="true"]')
+    if (indexClearSearchBtn) {
+      event.preventDefault()
+      const focusWasOnClear = doc.activeElement === indexClearSearchBtn
+      setSearchQuery('')
+      clearSearchProjection()
+      getHomeNavigationTransaction().clearSearchQuery()
+      schedulePostCommitIndexSync()
+      if (indexDialog?.open && (focusWasOnClear || doc.activeElement === doc.body)) {
+        const fallbackFocusTarget = doc.getElementById('close-index-btn') ?? indexDialog
+        fallbackFocusTarget.focus({ preventScroll: true })
+      }
+      return
+    }
+
+    // 3. Find triggers (`Find` mobile & desktop corner) -> open Find dialog WITH search input focus
     const findTrigger = target.closest<HTMLElement>('[data-open-find="true"]')
     if (findTrigger) {
       event.preventDefault()
@@ -403,7 +748,7 @@ export function mountAfterlightChrome({
       return
     }
 
-    // 3b. In-place Archived directory disclosure button (`Archived N` -> toggles `#dir-archived-list` in-place, zero scroll/focus steal)
+    // 3b. In-place Archived directory disclosure button (`#directory` -> toggles `#dir-archived-list`)
     const archivedDirToggle = target.closest<HTMLButtonElement>('[data-toggle-archived-dir="true"]')
     if (archivedDirToggle) {
       archivedDirExpanded = !archivedDirExpanded
@@ -413,6 +758,20 @@ export function mountAfterlightChrome({
       const archivedList = doc.getElementById(ARCHIVED_DIR_LIST_ID)
       if (archivedList) {
         archivedList.hidden = !archivedDirExpanded
+      }
+      return
+    }
+
+    // 3c. In-place Archived disclosure button inside `#index-dialog`
+    const indexArchivedToggle = target.closest<HTMLButtonElement>('[data-toggle-index-archived="true"]')
+    if (indexArchivedToggle) {
+      indexArchivedExpanded = !indexArchivedExpanded
+      indexArchivedToggle.setAttribute('aria-expanded', indexArchivedExpanded
+        ? 'true'
+        : 'false')
+      const indexArchivedList = doc.getElementById(INDEX_ARCHIVED_LIST_ID)
+      if (indexArchivedList) {
+        indexArchivedList.hidden = !indexArchivedExpanded
       }
       return
     }
@@ -434,7 +793,7 @@ export function mountAfterlightChrome({
       return
     }
 
-    // 5. View-mode switch links (desktop spine + borderless directory)
+    // 5. View-mode switch links (desktop spine + borderless directory + Index sheet)
     const viewLink = target.closest<HTMLAnchorElement>('a[data-view-mode]')
     if (viewLink) {
       const nextMode: CommissionViewMode = viewLink.dataset.viewMode === 'timeline'
@@ -453,11 +812,16 @@ export function mountAfterlightChrome({
         onSameMode: () => {
           setHomeViewMode(toStoreViewMode(nextMode))
         },
+        onSwitched: () => {
+          if (indexDialog?.open) {
+            schedulePostCommitIndexSync()
+          }
+        },
       })
       return
     }
 
-    // 6. Locale switch links (desktop corner `EN / 繁 / 日` + directory `EN  繁體中文  日本語`)
+    // 6. Locale switch links (desktop corner `EN / 繁 / 日` + directory + Index sheet)
     const localeLink = target.closest<HTMLAnchorElement>('a[data-locale]')
     if (localeLink) {
       const targetLocale = normalizeWebLocale(localeLink.dataset.locale)
@@ -474,7 +838,7 @@ export function mountAfterlightChrome({
       return
     }
 
-    // 7. In-place Archived directory character link -> lazy-expand archived sections & land directly on `#<sectionId>`
+    // 7. In-place Archived directory character link (both `#directory` and `#index-dialog`)
     const archivedCharLink = target.closest<HTMLAnchorElement>('a[data-archived-directory-char-link="true"]')
     if (archivedCharLink) {
       if (archivedCharLink.getAttribute('aria-disabled') === 'true') {
@@ -482,6 +846,9 @@ export function mountAfterlightChrome({
         return
       }
       event.preventDefault()
+      if (indexDialog?.open && indexDialog.contains(archivedCharLink)) {
+        closeIndexDialog({ restoreFocus: false, immediate: true })
+      }
       revealArchivedAndScrollToHref(archivedCharLink.getAttribute('href'))
       return
     }
@@ -493,7 +860,42 @@ export function mountAfterlightChrome({
       return
     }
 
-    // 8. Directory character / timeline year section jump links
+    // 7c. Colophon About link inside `#index-dialog`
+    const indexColophonLink = target.closest<HTMLAnchorElement>('a[data-index-colophon-link="true"]')
+    if (indexColophonLink) {
+      event.preventDefault()
+      closeIndexDialog({ restoreFocus: false, immediate: true })
+      bypassHomeContentVisibility(doc)
+      scrollToHashTargetFromHrefWithoutHash(indexColophonLink.getAttribute('href'), doc)
+      return
+    }
+
+    // 8. Chapter / timeline year jump links inside `#index-dialog`
+    const indexSectionLink = target.closest<HTMLAnchorElement>('a[data-index-section-id]')
+    if (indexSectionLink) {
+      if (indexSectionLink.getAttribute('aria-disabled') === 'true') {
+        event.preventDefault()
+        return
+      }
+      event.preventDefault()
+      const href = indexSectionLink.getAttribute('href')
+      closeIndexDialog({ restoreFocus: false, immediate: true })
+      bypassHomeContentVisibility(doc)
+      if (readCommissionViewMode(win) === 'timeline') {
+        scrollToHashTargetFromHrefWithoutHash(href, doc)
+      }
+      else if (href && href.startsWith('#')) {
+        if (win.location.hash === href) {
+          scrollToHashTargetFromHrefWithoutHash(href, doc)
+        }
+        else {
+          win.location.hash = href
+        }
+      }
+      return
+    }
+
+    // 9. Inline directory character / timeline year section jump links
     const dirSectionLink = target.closest<HTMLAnchorElement>('a[data-dir-section-id]')
     if (dirSectionLink) {
       if (dirSectionLink.getAttribute('aria-disabled') === 'true') {
@@ -528,11 +930,17 @@ export function mountAfterlightChrome({
   win.addEventListener('hashchange', syncChromeFromState)
   win.addEventListener('popstate', onLocationOrModeSync)
   win.addEventListener(COMMISSION_VIEW_MODE_CHANGE_EVENT, syncChromeFromState)
+  win.addEventListener(COMMISSION_LIST_COMMITTED_EVENT, schedulePostCommitIndexSync)
   win.addEventListener(ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT, syncChromeFromState)
 
-  // Initial sync after mount + replay any early-<body> pre-boot Archived directory jump.
+  // Initial sync after mount + replay any early-<body> pre-boot Index open or Archived jump.
   syncChromeFromState()
   const preBoot = (win as WindowWithPreBoot).__homePreBootQueue
+  if (preBoot?.indexOpen) {
+    const queuedIndex = preBoot.indexOpen
+    preBoot.indexOpen = null
+    openIndexDialog(queuedIndex.triggerEl ?? null)
+  }
   if (preBoot?.archivedJump && preBoot.archivedState !== 'closed') {
     preBoot.archivedJump = false
     if (isArchivedCharactersVisible(doc)) {
@@ -559,7 +967,15 @@ export function mountAfterlightChrome({
 
   return () => {
     abortController.abort()
+    if (postCommitSyncRafId !== null) {
+      win.cancelAnimationFrame(postCommitSyncRafId)
+      postCommitSyncRafId = null
+    }
     cleanupCornerAutoHide()
+    detachIndexLightDismiss()
+    indexDialog?.removeEventListener('close', onIndexDialogClose)
+    indexDialog?.removeEventListener('cancel', onIndexDialogCancel)
+    indexDialog?.removeEventListener('keydown', onIndexDialogKeyDown)
     unsubStore()
     unsubNav()
     doc.removeEventListener('click', onDocumentClick)
@@ -568,6 +984,7 @@ export function mountAfterlightChrome({
     win.removeEventListener('hashchange', syncChromeFromState)
     win.removeEventListener('popstate', onLocationOrModeSync)
     win.removeEventListener(COMMISSION_VIEW_MODE_CHANGE_EVENT, syncChromeFromState)
+    win.removeEventListener(COMMISSION_LIST_COMMITTED_EVENT, schedulePostCommitIndexSync)
     win.removeEventListener(ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT, syncChromeFromState)
     delete doc.documentElement.dataset[CHROME_READY_DATASET_KEY]
     delete doc.documentElement.dataset[DIR_BOUND_DATASET_KEY]
