@@ -27,7 +27,7 @@
   --wall-l: #eef0f5;
   --ink-l: #262c3a;
   --mist-l: #646d80;
-  --water-l: #456485;
+  --water-l: #1e5b94;
   --rose-l: #9d3757;
   --rule-l: rgb(38 44 58 / 0.1);
   --thumb-l: #b6bccb;
@@ -44,7 +44,7 @@
   --wall-d: #1c202c;
   --ink-d: #e9ecf4;
   --mist-d: #939cb1;
-  --water-d: #9ab8da;
+  --water-d: #8abcf0;
   --rose-d: #d46689;
   --rule-d: rgb(233 236 244 / 0.11);
   --thumb-d: #3f475b;
@@ -443,11 +443,18 @@ html[data-theme='dark'],
     min-block-size: var(--target);
     display: inline-flex;
     align-items: center;
-    transition: opacity 160ms var(--ease);
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 4px;
+    text-decoration-color: color-mix(in oklab, currentColor 38%, transparent);
+    transition:
+      opacity 160ms var(--ease),
+      text-decoration-color 160ms var(--ease);
   }
 
   .updates-trigger:hover {
-    opacity: 0.7;
+    opacity: 0.78;
+    text-decoration-color: currentColor;
   }
 
   .vertical-seal {
@@ -610,37 +617,9 @@ html[data-theme='dark'],
 
   .dir-mode-btn[aria-current='page'] {
     color: var(--ink);
-  }
-
-  .dir-mode-btn::before {
-    content: '';
-    position: absolute;
-    bottom: 0.25rem;
-    left: 50%;
-    width: 5px;
-    height: 5px;
-    border-radius: 999px;
-    background: var(--rose);
-    opacity: 0;
-    transform: translateX(-50%);
-    pointer-events: none;
-    transition:
-      opacity 160ms var(--ease),
-      transform 160ms var(--ease);
-  }
-
-  .dir-mode-btn[aria-current='page']::before {
-    opacity: 1;
-  }
-
-  @media (prefers-reduced-motion: no-preference) {
-    .dir-mode-btn::before {
-      transform: translateX(-50%) scale(0.6);
-    }
-
-    .dir-mode-btn[aria-current='page']::before {
-      transform: translateX(-50%) scale(1);
-    }
+    text-decoration: underline;
+    text-underline-offset: 4px;
+    text-decoration-color: var(--rose);
   }
 
   .dir-names {
@@ -899,11 +878,18 @@ html[data-theme='dark'],
     min-block-size: var(--target);
     display: inline-flex;
     align-items: center;
-    transition: opacity 160ms var(--ease);
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 4px;
+    text-decoration-color: color-mix(in oklab, currentColor 32%, transparent);
+    transition:
+      opacity 160ms var(--ease),
+      text-decoration-color 160ms var(--ease);
   }
 
   .label-char:hover {
-    opacity: 0.68;
+    opacity: 0.78;
+    text-decoration-color: currentColor;
   }
 
   .label-artist {
@@ -953,16 +939,24 @@ html[data-theme='dark'],
     min-block-size: var(--target);
     display: inline-flex;
     align-items: center;
-    transition: opacity 160ms var(--ease);
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 4px;
+    text-decoration-color: color-mix(in oklab, currentColor 38%, transparent);
+    transition:
+      opacity 160ms var(--ease),
+      text-decoration-color 160ms var(--ease);
   }
 
   .label-link:hover {
-    opacity: 0.68;
+    opacity: 0.78;
+    text-decoration-color: currentColor;
   }
 
   html:not([data-age-confirmed='true']) .label-link[data-locked-href],
   html[data-gate='locked'] .label-link[data-locked-href] {
     opacity: 0.35;
+    text-decoration: none;
     pointer-events: none;
   }
 
@@ -1141,11 +1135,18 @@ html[data-theme='dark'],
 
   .colophon-footer a {
     color: var(--water);
-    transition: opacity 160ms var(--ease);
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 4px;
+    text-decoration-color: color-mix(in oklab, currentColor 38%, transparent);
+    transition:
+      opacity 160ms var(--ease),
+      text-decoration-color 160ms var(--ease);
   }
 
   .colophon-footer a:hover {
-    opacity: 0.72;
+    opacity: 0.78;
+    text-decoration-color: currentColor;
   }
 
   .colophon-meta-row {
@@ -1908,6 +1909,51 @@ html[data-theme='dark'],
 
     .index-sheet-chapters {
       flex: 1;
+      gap: 0.25rem;
+    }
+
+    /* Desktop Index sidebar uses an orderly vertical book-TOC column instead of horizontal wrapping */
+    .index-sheet-names {
+      flex-direction: column;
+      flex-wrap: nowrap;
+      align-items: stretch;
+      gap: 0.125rem;
+    }
+
+    .index-sheet-names .dir-name-link {
+      inline-size: 100%;
+      min-block-size: 2.375rem;
+      justify-content: space-between;
+      gap: 0.75rem;
+      padding-inline: 0.125rem;
+    }
+
+    .index-sheet-names .dir-archived-toggle {
+      margin-top: 0.625rem;
+      padding-top: 0.75rem;
+      border-top: 1px solid var(--rule);
+      justify-content: flex-start;
+      gap: 0.5rem;
+    }
+
+    .index-sheet-names .dir-archived-toggle > span:first-child {
+      margin-inline-end: auto;
+    }
+
+    .index-sheet-archived-names {
+      flex-direction: column;
+      flex-wrap: nowrap;
+      align-items: stretch;
+      gap: 0.0625rem;
+      padding-top: 0.125rem;
+    }
+
+    .index-sheet-archived-names .dir-archived-char {
+      inline-size: 100%;
+      min-block-size: 2.125rem;
+      justify-content: space-between;
+      gap: 0.75rem;
+      padding-inline: 0.75rem 0.125rem;
     }
 
     .index-sheet-foot {
@@ -1977,7 +2023,6 @@ html[data-theme='dark'],
       background: Highlight;
     }
 
-    .dir-mode-btn[aria-current='page']::before,
     .spine-nav a[aria-current='page']::before {
       background: Highlight;
     }

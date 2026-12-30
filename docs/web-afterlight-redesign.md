@@ -35,7 +35,7 @@ Implemented via `<meta name="color-scheme" content="light dark">`, `:root { colo
 | `--wall`  | `#EEF0F5`              | `#1C202C`                 | Recessed plate placeholder surface before image load                                                                                    |
 | `--ink`   | `#262C3A`              | `#E9ECF4`                 | Primary text, exhibition titles, artist signatures (WCAG AAA contrast)                                                                  |
 | `--mist`  | `#646D80`              | `#939CB1`                 | Secondary metadata, dates, counts, colophon copy (`>= 4.8:1` WCAG AA)                                                                   |
-| `--water` | `#456485`              | `#9AB8DA`                 | Interactive exhibition links (`Pixiv >`, `Twitter >`, `Fantia >`, `Design >`, recent updates)                                           |
+| `--water` | `#1E5B94`              | `#8ABCF0`                 | Interactive exhibition links (`Pixiv >`, `Twitter >`, `Fantia >`, `Design >`, recent updates) with translucent hairline underline       |
 | `--rose`  | `#9D3757`              | `#D46689`                 | Brand thread (`SiteMeta.themeColor`): active view dot, active language underline, `Want this` action, AgeGate confirm rule & nudge ring |
 | `--rule`  | `rgb(38 44 58 / 0.10)` | `rgb(233 236 244 / 0.11)` | Whisper-thin structural dividers (left spine, directory floor, colophon)                                                                |
 
