@@ -911,7 +911,7 @@ describe('commissionListView SSR & zero-mismatch hydration', () => {
     })
     expect(container.querySelector<HTMLImageElement>('#alice-2222222 img')).toBe(img2)
     expect(container.querySelector('#alice-2222222 [data-commission-image]')?.getAttribute('data-commission-alt'))
-      .toBe('© 2025 作者名非公開 & Crystallize')
+      .toBe('© 2025 匿名 & Crystallize')
 
     // Archived disclosure click, custom event bridge, and direct store mutations must fire
     // ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT only AFTER React commits the DOM visibility change.

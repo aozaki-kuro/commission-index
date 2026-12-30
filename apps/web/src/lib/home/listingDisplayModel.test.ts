@@ -243,10 +243,10 @@ describe('listingDisplayModel', () => {
     expect(anonJa.imageAlt).toBe('Alice、匿名、2026/03/10')
 
     const anonZhTw = deriveCommissionPresentation(anonymousSameDay, {
-      anonymousCreator: '繪師未公開',
+      anonymousCreator: '匿名',
       formatPartLabel: n => `第 ${n} 張`,
     }, 'zh-tw')
-    expect(anonZhTw.imageAlt).toBe('Alice、繪師未公開、2026/03/10')
+    expect(anonZhTw.imageAlt).toBe('Alice、匿名、2026/03/10')
 
     const undatedEn = deriveCommissionPresentation(undated, EN_STRINGS)
     expect(undatedEn.formattedDate).toBe('')
