@@ -881,11 +881,13 @@ html[data-theme='dark'],
     display: inline-flex;
     align-items: baseline;
     flex-wrap: wrap;
-    gap: 0.125rem 0.625rem;
+    gap: 0.125rem 0.875rem;
   }
 
   .label-char {
-    font-size: var(--text-sm);
+    font-family: var(--font-serif);
+    font-size: var(--text-base);
+    font-weight: 400;
     color: var(--water);
     min-inline-size: var(--target);
     min-block-size: var(--target);
@@ -906,20 +908,25 @@ html[data-theme='dark'],
   }
 
   .label-work {
-    font-size: var(--text-sm);
+    font-size: var(--text-base);
+    font-weight: 400;
     color: var(--mist);
   }
 
   .label-right {
     display: inline-flex;
-    align-items: center;
+    align-items: baseline;
     flex-wrap: wrap;
     gap: 0.25rem 0.875rem;
-    font-size: var(--text-sm);
+    font-size: var(--text-base);
+    font-weight: 400;
     color: var(--mist);
   }
 
   .label-date {
+    font-size: var(--text-base);
+    font-weight: 400;
+    font-variant-numeric: tabular-nums;
     color: var(--mist);
     min-inline-size: var(--target);
     min-block-size: var(--target);
@@ -933,6 +940,8 @@ html[data-theme='dark'],
   }
 
   .label-link {
+    font-size: var(--text-base);
+    font-weight: 400;
     color: var(--water);
     min-inline-size: var(--target);
     min-block-size: var(--target);
@@ -953,7 +962,8 @@ html[data-theme='dark'],
 
   .want-link {
     color: var(--rose);
-    font-size: var(--text-sm);
+    font-size: var(--text-base);
+    font-weight: 400;
     min-inline-size: var(--target);
     min-block-size: var(--target);
     display: inline-flex;

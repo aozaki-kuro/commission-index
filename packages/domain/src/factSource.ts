@@ -24,6 +24,7 @@ export interface GeneratedFactSourceContent {
   characterAliases: CharacterAliasEntry[]
   keywordAliases: KeywordAliasEntry[]
   featuredSearchKeywords: string[]
+  openingPlatePublicId: string | null
 }
 
 export interface GeneratedSourceImageManifestFile {

@@ -105,7 +105,7 @@ const commissionListHtml = renderCommissionListServer({
   viewMode: resolvedViewMode,
   archivedVisible: false,
   localeMessages: messages,
-  excludeLeadPublicId: openingLeadPublicId || null,
+  hasExternalOpeningPlate: Boolean(openingLeadPublicId),
 })
 
 const directoryActiveCharacters = catalogArtifact.catalog.projection.activeCharacterSections.map(section => ({
@@ -861,7 +861,7 @@ catch {
     }
   }
 
-  // Resolve explicit #hash targets across BOTH `#opening-plate` and `#--------Commissions--------`
+  // Resolve explicit #hash targets canonically inside `#--------Commissions--------`
   // (covering direct IDs, legacy UUIDs with renamed-section fallback, and legacy date anchors).
   if (window.location.hash) {
     let initialHashId = ''
@@ -880,13 +880,13 @@ catch {
           const publicId = match[2].toLowerCase()
           const escapedKey = `${match[1]}::${publicId}`.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
           const escapedId = publicId.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
-          legacyTarget = canvas.querySelector(`[data-commission-search-key="${escapedKey}"]`)
-            ?? canvas.querySelector(`[data-commission-search-key$="::${escapedId}"]`)
-            ?? canvas.querySelector(`[data-commission-public-id="${escapedId}"]`)
+          legacyTarget = root.querySelector(`[data-commission-search-key="${escapedKey}"]`)
+            ?? root.querySelector(`[data-commission-search-key$="::${escapedId}"]`)
+            ?? root.querySelector(`[data-commission-public-id="${escapedId}"]`)
         }
         else if (/^.+-\d{4}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])$/.test(initialHashId)) {
           const escapedDate = initialHashId.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
-          legacyTarget = canvas.querySelector(`[data-legacy-date-anchor="${escapedDate}"]`)
+          legacyTarget = root.querySelector(`[data-legacy-date-anchor="${escapedDate}"]`)
         }
       }
       const resolvedTarget = directTarget ?? legacyTarget
@@ -990,8 +990,8 @@ catch {
 
             if (typeof parsed.anchorPublicId === 'string' && parsed.anchorPublicId) {
               const escapedPublicId = parsed.anchorPublicId.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
-              const anchorEl = canvas.querySelector(`[data-commission-public-id="${escapedPublicId}"]`)
-                ?? canvas.querySelector(`[data-commission-search-key$="::${escapedPublicId}"]`)
+              const anchorEl = root.querySelector(`[data-commission-public-id="${escapedPublicId}"]`)
+                ?? root.querySelector(`[data-commission-search-key$="::${escapedPublicId}"]`)
               if (anchorEl instanceof HTMLElement && !anchorEl.closest('.hidden')) {
                 const anchorOffset = Number(parsed.anchorOffset)
                 const rect = anchorEl.getBoundingClientRect()
@@ -1146,7 +1146,12 @@ catch {
           }
         }
 
-        markInterestButtonRecordedDom(interestButton)
+        const escapedKey = publicId.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
+        for (const matchingButton of canvas.querySelectorAll(`[data-commission-interest-key="${escapedKey}"]`)) {
+          if (matchingButton instanceof HTMLButtonElement) {
+            markInterestButtonRecordedDom(matchingButton)
+          }
+        }
 
         if (!alreadyRecorded) {
           pendingSet.add(publicId)

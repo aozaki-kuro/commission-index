@@ -7,15 +7,18 @@ import {
   createCharacter,
   createCommission,
   deleteCharacter,
+  deleteCommission,
   getCommissionSourceImageTarget,
   queryBatch,
   saveCharacterAliasesBatch,
   saveCreatorAliasesBatch,
   saveHomeFeaturedSearchKeywords,
+  saveHomeOpeningPlate,
   saveKeywordAliasesBatch,
   saveSourceImageMetadata,
   updateCharacter,
   updateCharacterOrder,
+  updateCommission,
 } from './adminPersistence'
 
 function commissionInput(overrides: Record<string, unknown> = {}) {
@@ -440,7 +443,7 @@ describe('admin persistence and D1 transactions', () => {
     upgradeDb.exec('PRAGMA foreign_keys = ON')
     const migrationsDir = path.resolve(import.meta.dirname, '../migrations')
     const migrationFiles = readdirSync(migrationsDir).filter(name => name.endsWith('.sql')).sort()
-    for (const name of migrationFiles.filter(file => !file.startsWith('0005'))) {
+    for (const name of migrationFiles.filter(file => file < '0005')) {
       upgradeDb.exec(readFileSync(path.join(migrationsDir, name), 'utf8'))
     }
     upgradeDb.exec('INSERT INTO characters (id, name, status, sort_order) VALUES (1, \'Fixture\', \'active\', 1)')
@@ -487,5 +490,137 @@ describe('admin persistence and D1 transactions', () => {
     })
     expect(upgradeDb.prepare('SELECT COUNT(*) AS count FROM commission_groups').get()).toEqual({ count: 6 })
     expect(upgradedRows.filter(r => r.work_group_id !== null && ['Q', 'Gisyu'].includes(r.creator_name))).toHaveLength(12)
+
+    // Migration 0006 is purely additive on top of a populated database.
+    upgradeDb.exec(readFileSync(path.join(migrationsDir, '0006_home_opening_plate.sql'), 'utf8'))
+    expect(upgradeDb.prepare('PRAGMA foreign_key_check').all()).toEqual([])
+    expect(upgradeDb.prepare('SELECT COUNT(*) AS count FROM home_opening_plate').get()).toEqual({ count: 0 })
+  })
+
+  it('persists home_opening_plate, enforces visibility/image/hidden-reset/cascade invariants, and matches 0006 DDL', async () => {
+    const migrated = createSQLiteD1()
+    const { database, db } = createSQLiteD1()
+    database.exec(`
+      INSERT INTO characters (id, name, status, sort_order) VALUES
+        (1, 'Alice', 'active', 1),
+        (2, 'Beta', 'archived', 2);
+      INSERT INTO commissions (id, character_id, file_name, commission_date, creator_name, links, hidden) VALUES
+        (10, 1, 'visible-with-img', '2025-03-01', 'A', '[]', 0),
+        (11, 2, 'archived-with-legacy-img', '2024-02-01', 'B', '[]', 0),
+        (12, 1, 'hidden-with-img', '2025-01-01', 'C', '[]', 1),
+        (13, 1, 'visible-no-img', '2025-01-02', 'D', '[]', 0);
+      INSERT INTO source_images (commission_file_name, commission_id, object_key, mime_type, byte_size, sha256) VALUES
+        ('visible-with-img', 10, 'source-images/10.jpg', 'image/jpeg', 10, 'h10'),
+        ('archived-with-legacy-img', NULL, 'source-images/11.jpg', 'image/jpeg', 10, 'h11'),
+        ('hidden-with-img', 12, 'source-images/12.jpg', 'image/jpeg', 10, 'h12');
+    `)
+
+    // Set curated (visible with source_images), then replace with archived legacy-image commission (singleton).
+    const first = await saveHomeOpeningPlate(db, 10)
+    expect(first).toEqual({
+      commissionId: 10,
+      updatedAt: expect.any(String),
+    })
+    expect(database.prepare('SELECT singleton_id, commission_id FROM home_opening_plate').all()).toEqual([
+      { singleton_id: 1, commission_id: 10 },
+    ])
+
+    const replaced = await saveHomeOpeningPlate(db, 11)
+    expect(replaced.commissionId).toBe(11)
+    expect(database.prepare('SELECT singleton_id, commission_id FROM home_opening_plate').all()).toEqual([
+      { singleton_id: 1, commission_id: 11 },
+    ])
+
+    // Reject missing, hidden, and image-less commissions without modifying the stored selection.
+    await expect(saveHomeOpeningPlate(db, 999)).rejects.toThrow('Commission not found.')
+    await expect(saveHomeOpeningPlate(db, 12)).rejects.toThrow('Hidden commissions cannot be set as the opening plate.')
+    await expect(saveHomeOpeningPlate(db, 13)).rejects.toThrow('Opening plate commission must have a source image.')
+    expect(database.prepare('SELECT commission_id FROM home_opening_plate').all()).toEqual([
+      { commission_id: 11 },
+    ])
+
+    // Reset to Auto clears the singleton row.
+    expect(await saveHomeOpeningPlate(db, null)).toEqual({
+      commissionId: null,
+      updatedAt: null,
+    })
+    expect(database.prepare('SELECT * FROM home_opening_plate').all()).toEqual([])
+
+    // Atomic Hidden invariant: hiding the curated commission clears home_opening_plate in the same batch,
+    // and un-hiding afterwards does not resurrect it.
+    await saveHomeOpeningPlate(db, 10)
+    await updateCommission(db, {
+      id: 10,
+      characterId: 1,
+      commissionDate: '2025-03-01',
+      creatorName: 'A',
+      workGroupId: null,
+      partNumber: null,
+      links: [],
+      hidden: true,
+    })
+    expect(database.prepare('SELECT hidden FROM commissions WHERE id = 10').get()).toEqual({ hidden: 1 })
+    expect(database.prepare('SELECT * FROM home_opening_plate').all()).toEqual([])
+
+    await updateCommission(db, {
+      id: 10,
+      characterId: 1,
+      commissionDate: '2025-03-01',
+      creatorName: 'A',
+      workGroupId: null,
+      partNumber: null,
+      links: [],
+      hidden: false,
+    })
+    expect(database.prepare('SELECT hidden FROM commissions WHERE id = 10').get()).toEqual({ hidden: 0 })
+    expect(database.prepare('SELECT * FROM home_opening_plate').all()).toEqual([])
+
+    // Rollback atomicity: if the opening-plate delete fails inside the hidden update batch, commissions.hidden rolls back too.
+    const rollbackCase = createSQLiteD1({ failAtBatchStatement: 2 })
+    rollbackCase.database.exec(`
+      INSERT INTO characters (id, name, status, sort_order) VALUES (1, 'Alice', 'active', 1);
+      INSERT INTO commissions (id, character_id, file_name, commission_date, creator_name, links, hidden)
+        VALUES (10, 1, 'visible', '2025-03-01', 'A', '[]', 0);
+      INSERT INTO source_images (commission_file_name, commission_id, object_key, mime_type, byte_size, sha256)
+        VALUES ('visible', 10, 'source-images/10.jpg', 'image/jpeg', 10, 'h10');
+    `)
+    await saveHomeOpeningPlate(rollbackCase.db, 10)
+    await expect(updateCommission(rollbackCase.db, {
+      id: 10,
+      characterId: 1,
+      commissionDate: '2025-03-01',
+      creatorName: 'A',
+      workGroupId: null,
+      partNumber: null,
+      links: [],
+      hidden: true,
+    })).rejects.toThrow('Injected batch')
+    expect(rollbackCase.database.prepare('SELECT hidden FROM commissions WHERE id = 10').get()).toEqual({ hidden: 0 })
+    expect(rollbackCase.database.prepare('SELECT commission_id FROM home_opening_plate').all()).toEqual([
+      { commission_id: 10 },
+    ])
+
+    // ON DELETE CASCADE clears home_opening_plate when deleting the commission or its character.
+    await saveHomeOpeningPlate(db, 10)
+    await deleteCommission(db, 10)
+    expect(database.prepare('SELECT * FROM home_opening_plate').all()).toEqual([])
+
+    await saveHomeOpeningPlate(db, 11)
+    await deleteCharacter(db, 2)
+    expect(database.prepare('SELECT * FROM home_opening_plate').all()).toEqual([])
+
+    // Runtime ensureHomeOpeningPlateTable DDL matches migration 0006 and enforces singleton_id = 1.
+    database.exec('DROP TABLE home_opening_plate')
+    await saveHomeOpeningPlate(db, null)
+    expect({
+      columns: database.prepare('PRAGMA table_info(home_opening_plate)').all(),
+      foreignKeys: database.prepare('PRAGMA foreign_key_list(home_opening_plate)').all(),
+    }).toEqual({
+      columns: migrated.database.prepare('PRAGMA table_info(home_opening_plate)').all(),
+      foreignKeys: migrated.database.prepare('PRAGMA foreign_key_list(home_opening_plate)').all(),
+    })
+    expect(() => database.prepare(
+      'INSERT INTO home_opening_plate (singleton_id, commission_id, updated_at) VALUES (2, 13, \'2025-03-01T00:00:00.000Z\')',
+    ).run()).toThrow(/CHECK constraint failed/)
   })
 })

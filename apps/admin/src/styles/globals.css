@@ -47,6 +47,7 @@
     color-scheme: light dark;
     --admin-nav: #ffffff;
     --admin-nav-glass: rgb(255 255 255 / 0.84);
+    --opening-plate-wall: #eef0f5;
     background-color: var(--background);
   }
 
@@ -57,6 +58,7 @@
       --crop-workspace: #2c2c2e;
       --admin-nav: #171717;
       --admin-nav-glass: rgb(23 23 23 / 0.82);
+      --opening-plate-wall: #1c202c;
     }
   }
 
@@ -103,6 +105,16 @@
   }
   .admin-navigation {
     background: var(--admin-nav);
+  }
+
+  /* Mirrors Afterlight public site 2x2 ambient frost veil (apps/web/src/styles/globals.css). */
+  .opening-plate-veil {
+    background:
+      radial-gradient(circle at 18% 22%, var(--lq-a, var(--opening-plate-wall)), transparent 65%),
+      radial-gradient(circle at 82% 22%, var(--lq-b, var(--opening-plate-wall)), transparent 65%),
+      radial-gradient(circle at 18% 80%, var(--lq-c, var(--opening-plate-wall)), transparent 65%),
+      radial-gradient(circle at 82% 80%, var(--lq-d, var(--opening-plate-wall)), transparent 65%),
+      var(--opening-plate-wall);
   }
 
   /* Frosted navigation; content and artwork stay opaque. */

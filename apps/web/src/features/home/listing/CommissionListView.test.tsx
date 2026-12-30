@@ -1601,7 +1601,7 @@ describe('commissionListView SSR & zero-mismatch hydration', () => {
     expect(disposeFadeSpy).not.toHaveBeenCalled()
   })
 
-  it('hydrates #opening-plate alongside #--------Commissions-------- with zero duplicate IDs, non-button serene plates, all links on wall labels, and toggles on search', async () => {
+  it('hydrates #opening-plate alongside full non-deduplicated #--------Commissions-------- with zero duplicate IDs, separate pre-hydration data-loaded snapshots, and toggles on search', async () => {
     const catalog = createTestCatalog()
     const leadId = catalog.projection.imagePriority.character.priorityPublicId!
 
@@ -1626,21 +1626,38 @@ describe('commissionListView SSR & zero-mismatch hydration', () => {
       catalog,
       locale: 'en',
       viewMode: 'character',
-      excludeLeadPublicId: leadId,
+      hasExternalOpeningPlate: true,
     })
     document.body.appendChild(container)
 
-    // Lead plate lives exclusively in #opening-plate on SSR (zero duplicate IDs across document, non-button surface).
-    expect(openingEl.querySelector('#alice-1111111')).not.toBeNull()
-    expect(container.querySelector('#alice-1111111')).toBeNull()
+    // #opening-plate carries zero DOM id / legacy anchor / data-commission-entry attributes while
+    // #--------Commissions-------- retains EVERY work canonically (zero deduplication).
+    const openingPlate = openingEl.querySelector<HTMLElement>('[data-opening-lead-plate="true"]')
+    expect(openingPlate).not.toBeNull()
+    expect(openingPlate?.getAttribute('id')).toBeNull()
+    expect(openingPlate?.dataset.openingLeadPublicId).toBe(leadId)
+    expect(openingEl.querySelectorAll('[id]')).toHaveLength(0)
+    expect(openingEl.querySelector('[data-commission-entry="true"]')).toBeNull()
+    expect(container.querySelector('#alice-1111111')).not.toBeNull()
+    expect(container.querySelector('#alice-2222222')).not.toBeNull()
     expect(document.querySelector('[data-open-detail]')).toBeNull()
     expect(document.querySelector('#detail-dialog')).toBeNull()
-    expect(openingEl.querySelector('#alice-1111111 .label-char')?.getAttribute('href')).toBe('#alice')
-    expect(openingEl.querySelector('#alice-1111111 img')?.getAttribute('fetchpriority')).toBe('high')
+
+    // #opening-plate wall label links to the character room and canonical gallery permalink, with zero Featured badge.
+    expect(openingEl.querySelector('.label-char')?.getAttribute('href')).toBe('#alice')
+    expect(openingEl.querySelector('.label-date')?.getAttribute('href')).toBe('#alice-1111111')
+    expect(openingEl.textContent).not.toMatch(/\b(?:Featured|Selected)\b/i)
+
+    // Only #opening-plate carries fetchpriority="high" + tightened tablet lead sizes; Room 1 starts 'left' -> 'right'.
+    const leadImg = openingEl.querySelector<HTMLImageElement>('img')!
+    expect(leadImg.getAttribute('fetchpriority')).toBe('high')
+    expect(leadImg.getAttribute('sizes')).toBe('(min-width: 64rem) 640px, (min-width: 48rem) 768px, 100vw')
+    expect(container.querySelectorAll('img[fetchpriority="high"]')).toHaveLength(0)
+    expect(container.querySelector('#alice-1111111')?.getAttribute('data-side')).toBe('left')
     expect(container.querySelector('#alice-2222222')?.getAttribute('data-side')).toBe('right')
 
     const leadWallLinks = [
-      ...openingEl.querySelectorAll('#alice-1111111 .label-link'),
+      ...openingEl.querySelectorAll('.label-link'),
     ].map(el => el.textContent)
     expect(leadWallLinks).toEqual(['Design >', 'Twitter >'])
 
@@ -1649,7 +1666,14 @@ describe('commissionListView SSR & zero-mismatch hydration', () => {
     ].map(el => el.id)
     expect(new Set(allIds).size).toBe(allIds.length)
 
-    const store = createHomeUiStore()
+    // Simulate returning confirmed visitor pre-paint promoting images/links and marking `data-loaded=""`
+    // ONLY on #opening-plate's `fetchpriority="high"` image while the gallery copy is not loaded yet.
+    document.documentElement.dataset.ageConfirmed = 'true'
+    promoteLockedCommissionDom(openingEl)
+    promoteLockedCommissionDom(container)
+    openingEl.querySelector('[data-commission-image="true"]')?.setAttribute('data-loaded', '')
+
+    const store = createHomeUiStore({ ageGateOpen: false })
     const onRecoverableError = vi.fn()
     const handle = await hydrateInAct({
       container,
@@ -1664,19 +1688,15 @@ describe('commissionListView SSR & zero-mismatch hydration', () => {
     expect(consoleErrorSpy).not.toHaveBeenCalled()
     expect(consoleWarnSpy).not.toHaveBeenCalled()
 
-    // Unlock AgeGate promotes all wall-label links (Design > + Twitter >) reactively.
-    await act(async () => {
-      store.setAgeGateOpen(false)
-    })
     const promotedHrefs = [
-      ...openingEl.querySelectorAll<HTMLAnchorElement>('#alice-1111111 .label-link'),
+      ...openingEl.querySelectorAll<HTMLAnchorElement>('.label-link'),
     ].map(a => a.getAttribute('href'))
     expect(promotedHrefs).toEqual([
       'https://example.com/design-1',
       'https://x.com/artist1/status/1',
     ])
 
-    // Active search hides #opening-plate and reveals the lead work inside its room with zero duplicate IDs.
+    // Active search hides #opening-plate while keeping the canonical lead card visible inside its room.
     await act(async () => {
       store.patch({
         searchQuery: 'spring',
@@ -1686,11 +1706,11 @@ describe('commissionListView SSR & zero-mismatch hydration', () => {
         hiddenArchivedMatchedCount: 0,
       } as Partial<HomeUiState>)
     })
-    expect(openingEl.querySelector('#alice-1111111')).toBeNull()
+    expect(openingEl.querySelector('[data-opening-lead-plate="true"]')).toBeNull()
     expect(container.querySelector('#alice-1111111')).not.toBeNull()
     expect(container.querySelector('#alice-1111111')?.classList.contains('hidden')).toBe(false)
 
-    // Clearing search restores the lead plate back into #opening-plate.
+    // Clearing search restores #opening-plate while keeping the canonical gallery card intact with zero duplicate IDs.
     await act(async () => {
       store.patch({
         searchQuery: '',
@@ -1700,9 +1720,11 @@ describe('commissionListView SSR & zero-mismatch hydration', () => {
         hiddenArchivedMatchedCount: 0,
       } as Partial<HomeUiState>)
     })
-    expect(openingEl.querySelector('#alice-1111111')).not.toBeNull()
-    expect(container.querySelector('#alice-1111111')).toBeNull()
+    expect(openingEl.querySelector('[data-opening-lead-plate="true"]')).not.toBeNull()
+    expect(openingEl.querySelectorAll('[id]')).toHaveLength(0)
+    expect(container.querySelector('#alice-1111111')).not.toBeNull()
 
+    delete document.documentElement.dataset.ageConfirmed
     await act(async () => {
       handle.dispose()
     })

@@ -1,4 +1,4 @@
-import type { CharacterStatus } from '@commission-index/domain'
+import type { CharacterStatus, HomeOpeningPlateAdminData } from '@commission-index/domain'
 import {
   dedupeKeywords,
   MAX_FEATURED_KEYWORDS,
@@ -106,6 +106,15 @@ const CREATE_HOME_FEATURED_SEARCH_KEYWORDS_TABLE_SQL = `
   CREATE TABLE IF NOT EXISTS home_featured_search_keywords (
     keyword TEXT PRIMARY KEY,
     sort_order INTEGER NOT NULL
+  )
+`
+
+// Must stay identical to migrations/0006_home_opening_plate.sql (column order and constraints included).
+const CREATE_HOME_OPENING_PLATE_TABLE_SQL = `
+  CREATE TABLE IF NOT EXISTS home_opening_plate (
+    singleton_id INTEGER PRIMARY KEY CHECK (singleton_id = 1),
+    commission_id INTEGER NOT NULL REFERENCES commissions(id) ON DELETE CASCADE,
+    updated_at TEXT NOT NULL
   )
 `
 
@@ -304,6 +313,10 @@ async function ensureKeywordAliasesTable(db: D1DatabaseLike) {
 
 async function ensureHomeFeaturedSearchKeywordsTable(db: D1DatabaseLike) {
   await runStatement(db, CREATE_HOME_FEATURED_SEARCH_KEYWORDS_TABLE_SQL)
+}
+
+async function ensureHomeOpeningPlateTable(db: D1DatabaseLike) {
+  await runStatement(db, CREATE_HOME_OPENING_PLATE_TABLE_SQL)
 }
 
 async function ensureSourceImagesTable(db: D1DatabaseLike) {
@@ -696,6 +709,10 @@ export async function updateCommission(
     ],
   }
 
+  if (normalizedInput.hidden === 1) {
+    await ensureHomeOpeningPlateTable(db)
+  }
+
   await runStatementsAtomically(db, [
     ...(normalizedInput.workGroupId
       ? [
@@ -706,6 +723,16 @@ export async function updateCommission(
         ]
       : []),
     updateOperation,
+    // Atomically clear any curated opening-plate reference when hiding a commission so it resets
+    // immediately to Auto and never resurrects if the commission is later un-hidden.
+    ...(normalizedInput.hidden === 1
+      ? [
+          {
+            query: 'DELETE FROM home_opening_plate WHERE commission_id = ?',
+            values: [input.id],
+          },
+        ]
+      : []),
   ])
 
   return true
@@ -980,4 +1007,77 @@ export async function saveHomeFeaturedSearchKeywords(db: D1DatabaseLike, keyword
     })
   }
   await runStatementsAtomically(db, operations)
+}
+
+export async function saveHomeOpeningPlate(
+  db: D1DatabaseLike,
+  commissionId: number | null,
+): Promise<HomeOpeningPlateAdminData> {
+  await ensureHomeOpeningPlateTable(db)
+
+  if (commissionId === null) {
+    await runStatement(db, 'DELETE FROM home_opening_plate WHERE singleton_id = 1')
+    return {
+      commissionId: null,
+      updatedAt: null,
+    }
+  }
+
+  await ensureSourceImagesTable(db)
+  const updatedAt = new Date().toISOString()
+
+  // Validate existence, visibility (hidden = 0), and D1 source_images presence inside the upsert itself
+  // so concurrent hide/delete mutations cannot slip a hidden or image-less commission into home_opening_plate.
+  const written = await queryRows<{ commissionId: number, updatedAt: string }>(
+    db,
+    `
+      INSERT INTO home_opening_plate (singleton_id, commission_id, updated_at)
+      SELECT 1, c.id, ?
+      FROM commissions c
+      LEFT JOIN source_images si_id ON si_id.commission_id = c.id
+      LEFT JOIN source_images si_fn ON si_id.commission_id IS NULL AND si_fn.commission_id IS NULL AND si_fn.commission_file_name = c.file_name
+      WHERE c.id = ?
+        AND c.hidden = 0
+        AND COALESCE(si_id.object_key, si_fn.object_key) IS NOT NULL
+      ON CONFLICT(singleton_id) DO UPDATE SET
+        commission_id = excluded.commission_id,
+        updated_at = excluded.updated_at
+      RETURNING commission_id AS commissionId, updated_at AS updatedAt
+    `,
+    [updatedAt, commissionId],
+  )
+
+  if (written.length > 0) {
+    return {
+      commissionId: Number(written[0]!.commissionId),
+      updatedAt: String(written[0]!.updatedAt),
+    }
+  }
+
+  const candidate = await queryFirstRow<{ hidden: number, objectKey: string | null }>(
+    db,
+    `
+      SELECT
+        c.hidden AS hidden,
+        COALESCE(si_id.object_key, si_fn.object_key) AS objectKey
+      FROM commissions c
+      LEFT JOIN source_images si_id ON si_id.commission_id = c.id
+      LEFT JOIN source_images si_fn ON si_id.commission_id IS NULL AND si_fn.commission_id IS NULL AND si_fn.commission_file_name = c.file_name
+      WHERE c.id = ?
+      LIMIT 1
+    `,
+    [commissionId],
+  )
+
+  if (!candidate) {
+    throw new Error('Commission not found.')
+  }
+  if (Number(candidate.hidden) !== 0) {
+    throw new Error('Hidden commissions cannot be set as the opening plate.')
+  }
+  if (!candidate.objectKey) {
+    throw new Error('Opening plate commission must have a source image.')
+  }
+
+  throw new Error('Failed to save home opening plate.')
 }

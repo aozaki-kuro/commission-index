@@ -236,7 +236,7 @@ describe('homeDisplayCatalog', () => {
     expect(artifact.catalog.commissions[1].legacyDateAnchorId).toBeNull()
     expect(artifact.catalog.commissions[1].image).toBeNull()
 
-    // Projection counts & per-view priority (skips empty group & missing image on 2nd active item!)
+    // Projection counts & shared opening plate (eagerPublicId picks each view's first visible gallery image)
     expect(artifact.catalog.projection.totalPublicCommissions).toBe(4)
     expect(artifact.catalog.projection.totalDatedCommissions).toBe(3)
     expect(artifact.catalog.projection.archivedCharacterCount).toBe(1)
@@ -244,13 +244,44 @@ describe('homeDisplayCatalog', () => {
     expect(artifact.catalog.projection.imagePriority).toEqual({
       character: {
         priorityPublicId: activeFirst.publicId,
-        eagerPublicId: activeUndated.publicId,
+        eagerPublicId: activeFirst.publicId,
       },
       timeline: {
         priorityPublicId: activeFirst.publicId,
-        eagerPublicId: archivedWork.publicId,
+        eagerPublicId: activeFirst.publicId,
       },
     })
+
+    // Curated archived openingPlatePublicId overrides both views identically and updates catalogVersion
+    const curatedArchivedArtifact = await createHomeDisplayCatalogArtifact({
+      ...deps,
+      payload: {
+        ...deps.payload,
+        openingPlatePublicId: archivedWork.publicId,
+      },
+    })
+    expect(curatedArchivedArtifact.catalog.projection.imagePriority).toEqual({
+      character: {
+        priorityPublicId: archivedWork.publicId,
+        eagerPublicId: activeFirst.publicId,
+      },
+      timeline: {
+        priorityPublicId: archivedWork.publicId,
+        eagerPublicId: activeFirst.publicId,
+      },
+    })
+    expect(curatedArchivedArtifact.catalogVersion).not.toBe(artifact.catalogVersion)
+    expect(isValidHomeDisplayCatalog(JSON.parse(curatedArchivedArtifact.serialized), curatedArchivedArtifact.catalogVersion)).toBe(true)
+
+    // Hidden curated openingPlatePublicId falls back deterministically to the newest visible dated work
+    const curatedHiddenArtifact = await createHomeDisplayCatalogArtifact({
+      ...deps,
+      payload: {
+        ...deps.payload,
+        openingPlatePublicId: hiddenWork.publicId,
+      },
+    })
+    expect(curatedHiddenArtifact.catalog.projection.imagePriority).toEqual(artifact.catalog.projection.imagePriority)
 
     // Zero Hidden, zero raw fileName, zero internal integer id in serialized JSON
     expect(artifact.serialized).not.toContain('99999999-9999-4999-8999-999999999999')

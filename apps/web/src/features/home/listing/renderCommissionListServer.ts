@@ -22,8 +22,8 @@ export interface RenderCommissionListServerOptions {
   readonly viewMode: ListingViewMode
   readonly archivedVisible?: boolean
   readonly localeMessages?: HomeLocaleMessages
-  /** When non-null, `#opening-plate` renders this lead work above the directory band so rooms omit it when unfiltered. */
-  readonly excludeLeadPublicId?: string | null
+  /** True when `#opening-plate` owns the LCP priority image above the directory band. */
+  readonly hasExternalOpeningPlate?: boolean
 }
 
 export interface RenderOpeningLeadPlateServerOptions {
@@ -75,7 +75,7 @@ export function renderCommissionListServer({
   viewMode,
   archivedVisible = false,
   localeMessages,
-  excludeLeadPublicId = null,
+  hasExternalOpeningPlate = false,
 }: RenderCommissionListServerOptions): string {
   const resolvedLocale = normalizeHomeLocale(locale)
   const resolvedMessages = localeMessages ?? getHomeLocaleMessages(resolvedLocale)
@@ -96,7 +96,7 @@ export function renderCommissionListServer({
       initialViewMode: viewMode,
       initialArchivedVisible: archivedVisible,
       initialAgeConfirmed: false,
-      hasExternalOpeningPlate: Boolean(excludeLeadPublicId),
+      hasExternalOpeningPlate,
       initialLocaleMessages: resolvedMessages,
       store: serverStore,
       win: null,

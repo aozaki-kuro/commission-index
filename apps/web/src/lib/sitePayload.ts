@@ -23,6 +23,7 @@ export interface SitePayload {
   timelineGroups: TimelineYearGroup[]
   monthNavItems: CharacterNavItem[]
   activeCharacterNames: string[]
+  openingPlatePublicId?: string | null
 }
 
 export function buildCommissionDataMap(commissionData: Props) {

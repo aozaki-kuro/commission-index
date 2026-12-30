@@ -17,15 +17,15 @@ export const editPageLoader = createLazyComponentLoader<AdminPageProps>(() =>
 export const aliasesPageLoader = createLazyComponentLoader<AdminPageProps>(() =>
   import('../pages/AdminAliasesPage').then(m => m.AdminAliasesPage),
 )
-export const suggestionPageLoader = createLazyComponentLoader<AdminPageProps>(() =>
-  import('../pages/AdminSuggestionPage').then(m => m.AdminSuggestionPage),
+export const featuredPageLoader = createLazyComponentLoader<AdminPageProps>(() =>
+  import('../pages/AdminFeaturedPage').then(m => m.AdminFeaturedPage),
 )
 
 export const pageLoadersBySection: Record<AdminSectionKey, LazyComponentLoader<AdminPageProps>> = {
   overview: overviewPageLoader,
   edit: editPageLoader,
   aliases: aliasesPageLoader,
-  suggestion: suggestionPageLoader,
+  featured: featuredPageLoader,
 }
 
 export function preloadAdminRouteChunk(pathname: string) {
@@ -53,7 +53,8 @@ export function preloadAdminRoute(pathname: string) {
     case 'aliases':
       preloadAdminJson('/api/admin/aliases/bootstrap')
       break
-    case 'suggestion':
+    case 'featured':
+      preloadAdminJson('/api/admin/bootstrap')
       preloadAdminJson('/api/admin/suggestion')
       break
   }

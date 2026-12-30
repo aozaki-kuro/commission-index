@@ -13,15 +13,18 @@ const api = vi.hoisted(() => ({
   save: vi.fn(),
   remove: vi.fn(),
   upload: vi.fn(),
+  saveOpeningPlate: vi.fn(),
   saved: vi.fn(),
   deleted: vi.fn(),
   dirty: vi.fn(),
   closed: vi.fn(),
+  openingPlateChanged: vi.fn(),
 }))
 vi.mock('../../lib/adminActions', () => ({
   updateCommissionAction: api.save,
   deleteCommissionAction: api.remove,
   replaceCommissionSourceImageAction: api.upload,
+  saveHomeOpeningPlate: api.saveOpeningPlate,
 }))
 vi.mock('../../lib/dataUpdateSignal', () => ({
   notifyDataUpdate: vi.fn(),
@@ -76,6 +79,7 @@ describe('commission edit form and drawer lifecycle', () => {
 
   beforeEach(async () => {
     vi.clearAllMocks()
+    window.sessionStorage.clear()
     api.save.mockResolvedValue({ status: 'success', message: 'Saved.' })
     await dom.render(
       <FloatingNoticeProvider>
@@ -386,5 +390,55 @@ describe('commission edit form and drawer lifecycle', () => {
     })
     expect(api.upload).toHaveBeenCalledTimes(1)
     expect(document.body.textContent).not.toContain('Confirm crop')
+  })
+
+  it('supports quick Set as opening plate for eligible works and warns when hiding the curated opening plate', async () => {
+    const eligibleCommission: CommissionRow = {
+      ...commission,
+      sourceImageHash: 'sha256-valid',
+    }
+
+    // Ineligible (no sourceImageHash) hides the quick opening-plate strip.
+    expect(dom.container.querySelector('[data-opening-plate-control]')).toBeNull()
+
+    // Eligible non-curated work shows "Set as opening plate".
+    api.saveOpeningPlate.mockResolvedValueOnce({
+      status: 'success',
+      message: 'Home opening plate saved.',
+      homeOpeningPlate: { commissionId: eligibleCommission.id, updatedAt: '2026-10-02T00:00:00.000Z' },
+    })
+    await dom.render(
+      <FloatingNoticeProvider>
+        <CommissionEditForm
+          characters={characters}
+          commission={eligibleCommission}
+          commissionSearchRows={[]}
+          openingPlateCommissionId={null}
+          onOpeningPlateChange={api.openingPlateChanged}
+          onSaveSuccess={api.saved}
+          onDelete={api.deleted}
+          onDirtyChange={api.dirty}
+        />
+      </FloatingNoticeProvider>,
+    )
+
+    expect(btn('Set as opening plate')).toBeTruthy()
+    await act(async () => btn('Set as opening plate').click())
+    await vi.waitFor(() => expect(api.saveOpeningPlate).toHaveBeenCalledWith(eligibleCommission.id))
+    expect(api.openingPlateChanged).toHaveBeenCalledWith(eligibleCommission.id)
+    expect(dom.container.textContent).toContain('Curated as the home opening plate.')
+    expect(dom.container.querySelector('[data-opening-plate-hidden-warning]')).toBeNull()
+
+    // Toggling Hidden ON for the currently curated opening plate shows the inline warning notice.
+    const hiddenSwitch = dom.container.querySelector<HTMLElement>('[role="switch"][aria-label="Hide commission from public list"]')!
+    await act(async () => hiddenSwitch.click())
+    const warning = dom.container.querySelector('[data-opening-plate-hidden-warning]')
+    expect(warning?.textContent).toContain('Opening plate will reset to Auto')
+    expect(warning?.textContent).toContain('automatically reset the opening plate to Auto')
+
+    // Saving as Hidden clears curated opening-plate state.
+    await submit()
+    await vi.waitFor(() => expect(api.openingPlateChanged).toHaveBeenLastCalledWith(null))
+    expect(dom.container.querySelector('[data-opening-plate-hidden-warning]')).toBeNull()
   })
 })

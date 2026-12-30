@@ -220,30 +220,36 @@ describe('hashAnchor', () => {
     expect(getHashTarget(`#alpha-commission-${onlyInactiveUuid}`)).toBeNull()
   })
 
-  it('resolves canonical, legacy UUID, renamed-section UUID, and legacy date hashes inside #opening-plate outside the active panel', () => {
+  it('resolves canonical, legacy UUID, renamed-section UUID, and legacy date hashes directly to the canonical gallery card when #opening-plate also showcases the lead work', () => {
     const leadUuid = '22913a24-4f46-4842-a85d-196dc01f501f'
     document.body.innerHTML = `
       <div id="opening-plate" data-opening-lead-public-id="${leadUuid}">
-        <span id="studio-k-20261222" class="sr-only" aria-hidden="true"></span>
         <figure
-          id="studio-k-22913a2"
-          data-commission-entry="true"
-          data-commission-public-id="${leadUuid}"
-          data-commission-search-key="studio-k::${leadUuid}"
-          data-legacy-date-anchor="studio-k-20261222"
+          class="exhibit-plate"
+          data-opening-lead-plate="true"
+          data-opening-lead-public-id="${leadUuid}"
         ></figure>
       </div>
       <div data-commission-view-panel="character" data-commission-view-active="true">
-        <section id="studio-k" data-character-section="true"></section>
+        <section id="studio-k" data-character-section="true">
+          <span id="studio-k-20261222" class="sr-only" aria-hidden="true"></span>
+          <figure
+            id="studio-k-22913a2"
+            data-commission-entry="true"
+            data-commission-public-id="${leadUuid}"
+            data-commission-search-key="studio-k::${leadUuid}"
+            data-legacy-date-anchor="studio-k-20261222"
+          ></figure>
+        </section>
       </div>
     `
-    const leadFigure = document.getElementById('studio-k-22913a2')
-    const leadDateAnchor = document.getElementById('studio-k-20261222')
+    const canonicalGalleryFigure = document.querySelector('[data-commission-view-panel="character"] #studio-k-22913a2')
+    const canonicalDateAnchor = document.querySelector('[data-commission-view-panel="character"] #studio-k-20261222')
 
-    expect(getHashTarget('#studio-k-22913a2')).toBe(leadFigure)
-    expect(getHashTarget(`#studio-k-commission-${leadUuid}`)).toBe(leadFigure)
-    expect(getHashTarget(`#renamed-studio-commission-${leadUuid}`)).toBe(leadFigure)
-    expect(getHashTarget('#studio-k-20261222')).toBe(leadDateAnchor)
+    expect(getHashTarget('#studio-k-22913a2')).toBe(canonicalGalleryFigure)
+    expect(getHashTarget(`#studio-k-commission-${leadUuid}`)).toBe(canonicalGalleryFigure)
+    expect(getHashTarget(`#renamed-studio-commission-${leadUuid}`)).toBe(canonicalGalleryFigure)
+    expect(getHashTarget('#studio-k-20261222')).toBe(canonicalDateAnchor)
   })
 
   it('notifies homeNavigationTransaction when clearLocationHash removes a hash silently', () => {

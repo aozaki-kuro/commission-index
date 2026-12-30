@@ -1,13 +1,17 @@
 import type {
+  AdminBootstrapData,
   AdminCommissionSearchRow,
   CharacterRow,
   CommissionRow,
+  HomeOpeningPlateAdminData,
 } from '@commission-index/domain'
 import type { ChangeEvent } from 'react'
 import type { FormState } from '../../lib/formState'
+import { Alert, AlertDescription, AlertTitle } from '@commission-index/ui/alert'
+import { Badge } from '@commission-index/ui/badge'
 import { Button } from '@commission-index/ui/button'
 import { DialogFooter } from '@commission-index/ui/dialog'
-import { IconPhotoUp, IconTrash } from '@tabler/icons-react'
+import { IconAlertTriangle, IconPhotoUp, IconStar, IconTrash } from '@tabler/icons-react'
 import {
   useActionState,
   useEffect,
@@ -21,8 +25,10 @@ import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard'
 import {
   deleteCommissionAction,
   replaceCommissionSourceImageAction,
+  saveHomeOpeningPlate,
   updateCommissionAction,
 } from '../../lib/adminActions'
+import { readCachedAdminJson, writeCachedAdminJson } from '../../lib/adminApi'
 import {
   buildCommissionDraftSnapshot,
   preventNativeFormReset,
@@ -35,6 +41,7 @@ import {
 import { notifyDataUpdate } from '../../lib/dataUpdateSignal'
 import { findDuplicateCommissionHints } from '../../lib/duplicateCommissionHints'
 import { INITIAL_FORM_STATE } from '../../lib/formState'
+import { hasCommissionSourceImage } from '../../lib/openingPlate'
 import { markPendingRebuild } from '../../lib/pendingRebuildSignal'
 import {
   getCommissionSourceImageUrl,
@@ -58,7 +65,9 @@ interface CommissionEditFormProps {
   onCancel?: () => void
   onDelete?: () => void
   onDirtyChange?: (isDirty: boolean) => void
+  onOpeningPlateChange?: (commissionId: number | null) => void
   onSaveSuccess?: (updated: CommissionRow) => void
+  openingPlateCommissionId?: number | null
 }
 
 export function CommissionEditForm({
@@ -69,15 +78,29 @@ export function CommissionEditForm({
   onCancel,
   onDelete,
   onDirtyChange,
+  onOpeningPlateChange,
   onSaveSuccess,
+  openingPlateCommissionId = null,
 }: CommissionEditFormProps) {
   const toast = useToast()
   const [state, formAction, isSaving] = useActionState(saveCommission, INITIAL_FORM_STATE)
   const [isDeleting, startDelete] = useTransition()
   const [isUploading, startUpload] = useTransition()
+  const [isSettingOpeningPlate, startSetOpeningPlate] = useTransition()
   const [uploadError, setUploadError] = useState<string | null>(null)
   const [deleteError, setDeleteError] = useState<string | null>(null)
+  const [openingPlateError, setOpeningPlateError] = useState<string | null>(null)
   const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false)
+  const [openingPlateState, setOpeningPlateState] = useState(() => ({
+    propValue: openingPlateCommissionId,
+    currentId: openingPlateCommissionId,
+  }))
+  if (openingPlateState.propValue !== openingPlateCommissionId) {
+    setOpeningPlateState({
+      propValue: openingPlateCommissionId,
+      currentId: openingPlateCommissionId,
+    })
+  }
   const sortedCharacters = useMemo(
     () => characters.toSorted((left, right) => left.sortOrder - right.sortOrder),
     [characters],
@@ -129,6 +152,10 @@ export function CommissionEditForm({
   }, [isActive, isDirty, onDirtyChange])
   const previewImageSrc = getCommissionSourceImageUrl(commission.id, imageVersion, commission.sourceImageHash)
   const accessibleLabel = getCommissionAccessibleLabel(commission)
+  const hasSourceImage = hasCommissionSourceImage(commission) || imageVersion > 0
+  const isCuratedOpeningPlate = openingPlateState.currentId === commission.id
+  const canSetAsOpeningPlate = !commission.hidden && !isHidden && hasSourceImage
+  const showHiddenOpeningPlateWarning = isCuratedOpeningPlate && isHidden
   const duplicateHints = useMemo(
     () => findDuplicateCommissionHints({
       characterId: selectedCharacterId,
@@ -155,7 +182,7 @@ export function CommissionEditForm({
   )
 
   async function saveCommission(previous: FormState, payload: FormData): Promise<FormState> {
-    if (isDeleting || isUploading || isInspectingImage) {
+    if (isDeleting || isUploading || isInspectingImage || isSettingOpeningPlate) {
       return previous
     }
     // 回调只反映本次提交；等待响应期间继续输入的草稿不应冒充已保存数据。
@@ -193,6 +220,17 @@ export function CommissionEditForm({
       setWorkGroupId(current => current === requestedGroupId
         ? savedGroupId
         : current)
+      if (updated.hidden && isCuratedOpeningPlate) {
+        const cached = readCachedAdminJson<AdminBootstrapData>('/api/admin/bootstrap')
+        if (cached) {
+          writeCachedAdminJson<AdminBootstrapData>('/api/admin/bootstrap', {
+            ...cached,
+            homeOpeningPlate: { commissionId: null, updatedAt: null },
+          })
+        }
+        setOpeningPlateState(previous => ({ ...previous, currentId: null }))
+        onOpeningPlateChange?.(null)
+      }
       notifyDataUpdate()
       markPendingRebuild()
       setSavedSnapshot(buildCommissionDraftSnapshot({
@@ -305,6 +343,46 @@ export function CommissionEditForm({
     uploadSourceImage(file)
   }
 
+  const handleSetAsOpeningPlate = () => {
+    if (!canSetAsOpeningPlate || isCuratedOpeningPlate) {
+      return
+    }
+    setOpeningPlateError(null)
+    startSetOpeningPlate(() => {
+      return saveHomeOpeningPlate(commission.id)
+        .then((result) => {
+          if (result.status === 'success') {
+            const nextData: HomeOpeningPlateAdminData = result.homeOpeningPlate ?? {
+              commissionId: commission.id,
+              updatedAt: new Date().toISOString(),
+            }
+            const cached = readCachedAdminJson<AdminBootstrapData>('/api/admin/bootstrap')
+            if (cached) {
+              writeCachedAdminJson<AdminBootstrapData>('/api/admin/bootstrap', {
+                ...cached,
+                homeOpeningPlate: nextData,
+              })
+            }
+            setOpeningPlateState(previous => ({ ...previous, currentId: nextData.commissionId }))
+            notifyDataUpdate()
+            markPendingRebuild()
+            onOpeningPlateChange?.(nextData.commissionId)
+            toast.push({
+              id: `set-opening-plate:${commission.id}`,
+              tone: 'success',
+              message: 'Opening plate updated.',
+              durationMs: 2500,
+            })
+            return
+          }
+          setOpeningPlateError(result.message ?? 'Failed to set opening plate.')
+        })
+        .catch(() => {
+          setOpeningPlateError('Failed to set opening plate.')
+        })
+    })
+  }
+
   return (
     <form
       ref={preventNativeFormReset}
@@ -353,7 +431,7 @@ export function CommissionEditForm({
             variant="ghost"
             size="icon"
             onClick={openFilePicker}
-            disabled={isDeleting || isUploading || isSaving || isInspectingImage}
+            disabled={isDeleting || isUploading || isSaving || isInspectingImage || isSettingOpeningPlate}
             aria-label={`Reupload source image for ${accessibleLabel}`}
             title={`Public ID: ${commission.publicId}`}
             className="absolute right-3 bottom-3 rounded-full border-white/20 bg-black/55 text-white hover:bg-black/70 hover:text-white focus-visible:outline-white pointer-coarse:size-11 dark:text-white dark:hover:bg-black/70 dark:hover:text-white dark:focus-visible:outline-white"
@@ -372,6 +450,39 @@ export function CommissionEditForm({
               />
             )
           : null}
+
+        {(isCuratedOpeningPlate || canSetAsOpeningPlate) && (
+          <div
+            data-opening-plate-control="true"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-gray-200/90 bg-gray-50/70 px-3 py-2 text-caption dark:border-gray-800 dark:bg-white/4"
+          >
+            <div className="flex min-w-0 items-center gap-2 text-gray-700 dark:text-gray-200">
+              <IconStar className="size-4 shrink-0 text-gray-500 dark:text-gray-400" stroke={1.8} aria-hidden="true" />
+              <span>
+                {isCuratedOpeningPlate
+                  ? 'Curated as the home opening plate.'
+                  : 'Home opening plate'}
+              </span>
+            </div>
+            {isCuratedOpeningPlate
+              ? (
+                  <Badge variant="default" className="text-caption font-medium">
+                    Opening plate
+                  </Badge>
+                )
+              : (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={handleSetAsOpeningPlate}
+                    disabled={isDeleting || isUploading || isSaving || isInspectingImage || isSettingOpeningPlate}
+                  >
+                    {isSettingOpeningPlate ? 'Setting…' : 'Set as opening plate'}
+                  </Button>
+                )}
+          </div>
+        )}
 
         <CommissionSharedFields
           characterOptions={sortedCharacters}
@@ -397,6 +508,18 @@ export function CommissionEditForm({
           visibilityControl={<CommissionHiddenSwitch isHidden={isHidden} onChange={setIsHidden} />}
         />
 
+        {showHiddenOpeningPlateWarning && (
+          <Alert variant="warning" data-opening-plate-hidden-warning="true">
+            <IconAlertTriangle className="mt-0.5 size-4 shrink-0" stroke={1.8} aria-hidden="true" />
+            <div className="min-w-0 space-y-0.5">
+              <AlertTitle>Opening plate will reset to Auto</AlertTitle>
+              <AlertDescription>
+                This commission is currently the curated opening plate. Saving it as Hidden will automatically reset the opening plate to Auto.
+              </AlertDescription>
+            </div>
+          </Alert>
+        )}
+
         <DuplicateCommissionNotice hints={duplicateHints} />
       </div>
 
@@ -407,6 +530,13 @@ export function CommissionEditForm({
         message={state.message}
         errorFallback="Unable to update commission."
       />
+      {openingPlateError
+        ? (
+            <FloatingNotice tone="error" onDismiss={() => setOpeningPlateError(null)}>
+              {openingPlateError}
+            </FloatingNotice>
+          )
+        : null}
       {uploadError
         ? (
             <FloatingNotice tone="error" onDismiss={() => setUploadError(null)}>
@@ -427,7 +557,7 @@ export function CommissionEditForm({
           type="button"
           variant="ghost-destructive"
           onClick={() => setIsDeleteDialogOpen(true)}
-          disabled={isDeleting || isUploading || isSaving || isInspectingImage}
+          disabled={isDeleting || isUploading || isSaving || isInspectingImage || isSettingOpeningPlate}
           className="-ml-2 shrink-0"
         >
           <IconTrash className="size-4 shrink-0" stroke={1.8} aria-hidden="true" />
@@ -448,7 +578,7 @@ export function CommissionEditForm({
                 </Button>
               )
             : null}
-          <SubmitButton disabled={isDeleting || isUploading || isInspectingImage}>Save changes</SubmitButton>
+          <SubmitButton disabled={isDeleting || isUploading || isInspectingImage || isSettingOpeningPlate}>Save changes</SubmitButton>
         </div>
       </DialogFooter>
 

@@ -9,6 +9,7 @@ import { getCommissionData, getCommissionDataMap } from '@data/commissionData'
 import { getCharacterRecords } from '@data/commissionRecords'
 import { buildCharacterStatus } from '@data/commissionStatus'
 import { getCreatorAliases } from '@data/creatorAliases'
+import { getGeneratedFactSourceContent } from '@data/generatedFactSource'
 import { getHomeFeaturedSearchKeywords } from '@data/homeFeaturedSearchKeywords'
 import { getKeywordAliases } from '@data/keywordAliases'
 import { buildCharacterNavItems } from '@lib/characters/nav'
@@ -40,6 +41,10 @@ function loadSitePayload(): SitePayload {
   const commissionMap = getCommissionDataMap()
   const characterStatus = buildCharacterStatus(records)
   const { groups: timelineGroups, navItems: monthNavItems } = buildCommissionTimeline(commissionMap)
+  const rawOpeningPlatePublicId = getGeneratedFactSourceContent().openingPlatePublicId
+  const openingPlatePublicId = typeof rawOpeningPlatePublicId === 'string' && rawOpeningPlatePublicId.trim()
+    ? rawOpeningPlatePublicId.trim()
+    : null
 
   return {
     commissionData,
@@ -49,6 +54,7 @@ function loadSitePayload(): SitePayload {
     timelineGroups,
     monthNavItems,
     activeCharacterNames: characterStatus.active.map(item => item.DisplayName),
+    openingPlatePublicId,
   }
 }
 

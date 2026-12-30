@@ -19,6 +19,7 @@ import {
   deleteCommission as persistCommissionDelete,
   getCommissionSourceImageTarget as persistCommissionSourceImageTarget,
   updateCommission as persistCommissionUpdate,
+  saveHomeOpeningPlate as persistHomeOpeningPlate,
   saveSourceImageMetadata as persistSourceImageMetadata,
   resolveD1Database,
   saveCharacterAliasesBatch,
@@ -683,6 +684,48 @@ async function handleCrudRequest(request: Request, env: Env, pathname: string) {
     }
     catch (error) {
       return failureFrom(error, 'Failed to replace source image.')
+    }
+  }
+
+  if (request.method === 'PUT' && pathname === '/api/admin/home-opening-plate') {
+    const jsonResult = await readJsonBody(request)
+    if (!jsonResult.ok) {
+      return jsonResult.response
+    }
+
+    const body = jsonResult.body
+    if (!Object.hasOwn(body, 'commissionId')) {
+      return failure('Commission identifier must be a positive integer or null.')
+    }
+
+    const rawCommissionId = body.commissionId
+    let commissionId: number | null
+    if (rawCommissionId === null) {
+      commissionId = null
+    }
+    else if (typeof rawCommissionId === 'number' && Number.isSafeInteger(rawCommissionId) && rawCommissionId > 0) {
+      commissionId = rawCommissionId
+    }
+    else {
+      return failure('Commission identifier must be a positive integer or null.')
+    }
+
+    if (!db) {
+      return missingDbBinding()
+    }
+
+    try {
+      const homeOpeningPlate = await persistHomeOpeningPlate(db, commissionId)
+      return json({
+        status: 'success',
+        message: homeOpeningPlate.commissionId === null
+          ? 'Home opening plate reset to automatic.'
+          : 'Home opening plate saved.',
+        homeOpeningPlate,
+      })
+    }
+    catch (error) {
+      return failureFrom(error, 'Failed to save home opening plate.')
     }
   }
 

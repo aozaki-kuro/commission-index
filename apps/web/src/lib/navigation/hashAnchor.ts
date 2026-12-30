@@ -12,7 +12,6 @@ export const INACTIVE_VIEW_PANEL_SELECTOR
   = '[data-commission-view-panel][data-commission-view-active="false"]'
 export const ACTIVE_VIEW_PANEL_SELECTOR
   = '[data-commission-view-panel][data-commission-view-active="true"]'
-export const OPENING_PLATE_SELECTOR = '#opening-plate'
 export const ARCHIVED_COLLAPSED_SELECTOR = '[data-archived-sections-container="true"].hidden'
 const BACKSLASH_PATTERN = /\\/g
 const DOUBLE_QUOTE_PATTERN = /"/g
@@ -74,15 +73,9 @@ function isInsideInactivePanel(element: HTMLElement): boolean {
 }
 
 function resolveSearchRoots(doc: Document): ParentNode[] {
-  const roots: ParentNode[] = []
-  const openingPlate = doc.querySelector<HTMLElement>(OPENING_PLATE_SELECTOR)
-  if (openingPlate)
-    roots.push(openingPlate)
   const activePanel = doc.querySelector<HTMLElement>(ACTIVE_VIEW_PANEL_SELECTOR)
-  if (activePanel)
-    roots.push(activePanel)
-  return roots.length > 0
-    ? roots
+  return activePanel
+    ? [activePanel]
     : [doc]
 }
 

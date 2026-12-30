@@ -300,7 +300,7 @@ describe('ageGate decision and bottom floating dock controller', () => {
     const opening = document.createElement('div')
     opening.id = 'opening-plate'
     opening.innerHTML = `
-      <figure data-commission-entry="true" data-commission-public-id="pub-lead">
+      <figure data-opening-lead-plate="true" data-opening-lead-public-id="pub-lead">
         <div class="art-stage">
           <div data-commission-image="true" class="art-surface">
             <img

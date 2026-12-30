@@ -13,10 +13,11 @@ repeat them. Read both before writing automation.
   scripts must present an Access token.
 - The local worker (`pnpm run dev:admin`) talks to the **real remote D1/R2**. There is no mock or
   dev database; use a dedicated test character and clean up afterwards.
-- Read endpoints assume migrations `0001`–`0005` are applied. They no longer probe the schema per
-  request, so a D1 missing the `commissions.keyword` column or an alias / featured-keyword table
-  returns `500` from bootstrap, aliases, suggestion, or character commissions instead of degrading to
-  empty data. Apply migrations before deploying a worker that reads them.
+- Read endpoints assume migrations `0001`–`0006` are applied. They no longer probe the schema per
+  request, so a D1 missing the `commissions.keyword` column, `home_opening_plate`, or an alias /
+  featured-keyword table returns `500` from bootstrap, aliases, suggestion, home-opening-plate, or
+  character commissions instead of degrading to empty data. Apply migrations before deploying a
+  worker that reads them.
 
 ---
 
@@ -112,6 +113,15 @@ origins; non-GET requests from any other `Origin` return `403` before any handle
 - `POST /suggestion` is the opposite: it is a **full replace** of the featured list (empty list
   clears it, duplicates are dropped before the cap of 6). A body without a `keywords` array (or a
   `keywordsJson` array string), such as a mistyped key, is a `400` and keeps the current list.
+- `PUT /home-opening-plate` writes the single-row `home_opening_plate` table (`singleton_id = 1`;
+  `0` rows = `Auto`). Send `{ "commissionId": <positive int> | null }` strictly — string IDs, `0`,
+  or a missing `commissionId` key return `400`. Eligibility (`exists`, `hidden = 0`, and a D1
+  `source_images` row) is enforced atomically inside the SQL upsert (never by probing R2). Hiding
+  the curated commission via `PATCH /commissions/:id` atomically deletes its `home_opening_plate`
+  row in the same D1 batch so it resets to `Auto` immediately and never resurrects on un-hide;
+  deleting the commission or its character cascades via foreign key. Public exports emit
+  `openingPlatePublicId: string | null` (always present, never integer `id` or `updated_at`) so
+  `meta.revision` stays deterministic.
 
 ---
 
