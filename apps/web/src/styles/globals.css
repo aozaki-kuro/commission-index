@@ -984,7 +984,7 @@ html[data-theme='dark'],
     text-decoration: none;
   }
 
-  /* Ambient 2x2 sampled frost veil (AgeGate — serene, zero repeated 18+ text) */
+  /* Ambient 2x2 sampled frost veil (AgeGate & true decode cross-fade — zero gray-box flash) */
   .veil {
     position: absolute;
     inset: 0;
@@ -994,14 +994,32 @@ html[data-theme='dark'],
       radial-gradient(circle at 18% 80%, var(--lq-c, var(--wall)), transparent 65%),
       radial-gradient(circle at 82% 80%, var(--lq-d, var(--wall)), transparent 65%), var(--wall);
     opacity: 0;
+    visibility: hidden;
     pointer-events: none;
-    transition: opacity 220ms var(--ease);
+    transition:
+      opacity 220ms var(--ease),
+      visibility 0s linear 220ms;
   }
 
   html:not([data-age-confirmed='true']) .veil,
   html[data-gate='locked'] .veil {
     opacity: 1;
+    visibility: visible;
     pointer-events: auto;
+    transition:
+      opacity 220ms var(--ease),
+      visibility 0s linear 0s;
+  }
+
+  /* Keep the ambient frost veil visible while an unlocked image is still decoding so it
+     cross-fades seamlessly into the decoded artwork instead of flashing an empty gray frame. */
+  html[data-age-confirmed='true'][data-image-fade='on'] [data-commission-image]:not([data-loaded]) > .veil {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: none;
+    transition:
+      opacity 220ms var(--ease),
+      visibility 0s linear 0s;
   }
 
   html:not([data-age-confirmed='true']) .art-surface img,
@@ -1981,11 +1999,14 @@ html[data-theme='dark'],
 
 @layer utilities {
   html[data-image-fade='on'] [data-commission-image] > img {
-    transition: opacity 220ms var(--ease);
+    transition:
+      opacity 340ms var(--ease),
+      transform 340ms var(--ease);
   }
 
   html[data-image-fade='on'] [data-commission-image]:not([data-loaded]) > img {
     opacity: 0;
+    transform: scale(1.015);
   }
 
   /* Skip style, layout, and paint for below-the-fold plates and archived placeholders on Frame 0.
@@ -2003,7 +2024,11 @@ html[data-theme='dark'],
 
   @media (prefers-reduced-motion: reduce) {
     html[data-image-fade='on'] [data-commission-image] > img {
-      transition-duration: 0.01ms;
+      transition-duration: 100ms;
+    }
+
+    html[data-image-fade='on'] [data-commission-image]:not([data-loaded]) > img {
+      transform: none;
     }
   }
 }
