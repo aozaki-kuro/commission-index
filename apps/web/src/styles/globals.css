@@ -37,7 +37,8 @@
   --glass-shadow-l:
     inset 0 1px 0 rgb(255 255 255 / 0.78), inset 0 -1px 0 rgb(38 44 58 / 0.06), 0 10px 28px -8px rgb(20 24 36 / 0.18),
     0 2px 6px rgb(20 24 36 / 0.08);
-  --scrim-l: rgb(20 23 32 / 0.16);
+  --scrim-l: rgb(247 248 251 / 0.42);
+  --scrim-blur-l: blur(16px) saturate(1.6);
 
   --paper-d: #141720;
   --wall-d: #1c202c;
@@ -52,7 +53,8 @@
   --glass-border-d: rgb(255 255 255 / 0.16);
   --glass-shadow-d:
     inset 0 1px 0 rgb(255 255 255 / 0.18), 0 12px 32px -8px rgb(0 0 0 / 0.48), 0 2px 6px rgb(0 0 0 / 0.24);
-  --scrim-d: rgb(0 0 0 / 0.46);
+  --scrim-d: rgb(14 17 26 / 0.48);
+  --scrim-blur-d: blur(18px) saturate(1.65);
 
   /* Baseline fallback tokens */
   --paper: var(--paper-l);
@@ -68,6 +70,7 @@
   --glass-border: var(--glass-border-l);
   --glass-shadow: var(--glass-shadow-l);
   --scrim: var(--scrim-l);
+  --scrim-blur: var(--scrim-blur-l);
 
   /* Strictly 3 body font sizes (h1 & vertical seal exempt) */
   --text-sm: 0.8125rem;
@@ -101,6 +104,7 @@
     --glass-border: var(--glass-border-d);
     --glass-shadow: var(--glass-shadow-d);
     --scrim: var(--scrim-d);
+    --scrim-blur: var(--scrim-blur-d);
   }
 }
 
@@ -133,6 +137,7 @@ html[data-theme='light'],
   --glass-border: var(--glass-border-l);
   --glass-shadow: var(--glass-shadow-l);
   --scrim: var(--scrim-l);
+  --scrim-blur: var(--scrim-blur-l);
 }
 
 html[data-theme='dark'],
@@ -151,6 +156,7 @@ html[data-theme='dark'],
   --glass-border: var(--glass-border-d);
   --glass-shadow: var(--glass-shadow-d);
   --scrim: var(--scrim-d);
+  --scrim-blur: var(--scrim-blur-d);
 }
 
 @media (pointer: coarse) {
@@ -1216,9 +1222,9 @@ html[data-theme='dark'],
     border: 0;
     border-bottom: 1px solid var(--rule);
     border-radius: 0;
-    background: color-mix(in oklab, var(--paper) 96%, transparent);
-    -webkit-backdrop-filter: blur(18px);
-    backdrop-filter: blur(18px);
+    background: color-mix(in oklab, var(--paper) 84%, transparent);
+    -webkit-backdrop-filter: var(--glass-blur);
+    backdrop-filter: var(--glass-blur);
     color: var(--ink);
     padding: max(1rem, var(--safe-t)) 1.25rem 1.25rem;
     overflow-y: auto;
@@ -1261,17 +1267,26 @@ html[data-theme='dark'],
   dialog.index-sheet::backdrop {
     overflow: hidden;
     overscroll-behavior: contain;
-    background: transparent;
-    transition-property: background-color, display, overlay;
+    background: var(--scrim);
+    -webkit-backdrop-filter: var(--scrim-blur);
+    backdrop-filter: var(--scrim-blur);
+    opacity: 0;
+    transition-property: opacity, display, overlay;
     transition-duration: 210ms;
     transition-timing-function: var(--ease);
     transition-behavior: allow-discrete;
   }
 
+  @media (prefers-reduced-motion: reduce) {
+    dialog.index-sheet::backdrop {
+      transition-duration: 100ms;
+    }
+  }
+
   dialog.index-sheet[open]:where(:not([data-closing]))::backdrop {
-    background: var(--scrim);
+    opacity: 1;
     @starting-style {
-      background: transparent;
+      opacity: 0;
     }
   }
 
@@ -1631,6 +1646,18 @@ html[data-theme='dark'],
       -webkit-backdrop-filter: none;
       backdrop-filter: none;
       border-color: var(--rule);
+    }
+
+    dialog.index-sheet {
+      background: var(--paper);
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+    }
+
+    dialog.index-sheet::backdrop {
+      background: color-mix(in oklab, var(--paper) 78%, transparent);
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
     }
   }
 
