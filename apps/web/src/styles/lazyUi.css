@@ -1,12 +1,7 @@
-/* Lazy Tailwind utilities for closed-modal / client-only islands (SearchSpotlightDialog,
-   MobileNavMenuDialog, ImageCopyrightNotice, and shared dialog/combobox/toggle UI primitives).
+/* Lazy Tailwind utilities for closed-modal / client-only islands (Search dialog, copyright notice).
    Injected synchronously on client module evaluation via `injectLazyUiStyle.ts` so closed-modal
    utilities stay out of SSR `<head>` with zero extra RTT or FOUC. */
 @reference './globals.css';
 @import 'tailwindcss/utilities' layer(utilities) source(none);
-@source '../../../../packages/ui/src/components/combobox.tsx';
-@source '../../../../packages/ui/src/components/dialog.tsx';
-@source '../../../../packages/ui/src/components/toggle.tsx';
 @source '../features/home/commission/ImageCopyrightNotice.tsx';
-@source '../features/home/mobile/MobileNavMenuDialog.tsx';
 @source '../features/home/search/SearchSpotlightDialog.tsx';

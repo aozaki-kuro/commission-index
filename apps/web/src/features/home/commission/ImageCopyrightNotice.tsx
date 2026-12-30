@@ -1,5 +1,4 @@
 import type { NoticeViewStore } from './commissionImageNoticeShared'
-import { cn } from '@commission-index/ui/cn'
 import { useSyncExternalStore } from 'react'
 
 interface ImageCopyrightNoticeProps {
@@ -26,12 +25,7 @@ export function ImageCopyrightNotice({ store }: ImageCopyrightNoticeProps) {
         left: `${notice.left}px`,
         top: `${notice.top}px`,
       }}
-      className={cn(
-        'menu-glass fixed z-50 max-w-84 px-3 py-2 text-xs text-gray-900 transition-opacity duration-180 motion-reduce:transition-none dark:text-white',
-        visible
-          ? 'opacity-100'
-          : 'pointer-events-none opacity-0',
-      )}
+      className={visible ? 'copyright-notice is-open' : 'copyright-notice'}
     >
       {notice.text}
     </div>

@@ -220,6 +220,32 @@ describe('hashAnchor', () => {
     expect(getHashTarget(`#alpha-commission-${onlyInactiveUuid}`)).toBeNull()
   })
 
+  it('resolves canonical, legacy UUID, renamed-section UUID, and legacy date hashes inside #opening-plate outside the active panel', () => {
+    const leadUuid = '22913a24-4f46-4842-a85d-196dc01f501f'
+    document.body.innerHTML = `
+      <div id="opening-plate" data-opening-lead-public-id="${leadUuid}">
+        <span id="studio-k-20261222" class="sr-only" aria-hidden="true"></span>
+        <figure
+          id="studio-k-22913a2"
+          data-commission-entry="true"
+          data-commission-public-id="${leadUuid}"
+          data-commission-search-key="studio-k::${leadUuid}"
+          data-legacy-date-anchor="studio-k-20261222"
+        ></figure>
+      </div>
+      <div data-commission-view-panel="character" data-commission-view-active="true">
+        <section id="studio-k" data-character-section="true"></section>
+      </div>
+    `
+    const leadFigure = document.getElementById('studio-k-22913a2')
+    const leadDateAnchor = document.getElementById('studio-k-20261222')
+
+    expect(getHashTarget('#studio-k-22913a2')).toBe(leadFigure)
+    expect(getHashTarget(`#studio-k-commission-${leadUuid}`)).toBe(leadFigure)
+    expect(getHashTarget(`#renamed-studio-commission-${leadUuid}`)).toBe(leadFigure)
+    expect(getHashTarget('#studio-k-20261222')).toBe(leadDateAnchor)
+  })
+
   it('notifies homeNavigationTransaction when clearLocationHash removes a hash silently', () => {
     history.replaceState(null, '', '/ja/?q=alice#studio-k-8962418')
     const tx = getHomeNavigationTransaction()

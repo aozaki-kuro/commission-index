@@ -124,8 +124,13 @@ export function applyHomeLocaleToDocument(locale: WebLocale, doc: Document = doc
 
   const ageGateBarAnchor = doc.querySelector<HTMLElement>('[data-age-gate-bar-anchor="true"]')
   if (ageGateBarAnchor) {
-    ageGateBarAnchor.setAttribute('aria-label', messages.warning.barAriaLabel)
     ageGateBarAnchor.dataset.ageGateLockedAlt = messages.warning.lockedPreviewAlt
+    const regionEl = ageGateBarAnchor.matches('[role="region"]')
+      ? ageGateBarAnchor
+      : (ageGateBarAnchor.querySelector<HTMLElement>('[role="region"]')
+        ?? ageGateBarAnchor.querySelector<HTMLElement>('[data-age-gate-bar="true"]')
+        ?? ageGateBarAnchor)
+    regionEl.setAttribute('aria-label', messages.warning.barAriaLabel)
   }
 
   const inlineToggle = doc.querySelector<HTMLButtonElement>('[data-mobile-hamburger-inline-toggle="true"]')

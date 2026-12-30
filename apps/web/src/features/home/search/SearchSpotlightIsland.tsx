@@ -9,20 +9,18 @@ import type {
   FuseHydrationStatus,
   PanelLoadedState,
   SearchQuerySource,
-  SuggestionViewModel,
 } from '@features/home/search/commissionSearchModel'
 import type {
+  SearchIndexCountItem,
+  SearchSpotlightDialogView,
+  SearchSyntaxExample,
   SpotlightKeywordBrowseArtists,
   SpotlightKeywordBrowseSection,
-  SpotlightSuggestionOption,
 } from '@features/home/search/SearchSpotlightDialog'
 import type { SearchIndexStatus } from '@features/home/store/homeUiStore'
 import type { OpenCommissionSearchPanelDetail } from '@lib/navigation/jumpToCommissionSearch'
-import type { SuggestionTokenOperator } from '@lib/search/index'
-import type { CompositionEvent, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from 'react'
-import { Badge } from '@commission-index/ui/badge'
-import { Button } from '@commission-index/ui/button'
-import { cn } from '@commission-index/ui/cn'
+import type { CompositionEvent, FormEvent, KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { normalizeWebLocale } from '@config/locales'
 import {
   ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT,
   isArchivedCharactersVisible,
@@ -33,11 +31,9 @@ import { COMMISSION_VIEW_MODE_CHANGE_EVENT } from '@features/home/events'
 import { notifyInitialSearchQueryReady } from '@features/home/homeScrollRestore'
 import { resolveHomeSearchControls } from '@features/home/i18n/homeSearchControls'
 import { COMMISSION_LIST_RETRY_EVENT, COMMISSION_LIST_ROOT_ID } from '@features/home/listing/listingConstants'
-import { createSpotlightTransition } from '@features/home/search/browsePopoverClose'
 import {
   buildPopularKeywordPoolFromEntries,
   getCachedHomeSearchEntries,
-  isHomeSearchEntriesUnverifiedFallback,
   loadHomeSearchEntriesSafe,
   retryHomeSearchEntries,
   revalidateHomeSearchEntries,
@@ -50,28 +46,25 @@ import {
   computeSearchModel,
   createSearchUsageTracker,
   getUrlQuerySnapshot,
-  LOAD_ARCHIVED_COMMAND_VALUE,
   normalizeAutoShownArchivedQuery,
   startSearchIndexFuseHydration,
 } from '@features/home/search/commissionSearchModel'
-import { createSearchBarTransition } from '@features/home/search/searchBarTransition'
+import {
+  attachDialogLightDismissFallback,
+  closeDialogAnimated,
+  supportsTopLayerExit,
+} from '@features/home/search/paperDialogTransition'
 import {
   extractActivePositiveTerms,
-  formatBrowseChipQuery,
-  isAppleDesktopPlatform,
   isEditableElement,
   isFocusableVisible,
   isImeComposingKeyEvent,
-  resolveOperatorBadge,
-  shouldUseTapLikeFocus,
-  toggleBrowseChipInQuery,
 } from '@features/home/search/searchQueryHelpers'
 import { SearchSpotlightDialog } from '@features/home/search/SearchSpotlightDialog'
 import {
   clearSearchProjection,
   getHomeUiState,
   setArchivedVisible,
-  setMobileMenuOpen,
   setSearchIndexStatus,
   setSearchOpen,
   setSearchProjection,
@@ -79,95 +72,90 @@ import {
   subscribeHomeUiState,
   toCommissionViewMode,
   useHomeUiState,
+  useIsHydrated,
 } from '@features/home/store/homeUiStore'
 import { ANALYTICS_EVENTS } from '@lib/analytics/events'
 import { trackRybbitEvent } from '@lib/analytics/track'
-import { injectLazyStyleOnce } from '@lib/dom/injectLazyStyle'
 import { getHomeNavigationTransaction } from '@lib/navigation/homeNavigationTransaction'
-import {
-  OPEN_COMMISSION_SEARCH_PANEL_EVENT,
-  openCommissionSearchPanel,
-} from '@lib/navigation/jumpToCommissionSearch'
+import { OPEN_COMMISSION_SEARCH_PANEL_EVENT } from '@lib/navigation/jumpToCommissionSearch'
 import {
   applySuggestionToQuery,
   collapseAliasKeywordVariants,
   getPopularKeywordBatch,
   MAX_VISIBLE_POPULAR_KEYWORDS,
   normalizeQuery,
-  normalizeQuotedTokenBoundary,
 } from '@lib/search/index'
-import { ensureLazyUiStyle } from '@styles/injectLazyUiStyle'
-import { IconSearch, IconX } from '@tabler/icons-react'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import searchSpotlightCss from './searchSpotlight.css?inline'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
-// Inject Spotlight modal, mobile browse sheet, and shared lazy-island Tailwind CSS synchronously
-// when this lazy island loads on the client so closed-modal rules stay out of SSR <head>.
-if (typeof window !== 'undefined') {
-  ensureLazyUiStyle()
-  injectLazyStyleOnce('search-spotlight', searchSpotlightCss)
-}
-
-const useIsomorphicLayoutEffect = typeof window !== 'undefined'
-  ? useLayoutEffect
-  : useEffect
-
-const subscribeNoop = () => () => {}
-
-function getShortcutLabelClient() {
-  return isAppleDesktopPlatform()
-    ? '⌘K'
-    : 'Ctrl K'
-}
-
-function getShortcutLabelServer() {
-  return '⌘K'
-}
-
-const DESKTOP_PANEL_QUERY = '(min-width: 48rem)'
 const RECOMPUTE_DEBOUNCE_MS = 100
 
-const FOCUS_OUTLINE_CLASS
-  = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gray-500 dark:focus-visible:outline-gray-400'
-
-export type KeywordBrowseSection = SpotlightKeywordBrowseSection
-export type KeywordBrowseArtists = SpotlightKeywordBrowseArtists
-
-export interface SearchSpotlightIslandProps {
-  locale?: string
-  viewMode?: CommissionViewMode
-  featuredKeywords?: string[]
-  suggestionAliasGroups?: SearchSuggestionAliasGroup[]
-  keywordBrowseCharactersLabel?: string
-  keywordBrowseSections?: KeywordBrowseSection[]
-  keywordBrowseArtists?: KeywordBrowseArtists
+const FALLBACK_SYNTAX_EXAMPLES: Record<'en' | 'zh-tw' | 'ja', readonly SearchSyntaxExample[]> = {
+  'en': [
+    { query: 'Lucia dress', desc: 'AND (space)' },
+    { query: 'Lucia | Kanaut', desc: 'OR (|)' },
+    { query: 'Lucia !chibi', desc: 'Exclude (!)' },
+  ],
+  'zh-tw': [
+    { query: 'Lucia dress', desc: '同時符合（空格）' },
+    { query: 'Lucia | Kanaut', desc: '任一符合（|）' },
+    { query: 'Lucia !chibi', desc: '排除條件（!）' },
+  ],
+  'ja': [
+    { query: 'Lucia dress', desc: 'AND（スペース）' },
+    { query: 'Lucia | Kanaut', desc: 'OR（|）' },
+    { query: 'Lucia !chibi', desc: '除外（!）' },
+  ],
 }
 
-interface PanelViewSnapshot {
-  showTypingMode: boolean
-  shouldShowSuggestions: boolean
-  suggestionViewModels: SuggestionViewModel[]
-  suggestionIsExclusion: boolean
-  suggestionOperator: SuggestionTokenOperator
-  shouldShowHiddenArchivedNotice: boolean
-  hiddenArchivedNoticeMessage: string
-  visibleStatusMessage: string
-  showEmptyHint: boolean
-  hasIndexError: boolean
-  hasFuseError: boolean
-  canRetryFuse: boolean
-  hasInputText: boolean
-  hasQuery: boolean
-  matchedCount: number | undefined
-  activePositiveTerms: Set<string>
+const FALLBACK_AFTERLIGHT_LABELS: Record<'en' | 'zh-tw' | 'ja', {
+  find: string
+  index: string
+  close: string
+  clear: string
+  popular: string
+  characters: string
+  artists: string
+  syntaxTitle: string
+  revealArchived: string
+}> = {
+  'en': {
+    find: 'Find',
+    index: 'Index',
+    close: 'Close',
+    clear: 'Clear',
+    popular: 'Popular',
+    characters: 'Characters',
+    artists: 'Artists',
+    syntaxTitle: 'Search syntax',
+    revealArchived: 'Show archived',
+  },
+  'zh-tw': {
+    find: '搜尋',
+    index: '目錄',
+    close: '關閉',
+    clear: '清除',
+    popular: '常用關鍵字',
+    characters: '角色',
+    artists: '繪師',
+    syntaxTitle: '搜尋語法',
+    revealArchived: '顯示停更角色',
+  },
+  'ja': {
+    find: '探す',
+    index: '目録',
+    close: '閉じる',
+    clear: 'クリア',
+    popular: 'よく使われるタグ',
+    characters: 'キャラクター',
+    artists: '絵師',
+    syntaxTitle: '検索のヒント',
+    revealArchived: '停止中を表示',
+  },
 }
 
-const EMPTY_PANEL_VIEW: PanelViewSnapshot = {
-  showTypingMode: false,
+const EMPTY_PANEL_VIEW: SearchSpotlightDialogView = {
   shouldShowSuggestions: false,
   suggestionViewModels: [],
-  suggestionIsExclusion: false,
-  suggestionOperator: null,
   shouldShowHiddenArchivedNotice: false,
   hiddenArchivedNoticeMessage: '',
   visibleStatusMessage: '',
@@ -181,143 +169,146 @@ const EMPTY_PANEL_VIEW: PanelViewSnapshot = {
   activePositiveTerms: new Set(),
 }
 
-type FocusAction = 'none' | 'focus-end' | 'focus-select'
-type PendingStripAnimation = { kind: 'expand' | 'contract', fromWidth: number } | null
+export type KeywordBrowseSection = SpotlightKeywordBrowseSection
+export type KeywordBrowseArtists = SpotlightKeywordBrowseArtists
+
+export interface SearchSpotlightIslandProps {
+  locale?: string
+  viewMode?: CommissionViewMode
+  featuredKeywords?: string[]
+  suggestionAliasGroups?: SearchSuggestionAliasGroup[]
+  characterIndexItems?: SearchIndexCountItem[]
+  artistIndexItems?: SearchIndexCountItem[]
+  keywordBrowseCharactersLabel?: string
+  keywordBrowseSections?: KeywordBrowseSection[]
+  keywordBrowseArtists?: KeywordBrowseArtists
+}
+
+function openNativeModalDialog(dialog: HTMLDialogElement): void {
+  dialog.removeAttribute('data-closing')
+  if (dialog.open)
+    return
+  if (typeof dialog.showModal === 'function') {
+    dialog.showModal()
+  }
+  else {
+    dialog.setAttribute('open', '')
+  }
+}
 
 export function SearchSpotlightIsland({
   locale,
   viewMode: initialViewMode = 'character',
   featuredKeywords = [],
   suggestionAliasGroups = [],
+  characterIndexItems,
+  artistIndexItems,
   keywordBrowseCharactersLabel,
   keywordBrowseSections = [],
   keywordBrowseArtists,
 }: SearchSpotlightIslandProps) {
   const storeLocale = useHomeUiState(state => state.locale)
   const storeMessages = useHomeUiState(state => state.localeMessages)
-  const activeLocale = storeMessages
+  const storeViewMode = useHomeUiState(state => state.viewMode)
+  const listHydrationStatus = useHomeUiState(state => state.listHydrationStatus)
+  const isHydrated = useIsHydrated()
+  const isListHydrationFailed = listHydrationStatus === 'failed'
+  const activeViewMode: CommissionViewMode = isHydrated
+    ? toCommissionViewMode(storeViewMode)
+    : initialViewMode
+
+  const activeLocale = normalizeWebLocale(storeMessages
     ? storeLocale
-    : locale
+    : locale)
   const controls = useMemo(() => resolveHomeSearchControls(activeLocale), [activeLocale])
-  const activeBrowseCharactersLabel = storeMessages?.controls.browseCharacters ?? keywordBrowseCharactersLabel
-  const activeBrowseSections = useMemo(
-    () => storeMessages
-      ? keywordBrowseSections.map(section => ({
-          ...section,
-          label: section.kind === 'archived'
-            ? storeMessages.controls.archivedCharacters
-            : section.kind === 'active'
-              ? storeMessages.controls.activeCharacters
-              : section.label,
-        }))
-      : keywordBrowseSections,
-    [keywordBrowseSections, storeMessages],
-  )
-  const activeBrowseArtists = useMemo(
-    () => keywordBrowseArtists
-      ? (storeMessages
-          ? { ...keywordBrowseArtists, label: storeMessages.controls.browseArtists }
-          : keywordBrowseArtists)
-      : undefined,
-    [keywordBrowseArtists, storeMessages],
-  )
+  const fallbackLabels = FALLBACK_AFTERLIGHT_LABELS[activeLocale]
+
+  const findHeading = storeMessages?.controls.find ?? fallbackLabels.find
+  const indexHeading = storeMessages?.controls.index ?? fallbackLabels.index
+  const closeLabel = storeMessages?.controls.close ?? controls.closeSearchPanel
+  const clearLabel = controls.clear
+  const popularLabel = controls.popular
+  const charactersLabel = storeMessages?.controls.browseCharacters
+    ?? keywordBrowseCharactersLabel
+    ?? fallbackLabels.characters
+  const artistsLabel = storeMessages?.controls.browseArtists
+    ?? keywordBrowseArtists?.label
+    ?? fallbackLabels.artists
+  const syntaxTitle = controls.syntaxTitle
+  const revealArchivedLabel = controls.revealArchived
+  const syntaxExamples: readonly SearchSyntaxExample[] = controls.syntaxExamples.length > 0
+    ? controls.syntaxExamples
+    : FALLBACK_SYNTAX_EXAMPLES[activeLocale]
+
   const featuredKeywordBatch = useMemo(
     () => computeFeaturedKeywordChips(featuredKeywords, suggestionAliasGroups),
     [featuredKeywords, suggestionAliasGroups],
   )
   const hasFeaturedKeywords = featuredKeywordBatch.length > 0
-  const hasBrowseSections = activeBrowseSections.length > 0
-    || Boolean(activeBrowseArtists && activeBrowseArtists.creators.length > 0)
 
-  // Store subscriptions
-  const listHydrationStatus = useHomeUiState(state => state.listHydrationStatus)
-  const isListHydrationFailed = listHydrationStatus === 'failed'
+  const resolvedCharacterItems = useMemo<SearchIndexCountItem[]>(() => {
+    if (characterIndexItems && characterIndexItems.length > 0)
+      return characterIndexItems
+    const items: SearchIndexCountItem[] = []
+    for (const section of keywordBrowseSections) {
+      for (const group of section.groups) {
+        items.push({ name: group.character, count: 0 })
+      }
+    }
+    return items
+  }, [characterIndexItems, keywordBrowseSections])
 
-  const shortcutLabel = useSyncExternalStore(
-    subscribeNoop,
-    getShortcutLabelClient,
-    getShortcutLabelServer,
-  )
+  const resolvedArtistItems = useMemo<SearchIndexCountItem[]>(() => {
+    if (artistIndexItems && artistIndexItems.length > 0)
+      return artistIndexItems
+    if (keywordBrowseArtists && keywordBrowseArtists.creators.length > 0) {
+      return keywordBrowseArtists.creators.map(name => ({ name, count: 0 }))
+    }
+    return []
+  }, [artistIndexItems, keywordBrowseArtists])
 
-  // UI render state
-  const [dialogOpen, setDialogOpen] = useState(false)
-  const [isClosing, setIsClosing] = useState(false)
+  // UI state
+  const [dialogMode, setDialogMode] = useState<'find' | 'index'>('find')
   const [inputText, setInputText] = useState('')
   const [activeQuery, setActiveQuery] = useState('')
   const [activeMatchedCount, setActiveMatchedCount] = useState<number | undefined>(undefined)
+  const [hiddenArchivedCount, setHiddenArchivedCount] = useState(0)
   const [popularKeywords, setPopularKeywords] = useState<string[]>(featuredKeywordBatch)
-  const [panelView, setPanelView] = useState<PanelViewSnapshot>(EMPTY_PANEL_VIEW)
+  const [panelView, setPanelView] = useState<SearchSpotlightDialogView>(EMPTY_PANEL_VIEW)
 
-  // DOM refs
-  const rootRef = useRef<HTMLElement | null>(null)
-  const popularRowRef = useRef<HTMLDivElement | null>(null)
-  const browseTriggerRef = useRef<HTMLButtonElement | null>(null)
-  const keywordListRef = useRef<HTMLUListElement | null>(null)
-  const activePillRef = useRef<HTMLDivElement | null>(null)
-  const activeEditRef = useRef<HTMLButtonElement | null>(null)
-  const clearBtnRef = useRef<HTMLButtonElement | null>(null)
-  const popupRef = useRef<HTMLDivElement | null>(null)
-  const backdropRef = useRef<HTMLDivElement | null>(null)
+  // Refs
+  const rootRef = useRef<HTMLDivElement | null>(null)
+  const dialogRef = useRef<HTMLDialogElement | null>(null)
   const inputRef = useRef<HTMLInputElement | null>(null)
   const liveRef = useRef<HTMLParagraphElement | null>(null)
 
-  // Imperative animation & search controller refs
-  const barTransitionRef = useRef<ReturnType<typeof createSearchBarTransition> | null>(null)
-  const spotlightTransitionRef = useRef<ReturnType<typeof createSpotlightTransition> | null>(null)
-  const comboboxItemsRef = useRef<SpotlightSuggestionOption[]>([])
   const fuseHydrationHandleRef = useRef<FuseHydrationHandle | null>(null)
   const usageTrackerRef = useRef(createSearchUsageTracker(trackRybbitEvent))
-
   const disposedRef = useRef(false)
-  const dialogOpenRef = useRef(false)
-  const isClosingRef = useRef(false)
   const queryRef = useRef('')
   const inputQueryRef = useRef<string | null>(null)
   const shouldWarmFuseRef = useRef(false)
-  const isSuggestionPanelDismissedRef = useRef(false)
-  const isTypingInPanelRef = useRef(false)
   const externalEntriesRef = useRef<CommissionSearchEntrySource[] | null>(null)
   const searchIndexRef = useRef<SearchIndex | null>(null)
   const querySourceRef = useRef<SearchQuerySource>('url_query')
   const popularKeywordPoolRef = useRef<string[] | null>(null)
-  const lastMatchedCountRef = useRef<number | undefined>(undefined)
   const modeRef = useRef<CommissionViewMode>(initialViewMode)
   const panelStateRef = useRef<PanelLoadedState>({ archivedVisible: false })
   const initialSearchNotifiedRef = useRef(true)
   const indexStatusRef = useRef<SearchIndexStatus>('idle')
   const fuseStatusRef = useRef<FuseHydrationStatus>('idle')
   const autoShownArchivedQueryRef = useRef<string | null>(null)
-  const lastAddressQueryRef = useRef('')
   const lastScheduledAddressQueryRef = useRef('')
-  const lastKnownPathAndSearchRef = useRef({ pathname: '', search: '' })
-  const hasPendingOwnSearchTimerRef = useRef(false)
   const hasPendingUnverifiedFallbackRef = useRef(false)
   const searchIndexRequestSeqRef = useRef(0)
   const lastAnnouncedStatusRef = useRef('')
-  const highlightedOptionRef = useRef<SpotlightSuggestionOption | null>(null)
-
-  // Timers & rAFs
-  const recomputeRafIdRef = useRef(0)
-  const recomputeTimerIdRef = useRef(0)
-  const closeDeferRafIdRef = useRef(0)
-  const immediateRecomputeRafIdRef = useRef(0)
-  const isRecomputingRef = useRef(false)
-  const isRerunRequestedRef = useRef(false)
-
-  // Focus & animation handoff refs
   const lastOpenerRef = useRef<HTMLElement | null>(null)
-  const pendingRestoreFocusRef = useRef(false)
-  const pendingFocusActionRef = useRef<FocusAction>('none')
-  const pendingOpenAnimRef = useRef(false)
-  const pendingStripAnimRef = useRef<PendingStripAnimation>(null)
-  const pendingFocusBrowseTriggerRef = useRef(false)
-
-  // IME composition refs (Safari/WebKit keyCode 229 & same-turn Enter/Escape guard)
   const isComposingRef = useRef(false)
   const compositionJustEndedRef = useRef(false)
   const compositionEndTimerIdRef = useRef(0)
-
-  // Keep refs to callbacks to avoid circular hook deps
+  const lastObservedUrlRef = useRef({ pathname: '', search: '' })
+  const recomputeTimerIdRef = useRef(0)
+  const recomputeRafIdRef = useRef(0)
   const scheduleRecomputeRef = useRef<(options?: { immediate?: boolean }) => void>(() => {})
 
   const updateIndexStatus = useCallback((nextStatus: SearchIndexStatus) => {
@@ -334,7 +325,6 @@ export function SearchSpotlightIsland({
       if (tx.hasPendingSearchQuery()) {
         tx.cancelPendingSearchQuery()
       }
-      hasPendingOwnSearchTimerRef.current = false
       lastScheduledAddressQueryRef.current = nextQuery
       return
     }
@@ -342,52 +332,13 @@ export function SearchSpotlightIsland({
       return
     }
     lastScheduledAddressQueryRef.current = nextQuery
-    hasPendingOwnSearchTimerRef.current = true
     tx.scheduleSearchQuery(nextQuery)
-  }, [])
-
-  const setHtmlSearchPanelOpen = useCallback((open: boolean) => {
-    if (typeof document === 'undefined')
-      return
-    if (open) {
-      document.documentElement.dataset.searchPanelOpen = 'true'
-    }
-    else {
-      delete document.documentElement.dataset.searchPanelOpen
-    }
-  }, [])
-
-  const shouldAutoFocusOnPanelOpen = useCallback((explicitFocus?: boolean) => {
-    if (!window.matchMedia?.(DESKTOP_PANEL_QUERY).matches || shouldUseTapLikeFocus())
-      return explicitFocus === true
-    return explicitFocus !== false
-  }, [])
-
-  const focusPanelInput = useCallback((selectAll: boolean) => {
-    const input = inputRef.current
-    if (!input)
-      return
-    input.focus({ preventScroll: true })
-    if (selectAll && input.value) {
-      input.select()
-    }
-    else {
-      const cursor = input.value.length
-      input.setSelectionRange(cursor, cursor)
-    }
-  }, [])
-
-  const isPanelInnerFrozen = useCallback(() => {
-    if (isClosingRef.current || spotlightTransitionRef.current?.isClosing())
-      return true
-    if (!dialogOpenRef.current)
-      return true
-    return false
   }, [])
 
   const setInputQuery = useCallback((value: string) => {
     inputQueryRef.current = value
     queryRef.current = value
+    setInputText(value)
     setActiveQuery(value)
     setSearchQuery(value)
   }, [])
@@ -531,8 +482,6 @@ export function SearchSpotlightIsland({
           const hasCatalogContainer = typeof document !== 'undefined'
             && Boolean(document.getElementById(COMMISSION_LIST_ROOT_ID)?.dataset.catalogVersion)
           if (result.isUnverifiedFallback && hasCatalogContainer) {
-            // Do not apply an unverified 404 fallback index while the catalog is still hydrating;
-            // wait until listHydrationStatus === 'ready' so revalidateLoadedSearchEntries verifies it.
             hasPendingUnverifiedFallbackRef.current = true
             updateIndexStatus('loading')
             scheduleRecomputeRef.current({ immediate: true })
@@ -543,6 +492,11 @@ export function SearchSpotlightIsland({
         applyLoadedEntries(result.entries)
       })
   }, [applyLoadedEntries, revalidateLoadedSearchEntries, updateIndexStatus])
+
+  const prepareSearchInteraction = useCallback(() => {
+    shouldWarmFuseRef.current = true
+    requestSearchIndex()
+  }, [requestSearchIndex])
 
   const retryFuseHydration = useCallback(() => {
     if (disposedRef.current)
@@ -560,11 +514,6 @@ export function SearchSpotlightIsland({
     window.dispatchEvent(new Event(COMMISSION_LIST_RETRY_EVENT))
   }, [])
 
-  const prepareSearchInteraction = useCallback(() => {
-    shouldWarmFuseRef.current = true
-    requestSearchIndex()
-  }, [requestSearchIndex])
-
   const computePopularKeywords = useCallback((): string[] => {
     if (hasFeaturedKeywords)
       return featuredKeywordBatch
@@ -577,63 +526,6 @@ export function SearchSpotlightIsland({
     const collapsed = collapseAliasKeywordVariants(popularKeywordPoolRef.current, suggestionAliasGroups, 0)
     return getPopularKeywordBatch(collapsed, 0, MAX_VISIBLE_POPULAR_KEYWORDS)
   }, [featuredKeywordBatch, hasFeaturedKeywords, suggestionAliasGroups])
-
-  const buildFreshPanelView = useCallback((overrides?: Partial<PanelViewSnapshot>): PanelViewSnapshot => {
-    const rawValue = inputRef.current?.value ?? queryRef.current
-    const hasInputText = rawValue.trim().length > 0
-    const hasQuery = Boolean(normalizeQuery(queryRef.current))
-    const showTypingMode = isTypingInPanelRef.current && hasInputText
-    return {
-      showTypingMode,
-      shouldShowSuggestions: false,
-      suggestionViewModels: [],
-      suggestionIsExclusion: false,
-      suggestionOperator: null,
-      shouldShowHiddenArchivedNotice: false,
-      hiddenArchivedNoticeMessage: '',
-      visibleStatusMessage: '',
-      showEmptyHint: false,
-      hasIndexError: indexStatusRef.current === 'error',
-      hasFuseError: fuseStatusRef.current === 'error',
-      canRetryFuse: fuseStatusRef.current === 'error',
-      hasInputText,
-      hasQuery,
-      matchedCount: lastMatchedCountRef.current,
-      activePositiveTerms: extractActivePositiveTerms(queryRef.current),
-      ...overrides,
-    }
-  }, [])
-
-  const updateBarAndPanelUi = useCallback((matchedCount?: number) => {
-    if (matchedCount !== undefined) {
-      lastMatchedCountRef.current = matchedCount
-      setActiveMatchedCount(matchedCount)
-    }
-    setActiveQuery(queryRef.current)
-
-    if (!isPanelInnerFrozen()) {
-      const rawValue = inputRef.current?.value ?? queryRef.current
-      const hasInputText = rawValue.trim().length > 0
-      const hasQuery = Boolean(normalizeQuery(queryRef.current))
-      const showTypingMode = isTypingInPanelRef.current && hasInputText
-      const activePositiveTerms = extractActivePositiveTerms(queryRef.current)
-      setPanelView(prev => ({
-        ...prev,
-        showTypingMode,
-        hasIndexError: indexStatusRef.current === 'error',
-        hasInputText,
-        hasQuery,
-        matchedCount: lastMatchedCountRef.current,
-        activePositiveTerms,
-        shouldShowSuggestions: showTypingMode
-          ? prev.shouldShowSuggestions
-          : false,
-        showEmptyHint: showTypingMode
-          ? prev.showEmptyHint
-          : false,
-      }))
-    }
-  }, [isPanelInnerFrozen])
 
   const recompute = useCallback(() => {
     if (disposedRef.current)
@@ -659,7 +551,11 @@ export function SearchSpotlightIsland({
       && !externalEntriesRef.current
       && Boolean(normalizeQuery(queryRef.current))
     if (waitingForIndex) {
-      updateBarAndPanelUi()
+      setPanelView(prev => ({
+        ...prev,
+        hasInputText: queryRef.current.trim().length > 0,
+        hasQuery: Boolean(normalizeQuery(queryRef.current)),
+      }))
       return
     }
 
@@ -679,7 +575,7 @@ export function SearchSpotlightIsland({
       indexStatus: indexStatusRef.current,
       fuseStatus: fuseStatusRef.current,
       shouldWarmFuse: shouldWarmFuseRef.current,
-      isSuggestionPanelDismissed: isSuggestionPanelDismissedRef.current,
+      isSuggestionPanelDismissed: false,
       autoShownArchivedQuery: autoShownArchivedQueryRef.current,
       controls,
       suggestionAliasGroups,
@@ -723,8 +619,6 @@ export function SearchSpotlightIsland({
       requestArchivedCharactersVisibility(window, 'visible')
     }
 
-    // Publish pure search projection into homeUiStore (React <CommissionListView /> + nav islands consume it directly).
-    // When list hydration failed, keep the store projection cleared so desktop/mobile nav links never disable visible SSR sections.
     if (listFailed) {
       clearSearchProjection()
     }
@@ -763,845 +657,315 @@ export function SearchSpotlightIsland({
     const nextMatchedCount = model.indexStatus === 'ready' && !model.isDegradedFuseResult && !listFailed
       ? model.visibleMatchedCount
       : undefined
-    lastMatchedCountRef.current = nextMatchedCount
     setActiveMatchedCount(nextMatchedCount)
+    setHiddenArchivedCount(listFailed
+      ? 0
+      : model.hiddenArchivedMatchedCount)
     setActiveQuery(queryRef.current)
 
-    if (!isPanelInnerFrozen()) {
-      const rawValue = inputRef.current?.value ?? queryRef.current
-      const hasInputText = rawValue.trim().length > 0
-      const showTypingMode = isTypingInPanelRef.current && hasInputText
-      const shouldShowSuggestions = model.shouldShowSuggestionPanel
-        && (!hasBrowseSections || isTypingInPanelRef.current)
-      const showEmptyHint = !model.hasIndexError
-        && !model.isDegradedFuseResult
-        && !listFailed
-        && isTypingInPanelRef.current
-        && model.hasQuery
-        && model.indexStatus === 'ready'
-        && !shouldShowSuggestions
+    const hasInputText = queryRef.current.trim().length > 0
+    const showEmptyHint = !model.hasIndexError
+      && !model.isDegradedFuseResult
+      && !listFailed
+      && model.hasQuery
+      && model.indexStatus === 'ready'
+      && model.visibleMatchedCount === 0
+      && model.hiddenArchivedMatchedCount === 0
 
-      setPanelView({
-        showTypingMode,
-        shouldShowSuggestions,
-        suggestionViewModels: shouldShowSuggestions
-          ? model.suggestionViewModels
-          : [],
-        suggestionIsExclusion: model.suggestionIsExclusion,
-        suggestionOperator: model.suggestionOperator,
-        shouldShowHiddenArchivedNotice: shouldShowSuggestions && model.shouldShowHiddenArchivedNotice,
-        hiddenArchivedNoticeMessage: model.hiddenArchivedNoticeMessage,
-        visibleStatusMessage: model.visibleStatusMessage,
-        showEmptyHint,
-        hasIndexError: model.hasIndexError,
-        hasFuseError: model.isDegradedFuseResult,
-        canRetryFuse: model.canRetryFuse,
-        hasInputText,
-        hasQuery: model.hasQuery,
-        matchedCount: nextMatchedCount,
-        activePositiveTerms: extractActivePositiveTerms(queryRef.current),
-      })
-    }
+    setPanelView({
+      shouldShowSuggestions: model.shouldShowSuggestionPanel && model.suggestionViewModels.length > 0,
+      suggestionViewModels: model.suggestionViewModels,
+      shouldShowHiddenArchivedNotice: model.shouldShowHiddenArchivedNotice,
+      hiddenArchivedNoticeMessage: model.hiddenArchivedNoticeMessage,
+      visibleStatusMessage: model.visibleStatusMessage,
+      showEmptyHint,
+      hasIndexError: model.hasIndexError,
+      hasFuseError: model.isDegradedFuseResult,
+      canRetryFuse: model.canRetryFuse,
+      hasInputText,
+      hasQuery: model.hasQuery,
+      matchedCount: nextMatchedCount,
+      activePositiveTerms: extractActivePositiveTerms(queryRef.current),
+    })
   }, [
     computePopularKeywords,
     controls,
-    hasBrowseSections,
-    isPanelInnerFrozen,
     scheduleAddressSync,
     suggestionAliasGroups,
-    updateBarAndPanelUi,
   ])
-
-  const recomputeRef = useRef(recompute)
-  useIsomorphicLayoutEffect(() => {
-    recomputeRef.current = recompute
-  }, [recompute])
-
-  const requestImmediateRecompute = useCallback(() => {
-    if (disposedRef.current)
-      return
-    if (isRecomputingRef.current) {
-      isRerunRequestedRef.current = true
-      return
-    }
-    if (immediateRecomputeRafIdRef.current || closeDeferRafIdRef.current)
-      return
-
-    const runImmediateRecompute = () => {
-      immediateRecomputeRafIdRef.current = 0
-      if (disposedRef.current)
-        return
-      isRecomputingRef.current = true
-      try {
-        recomputeRef.current()
-        if (isRerunRequestedRef.current) {
-          isRerunRequestedRef.current = false
-          recomputeRef.current()
-        }
-      }
-      finally {
-        isRecomputingRef.current = false
-      }
-      if (isRerunRequestedRef.current) {
-        isRerunRequestedRef.current = false
-        requestImmediateRecompute()
-      }
-    }
-
-    // Preserve Spotlight 1-rAF close guard so GPU frames commit cleanly before filtering cards underneath.
-    if (
-      isClosingRef.current
-      || spotlightTransitionRef.current?.isClosing()
-      || Boolean(pendingStripAnimRef.current)
-      || Boolean(barTransitionRef.current?.isAnimating())
-    ) {
-      closeDeferRafIdRef.current = requestAnimationFrame(() => {
-        closeDeferRafIdRef.current = 0
-        if (disposedRef.current || immediateRecomputeRafIdRef.current)
-          return
-        immediateRecomputeRafIdRef.current = requestAnimationFrame(runImmediateRecompute)
-      })
-      return
-    }
-    immediateRecomputeRafIdRef.current = requestAnimationFrame(runImmediateRecompute)
-  }, [])
 
   const scheduleRecompute = useCallback((options?: { immediate?: boolean }) => {
     if (disposedRef.current)
       return
-    if (!recomputeRafIdRef.current && !immediateRecomputeRafIdRef.current) {
-      recomputeRafIdRef.current = requestAnimationFrame(() => {
-        recomputeRafIdRef.current = 0
-        updateBarAndPanelUi()
-      })
+    if (recomputeTimerIdRef.current) {
+      window.clearTimeout(recomputeTimerIdRef.current)
+      recomputeTimerIdRef.current = 0
     }
-
+    if (recomputeRafIdRef.current) {
+      window.cancelAnimationFrame(recomputeRafIdRef.current)
+      recomputeRafIdRef.current = 0
+    }
     if (options?.immediate) {
-      if (recomputeTimerIdRef.current) {
-        clearTimeout(recomputeTimerIdRef.current)
-        recomputeTimerIdRef.current = 0
-      }
-      if (recomputeRafIdRef.current) {
-        cancelAnimationFrame(recomputeRafIdRef.current)
+      recompute()
+      return
+    }
+    recomputeTimerIdRef.current = window.setTimeout(() => {
+      recomputeTimerIdRef.current = 0
+      recomputeRafIdRef.current = window.requestAnimationFrame(() => {
         recomputeRafIdRef.current = 0
-      }
-      requestImmediateRecompute()
-    }
-    else {
-      if (recomputeTimerIdRef.current)
-        clearTimeout(recomputeTimerIdRef.current)
-      recomputeTimerIdRef.current = window.setTimeout(() => {
-        recomputeTimerIdRef.current = 0
-        requestImmediateRecompute()
-      }, RECOMPUTE_DEBOUNCE_MS)
-    }
-  }, [requestImmediateRecompute, updateBarAndPanelUi])
+        recompute()
+      })
+    }, RECOMPUTE_DEBOUNCE_MS)
+  }, [recompute])
 
-  useIsomorphicLayoutEffect(() => {
+  useEffect(() => {
     scheduleRecomputeRef.current = scheduleRecompute
   }, [scheduleRecompute])
 
-  // ==================== Panel open / close ====================
-
-  const closePanel = useCallback((options: { restoreFocus?: boolean } = {}) => {
-    if (!dialogOpenRef.current || isClosingRef.current)
-      return
-
-    const popup = popupRef.current
-    const active = document.activeElement
-    const hadFocusInside = Boolean(popup && active instanceof HTMLElement && popup.contains(active))
-    pendingRestoreFocusRef.current = Boolean(options.restoreFocus)
-      && (hadFocusInside || active === document.body || active === null)
-
-    isClosingRef.current = true
-    setIsClosing(true)
-
-    const finishClose = () => {
-      isClosingRef.current = false
-      dialogOpenRef.current = false
-      isTypingInPanelRef.current = false
-      isSuggestionPanelDismissedRef.current = true
-      highlightedOptionRef.current = null
-      // Keep `isClosing` (data-closing) + WAAPI fill:forwards intact until Base UI hides the popup
-      // in onOpenChangeComplete(false) so neither desktop Spotlight nor mobile sheet flashes opacity: 1.
-      setDialogOpen(false)
+  const closeDialog = useCallback(() => {
+    const dialog = dialogRef.current
+    if (!dialog || !dialog.open) {
       setSearchOpen(false)
-      setHtmlSearchPanelOpen(false)
-    }
-
-    if (spotlightTransitionRef.current) {
-      spotlightTransitionRef.current.animateClose(popup, backdropRef.current, finishClose)
-    }
-    else {
-      finishClose()
-    }
-  }, [setHtmlSearchPanelOpen])
-
-  const openPanel = useCallback((detail: OpenCommissionSearchPanelDetail = {}) => {
-    pendingStripAnimRef.current = null
-    barTransitionRef.current?.cancel()
-
-    const wasClosing = isClosingRef.current || Boolean(spotlightTransitionRef.current?.isClosing())
-    if (detail.toggle && dialogOpenRef.current && !wasClosing) {
-      closePanel({ restoreFocus: true })
       return
     }
-
-    if (getHomeUiState().mobileMenuOpen) {
-      setMobileMenuOpen(false)
-    }
-
-    prepareSearchInteraction()
-
-    const alreadyOpen = dialogOpenRef.current && !wasClosing
-    if (!wasClosing && !alreadyOpen) {
-      const active = document.activeElement
-      const popup = popupRef.current
-      lastOpenerRef.current = active instanceof HTMLElement
-        && active !== document.body
-        && (!popup || !popup.contains(active))
-        ? active
-        : null
-    }
-
-    if (detail.showSuggestions && normalizeQuery(queryRef.current)) {
-      isTypingInPanelRef.current = true
-      isSuggestionPanelDismissedRef.current = false
-    }
-    else if (!alreadyOpen) {
-      isTypingInPanelRef.current = false
-      isSuggestionPanelDismissedRef.current = true
-    }
-
-    const wantFocus = shouldAutoFocusOnPanelOpen(detail.focusInput)
-    const focusAction: FocusAction = wantFocus
-      ? (detail.focusCursor === 'end'
-          ? 'focus-end'
-          : 'focus-select')
-      : 'none'
-    pendingFocusActionRef.current = focusAction
-
-    const isAlreadyActivelyTyping = alreadyOpen && (document.activeElement === inputRef.current || isTypingInPanelRef.current)
-
-    if (wasClosing) {
-      // Mid-flight interruption/reversal: cancel close and reverse smoothly from live transform/opacity.
-      isClosingRef.current = false
-      setIsClosing(false)
-      setHtmlSearchPanelOpen(true)
-      setSearchOpen(true)
-      setPanelView(buildFreshPanelView())
-      spotlightTransitionRef.current?.animateOpen(popupRef.current, backdropRef.current)
-      if (focusAction !== 'none' && !isAlreadyActivelyTyping) {
-        focusPanelInput(focusAction === 'focus-select')
-      }
-      scheduleRecompute({ immediate: true })
-      return
-    }
-
-    if (!alreadyOpen) {
-      // Sync inner panel view BEFORE opening so frame 0 paints the exact right state with zero flash.
-      dialogOpenRef.current = true
-      isClosingRef.current = false
-      pendingOpenAnimRef.current = true
-      setIsClosing(false)
-      setPanelView(buildFreshPanelView())
-      setHtmlSearchPanelOpen(true)
-      setSearchOpen(true)
-      setDialogOpen(true)
-    }
-    else if (focusAction !== 'none' && !isAlreadyActivelyTyping) {
-      focusPanelInput(focusAction === 'focus-select')
-    }
-
-    scheduleRecompute({ immediate: true })
-  }, [
-    buildFreshPanelView,
-    closePanel,
-    focusPanelInput,
-    prepareSearchInteraction,
-    scheduleRecompute,
-    setHtmlSearchPanelOpen,
-    shouldAutoFocusOnPanelOpen,
-  ])
-
-  // ==================== Query mutation actions ====================
-
-  const applySelectedQuery = useCallback((nextQuery: string) => {
-    isSuggestionPanelDismissedRef.current = true
-    highlightedOptionRef.current = null
-    setInputQuery(nextQuery)
-    setInputText(nextQuery)
-    scheduleAddressSync(nextQuery)
-    scheduleRecompute({ immediate: true })
-  }, [scheduleAddressSync, scheduleRecompute, setInputQuery])
-
-  const applySuggestion = useCallback((
-    suggestion: string | null,
-    options?: { keepPanelOpen?: boolean, restoreFocus?: boolean },
-  ) => {
-    if (!suggestion)
-      return
-    querySourceRef.current = 'input'
-    const nextQuery = applySuggestionToQuery(queryRef.current, suggestion)
-
-    if (options?.keepPanelOpen) {
-      isTypingInPanelRef.current = true
-      isSuggestionPanelDismissedRef.current = false
-      setInputQuery(nextQuery)
-      setInputText(nextQuery)
-      scheduleAddressSync(nextQuery)
-      requestAnimationFrame(() => {
-        const input = inputRef.current
-        if (!input)
-          return
-        const cursor = nextQuery.length
-        input.setSelectionRange(cursor, cursor)
-        if (!shouldUseTapLikeFocus()) {
-          input.focus({ preventScroll: true })
-        }
-      })
-      scheduleRecompute({ immediate: true })
-      return
-    }
-
-    closePanel({ restoreFocus: options?.restoreFocus })
-    applySelectedQuery(nextQuery)
-  }, [
-    applySelectedQuery,
-    closePanel,
-    scheduleAddressSync,
-    scheduleRecompute,
-    setInputQuery,
-  ])
-
-  const applyPopularKeyword = useCallback((keyword: string, from: 'row' | 'all', scope?: string) => {
-    if (!keyword)
-      return
-    const nextQuery = formatBrowseChipQuery(keyword, scope)
-    if (!nextQuery.trim())
-      return
-
-    trackRybbitEvent(ANALYTICS_EVENTS.popularKeywordClicked, { keyword, from })
-    querySourceRef.current = 'keyword'
-    isTypingInPanelRef.current = false
-    prepareSearchInteraction()
-
-    const shouldExpandBar = from === 'row'
-      && !dialogOpenRef.current
-      && !normalizeQuery(queryRef.current)
-    const fromWidth = shouldExpandBar
-      ? (browseTriggerRef.current?.getBoundingClientRect().width ?? 0)
-      : 0
-    if (shouldExpandBar && fromWidth > 0) {
-      pendingStripAnimRef.current = { kind: 'expand', fromWidth }
-    }
-
-    applySelectedQuery(nextQuery)
-  }, [applySelectedQuery, prepareSearchInteraction])
-
-  const clearQuery = useCallback((options: {
-    keepPanelOpen?: boolean
-    focusInput?: boolean
-    restoreFocus?: boolean
-    focusBrowseTrigger?: boolean
-  } = {}) => {
-    const shouldContractBar = !options.keepPanelOpen
-      && !dialogOpenRef.current
-      && Boolean(normalizeQuery(queryRef.current))
-    const fromWidth = shouldContractBar
-      ? (activePillRef.current?.getBoundingClientRect().width ?? 0)
-      : 0
-    if (shouldContractBar && fromWidth > 0) {
-      pendingStripAnimRef.current = { kind: 'contract', fromWidth }
-    }
-    if (options.focusBrowseTrigger) {
-      pendingFocusBrowseTriggerRef.current = true
-    }
-
-    setInputQuery('')
-    setInputText('')
-    isTypingInPanelRef.current = false
-    highlightedOptionRef.current = null
-    hasPendingOwnSearchTimerRef.current = false
-    lastScheduledAddressQueryRef.current = ''
-    getHomeNavigationTransaction().clearSearchQuery()
-    lastAddressQueryRef.current = getUrlQuerySnapshot()
-
-    if (options.focusInput && !shouldUseTapLikeFocus()) {
-      requestAnimationFrame(() => {
-        inputRef.current?.focus({ preventScroll: true })
-      })
-    }
-
-    if (!options.keepPanelOpen) {
-      closePanel({ restoreFocus: options.restoreFocus })
-    }
-    scheduleRecompute({ immediate: true })
-  }, [
-    closePanel,
-    scheduleRecompute,
-    setInputQuery,
-  ])
-
-  // ==================== Input, Combobox & Chip handlers ====================
-
-  const syncInputQuery = useCallback((nextRawValue: string, options?: { immediate?: boolean }) => {
-    prepareSearchInteraction()
-    querySourceRef.current = 'input'
-    const normalizedValue = normalizeQuotedTokenBoundary(nextRawValue)
-    setInputQuery(normalizedValue)
-    scheduleAddressSync(normalizedValue)
-    isTypingInPanelRef.current = normalizedValue.trim().length > 0
-    isSuggestionPanelDismissedRef.current = false
-    scheduleRecompute(options)
-  }, [
-    prepareSearchInteraction,
-    scheduleAddressSync,
-    scheduleRecompute,
-    setInputQuery,
-  ])
-
-  const handleInputChange = useCallback((nextValue: string) => {
-    setInputText(nextValue)
-    if (isComposingRef.current)
-      return
-    syncInputQuery(nextValue)
-  }, [syncInputQuery])
-
-  const clearCompositionEndTimer = useCallback(() => {
-    if (compositionEndTimerIdRef.current) {
-      clearTimeout(compositionEndTimerIdRef.current)
-      compositionEndTimerIdRef.current = 0
-    }
+    void closeDialogAnimated(dialog)
   }, [])
 
-  const handleCompositionStart = useCallback(() => {
+  const openDialog = useCallback((detail: OpenCommissionSearchPanelDetail = {}) => {
+    const dialog = dialogRef.current
+    if (!dialog)
+      return
+
+    if (detail.toggle && dialog.open) {
+      closeDialog()
+      return
+    }
+
+    const explicitTrigger = detail.triggerEl instanceof HTMLElement && !dialog.contains(detail.triggerEl)
+      ? detail.triggerEl
+      : null
+    const activeEl = document.activeElement
+    const fallbackTrigger = activeEl instanceof HTMLElement && !dialog.contains(activeEl)
+      ? activeEl
+      : null
+    const resolvedOpener = explicitTrigger ?? fallbackTrigger
+    if (resolvedOpener) {
+      lastOpenerRef.current = resolvedOpener
+    }
+
+    // Split focus cleanly:
+    // - `focusInput: false` (Index button / desktop spine 147) opens dialog & focuses dialog container (NO mobile keyboard pop!)
+    // - `focusInput: true` (Find button / Cmd+K / `/`) opens dialog & focuses underline <input type="search">!
+    const shouldFocusInput = detail.focusInput === true
+    setDialogMode(shouldFocusInput
+      ? 'find'
+      : 'index')
+    setInputText(queryRef.current)
+    prepareSearchInteraction()
+    openNativeModalDialog(dialog)
+    setSearchOpen(true)
+
+    if (shouldFocusInput) {
+      const input = inputRef.current
+      if (input) {
+        input.focus({ preventScroll: true })
+        if (detail.focusCursor === 'select' && input.value) {
+          input.select()
+        }
+        else {
+          const cursor = input.value.length
+          input.setSelectionRange?.(cursor, cursor)
+        }
+      }
+    }
+    else {
+      dialog.focus({ preventScroll: true })
+    }
+  }, [closeDialog, prepareSearchInteraction])
+
+  const handleInputChange = useCallback((nextValue: string) => {
+    // During CJK IME composition, update only the local input draft so partial kana/pinyin
+    // never triggers live filtering or commits `?q=` to the URL before `compositionend`.
+    if (isComposingRef.current) {
+      setInputText(nextValue)
+      return
+    }
+    querySourceRef.current = 'input'
+    prepareSearchInteraction()
+    setInputQuery(nextValue)
+    scheduleRecompute({ immediate: false })
+  }, [
+    prepareSearchInteraction,
+    scheduleRecompute,
+    setInputQuery,
+  ])
+
+  const handleClearInPanel = useCallback(() => {
+    querySourceRef.current = 'input'
+    setInputQuery('')
+    getHomeNavigationTransaction().clearSearchQuery()
+    scheduleRecompute({ immediate: true })
+    inputRef.current?.focus({ preventScroll: true })
+  }, [scheduleRecompute, setInputQuery])
+
+  const handleClearExternal = useCallback(() => {
+    querySourceRef.current = 'input'
+    setInputQuery('')
+    getHomeNavigationTransaction().clearSearchQuery()
+    scheduleRecompute({ immediate: true })
+  }, [scheduleRecompute, setInputQuery])
+
+  const handleFormSubmit = useCallback((event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (isComposingRef.current || compositionJustEndedRef.current)
+      return
+    const trimmed = (inputRef.current?.value ?? queryRef.current).trim()
+    querySourceRef.current = 'input'
+    setInputQuery(trimmed)
+    if (!trimmed) {
+      getHomeNavigationTransaction().clearSearchQuery()
+    }
+    scheduleRecompute({ immediate: true })
+    closeDialog()
+  }, [closeDialog, scheduleRecompute, setInputQuery])
+
+  const handlePickTerm = useCallback((term: string, source: 'keyword' | 'input') => {
+    prepareSearchInteraction()
+    const nextValue = source === 'input'
+      ? applySuggestionToQuery(queryRef.current, term).trim()
+      : term
+    querySourceRef.current = source
+    setInputQuery(nextValue)
+    if (source === 'keyword') {
+      trackRybbitEvent(ANALYTICS_EVENTS.popularKeywordClicked, { from: 'all' })
+    }
+    scheduleRecompute({ immediate: true })
+    closeDialog()
+  }, [
+    closeDialog,
+    prepareSearchInteraction,
+    scheduleRecompute,
+    setInputQuery,
+  ])
+
+  const handleRevealArchived = useCallback(() => {
+    setArchivedVisible(true)
+    const details = document.getElementById('archived-sec')
+    if (details instanceof HTMLDetailsElement) {
+      details.open = true
+    }
+    requestArchivedCharactersVisibility(window, 'visible')
+  }, [])
+
+  const handleCompositionStart = useCallback((_event: CompositionEvent<HTMLInputElement>) => {
+    if (compositionEndTimerIdRef.current) {
+      window.clearTimeout(compositionEndTimerIdRef.current)
+      compositionEndTimerIdRef.current = 0
+    }
     isComposingRef.current = true
     compositionJustEndedRef.current = false
-    clearCompositionEndTimer()
-    prepareSearchInteraction()
-  }, [clearCompositionEndTimer, prepareSearchInteraction])
+  }, [])
 
   const handleCompositionEnd = useCallback((event: CompositionEvent<HTMLInputElement>) => {
     isComposingRef.current = false
     compositionJustEndedRef.current = true
-    clearCompositionEndTimer()
+    if (compositionEndTimerIdRef.current) {
+      window.clearTimeout(compositionEndTimerIdRef.current)
+    }
+    // Guard Safari/WebKit where `compositionend` fires on the same turn right before the confirming
+    // Enter/Escape `keydown`, so committing an IME candidate never accidentally submits or closes.
     compositionEndTimerIdRef.current = window.setTimeout(() => {
       compositionEndTimerIdRef.current = 0
       compositionJustEndedRef.current = false
     }, 0)
 
-    const nextValue = event.currentTarget.value
-    setInputText(nextValue)
-    const normalizedValue = normalizeQuotedTokenBoundary(nextValue)
-    if (normalizedValue === queryRef.current)
-      return
-    syncInputQuery(nextValue, { immediate: true })
-  }, [clearCompositionEndTimer, syncInputQuery])
-
-  const handleComboboxSelect = useCallback((option: SpotlightSuggestionOption, restoreFocus: boolean) => {
-    if (option.kind === 'load-archived') {
-      setArchivedVisible(true)
-      requestArchivedCharactersVisibility(window, 'visible')
-      return
-    }
-    applySuggestion(option.value, { restoreFocus })
-  }, [applySuggestion])
-
-  const handleInputKeyDown = useCallback((
-    event: ReactKeyboardEvent<HTMLInputElement> & { preventBaseUIHandler?: () => void },
-  ) => {
-    if (isComposingRef.current || isImeComposingKeyEvent(event.nativeEvent)) {
-      event.preventBaseUIHandler?.()
-      if (event.key === 'Escape') {
-        event.stopPropagation()
-        event.nativeEvent.stopImmediatePropagation?.()
-      }
-      return
-    }
-
-    if (compositionJustEndedRef.current && (event.key === 'Enter' || event.key === 'Escape')) {
-      compositionJustEndedRef.current = false
-      clearCompositionEndTimer()
-      event.preventBaseUIHandler?.()
-      if (event.key === 'Escape') {
-        event.stopPropagation()
-        event.nativeEvent.stopImmediatePropagation?.()
-      }
-      return
-    }
-
-    if (event.key === 'Escape') {
-      event.preventDefault()
-      event.stopPropagation()
-      event.nativeEvent.stopImmediatePropagation?.()
-      closePanel({ restoreFocus: true })
-      return
-    }
-
-    if (
-      event.key === 'Tab'
-      && !event.shiftKey
-      && !event.altKey
-      && !event.ctrlKey
-      && !event.metaKey
-    ) {
-      const highlighted = highlightedOptionRef.current
-        ?? (comboboxItemsRef.current[0]?.kind === 'suggestion'
-          ? comboboxItemsRef.current[0]
-          : null)
-      if (panelView.shouldShowSuggestions && highlighted && highlighted.kind === 'suggestion') {
-        event.preventDefault()
-        applySuggestion(highlighted.value, { keepPanelOpen: true })
-      }
-      return
-    }
-
-    if (event.key === 'Enter') {
-      if (panelView.shouldShowSuggestions && highlightedOptionRef.current !== null)
-        return
-
-      const fallbackFirst = panelView.shouldShowSuggestions
-        ? comboboxItemsRef.current[0]
-        : undefined
-      if (fallbackFirst) {
-        event.preventDefault()
-        handleComboboxSelect(fallbackFirst, true)
-        return
-      }
-
-      if (normalizeQuery(event.currentTarget.value)) {
-        event.preventDefault()
-        const nextQuery = normalizeQuotedTokenBoundary(event.currentTarget.value)
-        querySourceRef.current = 'input'
-        setInputQuery(nextQuery)
-        setInputText(nextQuery)
-        scheduleAddressSync(nextQuery)
-        closePanel({ restoreFocus: true })
-        scheduleRecompute({ immediate: true })
-      }
-    }
+    const finalized = event.currentTarget.value
+    querySourceRef.current = 'input'
+    prepareSearchInteraction()
+    setInputQuery(finalized)
+    scheduleRecompute({ immediate: false })
   }, [
-    applySuggestion,
-    clearCompositionEndTimer,
-    closePanel,
-    handleComboboxSelect,
-    panelView.shouldShowSuggestions,
-    scheduleAddressSync,
-    scheduleRecompute,
-    setInputQuery,
-  ])
-
-  const handleBrowseChipClick = useCallback((
-    event: ReactMouseEvent<HTMLButtonElement>,
-    term: string,
-    scope?: string,
-  ) => {
-    // Desktop modifier-click stacks/toggles AND terms while keeping the panel open for multi-tag browsing.
-    if (event.shiftKey || event.metaKey || event.ctrlKey) {
-      const nextQuery = toggleBrowseChipInQuery(queryRef.current, term, scope)
-      trackRybbitEvent(ANALYTICS_EVENTS.popularKeywordClicked, { keyword: term, from: 'all' })
-      querySourceRef.current = 'keyword'
-      isTypingInPanelRef.current = false
-      prepareSearchInteraction()
-      setInputQuery(nextQuery)
-      setInputText(nextQuery)
-      if (!nextQuery) {
-        hasPendingOwnSearchTimerRef.current = false
-        lastScheduledAddressQueryRef.current = ''
-        getHomeNavigationTransaction().clearSearchQuery()
-        lastAddressQueryRef.current = getUrlQuerySnapshot()
-      }
-      else {
-        scheduleAddressSync(nextQuery)
-      }
-      if (shouldAutoFocusOnPanelOpen()) {
-        requestAnimationFrame(() => focusPanelInput(false))
-      }
-      scheduleRecompute({ immediate: true })
-      return
-    }
-
-    // Normal click: clicking the sole active chip clears it; otherwise replace & close immediately.
-    const fromKeyboard = event.detail === 0
-    const chipQuery = formatBrowseChipQuery(term, scope)
-    if (normalizeQuery(queryRef.current).toLowerCase() === normalizeQuery(chipQuery).toLowerCase()) {
-      clearQuery({ keepPanelOpen: false, focusInput: false, restoreFocus: fromKeyboard })
-      return
-    }
-
-    closePanel({ restoreFocus: fromKeyboard })
-    applyPopularKeyword(term, 'all', scope)
-  }, [
-    applyPopularKeyword,
-    clearQuery,
-    closePanel,
-    focusPanelInput,
     prepareSearchInteraction,
-    scheduleAddressSync,
     scheduleRecompute,
     setInputQuery,
-    shouldAutoFocusOnPanelOpen,
   ])
 
-  const handleDialogOpenChange = useCallback((
-    nextOpen: boolean,
-    eventDetails: { reason?: string },
-  ) => {
-    if (nextOpen) {
-      openPanel({})
+  const handleInputKeyDown = useCallback((event: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (
+      isImeComposingKeyEvent(event.nativeEvent)
+      || isComposingRef.current
+      || compositionJustEndedRef.current
+    ) {
       return
     }
-    const restoreFocus = eventDetails.reason !== 'outside-press'
-    closePanel({ restoreFocus })
-  }, [closePanel, openPanel])
-
-  const handleDialogOpenChangeComplete = useCallback((nextOpen: boolean) => {
-    if (nextOpen || dialogOpenRef.current)
-      return
-    setIsClosing(false)
-    spotlightTransitionRef.current?.cancel(popupRef.current, backdropRef.current)
-  }, [])
-
-  // ==================== Layout effects for GPU animations & strip transitions ====================
-
-  useIsomorphicLayoutEffect(() => {
-    if (!dialogOpen) {
-      if (popupRef.current?.hidden) {
-        spotlightTransitionRef.current?.cancel(popupRef.current, backdropRef.current)
-      }
-      return
+    if (event.key === 'Escape') {
+      // Close native modal dialog on first Escape across browsers (including Chromium search input clear quirk).
+      event.preventDefault()
+      closeDialog()
     }
-    if (!pendingOpenAnimRef.current)
-      return
-    pendingOpenAnimRef.current = false
+  }, [closeDialog])
 
-    spotlightTransitionRef.current?.animateOpen(popupRef.current, backdropRef.current)
-
-    if (pendingFocusActionRef.current !== 'none') {
-      focusPanelInput(pendingFocusActionRef.current === 'focus-select')
-    }
-  }, [dialogOpen, focusPanelInput])
-
-  useIsomorphicLayoutEffect(() => {
-    const pendingStrip = pendingStripAnimRef.current
-    if (pendingStrip) {
-      pendingStripAnimRef.current = null
-      if (pendingStrip.kind === 'expand') {
-        barTransitionRef.current?.animateExpandToActive(pendingStrip.fromWidth)
-      }
-      else {
-        barTransitionRef.current?.animateContractToIdle(pendingStrip.fromWidth)
-      }
-    }
-
-    if (pendingFocusBrowseTriggerRef.current) {
-      pendingFocusBrowseTriggerRef.current = false
-      if (isFocusableVisible(browseTriggerRef.current)) {
-        browseTriggerRef.current.focus({ preventScroll: true })
-      }
-    }
-  }, [activeQuery])
-
-  // ==================== Mount lifecycle, global listeners & pre-hydration replay ====================
-
+  // Mount lifecycle: bind native <dialog> close/cancel/Safari light-dismiss, keyboard shortcuts,
+  // store/URL listeners, and replay any pre-hydration triggers.
   useEffect(() => {
     disposedRef.current = false
     const root = rootRef.current
+    const dialog = dialogRef.current
     if (root) {
       root.dataset.searchHydrated = 'true'
     }
 
-    usageTrackerRef.current = createSearchUsageTracker(trackRybbitEvent)
-    autoShownArchivedQueryRef.current = null
-    lastAnnouncedStatusRef.current = ''
-
-    barTransitionRef.current = createSearchBarTransition({
-      popularRowEl: popularRowRef.current,
-      browseTriggerEl: browseTriggerRef.current,
-      keywordListEl: keywordListRef.current,
-      activePillEl: activePillRef.current,
-      activeEditEl: activeEditRef.current,
-      clearBtnEl: clearBtnRef.current,
-    })
-
-    spotlightTransitionRef.current = createSpotlightTransition({
-      deferCleanup: true,
-    })
-
     modeRef.current = readCommissionViewMode(window)
-    panelStateRef.current = {
-      archivedVisible: isArchivedCharactersVisible() || getHomeUiState().archivedVisible,
-    }
-
-    const initialUrlQuery = getUrlQuerySnapshot()
-    lastAddressQueryRef.current = initialUrlQuery
-    lastScheduledAddressQueryRef.current = initialUrlQuery
-    lastKnownPathAndSearchRef.current = {
+    lastObservedUrlRef.current = {
       pathname: window.location.pathname,
       search: window.location.search,
     }
-    initialSearchNotifiedRef.current = !normalizeQuery(initialUrlQuery)
+    panelStateRef.current = {
+      archivedVisible: isArchivedCharactersVisible(document),
+    }
+
+    const initialUrlQuery = getUrlQuerySnapshot()
     if (initialUrlQuery) {
-      queryRef.current = initialUrlQuery
-      inputQueryRef.current = null
+      initialSearchNotifiedRef.current = false
       querySourceRef.current = 'url_query'
-      shouldWarmFuseRef.current = true
-      setSearchQuery(initialUrlQuery)
+      prepareSearchInteraction()
     }
-
-    const cached = getCachedHomeSearchEntries()
-    if (cached) {
-      const hasCatalogContainer = Boolean(
-        document.getElementById(COMMISSION_LIST_ROOT_ID)?.dataset.catalogVersion,
-      )
-      const currentListStatus = getHomeUiState().listHydrationStatus
-      if (isHomeSearchEntriesUnverifiedFallback() && hasCatalogContainer && currentListStatus !== 'ready') {
-        hasPendingUnverifiedFallbackRef.current = true
-        updateIndexStatus('loading')
-      }
-      else {
-        externalEntriesRef.current = cached
-        searchIndexRef.current = buildSearchIndex(cached)
-        fuseStatusRef.current = 'idle'
-        updateIndexStatus('ready')
-        if (currentListStatus === 'ready') {
-          void revalidateLoadedSearchEntries()
-        }
-      }
-    }
-
-    if (initialUrlQuery || !hasFeaturedKeywords) {
+    else if (!hasFeaturedKeywords) {
       requestSearchIndex()
     }
 
-    // Store subscription for external searchOpen / searchQuery / viewMode / archivedVisible / listHydrationStatus changes.
-    // Track lastStoreSearchOpen and lastStoreViewMode so unrelated store updates (e.g. setSearchProjection)
-    // never re-trigger openPanel or clobber a view mode update delivered via DOM events.
-    let lastStoreSearchOpen = getHomeUiState().searchOpen
-    let lastStoreViewMode = getHomeUiState().viewMode
-    let lastListHydrationStatus = getHomeUiState().listHydrationStatus
-    const unsubStore = subscribeHomeUiState(() => {
-      if (disposedRef.current)
-        return
-      const state = getHomeUiState()
-      const searchOpenChanged = state.searchOpen !== lastStoreSearchOpen
-      const viewModeChanged = state.viewMode !== lastStoreViewMode
-      const hydrationStatusChanged = state.listHydrationStatus !== lastListHydrationStatus
-      lastStoreSearchOpen = state.searchOpen
-      lastStoreViewMode = state.viewMode
-      lastListHydrationStatus = state.listHydrationStatus
-      let shouldRecompute = hydrationStatusChanged
-
-      if (hydrationStatusChanged && state.listHydrationStatus === 'failed') {
-        clearSearchProjection()
+    const onDialogClose = () => {
+      setSearchOpen(false)
+      const opener = lastOpenerRef.current
+      lastOpenerRef.current = null
+      if (isFocusableVisible(opener, window)) {
+        opener.focus({ preventScroll: true })
       }
-      if (hydrationStatusChanged && state.listHydrationStatus === 'ready') {
-        void revalidateLoadedSearchEntries()
-      }
-
-      if (viewModeChanged) {
-        const nextMode = toCommissionViewMode(state.viewMode)
-        if (nextMode !== modeRef.current) {
-          modeRef.current = nextMode
-          shouldRecompute = true
-        }
-      }
-      if (state.archivedVisible !== panelStateRef.current.archivedVisible) {
-        panelStateRef.current = {
-          archivedVisible: state.archivedVisible,
-        }
-        shouldRecompute = true
-      }
-      // Handle external search filter clear (e.g. "Clear filter to view" button on hidden hash target).
-      if (state.searchQuery === '' && queryRef.current !== '') {
-        inputQueryRef.current = ''
-        queryRef.current = ''
-        setInputText('')
-        setActiveQuery('')
-        isTypingInPanelRef.current = false
-        shouldRecompute = true
-      }
-
-      if (searchOpenChanged && state.searchOpen && (!dialogOpenRef.current || isClosingRef.current)) {
-        openPanel({})
-      }
-      else if (searchOpenChanged && !state.searchOpen && dialogOpenRef.current && !isClosingRef.current) {
-        closePanel({ restoreFocus: false })
-      }
-      else if (shouldRecompute) {
-        scheduleRecomputeRef.current({ immediate: true })
-      }
-    })
-
-    // Unified popstate reconciliation: unconditionally reset uncommitted input when
-    // preserveUncommittedInput is false (even if target ?q= matches lastAddressQueryRef, e.g.
-    // /?q=A -> /timeline/?q=A -> type B -> Back within 300ms), while preserving uncommitted input
-    // on hash-only popstate.
-    let navTxHandledPopState = false
-    const applyPopStateAddressQuery = (addressQuery: string, preserveUncommittedInput: boolean) => {
-      if (preserveUncommittedInput)
-        return
-      if (addressQuery)
-        prepareSearchInteraction()
-      hasPendingOwnSearchTimerRef.current = false
-      getHomeNavigationTransaction().cancelPendingSearchQuery()
-      lastAddressQueryRef.current = addressQuery
-      lastScheduledAddressQueryRef.current = addressQuery
-      inputQueryRef.current = null
-      queryRef.current = addressQuery
-      querySourceRef.current = 'url_query'
-      setInputText(addressQuery)
-      setActiveQuery(addressQuery)
-      setSearchQuery(addressQuery)
-      scheduleRecomputeRef.current({ immediate: true })
     }
 
-    // Unified navigation transaction subscription (popstate, view switch, search input/clear, locale, hash-only).
-    const unsubNavTx = getHomeNavigationTransaction().subscribe((navEvent) => {
-      if (disposedRef.current)
+    const onDialogCancel = (event: Event) => {
+      if (!dialog)
         return
-      lastKnownPathAndSearchRef.current = {
-        pathname: window.location.pathname,
-        search: window.location.search,
+      if (!supportsTopLayerExit(window, document) && event.cancelable) {
+        event.preventDefault()
+        void closeDialogAnimated(dialog)
       }
-      if (
-        navEvent.reason === 'search-input'
-        || navEvent.reason === 'search-clear'
-        || navEvent.reason === 'view'
-        || navEvent.reason === 'locale'
-      ) {
-        lastAddressQueryRef.current = navEvent.location.query
-        if (navEvent.reason === 'search-input' || navEvent.reason === 'search-clear') {
-          hasPendingOwnSearchTimerRef.current = false
-          lastScheduledAddressQueryRef.current = navEvent.location.query
-        }
-      }
-      if (navEvent.viewChanged) {
-        modeRef.current = navEvent.location.viewMode
-      }
-      if (navEvent.reason === 'popstate' || navEvent.reason === 'hash-only') {
-        navTxHandledPopState = true
-        queueMicrotask(() => {
-          navTxHandledPopState = false
-        })
-        if (navEvent.reason === 'popstate') {
-          applyPopStateAddressQuery(navEvent.location.query, navEvent.preserveUncommittedInput)
-          if (navEvent.preserveUncommittedInput && navEvent.viewChanged) {
-            scheduleRecomputeRef.current({ immediate: true })
-          }
-        }
-      }
-      else if (navEvent.viewChanged) {
-        scheduleRecomputeRef.current({ immediate: true })
-      }
-    })
+    }
 
-    // Event listeners
-    const onOpenSearchPanelEvent = (event: Event) => {
-      const detail = (event as CustomEvent<OpenCommissionSearchPanelDetail>).detail ?? {}
+    const detachLightDismiss = dialog
+      ? attachDialogLightDismissFallback(dialog, {
+          contentSelector: '.paper-dialog-inner',
+          onDismiss: closeDialog,
+        })
+      : () => {}
+
+    dialog?.addEventListener('close', onDialogClose)
+    dialog?.addEventListener('cancel', onDialogCancel)
+
+    const onOpenPanelEvent = (event: Event) => {
       event.preventDefault()
-      openPanel(detail)
+      const detail = (event as CustomEvent<OpenCommissionSearchPanelDetail | undefined>).detail ?? {}
+      openDialog(detail)
     }
 
     const onGlobalKeyDown = (event: KeyboardEvent) => {
@@ -1614,467 +978,326 @@ export function SearchSpotlightIsland({
         && event.key.toLowerCase() === 'k'
       if (isModK) {
         event.preventDefault()
-        openCommissionSearchPanel({ toggle: true })
+        openDialog({ focusInput: true, focusCursor: 'select', toggle: true })
         return
       }
 
-      const isSlash = event.key === '/'
+      if (
+        event.key === '/'
         && !event.metaKey
         && !event.ctrlKey
         && !event.altKey
         && !isEditableElement(event.target)
-      if (isSlash) {
+      ) {
         event.preventDefault()
-        openCommissionSearchPanel()
+        openDialog({ focusInput: true, focusCursor: 'select', toggle: false })
       }
     }
 
-    // Fallback bridge for external mobile floating capsule trigger (`[data-mobile-keyword-trigger="true"]`)
-    const onDocumentClick = (event: MouseEvent) => {
-      if (event.defaultPrevented || (dialogOpenRef.current && !isClosingRef.current))
-        return
-      const target = event.target instanceof Element
-        ? event.target.closest('[data-mobile-keyword-trigger="true"]')
-        : null
-      if (!target)
-        return
-      openPanel({})
-    }
-
-    const onArchivedVisibilityChange = (event: Event) => {
-      const detail = event instanceof CustomEvent && event.detail && typeof event.detail === 'object'
-        ? (event.detail as { visibility?: unknown })
-        : null
-      const nextArchivedVisible
-        = detail?.visibility === 'visible'
-          ? true
-          : detail?.visibility === 'hidden'
-            ? false
-            : isArchivedCharactersVisible()
-      if (panelStateRef.current.archivedVisible === nextArchivedVisible)
-        return
-      panelStateRef.current = {
-        archivedVisible: nextArchivedVisible,
+    const unsubNav = getHomeNavigationTransaction().subscribe((navEvent) => {
+      lastObservedUrlRef.current = {
+        pathname: window.location.pathname,
+        search: window.location.search,
       }
-      scheduleRecomputeRef.current({ immediate: true })
-    }
+      if (navEvent.reason === 'hash-only' || navEvent.preserveUncommittedInput) {
+        return
+      }
+      if (navEvent.reason === 'popstate') {
+        modeRef.current = navEvent.location.viewMode
+        const nextUrlQuery = navEvent.location.query
+        if (navEvent.queryChanged || nextUrlQuery !== queryRef.current) {
+          querySourceRef.current = 'url_query'
+          setInputQuery(nextUrlQuery)
+          if (nextUrlQuery)
+            prepareSearchInteraction()
+        }
+        scheduleRecompute({ immediate: true })
+      }
+    })
 
     const onPopState = () => {
-      if (navTxHandledPopState)
-        return
-      const nextPath = window.location.pathname
+      const nextPathname = window.location.pathname
       const nextSearch = window.location.search
-      const isHashOnly = nextPath === lastKnownPathAndSearchRef.current.pathname
-        && nextSearch === lastKnownPathAndSearchRef.current.search
-      lastKnownPathAndSearchRef.current = {
-        pathname: nextPath,
+      const prev = lastObservedUrlRef.current
+      lastObservedUrlRef.current = {
+        pathname: nextPathname,
         search: nextSearch,
       }
+      // Pure hash-only popstate (same pathname & search): preserve uncommitted search drafts.
+      if (nextPathname === prev.pathname && nextSearch === prev.search) {
+        return
+      }
       modeRef.current = readCommissionViewMode(window)
-      applyPopStateAddressQuery(getUrlQuerySnapshot(), isHashOnly)
+      const nextUrlQuery = getUrlQuerySnapshot()
+      if (nextUrlQuery !== queryRef.current) {
+        querySourceRef.current = 'url_query'
+        setInputQuery(nextUrlQuery)
+        if (nextUrlQuery)
+          prepareSearchInteraction()
+      }
+      scheduleRecompute({ immediate: true })
     }
 
     const onViewModeChange = () => {
-      const nextMode = readCommissionViewMode(window)
-      if (modeRef.current === nextMode)
-        return
-      modeRef.current = nextMode
-      scheduleRecomputeRef.current({ immediate: true })
+      modeRef.current = readCommissionViewMode(window)
+      scheduleRecompute({ immediate: true })
     }
 
-    window.addEventListener(OPEN_COMMISSION_SEARCH_PANEL_EVENT, onOpenSearchPanelEvent)
-    window.addEventListener(ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT, onArchivedVisibilityChange)
-    window.addEventListener(COMMISSION_VIEW_MODE_CHANGE_EVENT, onViewModeChange)
-    window.addEventListener('popstate', onPopState)
+    const onArchivedStateChange = (event: Event) => {
+      const detail = (event as CustomEvent<{ visibility?: string } | undefined>).detail
+      if (detail?.visibility === 'visible' || detail?.visibility === 'hidden') {
+        panelStateRef.current = { archivedVisible: detail.visibility === 'visible' }
+        scheduleRecompute({ immediate: true })
+      }
+    }
+
+    let prevListStatus = getHomeUiState().listHydrationStatus
+    let prevStoreQuery = getHomeUiState().searchQuery
+    let prevStoreViewMode = getHomeUiState().viewMode
+    const unsubStore = subscribeHomeUiState(() => {
+      const next = getHomeUiState()
+      if (next.viewMode !== prevStoreViewMode) {
+        prevStoreViewMode = next.viewMode
+        modeRef.current = toCommissionViewMode(next.viewMode)
+        scheduleRecompute({ immediate: true })
+      }
+      if (next.searchQuery !== prevStoreQuery) {
+        prevStoreQuery = next.searchQuery
+        if (next.searchQuery !== queryRef.current) {
+          setInputQuery(next.searchQuery)
+          scheduleRecompute({ immediate: true })
+        }
+      }
+      if (next.listHydrationStatus !== prevListStatus) {
+        prevListStatus = next.listHydrationStatus
+        if (next.listHydrationStatus === 'ready') {
+          void revalidateLoadedSearchEntries()
+        }
+        else if (next.listHydrationStatus === 'failed') {
+          scheduleRecompute({ immediate: true })
+        }
+      }
+    })
+
+    window.addEventListener(OPEN_COMMISSION_SEARCH_PANEL_EVENT, onOpenPanelEvent)
     document.addEventListener('keydown', onGlobalKeyDown)
-    document.addEventListener('click', onDocumentClick)
+    window.addEventListener('popstate', onPopState)
+    window.addEventListener(COMMISSION_VIEW_MODE_CHANGE_EVENT, onViewModeChange)
+    window.addEventListener(ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT, onArchivedStateChange)
 
-    const cleanupTimersAndAnimations = () => {
-      if (recomputeRafIdRef.current) {
-        cancelAnimationFrame(recomputeRafIdRef.current)
-        recomputeRafIdRef.current = 0
-      }
-      if (closeDeferRafIdRef.current) {
-        cancelAnimationFrame(closeDeferRafIdRef.current)
-        closeDeferRafIdRef.current = 0
-      }
-      if (immediateRecomputeRafIdRef.current) {
-        cancelAnimationFrame(immediateRecomputeRafIdRef.current)
-        immediateRecomputeRafIdRef.current = 0
-      }
-      if (recomputeTimerIdRef.current) {
-        clearTimeout(recomputeTimerIdRef.current)
-        recomputeTimerIdRef.current = 0
-      }
-      if (hasPendingOwnSearchTimerRef.current) {
-        hasPendingOwnSearchTimerRef.current = false
-        getHomeNavigationTransaction().cancelPendingSearchQuery()
-      }
-      fuseHydrationHandleRef.current?.cancel()
-      fuseHydrationHandleRef.current = null
-      clearCompositionEndTimer()
-      pendingStripAnimRef.current = null
-      barTransitionRef.current?.cancel()
-      spotlightTransitionRef.current?.dispose(popupRef.current, backdropRef.current)
-      setHtmlSearchPanelOpen(false)
-    }
-
-    // Replay pre-hydration interactions captured by CommissionSearchIsland.astro inline script.
-    // Stored on `document.documentElement.dataset` (outside the React root) to avoid React hydration
-    // mismatches; still drains legacy `data-pending-*` attributes on the island nodes if present.
+    // Replay pre-hydration open/keyword intents queued by HomePage.astro's early-<body>
+    // `window.__homePreBootQueue` script or CommissionSearchIsland.astro fallback.
     const htmlDataset = document.documentElement.dataset
-    const keywordList = keywordListRef.current
-    const pendingKeyword = htmlDataset.searchPendingKeyword || keywordList?.dataset.pendingKeyword
-    const pendingOpenRaw = htmlDataset.searchPendingOpen || root?.dataset.pendingOpen
-    const storeOpenAtMount = getHomeUiState().searchOpen
-    const hasPendingKeyword = Boolean(pendingKeyword)
-    const hasPendingOpen = Boolean(pendingOpenRaw) || storeOpenAtMount
+    if (htmlDataset.searchPendingKeyword) {
+      const pendingKeyword = htmlDataset.searchPendingKeyword
+      delete htmlDataset.searchPendingKeyword
+      handlePickTerm(pendingKeyword, 'keyword')
+    }
+    const winQueue = (window as Window & {
+      __homePreBootQueue?: {
+        searchOpen?: OpenCommissionSearchPanelDetail | null
+      }
+    }).__homePreBootQueue
+    const preBootOpen = winQueue?.searchOpen ?? null
+    if (preBootOpen && winQueue) {
+      winQueue.searchOpen = null
+      delete htmlDataset.searchPendingOpen
+      openDialog(preBootOpen)
+    }
+    else if (htmlDataset.searchPendingOpen) {
+      const rawPending = htmlDataset.searchPendingOpen
+      delete htmlDataset.searchPendingOpen
+      try {
+        const parsed = JSON.parse(rawPending) as OpenCommissionSearchPanelDetail
+        openDialog(parsed)
+      }
+      catch {
+        openDialog({ focusInput: false })
+      }
+    }
 
-    delete htmlDataset.searchPendingKeyword
-    delete htmlDataset.searchPendingOpen
-    if (keywordList?.dataset.pendingKeyword) {
-      delete keywordList.dataset.pendingKeyword
-    }
-    if (root?.dataset.pendingOpen) {
-      delete root.dataset.pendingOpen
-    }
-
-    if (hasPendingKeyword || hasPendingOpen) {
-      queueMicrotask(() => {
-        if (disposedRef.current)
-          return
-        if (hasPendingKeyword && pendingKeyword) {
-          applyPopularKeyword(pendingKeyword, 'row')
-        }
-        if (pendingOpenRaw) {
-          try {
-            const parsed = JSON.parse(pendingOpenRaw) as OpenCommissionSearchPanelDetail
-            openPanel({ ...parsed, toggle: false })
-          }
-          catch {
-            openPanel({})
-          }
-        }
-        else if (storeOpenAtMount) {
-          openPanel({})
-        }
-      })
-    }
-    else {
-      scheduleRecomputeRef.current({ immediate: true })
-    }
+    scheduleRecompute({ immediate: true })
 
     return () => {
       disposedRef.current = true
-      unsubStore()
-      unsubNavTx()
-      window.removeEventListener(OPEN_COMMISSION_SEARCH_PANEL_EVENT, onOpenSearchPanelEvent)
-      window.removeEventListener(ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT, onArchivedVisibilityChange)
-      window.removeEventListener(COMMISSION_VIEW_MODE_CHANGE_EVENT, onViewModeChange)
-      window.removeEventListener('popstate', onPopState)
+      if (recomputeTimerIdRef.current) {
+        window.clearTimeout(recomputeTimerIdRef.current)
+        recomputeTimerIdRef.current = 0
+      }
+      if (recomputeRafIdRef.current) {
+        window.cancelAnimationFrame(recomputeRafIdRef.current)
+        recomputeRafIdRef.current = 0
+      }
+      if (compositionEndTimerIdRef.current) {
+        window.clearTimeout(compositionEndTimerIdRef.current)
+        compositionEndTimerIdRef.current = 0
+      }
+      fuseHydrationHandleRef.current?.cancel()
+      fuseHydrationHandleRef.current = null
+      detachLightDismiss()
+      dialog?.removeEventListener('close', onDialogClose)
+      dialog?.removeEventListener('cancel', onDialogCancel)
+      window.removeEventListener(OPEN_COMMISSION_SEARCH_PANEL_EVENT, onOpenPanelEvent)
       document.removeEventListener('keydown', onGlobalKeyDown)
-      document.removeEventListener('click', onDocumentClick)
-      cleanupTimersAndAnimations()
+      window.removeEventListener('popstate', onPopState)
+      window.removeEventListener(COMMISSION_VIEW_MODE_CHANGE_EVENT, onViewModeChange)
+      window.removeEventListener(ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT, onArchivedStateChange)
+      unsubNav()
+      unsubStore()
+      if (root) {
+        delete root.dataset.searchHydrated
+      }
     }
   }, [
-    applyPopularKeyword,
-    clearCompositionEndTimer,
-    closePanel,
+    closeDialog,
+    handlePickTerm,
     hasFeaturedKeywords,
-    openPanel,
+    openDialog,
     prepareSearchInteraction,
     requestSearchIndex,
     revalidateLoadedSearchEntries,
-    setHtmlSearchPanelOpen,
-    updateIndexStatus,
+    scheduleRecompute,
+    setInputQuery,
   ])
 
-  // Re-localize active search status/hidden-archived copy when locale changes in place.
-  useEffect(() => {
-    if (!storeMessages || !queryRef.current)
-      return
-    scheduleRecomputeRef.current({ immediate: true })
-  }, [storeMessages])
-
-  // ==================== Derived render values ====================
-
-  const trimmedQuery = activeQuery.trim()
-  const hasActiveQuery = Boolean(normalizeQuery(activeQuery))
-  const activeCountLabel = !isListHydrationFailed && activeMatchedCount !== undefined
+  const hasActiveFilter = Boolean(normalizeQuery(activeQuery))
+  const liveMatchHint = panelView.hasQuery && panelView.matchedCount !== undefined
+    ? controls.formatMatchCount(panelView.matchedCount)
+    : ''
+  const filterCountLabel = hasActiveFilter && activeMatchedCount !== undefined
     ? controls.formatMatchCount(activeMatchedCount)
     : ''
-  const showPanelCount = !isListHydrationFailed && panelView.hasQuery && panelView.matchedCount !== undefined
-  const panelCountLabel = showPanelCount
-    ? controls.formatMatchCount(panelView.matchedCount!)
-    : ''
-  const footerHintText = panelView.showTypingMode
-    ? controls.searchTypingHint
-    : controls.searchBrowseHint
-
-  const operatorBadgeText = useMemo(
-    () => resolveOperatorBadge(panelView.suggestionIsExclusion, panelView.suggestionOperator),
-    [panelView.suggestionIsExclusion, panelView.suggestionOperator],
-  )
-
-  const comboboxItems = useMemo<SpotlightSuggestionOption[]>(() => {
-    if (!panelView.shouldShowSuggestions)
-      return []
-    const items: SpotlightSuggestionOption[] = panelView.suggestionViewModels.map((vm, index) => ({
-      kind: 'suggestion',
-      id: `search-suggestion-${index}`,
-      value: vm.term,
-      vm,
-      badgeText: operatorBadgeText,
-    }))
-    if (panelView.shouldShowHiddenArchivedNotice) {
-      items.push({
-        kind: 'load-archived',
-        id: `search-suggestion-${items.length}`,
-        value: LOAD_ARCHIVED_COMMAND_VALUE,
-        message: panelView.hiddenArchivedNoticeMessage,
-        statusMessage: panelView.visibleStatusMessage,
-        label: controls.loadArchivedCharacters,
-      })
-    }
-    return items
-  }, [
-    controls.loadArchivedCharacters,
-    operatorBadgeText,
-    panelView.hiddenArchivedNoticeMessage,
-    panelView.shouldShowHiddenArchivedNotice,
-    panelView.shouldShowSuggestions,
-    panelView.suggestionViewModels,
-    panelView.visibleStatusMessage,
-  ])
-
-  useIsomorphicLayoutEffect(() => {
-    comboboxItemsRef.current = comboboxItems
-  }, [comboboxItems])
+  const showHiddenArchivedInBand = hasActiveFilter
+    && hiddenArchivedCount > 0
+    && activeViewMode === 'character'
+  const showFilterBand = hasActiveFilter || panelView.hasIndexError || isListHydrationFailed
 
   return (
-    <section
-      ref={rootRef}
-      id="commission-search"
-      data-search-island="true"
-      className="mt-4 mb-6 md:mt-4 md:mb-8 lg:mt-6 lg:mb-10"
-      data-locale={activeLocale}
-    >
-      {/* Idle discovery row: compact rounded-lg Spotlight trigger + rounded-full featured tag pills. */}
+    <>
       <div
-        ref={popularRowRef}
-        id="search-popular-keywords"
-        className={cn(
-          'flex min-h-8.5 w-full items-center gap-2 text-xs text-gray-500 dark:text-gray-400',
-          hasActiveQuery && 'hidden',
-        )}
+        ref={rootRef}
+        id="commission-search"
+        className="filter-band"
+        data-active={showFilterBand
+          ? 'true'
+          : 'false'}
+        role="status"
+        aria-live="polite"
       >
-        <div className="flex shrink-0">
-          <Button
-            ref={browseTriggerRef}
-            id="search-browse-trigger"
-            type="button"
-            variant="secondary"
-            size="sm"
-            className="font-normal text-gray-600 dark:text-gray-400"
-            onPointerDown={prepareSearchInteraction}
-            onFocus={prepareSearchInteraction}
-            onClick={() => {
-              const isDesktop = window.matchMedia?.(DESKTOP_PANEL_QUERY).matches ?? false
-              openPanel(isDesktop
-                ? { toggle: true }
-                : {})
-            }}
-          >
-            <IconSearch className="size-3.5 shrink-0 text-gray-500 dark:text-gray-400" stroke={1.8} aria-hidden="true" />
-            <span className="hidden md:inline">{controls.searchAndTagsLabel}</span>
-            <span className="md:hidden">{controls.browseKeywordsTitle}</span>
-            <kbd
-              data-search-shortcut-hint=""
-              className="ml-0.5 hidden rounded-sm border border-gray-300/80 bg-white/70 px-1 py-px font-mono text-2xs/3.5 font-normal text-gray-500 lg:inline-flex dark:border-gray-700 dark:bg-black/30 dark:text-gray-400"
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'baseline',
+            gap: '0.75rem',
+            flexWrap: 'wrap',
+          }}
+        >
+          {hasActiveFilter && (
+            <button
+              type="button"
+              id="filter-q"
+              style={{ fontFamily: 'var(--font-serif)', fontWeight: 500 }}
+              onClick={event => openDialog({
+                focusInput: true,
+                focusCursor: 'select',
+                triggerEl: event.currentTarget,
+              })}
             >
-              {shortcutLabel}
-            </kbd>
-          </Button>
-        </div>
-
-        <ul
-          ref={keywordListRef}
-          id="search-keyword-list"
-          className={cn(
-            '-my-1 -ml-1 flex min-w-0 flex-1 flex-nowrap items-center gap-1.5 overflow-x-auto py-1 pr-6 pl-1 motion-safe:transition-[visibility,opacity] motion-safe:duration-200 motion-safe:ease-out',
-            popularKeywords.length === 0 && 'invisible opacity-0',
+              {activeQuery}
+            </button>
           )}
-        >
-          {popularKeywords.map((keyword, index) => (
-            <li
-              key={keyword}
-              className={index >= 4
-                ? 'shrink-0 hidden lg:block'
-                : 'shrink-0'}
-            >
-              <Badge
-                variant="chip"
-                className="h-8 px-3 pointer-coarse:min-h-11"
-                render={(
-                  <button
-                    type="button"
-                    data-keyword={keyword}
-                    onPointerDown={prepareSearchInteraction}
-                    onClick={() => applyPopularKeyword(keyword, 'row')}
-                  />
-                )}
-              >
-                {keyword}
-              </Badge>
-            </li>
-          ))}
-        </ul>
-      </div>
-
-      {/* Active search bar: full-width restrained rounded-lg bar; contracts right-to-left back to the trigger on clear. */}
-      <div
-        id="search-active-bar"
-        className={cn(
-          'min-h-8.5 w-full items-center',
-          hasActiveQuery
-            ? 'flex'
-            : 'hidden',
-        )}
-      >
-        <div
-          ref={activePillRef}
-          data-search-active-pill="true"
-          className="flex h-8 w-full items-center rounded-lg border border-gray-300/90 bg-gray-900/5 text-gray-900 transition-colors pointer-coarse:min-h-11 has-[#search-active-edit:hover]:border-gray-400 has-[#search-active-edit:hover]:bg-gray-900/8 has-[#search-active-edit:focus-visible]:outline-2 has-[#search-active-edit:focus-visible]:outline-offset-2 has-[#search-active-edit:focus-visible]:outline-gray-500 dark:border-gray-600/80 dark:bg-white/8 dark:text-gray-100 dark:has-[#search-active-edit:hover]:border-gray-500 dark:has-[#search-active-edit:hover]:bg-white/12 dark:has-[#search-active-edit:focus-visible]:outline-gray-400"
-        >
-          <Button
-            ref={activeEditRef}
-            id="search-active-edit"
-            type="button"
-            variant="unstyled"
-            size="none"
-            aria-label={controls.searchCommissions}
-            aria-describedby="search-active-query-text search-active-count"
-            className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-l-lg pr-2 pl-3 text-left text-caption font-medium focus-visible:outline-hidden md:cursor-text"
-            onClick={() => openPanel({ focusCursor: 'end' })}
-          >
-            <IconSearch
-              className="size-3.5 shrink-0 text-gray-500 dark:text-gray-400"
-              stroke={1.8}
-              aria-hidden="true"
-            />
-            <span id="search-active-query-text" className="min-w-0 flex-1 truncate">
-              {trimmedQuery}
+          {filterCountLabel && (
+            <span className="num" id="filter-count" style={{ color: 'var(--mist)' }}>
+              {filterCountLabel}
             </span>
-            <span
-              id="search-active-count"
-              className="shrink-0 text-xs font-normal text-gray-500 tabular-nums dark:text-gray-400"
+          )}
+          {showHiddenArchivedInBand && (
+            <button
+              type="button"
+              id="reveal-arch-btn"
+              style={{ color: 'var(--water)', textDecoration: 'underline', textUnderlineOffset: '4px' }}
+              onClick={handleRevealArchived}
             >
-              {activeCountLabel}
-            </span>
-          </Button>
-          <Button
-            ref={clearBtnRef}
-            id="search-clear"
-            type="button"
-            variant="ghost"
-            size="icon-xs"
-            disabled={!hasActiveQuery}
-            aria-label={controls.clearSearch}
-            className="mr-0.5 text-gray-500 hover:bg-transparent hover:opacity-70 focus-visible:outline-offset-0 pointer-coarse:size-11 dark:text-gray-400 dark:hover:bg-transparent"
-            onClick={(event) => {
-              clearQuery({
-                keepPanelOpen: false,
-                focusInput: false,
-                focusBrowseTrigger: event.detail === 0,
-              })
-            }}
-          >
-            <IconX className="size-3.5" stroke={1.8} aria-hidden="true" />
-          </Button>
+              {`${controls.formatHiddenArchivedResultsNotice(hiddenArchivedCount)} (${revealArchivedLabel})`}
+            </button>
+          )}
+          {!hasActiveFilter && panelView.hasIndexError && (
+            <span style={{ color: 'var(--mist)' }}>{controls.searchIndexLoadFailed}</span>
+          )}
+          {!hasActiveFilter && !panelView.hasIndexError && isListHydrationFailed && (
+            <span style={{ color: 'var(--mist)' }}>{controls.listHydrationFailed}</span>
+          )}
+        </div>
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.75rem' }}>
+          {panelView.hasIndexError && (
+            <button
+              type="button"
+              style={{ color: 'var(--water)', minBlockSize: '36px' }}
+              onClick={() => requestSearchIndex({ retry: true })}
+            >
+              {controls.retrySearchIndex}
+            </button>
+          )}
+          {isListHydrationFailed && (
+            <button
+              type="button"
+              style={{ color: 'var(--water)', minBlockSize: '36px' }}
+              onClick={retryListHydration}
+            >
+              {controls.retrySearchIndex}
+            </button>
+          )}
+          {hasActiveFilter && (
+            <button
+              type="button"
+              id="clear-q-btn"
+              style={{ color: 'var(--mist)', minBlockSize: '36px' }}
+              onClick={handleClearExternal}
+            >
+              {clearLabel}
+            </button>
+          )}
         </div>
       </div>
 
-      {isListHydrationFailed && hasActiveQuery && (
-        <div
-          data-search-list-hydration-error="true"
-          role="status"
-          className="mt-2 flex items-center justify-between gap-3 rounded-lg border border-gray-200/80 bg-gray-100/60 px-3 py-2 text-xs text-gray-600 dark:border-gray-800 dark:bg-white/5 dark:text-gray-300"
-        >
-          <span>{controls.listHydrationFailed}</span>
-          <Button
-            type="button"
-            variant="unstyled"
-            size="none"
-            data-search-list-hydration-retry="true"
-            data-link-style="true"
-            onClick={retryListHydration}
-            className={cn(
-              'shrink-0 font-medium text-gray-800 hover:opacity-70 dark:text-gray-100',
-              FOCUS_OUTLINE_CLASS,
-            )}
-          >
-            {controls.retrySearchIndex}
-          </Button>
-        </div>
-      )}
+      <p ref={liveRef} id="search-live-region" className="sr-only" role="status" aria-live="polite" />
 
-      {/* Unified Search + Tags Spotlight (>= 48rem) & full-screen frosted mobile sheet (< 48rem) */}
       <SearchSpotlightDialog
-        dialogOpen={dialogOpen}
-        isClosing={isClosing}
-        controls={controls}
-        backdropRef={backdropRef}
-        popupRef={popupRef}
+        dialogRef={dialogRef}
         inputRef={inputRef}
-        comboboxItems={comboboxItems}
+        dialogHeading={dialogMode === 'index'
+          ? indexHeading
+          : findHeading}
+        closeLabel={closeLabel}
+        clearLabel={clearLabel}
+        popularLabel={popularLabel}
+        charactersLabel={charactersLabel}
+        artistsLabel={artistsLabel}
+        syntaxTitle={syntaxTitle}
+        syntaxExamples={syntaxExamples}
+        revealArchivedLabel={revealArchivedLabel}
+        controls={controls}
         inputText={inputText}
+        liveMatchHint={liveMatchHint}
         panelView={panelView}
-        showPanelCount={showPanelCount}
-        panelCountLabel={panelCountLabel}
         isListHydrationFailed={isListHydrationFailed}
-        hasBrowseSections={hasBrowseSections}
-        activeBrowseSections={activeBrowseSections}
-        activeBrowseCharactersLabel={activeBrowseCharactersLabel}
-        activeBrowseArtists={activeBrowseArtists}
-        footerHintText={footerHintText}
-        resolveInitialFocus={() => (
-          pendingFocusActionRef.current === 'none'
-            ? false
-            : inputRef.current
-        )}
-        resolveFinalFocus={() => {
-          if (!pendingRestoreFocusRef.current)
-            return false
-          const opener = lastOpenerRef.current
-          if (isFocusableVisible(opener))
-            return opener
-          const fallback = normalizeQuery(queryRef.current)
-            ? activeEditRef.current
-            : browseTriggerRef.current
-          return isFocusableVisible(fallback)
-            ? fallback
-            : false
-        }}
-        onDialogOpenChange={handleDialogOpenChange}
-        onDialogOpenChangeComplete={handleDialogOpenChangeComplete}
+        popularKeywords={popularKeywords}
+        characterItems={resolvedCharacterItems}
+        artistItems={resolvedArtistItems}
+        onRequestClose={closeDialog}
+        onFormSubmit={handleFormSubmit}
         onInputChange={handleInputChange}
-        onComboboxSelect={handleComboboxSelect}
-        onHighlightOption={(option) => {
-          highlightedOptionRef.current = option
-        }}
         onPrepareSearchInteraction={prepareSearchInteraction}
         onCompositionStart={handleCompositionStart}
         onCompositionEnd={handleCompositionEnd}
         onInputKeyDown={handleInputKeyDown}
-        onClearInPanel={() => clearQuery({ keepPanelOpen: true, focusInput: true })}
+        onClearInPanel={handleClearInPanel}
+        onPickTerm={handlePickTerm}
+        onRevealArchived={handleRevealArchived}
         onRetryListHydration={retryListHydration}
         onRetrySearchIndex={() => requestSearchIndex({ retry: true })}
         onRetryFuseHydration={retryFuseHydration}
-        onBrowseChipClick={handleBrowseChipClick}
       />
-
-      {/* Live region for screen reader announcements */}
-      <p ref={liveRef} id="search-live-region" aria-live="polite" className="sr-only" />
-    </section>
+    </>
   )
 }

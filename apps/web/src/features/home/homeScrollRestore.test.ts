@@ -22,6 +22,7 @@ describe('mountHomeScrollRestore', () => {
   beforeEach(() => {
     document.body.innerHTML = ''
     document.documentElement.removeAttribute('data-home-scroll-prepainted')
+    delete document.documentElement.dataset.homeCvBypass
     sessionStorage.clear()
     homeUiStore.reset()
     resetHashAnchorState()
@@ -380,10 +381,12 @@ describe('mountHomeScrollRestore', () => {
     window.dispatchEvent(new CustomEvent('home:commission-list-committed'))
     expect(restoreScrollPosition).not.toHaveBeenCalled()
 
-    // Once archived container is unhidden and committed, anchor offset (0 + 940 - 40 = 900) applies.
+    // Once archived container is unhidden and committed, anchor offset (0 + 940 - 40 = 900) applies
+    // and content-visibility is bypassed so freshly mounted plates measure at true rendered height.
     document.querySelector('[data-archived-sections-container]')!.classList.remove('hidden')
     document.querySelector<HTMLElement>('[data-commission-view-panel]')!.dataset.archivedVisibility = 'visible'
     window.dispatchEvent(new CustomEvent('home:commission-list-committed'))
+    expect(document.documentElement.dataset.homeCvBypass).toBe('true')
     expect(restoreScrollPosition).toHaveBeenCalledWith(window, { x: 0, y: 900 })
     cancel()
   })

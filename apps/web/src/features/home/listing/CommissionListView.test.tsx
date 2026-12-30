@@ -32,7 +32,7 @@ import {
   mountCommissionListHydration,
   retryCommissionListHydration,
 } from './mountCommissionListHydration'
-import { renderCommissionListServer } from './renderCommissionListServer'
+import { renderCommissionListServer, renderOpeningLeadPlateServer } from './renderCommissionListServer'
 
 const CATALOG_VERSION = 'v1-abc12345'
 
@@ -413,18 +413,34 @@ describe('commissionListView SSR & zero-mismatch hydration', () => {
         .toBe(messages.listing.sourceImageNotFound)
       expect(container.querySelector('[data-archived-sections-container="true"]')?.classList.contains('hidden'))
         .toBe(true)
-      expect(container.querySelector('[data-archived-divider="true"]')?.classList.contains('hidden'))
-        .toBe(true)
-      expect(container.querySelector('[data-archived-sections-placeholder="true"]')?.classList.contains('hidden'))
+      expect(container.querySelector<HTMLDetailsElement>('#archived-sec[data-archived-details="true"]')?.open)
+        .toBe(false)
+      expect(container.querySelector('#archived-sec[data-archived-details="true"]')?.classList.contains('hidden'))
         .toBe(false)
       expect(container.querySelector('#alice-20250501')?.classList.contains('sr-only')).toBe(true)
       expect(container.querySelector('#alice-20250501')?.getAttribute('aria-hidden')).toBe('true')
+      // Afterlight wall labels expose ALL links directly with `>` (never `↗`), zero middle dots, and zero `18+` badges on veils.
+      const aliceLinks = [
+        ...container.querySelectorAll('#alice-1111111 .label-link'),
+      ].map(el => el.textContent)
+      expect(aliceLinks).toEqual([
+        `${messages.listing.designLink} >`,
+        'Twitter >',
+      ])
+      expect(container.querySelector('.commission-frost-badge')).toBeNull()
+      expect(container.textContent).not.toMatch(/[·･]/)
     }
     else {
       expect(container.querySelector('#timeline-year-2025')).not.toBeNull()
       expect(container.querySelector('#title-timeline-year-2025')).not.toBeNull()
       // Undated entry excluded from timeline.
       expect(container.querySelector('#alice-3333333')).toBeNull()
+      // Timeline `.label-char` links route back to the localized Character view + `#<sectionId>`.
+      const expectedPrefix = locale === 'en'
+        ? '/'
+        : `/${locale}/`
+      expect(container.querySelector('#alice-1111111 .label-char')?.getAttribute('href'))
+        .toBe(`${expectedPrefix}#alice`)
     }
 
     // Verify ImageCopyrightNotice `data-commission-alt` contract.
@@ -682,8 +698,9 @@ describe('commissionListView SSR & zero-mismatch hydration', () => {
     expect(container.querySelector('#alice-2222222')?.classList.contains('hidden')).toBe(true)
     expect(container.querySelector('#upcoming')?.classList.contains('hidden')).toBe(true)
     expect(container.dataset.searchActive).toBe('true')
-    // Archived placeholder hides when search has 0 archived matches.
-    expect(container.querySelector('[data-archived-sections-placeholder="true"]')?.classList.contains('hidden')).toBe(true)
+    // Archived section and disclosure both hide when search has 0 archived matches (even if previously expanded).
+    expect(container.querySelector('#bob-archived')?.classList.contains('hidden')).toBe(true)
+    expect(container.querySelector('#archived-sec')?.classList.contains('hidden')).toBe(true)
 
     // Hidden hash target notice appears with clear button.
     const notice = container.querySelector('[data-hidden-hash-target-notice="true"]')
@@ -1080,16 +1097,13 @@ describe('commissionListView SSR & zero-mismatch hydration', () => {
     const catalog = createTestCatalog()
     const container = mountSsrContainer({ catalog, locale: 'en', viewMode: 'character' })
 
-    // Simulate pre-hydration DOM mutation on button #2 (already disabled + aria-pressed="true" + recorded icons/text).
+    // Simulate pre-hydration DOM mutation on button #2 (already disabled + aria-pressed="true" + recorded label).
     const btn2 = container.querySelector<HTMLButtonElement>(
       '[data-commission-interest-key="22222222-2222-4222-8222-222222222222"]',
     )!
     btn2.disabled = true
     btn2.setAttribute('aria-pressed', 'true')
-    btn2.removeAttribute('data-link-style')
     btn2.title = btn2.dataset.commissionInterestRecordedTitle ?? ''
-    btn2.querySelector('[data-commission-interest-icon="default"]')?.classList.add('hidden')
-    btn2.querySelector('[data-commission-interest-icon="recorded"]')?.classList.remove('hidden')
     const label2 = btn2.querySelector('[data-commission-interest-label]')
     if (label2)
       label2.textContent = btn2.dataset.commissionInterestRecordedLabel ?? ''
@@ -1585,5 +1599,170 @@ describe('commissionListView SSR & zero-mismatch hydration', () => {
     expect(container.getAttribute(COMMISSION_LIST_HYDRATED_ATTR)).toBeNull()
     expect(container.innerHTML).toBe(ssrHtml)
     expect(disposeFadeSpy).not.toHaveBeenCalled()
+  })
+
+  it('hydrates #opening-plate alongside #--------Commissions-------- with zero duplicate IDs, non-button serene plates, all links on wall labels, and toggles on search', async () => {
+    const catalog = createTestCatalog()
+    const leadId = catalog.projection.imagePriority.character.priorityPublicId!
+
+    const openingEl = document.createElement('div')
+    openingEl.id = 'opening-plate'
+    openingEl.dataset.openingLeadPublicId = leadId
+    openingEl.innerHTML = renderOpeningLeadPlateServer({
+      catalog,
+      locale: 'en',
+      viewMode: 'character',
+    })
+    document.body.appendChild(openingEl)
+
+    const container = document.createElement('div')
+    container.id = COMMISSION_LIST_ROOT_ID
+    container.dataset.catalogVersion = catalog.catalogVersion
+    container.dataset.catalogSchemaVersion = String(catalog.schemaVersion)
+    container.dataset.initialLocale = 'en'
+    container.dataset.initialViewMode = 'character'
+    container.dataset.openingLeadPublicId = leadId
+    container.innerHTML = renderCommissionListServer({
+      catalog,
+      locale: 'en',
+      viewMode: 'character',
+      excludeLeadPublicId: leadId,
+    })
+    document.body.appendChild(container)
+
+    // Lead plate lives exclusively in #opening-plate on SSR (zero duplicate IDs across document, non-button surface).
+    expect(openingEl.querySelector('#alice-1111111')).not.toBeNull()
+    expect(container.querySelector('#alice-1111111')).toBeNull()
+    expect(document.querySelector('[data-open-detail]')).toBeNull()
+    expect(document.querySelector('#detail-dialog')).toBeNull()
+    expect(openingEl.querySelector('#alice-1111111 .label-char')?.getAttribute('href')).toBe('#alice')
+    expect(openingEl.querySelector('#alice-1111111 img')?.getAttribute('fetchpriority')).toBe('high')
+    expect(container.querySelector('#alice-2222222')?.getAttribute('data-side')).toBe('right')
+
+    const leadWallLinks = [
+      ...openingEl.querySelectorAll('#alice-1111111 .label-link'),
+    ].map(el => el.textContent)
+    expect(leadWallLinks).toEqual(['Design >', 'Twitter >'])
+
+    const allIds = [
+      ...document.querySelectorAll('[id]'),
+    ].map(el => el.id)
+    expect(new Set(allIds).size).toBe(allIds.length)
+
+    const store = createHomeUiStore()
+    const onRecoverableError = vi.fn()
+    const handle = await hydrateInAct({
+      container,
+      openingPlateContainer: openingEl,
+      store,
+      fetchImpl: createCatalogFetchMock(catalog),
+      onRecoverableError,
+    })
+
+    expect(handle.hydrated).toBe(true)
+    expect(onRecoverableError).not.toHaveBeenCalled()
+    expect(consoleErrorSpy).not.toHaveBeenCalled()
+    expect(consoleWarnSpy).not.toHaveBeenCalled()
+
+    // Unlock AgeGate promotes all wall-label links (Design > + Twitter >) reactively.
+    await act(async () => {
+      store.setAgeGateOpen(false)
+    })
+    const promotedHrefs = [
+      ...openingEl.querySelectorAll<HTMLAnchorElement>('#alice-1111111 .label-link'),
+    ].map(a => a.getAttribute('href'))
+    expect(promotedHrefs).toEqual([
+      'https://example.com/design-1',
+      'https://x.com/artist1/status/1',
+    ])
+
+    // Active search hides #opening-plate and reveals the lead work inside its room with zero duplicate IDs.
+    await act(async () => {
+      store.patch({
+        searchQuery: 'spring',
+        hasActiveSearch: true,
+        matchedPublicIds: new Set([leadId]),
+        visibleSectionIds: new Set(['alice']),
+        hiddenArchivedMatchedCount: 0,
+      } as Partial<HomeUiState>)
+    })
+    expect(openingEl.querySelector('#alice-1111111')).toBeNull()
+    expect(container.querySelector('#alice-1111111')).not.toBeNull()
+    expect(container.querySelector('#alice-1111111')?.classList.contains('hidden')).toBe(false)
+
+    // Clearing search restores the lead plate back into #opening-plate.
+    await act(async () => {
+      store.patch({
+        searchQuery: '',
+        hasActiveSearch: false,
+        matchedPublicIds: null,
+        visibleSectionIds: null,
+        hiddenArchivedMatchedCount: 0,
+      } as Partial<HomeUiState>)
+    })
+    expect(openingEl.querySelector('#alice-1111111')).not.toBeNull()
+    expect(container.querySelector('#alice-1111111')).toBeNull()
+
+    await act(async () => {
+      handle.dispose()
+    })
+  })
+
+  it('respects pre-boot archived close intent even on an archived #hash and preserves manual collapse', async () => {
+    const catalog = createTestCatalog()
+    const container = mountSsrContainer({ catalog, locale: 'en', viewMode: 'character' })
+    const store = createHomeUiStore()
+
+    // Arrive on an archived hash, simulate pre-boot open then close before hydration commits.
+    window.history.replaceState(null, '', '/#bob-archived-4444444')
+    container.dataset.archivedPendingExpand = 'true'
+    document.documentElement.dataset.archivedPendingIntent = 'closed'
+
+    const handle = await hydrateInAct({
+      container,
+      store,
+      fetchImpl: createCatalogFetchMock(catalog),
+    })
+
+    expect(handle.hydrated).toBe(true)
+    expect(store.getSnapshot().archivedVisible).toBe(false)
+    expect(container.querySelector<HTMLDetailsElement>('#archived-sec')?.open).toBe(false)
+    expect(document.documentElement.dataset.archivedPendingIntent).toBeUndefined()
+
+    await act(async () => {
+      handle.dispose()
+    })
+  })
+
+  it('ignores the synthetic native toggle event queued when resetting pre-hydration <details open> before hydrateRoot', async () => {
+    const catalog = createTestCatalog()
+    const container = mountSsrContainer({ catalog, locale: 'en', viewMode: 'character' })
+    const store = createHomeUiStore()
+
+    // Simulate a pre-hydration click that toggled native `<details id="archived-sec">` open before React hydrated.
+    const details = container.querySelector<HTMLDetailsElement>('#archived-sec')!
+    details.open = true
+
+    const handle = await hydrateInAct({
+      container,
+      store,
+      fetchImpl: createCatalogFetchMock(catalog),
+    })
+
+    // Simulate the asynchronous native `toggle` event queued by `archivedDetails.open = false`.
+    await act(async () => {
+      details.dispatchEvent(new Event('toggle'))
+      await Promise.resolve()
+    })
+
+    expect(handle.hydrated).toBe(true)
+    expect(store.getSnapshot().archivedVisible).toBe(true)
+    expect(details.open).toBe(true)
+    expect(details.dataset.resettingPreHydration).toBeUndefined()
+    expect(container.querySelector('#bob-archived-4444444')).not.toBeNull()
+
+    await act(async () => {
+      handle.dispose()
+    })
   })
 })

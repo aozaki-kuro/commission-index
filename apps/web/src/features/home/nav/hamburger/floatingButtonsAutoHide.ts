@@ -1,157 +1,97 @@
-import { HAMBURGER_MENU_MOUNTED_CHANGE_EVENT, HAMBURGER_MENU_OPEN_CHANGE_EVENT } from '@features/home/events'
 import { AGE_GATE_STATE_EVENT } from '@features/home/warning/ageGate'
 
-const HAMBURGER_SELECTOR = '[data-mobile-hamburger="true"]'
-const SEARCH_BROWSE_TRIGGER_SELECTOR = '#search-browse-trigger'
-const SEARCH_SECTION_SELECTOR = '#commission-search'
-const HIDDEN_ATTRIBUTE = 'data-floating-hidden'
-const SEARCH_VISIBLE_ATTRIBUTE = 'data-floating-search-visible'
+const CORNER_LEFT_SELECTOR = '.corner-left'
+const CORNER_RIGHT_SELECTOR = '.corner-right'
+const SCROLLED_CLASS = 'is-scrolled'
+const SCROLL_HIDDEN_CLASS = 'is-scroll-hidden'
 const DESKTOP_MEDIA_QUERY = '(min-width: 64rem)'
 
-// Cumulative travel in one direction before the state flips; absorbs touch jitter.
-const DIRECTION_THRESHOLD_PX = 8
-const ALWAYS_SHOWN_TOP_PX = 16
-const BOTTOM_TOLERANCE_PX = 1
+// Pure bare text at scroll-top (`<= 12px`), frosted paper wash past `12px`, hide on downward
+// scroll past `72px` with a `6px` jitter deadzone, restore immediately on upward scroll.
+const SCROLLED_WASH_THRESHOLD_PX = 12
+const HIDE_START_SCROLL_Y_PX = 72
+const DIRECTION_DEADZONE_PX = 6
 
-// Prevent duplicate listener attachment when both the hydrated mobile island and deferred mounts invoke this helper.
-const mountedRoots = new WeakSet<HTMLElement>()
+const mountedDocs = new WeakSet<Document>()
 
 interface MountFloatingButtonsAutoHideOptions {
   win?: Window
   doc?: Document
-  onSearchVisibleChange?: (visible: boolean) => void
 }
 
+/**
+ * Passive scroll-state controller for Afterlight mobile corner triggers (`Index` top-left,
+ * `Find` + `◐` top-right):
+ * - At scroll-top (`y <= 12px`): transparent bare text (`is-scrolled` off).
+ * - Scrolled (`y > 12px`): subtle frosted paper wash (`is-scrolled` on, `border-radius: 0`).
+ * - Downward scroll past `72px`: hides cleanly (`is-scroll-hidden` on; CSS `:not(:focus-within)` keeps keyboard focus visible).
+ * - Upward scroll, `y <= 72px`, desktop breakpoint, or AgeGate close: restores immediately.
+ */
 export function mountFloatingButtonsAutoHide({
   win = window,
-  doc = document,
-  onSearchVisibleChange,
-}: MountFloatingButtonsAutoHideOptions = {}) {
-  const hamburger = doc.querySelector<HTMLElement>(HAMBURGER_SELECTOR)
-  const primaryAnchor = doc.querySelector<HTMLElement>(SEARCH_BROWSE_TRIGGER_SELECTOR)
-  const fallbackAnchor = doc.querySelector<HTMLElement>(SEARCH_SECTION_SELECTOR)
-  const topControlAnchor = primaryAnchor ?? fallbackAnchor
-  if (!hamburger || mountedRoots.has(hamburger))
+  doc = win.document,
+}: MountFloatingButtonsAutoHideOptions = {}): () => void {
+  const cornerLeft = doc.querySelector<HTMLElement>(CORNER_LEFT_SELECTOR)
+  const cornerRight = doc.querySelector<HTMLElement>(CORNER_RIGHT_SELECTOR)
+  const corners = [cornerLeft, cornerRight].filter((el): el is HTMLElement => el !== null)
+  if (corners.length === 0 || mountedDocs.has(doc))
     return () => {}
 
-  mountedRoots.add(hamburger)
+  mountedDocs.add(doc)
 
   const desktopMedia = typeof win.matchMedia === 'function'
     ? win.matchMedia(DESKTOP_MEDIA_QUERY)
     : null
   const isDesktop = () => desktopMedia?.matches ?? false
 
-  let lastY = win.scrollY
-  let travel = 0
-  let rafId: number | null = null
-  let observer: IntersectionObserver | null = null
+  const clampY = () => {
+    const maxY = Math.max(0, doc.documentElement.scrollHeight - win.innerHeight)
+    const rawY = Number.isFinite(win.scrollY)
+      ? win.scrollY
+      : 0
+    return Math.max(0, Math.min(rawY, maxY))
+  }
+
+  let lastY = clampY()
   let active = false
 
-  const isHamburgerActive = () =>
-    hamburger.dataset.mobileHamburgerMounted === 'true'
-    || hamburger.dataset.mobileHamburgerOpen === 'true'
-
-  const isHamburgerOpen = () =>
-    hamburger.dataset.mobileHamburgerOpen === 'true'
-
-  const hasRootKeyboardFocus = (focusTarget: EventTarget | null = doc.activeElement) => {
-    if (!(focusTarget instanceof Element))
-      return false
-    return hamburger.contains(focusTarget) && focusTarget.matches(':focus-visible')
-  }
-
-  // Keep the floating capsule hidden until the top search/tags row has scrolled past the top edge of the viewport;
-  // checking bottom > 0 also prevents a flash on short phones where the tag row starts just below the initial fold.
-  // When an active search swaps out #search-browse-trigger for #search-active-bar, fall back to #commission-search.
-  const isTopControlNotScrolledPast = () => {
-    if (primaryAnchor) {
-      const rect = primaryAnchor.getBoundingClientRect()
-      if (rect.height > 0)
-        return rect.bottom > 0
+  const setScrolled = (scrolled: boolean) => {
+    for (const el of corners) {
+      el.classList.toggle(SCROLLED_CLASS, scrolled)
     }
-    if (!fallbackAnchor)
-      return false
-    const rect = fallbackAnchor.getBoundingClientRect()
-    return rect.height > 0 && rect.bottom > 0
-  }
-
-  const syncSearchVisible = (focusTarget: EventTarget | null = doc.activeElement) => {
-    const topVisible = isTopControlNotScrolledPast()
-    const nextSearchVisible = topVisible && !isHamburgerOpen() && !hasRootKeyboardFocus(focusTarget)
-    hamburger.toggleAttribute(SEARCH_VISIBLE_ATTRIBUTE, nextSearchVisible)
-    onSearchVisibleChange?.(nextSearchVisible)
   }
 
   const setHidden = (hidden: boolean) => {
-    hamburger.toggleAttribute(HIDDEN_ATTRIBUTE, hidden)
+    for (const el of corners) {
+      el.classList.toggle(SCROLL_HIDDEN_CLASS, hidden)
+    }
   }
 
   const showNow = () => {
-    travel = 0
+    lastY = clampY()
+    setScrolled(lastY > SCROLLED_WASH_THRESHOLD_PX)
     setHidden(false)
-    syncSearchVisible()
-  }
-
-  const onRootFocusOut = (event: FocusEvent) => {
-    syncSearchVisible(event.relatedTarget)
-  }
-
-  // Hiding must never strand a keyboard user or cover an open surface.
-  const isPinnedVisible = () => {
-    if (isHamburgerActive())
-      return true
-    const activeEl = doc.activeElement
-    // Pointer taps also focus buttons/summaries (Chrome) and scrolling never blurs them, so only
-    // keyboard-originated focus may pin; otherwise one toggle tap would disable auto-hide for good.
-    if (activeEl && hamburger.contains(activeEl) && activeEl.matches(':focus-visible'))
-      return true
-    return false
-  }
-
-  const update = () => {
-    rafId = null
-    if (!active)
-      return
-    syncSearchVisible()
-    const y = win.scrollY
-    const delta = y - lastY
-    lastY = y
-
-    const atBottom = y + win.innerHeight >= doc.documentElement.scrollHeight - BOTTOM_TOLERANCE_PX
-    if (y <= ALWAYS_SHOWN_TOP_PX || atBottom || isPinnedVisible() || doc.documentElement.dataset.ageGateOpen === 'true') {
-      showNow()
-      return
-    }
-
-    // A repeated scroll event at the same offset must not reset the running travel.
-    if (delta === 0)
-      return
-
-    // A direction reversal restarts the count so only sustained travel flips the state.
-    travel = Math.sign(delta) === Math.sign(travel)
-      ? travel + delta
-      : delta
-    if (travel >= DIRECTION_THRESHOLD_PX) {
-      travel = 0
-      setHidden(true)
-    }
-    else if (travel <= -DIRECTION_THRESHOLD_PX) {
-      showNow()
-    }
   }
 
   const onScroll = () => {
-    if (rafId !== null)
+    if (!active)
       return
-    rafId = win.requestAnimationFrame(update)
+    const y = clampY()
+    setScrolled(y > SCROLLED_WASH_THRESHOLD_PX)
+
+    if (y <= HIDE_START_SCROLL_Y_PX) {
+      setHidden(false)
+      lastY = y
+      return
+    }
+
+    if (Math.abs(y - lastY) < DIRECTION_DEADZONE_PX)
+      return
+
+    setHidden(y > lastY)
+    lastY = y
   }
 
-  const onResize = () => {
-    syncSearchVisible()
-  }
-
-  // When the bottom AgeGate dock finishes its 150ms exit mid-page, clear any stale
-  // `data-floating-hidden` accumulated from earlier downward scrolling so the capsule rises cleanly.
   const onAgeGateStateChange = (event: Event) => {
     const detail = (event as CustomEvent<{ open?: boolean } | undefined>).detail
     if (detail?.open === false) {
@@ -163,41 +103,19 @@ export function mountFloatingButtonsAutoHide({
     if (active)
       return
     active = true
-    lastY = win.scrollY
     showNow()
-    if (topControlAnchor && typeof IntersectionObserver === 'function') {
-      observer = new IntersectionObserver(() => {
-        syncSearchVisible()
-      })
-      observer.observe(topControlAnchor)
-      if (fallbackAnchor && fallbackAnchor !== topControlAnchor)
-        observer.observe(fallbackAnchor)
-    }
     win.addEventListener('scroll', onScroll, { passive: true })
-    win.addEventListener('resize', onResize, { passive: true })
-    win.addEventListener(HAMBURGER_MENU_MOUNTED_CHANGE_EVENT, showNow)
-    win.addEventListener(HAMBURGER_MENU_OPEN_CHANGE_EVENT, showNow)
     win.addEventListener(AGE_GATE_STATE_EVENT, onAgeGateStateChange)
-    hamburger.addEventListener('focusin', showNow)
-    hamburger.addEventListener('focusout', onRootFocusOut)
   }
 
   const detachMobile = () => {
     if (!active)
       return
     active = false
-    observer?.disconnect()
-    observer = null
     win.removeEventListener('scroll', onScroll)
-    win.removeEventListener('resize', onResize)
-    win.removeEventListener(HAMBURGER_MENU_MOUNTED_CHANGE_EVENT, showNow)
-    win.removeEventListener(HAMBURGER_MENU_OPEN_CHANGE_EVENT, showNow)
     win.removeEventListener(AGE_GATE_STATE_EVENT, onAgeGateStateChange)
-    hamburger.removeEventListener('focusin', showNow)
-    hamburger.removeEventListener('focusout', onRootFocusOut)
-    if (rafId !== null)
-      win.cancelAnimationFrame(rafId)
-    rafId = null
+    setScrolled(false)
+    setHidden(false)
   }
 
   const onDesktopMediaChange = (event: MediaQueryListEvent) => {
@@ -214,6 +132,6 @@ export function mountFloatingButtonsAutoHide({
   return () => {
     desktopMedia?.removeEventListener?.('change', onDesktopMediaChange)
     detachMobile()
-    mountedRoots.delete(hamburger)
+    mountedDocs.delete(doc)
   }
 }

@@ -1,15 +1,17 @@
 ---
 import type { CommissionViewMode } from '@features/home/commission/viewModeState'
 import type { SearchSuggestionAliasGroup } from '@features/home/search/commissionSearchIndex'
+import type { SearchIndexCountItem } from '@features/home/search/SearchSpotlightDialog'
 import type { KeywordBrowseGroup } from '@lib/home/keywordBrowseGroups'
 import { SearchSpotlightIsland } from '@features/home/search/SearchSpotlightIsland'
-import '@features/home/search/searchStrip.css'
 
 interface Props {
   locale?: string
   viewMode?: CommissionViewMode
   featuredKeywords?: string[]
   suggestionAliasGroups?: SearchSuggestionAliasGroup[]
+  characterIndexItems?: SearchIndexCountItem[]
+  artistIndexItems?: SearchIndexCountItem[]
   keywordBrowseCharactersLabel?: string
   keywordBrowseSections?: { kind?: 'active' | 'archived', label: string, groups: KeywordBrowseGroup[] }[]
   keywordBrowseArtists?: { label: string, creators: string[] }
@@ -20,10 +22,12 @@ const {
   viewMode = 'character',
   featuredKeywords = [],
   suggestionAliasGroups = [],
+  characterIndexItems,
+  artistIndexItems,
   keywordBrowseCharactersLabel,
   keywordBrowseSections = [],
   keywordBrowseArtists,
-} = Astro.props
+} = Astro.props as Props
 ---
 
 <SearchSpotlightIsland
@@ -32,51 +36,82 @@ const {
   viewMode={viewMode}
   featuredKeywords={featuredKeywords}
   suggestionAliasGroups={suggestionAliasGroups}
+  characterIndexItems={characterIndexItems}
+  artistIndexItems={artistIndexItems}
   keywordBrowseCharactersLabel={keywordBrowseCharactersLabel}
   keywordBrowseSections={keywordBrowseSections}
   keywordBrowseArtists={keywordBrowseArtists}
 />
 
-{/* Capture chip taps, trigger clicks, and Cmd/Ctrl+K or `/` before client:idle hydrates SearchSpotlightIsland so
-    early interactions replay seamlessly with zero eager React/Base UI preload in <head>. */}
+{/* Fallback pre-hydration capture when rendered standalone (HomePage.astro's early-<body>
+    window.__homePreBootQueue script handles streaming taps before this element parses). */}
 <script is:inline>
 (() => {
   const root = document.getElementById('commission-search')
   if (!root || root.dataset.searchHydrated === 'true')
     return
 
-  const keywordList = document.getElementById('search-keyword-list')
+  const win = window
   const htmlDataset = document.documentElement.dataset
   const queueOpen = (detail) => {
     if (root.dataset.searchHydrated === 'true')
       return
-    htmlDataset.searchPendingOpen = JSON.stringify(detail || {})
+    const next = detail || {}
+    win.__homePreBootQueue = win.__homePreBootQueue || {}
+    win.__homePreBootQueue.searchOpen = {
+      focusInput: Boolean(next.focusInput),
+      focusCursor: next.focusCursor,
+      toggle: Boolean(next.toggle),
+      triggerEl: next.triggerEl instanceof HTMLElement
+        ? next.triggerEl
+        : null,
+    }
+    htmlDataset.searchPendingOpen = JSON.stringify({
+      focusInput: Boolean(next.focusInput),
+      focusCursor: next.focusCursor,
+      toggle: Boolean(next.toggle),
+    })
   }
 
-  keywordList?.addEventListener('click', (event) => {
-    if (root.dataset.searchHydrated === 'true')
+  const onEarlyOpenEvent = (event) => {
+    if (root.dataset.searchHydrated === 'true') {
+      window.removeEventListener('commission:open-search-panel', onEarlyOpenEvent)
       return
-    const chip = event.target instanceof Element
-      ? event.target.closest('[data-keyword]')
-      : null
-    if (chip instanceof HTMLElement && chip.dataset.keyword)
-      htmlDataset.searchPendingKeyword = chip.dataset.keyword
-  })
+    }
+    event.preventDefault()
+    queueOpen(event.detail || {})
+  }
 
-  root.querySelector('#search-browse-trigger')?.addEventListener('click', () => {
-    queueOpen({ toggle: false })
-  })
+  window.addEventListener('commission:open-search-panel', onEarlyOpenEvent)
+  if (win.__homePreBootQueue)
+    return
 
   const onEarlyDocClick = (event) => {
     if (root.dataset.searchHydrated === 'true') {
       document.removeEventListener('click', onEarlyDocClick)
       return
     }
-    const trigger = event.target instanceof Element
-      ? event.target.closest('[data-mobile-keyword-trigger="true"]')
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
+      return
+    const target = event.target instanceof Element
+      ? event.target
       : null
-    if (trigger)
-      queueOpen({ toggle: false })
+    if (!target)
+      return
+    const indexBtn = target.closest('[data-open-index="true"]')
+    if (indexBtn instanceof HTMLElement) {
+      queueOpen({ focusInput: false, toggle: false, triggerEl: indexBtn })
+      return
+    }
+    const findBtn = target.closest('[data-open-find="true"]')
+    if (findBtn instanceof HTMLElement) {
+      queueOpen({
+        focusInput: true,
+        focusCursor: 'select',
+        toggle: false,
+        triggerEl: findBtn,
+      })
+    }
   }
 
   const onEarlyKeyDown = (event) => {
@@ -93,7 +128,12 @@ const {
       && event.key.toLowerCase() === 'k'
     if (isModK) {
       event.preventDefault()
-      queueOpen({ toggle: false })
+      queueOpen({
+        focusInput: true,
+        focusCursor: 'select',
+        toggle: false,
+        triggerEl: document.activeElement,
+      })
       return
     }
 
@@ -104,21 +144,16 @@ const {
     )
     if (event.key === '/' && !event.metaKey && !event.ctrlKey && !event.altKey && !isEditable) {
       event.preventDefault()
-      queueOpen({ toggle: false })
+      queueOpen({
+        focusInput: true,
+        focusCursor: 'select',
+        toggle: false,
+        triggerEl: document.activeElement,
+      })
     }
-  }
-
-  const onEarlyOpenEvent = (event) => {
-    if (root.dataset.searchHydrated === 'true') {
-      window.removeEventListener('commission:open-search-panel', onEarlyOpenEvent)
-      return
-    }
-    event.preventDefault()
-    queueOpen(event.detail || {})
   }
 
   document.addEventListener('click', onEarlyDocClick)
   document.addEventListener('keydown', onEarlyKeyDown)
-  window.addEventListener('commission:open-search-panel', onEarlyOpenEvent)
 })()
 </script>

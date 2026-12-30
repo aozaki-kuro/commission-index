@@ -5,12 +5,14 @@ type HomeLocale = (typeof WEB_LOCALES)[number]
 export interface HomeLocaleOption {
   locale: HomeLocale
   label: string
+  shortLabel?: string
   href: string
 }
 
 export interface HomeLocaleMessages {
   lang: string
   localeLabel: string
+  localeShortLabel: string
   localeSwitcherLabel: string
   meta: {
     title: string
@@ -18,6 +20,7 @@ export interface HomeLocaleMessages {
   }
   description: {
     heading: string
+    verticalSeal: string
     introductionTitle: string
     previewTextBeforeRss: string
     previewTextAfterRss: string
@@ -30,6 +33,7 @@ export interface HomeLocaleMessages {
     contactTextAfterEmail: string
   }
   update: {
+    recentUpdates: string
     noActiveUpdatesFound: string
     lastUpdate: string
     formatTotalCommissions: (count: number) => string
@@ -48,7 +52,10 @@ export interface HomeLocaleMessages {
     wantThisRecorded: string
     wantThisRecordedTitle: string
     anonymousCreator: string
+    copyrightNotice: string
+    emptySearch: string
     formatPartLabel: (partNumber: number) => string
+    formatWorkCount: (count: number) => string
   }
   warning: {
     title: string
@@ -62,6 +69,18 @@ export interface HomeLocaleMessages {
     confirmAge: string
   }
   controls: {
+    index: string
+    find: string
+    about: string
+    close: string
+    clear: string
+    toggleTheme: string
+    spineCharacters: string
+    spineChronology: string
+    spineAriaLabel: string
+    directoryAriaLabel: string
+    orderAriaLabel: string
+    openDirectoryAndSearch: string
     search: string
     browseKeywordsButton: string
     backToTop: string
@@ -83,10 +102,17 @@ export interface HomeLocaleMessages {
   }
 }
 
+export const HOME_LOCALE_SHORT_LABELS: Record<HomeLocale, string> = {
+  'en': 'EN',
+  'zh-tw': '繁',
+  'ja': '日',
+}
+
 const HOME_LOCALE_MESSAGES: Record<HomeLocale, HomeLocaleMessages> = {
   'en': {
     lang: 'en',
-    localeLabel: 'English',
+    localeLabel: 'EN',
+    localeShortLabel: 'EN',
     localeSwitcherLabel: 'Language',
     meta: {
       title: 'Commission Index',
@@ -94,6 +120,7 @@ const HOME_LOCALE_MESSAGES: Record<HomeLocale, HomeLocaleMessages> = {
     },
     description: {
       heading: 'Commission Index',
+      verticalSeal: '委託索引',
       introductionTitle: 'Introduction',
       previewTextBeforeRss:
         'Preview images are shown together with links to the original posts on platforms such as Twitter, Pixiv, or Fantia when available. Clicking the link will open the original post where the full image can be viewed. You may also subscribe to updates via ',
@@ -110,9 +137,12 @@ const HOME_LOCALE_MESSAGES: Record<HomeLocale, HomeLocaleMessages> = {
         '. Requests regarding the release or distribution of the illustrations will not receive a response.',
     },
     update: {
+      recentUpdates: 'Recent updates',
       noActiveUpdatesFound: 'No recent commissions',
-      lastUpdate: 'Last update:',
-      formatTotalCommissions: count => `Currently ${count} commissions`,
+      lastUpdate: 'Recent updates',
+      formatTotalCommissions: count => `${count} ${count === 1
+        ? 'commission'
+        : 'commissions'}`,
     },
     footer: {
       rightsLines: [
@@ -130,7 +160,12 @@ const HOME_LOCALE_MESSAGES: Record<HomeLocale, HomeLocaleMessages> = {
       wantThisRecorded: 'Recorded',
       wantThisRecordedTitle: 'Already recorded',
       anonymousCreator: 'Anon',
+      copyrightNotice: 'Preview only. Please do not repost; visit the artist’s original post.',
+      emptySearch: 'No works match this query.',
       formatPartLabel: partNumber => `Part ${partNumber}`,
+      formatWorkCount: count => `${count} ${count === 1
+        ? 'work'
+        : 'works'}`,
     },
     warning: {
       title: '[ Warning ]',
@@ -138,17 +173,29 @@ const HOME_LOCALE_MESSAGES: Record<HomeLocale, HomeLocaleMessages> = {
       contentLine1: 'You must be 18 or older to view this site.',
       contentLine2: 'If you are under 18, please leave now.',
       barAriaLabel: 'Age confirmation',
-      barMessage: 'Confirm your age to view the artwork.',
+      barMessage: '18+ artwork. Confirm your age to view.',
       noscriptMessage: 'Enable JavaScript to confirm your age and view the artwork.',
       lockedPreviewAlt: 'Age-restricted preview',
       confirmAge: 'I’m 18 or older',
     },
     controls: {
-      search: 'Search',
+      index: 'Index',
+      find: 'Find',
+      about: 'About',
+      close: 'Close',
+      clear: 'Clear',
+      toggleTheme: 'Toggle theme',
+      spineCharacters: 'Characters',
+      spineChronology: 'Chronology',
+      spineAriaLabel: 'Exhibition spine',
+      directoryAriaLabel: 'Exhibition directory',
+      orderAriaLabel: 'Order',
+      openDirectoryAndSearch: 'Open directory and search',
+      search: 'Find',
       browseKeywordsButton: 'Browse keywords',
       backToTop: 'Back to top',
-      byCharacter: 'By Character',
-      byDate: 'By Date',
+      byCharacter: 'By character',
+      byDate: 'By date',
       closeNavigationMenu: 'Close navigation menu',
       openNavigationMenu: 'Open navigation menu',
       loadArchivedCharacters: 'Show archived',
@@ -158,11 +205,11 @@ const HOME_LOCALE_MESSAGES: Record<HomeLocale, HomeLocaleMessages> = {
       archivedCharacters: 'Archived',
       browseCharacters: 'Characters',
       browseArtists: 'Artists',
-      timelineTitle: 'Timeline',
+      timelineTitle: 'Chronology',
       noActiveCharacters: 'No active characters.',
       noArchivedCharacters: 'No archived characters.',
       formatCollapsedArchivedSummary: (characterCount, commissionCount) =>
-        `${characterCount} Archived Character${characterCount === 1
+        `${characterCount} archived character${characterCount === 1
           ? ''
           : 's'} / ${commissionCount} commission${commissionCount === 1
           ? ''
@@ -172,13 +219,16 @@ const HOME_LOCALE_MESSAGES: Record<HomeLocale, HomeLocaleMessages> = {
   'zh-tw': {
     lang: 'zh-Hant-TW',
     localeLabel: '繁體中文',
+    localeShortLabel: '繁',
     localeSwitcherLabel: '語言',
     meta: {
       title: '委託索引',
       description: '委託繪製的 NSFW 插畫收藏／請勿轉載',
     },
     description: {
-      heading: '委託索引',
+      // Avoid duplicating `委託索引` beside the vertical seal on the right.
+      heading: 'Commission Index',
+      verticalSeal: '委託索引',
       introductionTitle: '介紹',
       previewTextBeforeRss:
         '預覽圖片會與其原始發布平台的連結一同顯示，例如 Twitter、Pixiv 或 Fantia（若有）。點擊連結即可前往原始貼文查看完整圖片。網站更新亦可透過 ',
@@ -193,9 +243,10 @@ const HOME_LOCALE_MESSAGES: Record<HomeLocale, HomeLocaleMessages> = {
       contactTextAfterEmail: '與我聯繫。關於插畫公開或再分發的相關請求恕不回應。',
     },
     update: {
+      recentUpdates: '近期更新',
       noActiveUpdatesFound: '近期沒有新的委託',
-      lastUpdate: '最近更新：',
-      formatTotalCommissions: count => `目前共 ${count} 筆委託`,
+      lastUpdate: '近期更新',
+      formatTotalCommissions: count => `共 ${count} 筆委託`,
     },
     footer: {
       rightsLines: [
@@ -213,7 +264,10 @@ const HOME_LOCALE_MESSAGES: Record<HomeLocale, HomeLocaleMessages> = {
       wantThisRecorded: '已記錄',
       wantThisRecordedTitle: '已記錄過',
       anonymousCreator: '匿名',
+      copyrightNotice: '僅供預覽，請勿轉載；請前往繪師原始貼文支持。',
+      emptySearch: '找不到符合條件的作品。',
       formatPartLabel: partNumber => `第 ${partNumber} 部分`,
+      formatWorkCount: count => `${count} 筆結果`,
     },
     warning: {
       title: '[ 警告 ]',
@@ -221,12 +275,24 @@ const HOME_LOCALE_MESSAGES: Record<HomeLocale, HomeLocaleMessages> = {
       contentLine1: '你必須年滿 18 歲才能瀏覽內容。',
       contentLine2: '若未滿 18 歲，請立即離開。',
       barAriaLabel: '年齡確認',
-      barMessage: '請確認年齡以瀏覽作品。',
+      barMessage: '含 18+ 插畫，請確認已滿 18 歲後瀏覽。',
       noscriptMessage: '請啟用 JavaScript 以確認年齡並顯示作品預覽。',
       lockedPreviewAlt: '年齡限制預覽',
       confirmAge: '我已滿 18 歲',
     },
     controls: {
+      index: '目錄',
+      find: '搜尋',
+      about: '關於',
+      close: '關閉',
+      clear: '清除',
+      toggleTheme: '切換主題',
+      spineCharacters: '人物目錄',
+      spineChronology: '年表',
+      spineAriaLabel: '展覽書脊導覽',
+      directoryAriaLabel: '展覽目錄',
+      orderAriaLabel: '排序方式',
+      openDirectoryAndSearch: '開啟目錄與搜尋',
       search: '搜尋',
       browseKeywordsButton: '瀏覽關鍵字',
       backToTop: '回到頂部',
@@ -234,14 +300,14 @@ const HOME_LOCALE_MESSAGES: Record<HomeLocale, HomeLocaleMessages> = {
       byDate: '依日期',
       closeNavigationMenu: '關閉導覽選單',
       openNavigationMenu: '開啟導覽選單',
-      loadArchivedCharacters: '顯示停更角色',
+      loadArchivedCharacters: '展開停更角色',
       archivedCharactersCollapsedTitle: '停更角色預設會先收起',
       archivedCharactersCollapsedHint: '想查看較舊的委託時，再展開即可。',
       activeCharacters: '活躍角色',
       archivedCharacters: '停更角色',
       browseCharacters: '角色',
       browseArtists: '繪師',
-      timelineTitle: '時間軸',
+      timelineTitle: '年表',
       noActiveCharacters: '目前沒有活躍角色。',
       noArchivedCharacters: '目前沒有停更角色。',
       formatCollapsedArchivedSummary: (characterCount, commissionCount) =>
@@ -251,6 +317,7 @@ const HOME_LOCALE_MESSAGES: Record<HomeLocale, HomeLocaleMessages> = {
   'ja': {
     lang: 'ja',
     localeLabel: '日本語',
+    localeShortLabel: '日',
     localeSwitcherLabel: '言語',
     meta: {
       title: 'コミッション一覧',
@@ -258,9 +325,10 @@ const HOME_LOCALE_MESSAGES: Record<HomeLocale, HomeLocaleMessages> = {
     },
     description: {
       heading: 'コミッション一覧',
+      verticalSeal: '委託索引',
       introductionTitle: '紹介',
       previewTextBeforeRss:
-        'プレビュー画像には、可能な場合、Twitter・Pixiv・Fantia など各プラットフォームの元投稿へのリンクが併せて表示されています。リンクをクリックすると、元の投稿でフルサイズの画像を閲覧できます。更新情報は ',
+        'プレビュー画像には、可能な場合、Twitter、Pixiv、Fantia など各プラットフォームの元投稿へのリンクが併せて表示されています。リンクをクリックすると、元の投稿でフルサイズの画像を閲覧できます。更新情報は ',
       previewTextAfterRss: ' から購読することも可能です。',
       rssLinkLabel: 'RSS',
       supportIllustratorsText:
@@ -273,9 +341,10 @@ const HOME_LOCALE_MESSAGES: Record<HomeLocale, HomeLocaleMessages> = {
         'からお気軽にご連絡ください。なお、イラストの公開や配布に関するご要望には対応いたしかねます。',
     },
     update: {
+      recentUpdates: '最近の更新',
       noActiveUpdatesFound: '最近のコミッションはありません',
-      lastUpdate: '最終更新：',
-      formatTotalCommissions: count => `現在 ${count} 件のコミッション`,
+      lastUpdate: '最近の更新',
+      formatTotalCommissions: count => `全 ${count} 件`,
     },
     footer: {
       rightsLines: [
@@ -293,7 +362,10 @@ const HOME_LOCALE_MESSAGES: Record<HomeLocale, HomeLocaleMessages> = {
       wantThisRecorded: '記録済み',
       wantThisRecordedTitle: '記録済みです',
       anonymousCreator: '匿名',
+      copyrightNotice: '無断転載禁止。フルサイズは作者の元投稿をご覧ください。',
+      emptySearch: '一致する作品がありません。',
       formatPartLabel: partNumber => `パート ${partNumber}`,
+      formatWorkCount: count => `${count} 件`,
     },
     warning: {
       title: '[ 警告 ]',
@@ -301,27 +373,39 @@ const HOME_LOCALE_MESSAGES: Record<HomeLocale, HomeLocaleMessages> = {
       contentLine1: '閲覧には 18 歳以上である必要があります。',
       contentLine2: '18 歳未満の方は今すぐ退出してください。',
       barAriaLabel: '年齢確認',
-      barMessage: '作品を閲覧するには年齢確認が必要です。',
+      barMessage: '18歳未満閲覧禁止。年齢確認後に表示されます。',
       noscriptMessage: '年齢確認を行い作品を表示するには JavaScript を有効にしてください。',
       lockedPreviewAlt: '年齢制限プレビュー',
       confirmAge: '18歳以上です',
     },
     controls: {
-      search: '検索',
+      index: '目録',
+      find: '探す',
+      about: '案内',
+      close: '閉じる',
+      clear: 'クリア',
+      toggleTheme: 'テーマを切り替え',
+      spineCharacters: '人物目録',
+      spineChronology: '年表',
+      spineAriaLabel: '展示背表紙ナビゲーション',
+      directoryAriaLabel: '展示目録',
+      orderAriaLabel: '並び順',
+      openDirectoryAndSearch: '目録と検索を開く',
+      search: '探す',
       browseKeywordsButton: 'キーワード一覧',
       backToTop: '先頭へ戻る',
-      byCharacter: 'キャラクター別',
-      byDate: '日付別',
+      byCharacter: 'キャラ別',
+      byDate: '日付順',
       closeNavigationMenu: 'ナビゲーションメニューを閉じる',
       openNavigationMenu: 'ナビゲーションメニューを開く',
       loadArchivedCharacters: '停止中を表示',
       archivedCharactersCollapsedTitle: '停止中のキャラクターは初期状態で折りたたみ表示です',
       archivedCharactersCollapsedHint: '過去のコミッションを見たいときだけ展開できます。',
-      activeCharacters: '活動中キャラクター',
-      archivedCharacters: '停止中キャラクター',
+      activeCharacters: '公開中',
+      archivedCharacters: '停止中',
       browseCharacters: 'キャラクター',
-      browseArtists: '絵師',
-      timelineTitle: 'タイムライン',
+      browseArtists: '作者',
+      timelineTitle: '年表',
       noActiveCharacters: '活動中のキャラクターはありません。',
       noArchivedCharacters: '停止中のキャラクターはありません。',
       formatCollapsedArchivedSummary: (characterCount, commissionCount) =>
@@ -348,4 +432,5 @@ export function getHomePageTitle(
 export const HOME_LOCALE_SWITCH_ITEMS = WEB_LOCALES.map(locale => ({
   locale,
   label: HOME_LOCALE_MESSAGES[locale].localeLabel,
+  shortLabel: HOME_LOCALE_MESSAGES[locale].localeShortLabel,
 }))

@@ -119,14 +119,13 @@ describe('apps/web/src/styles/globals.css Tailwind @source scope', () => {
     const globalsUiSources = extractUiSources(globalsCss)
     const lazyUiSources = extractUiSources(lazyUiCss)
 
-    // Closed-modal primitives stay in lazyUi.css so they never inflate SSR <head>.
+    // Closed-modal primitives must never enter SSR <head> globals.css.
     for (const lazyOnly of [
       '../../../../packages/ui/src/components/combobox.tsx',
       '../../../../packages/ui/src/components/dialog.tsx',
       '../../../../packages/ui/src/components/toggle.tsx',
     ]) {
       expect(globalsUiSources.has(lazyOnly)).toBe(false)
-      expect(lazyUiSources.has(lazyOnly)).toBe(true)
     }
 
     // No duplicate @commission-index/ui @source entries across both sheets.
@@ -139,5 +138,18 @@ describe('apps/web/src/styles/globals.css Tailwind @source scope', () => {
     ])
     const expectedUiSources = collectWebUiSourcePaths()
     expect([...combinedUiSources].sort()).toEqual([...expectedUiSources].sort())
+  })
+
+  it('keeps -webkit-backdrop-filter before backdrop-filter for Vite 8 LightningCSS', () => {
+    const globalsCss = fs.readFileSync(globalsCssPath, 'utf8')
+    const blocks = globalsCss.match(/\{[^{}]*backdrop-filter[^{}]*\}/g) ?? []
+    expect(blocks.length).toBeGreaterThan(0)
+    for (const block of blocks) {
+      const webkitIdx = block.indexOf('-webkit-backdrop-filter')
+      const unprefixedIdx = block.search(/(?<!-)backdrop-filter/)
+      if (webkitIdx !== -1 && unprefixedIdx !== -1) {
+        expect(webkitIdx).toBeLessThan(unprefixedIdx)
+      }
+    }
   })
 })

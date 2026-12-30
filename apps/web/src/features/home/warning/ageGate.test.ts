@@ -10,6 +10,7 @@ import {
   AGE_CONFIRM_DURATION,
   AGE_CONFIRMED_ATTR,
   AGE_CONFIRMED_INITIAL_ATTR,
+  AGE_GATE_ATTR,
   AGE_GATE_BOUND_ATTR,
   AGE_GATE_CLOSING_ATTR,
   AGE_GATE_EARLY_CONFIRMED_ATTR,
@@ -68,6 +69,7 @@ describe('ageGate decision and bottom floating dock controller', () => {
     localStorage.clear()
     delete (window as unknown as Record<string, unknown>)[CONFIRMED_IN_MEMORY_FLAG]
     delete document.documentElement.dataset.ageGateOpen
+    delete document.documentElement.dataset[AGE_GATE_ATTR]
     delete document.documentElement.dataset[AGE_CONFIRMED_ATTR]
     delete document.documentElement.dataset[AGE_CONFIRMED_INITIAL_ATTR]
     delete document.documentElement.dataset[AGE_GATE_CLOSING_ATTR]
@@ -82,6 +84,7 @@ describe('ageGate decision and bottom floating dock controller', () => {
     homeUiStore.reset()
     delete (window as unknown as Record<string, unknown>)[CONFIRMED_IN_MEMORY_FLAG]
     delete document.documentElement.dataset.ageGateOpen
+    delete document.documentElement.dataset[AGE_GATE_ATTR]
     delete document.documentElement.dataset[AGE_CONFIRMED_ATTR]
     delete document.documentElement.dataset[AGE_CONFIRMED_INITIAL_ATTR]
     delete document.documentElement.dataset[AGE_GATE_CLOSING_ATTR]
@@ -128,6 +131,7 @@ describe('ageGate decision and bottom floating dock controller', () => {
     const link = document.querySelector<HTMLAnchorElement>('a[data-locked-href]')!
 
     expect(isAgeGateOpen(document)).toBe(true)
+    expect(document.documentElement.dataset[AGE_GATE_ATTR]).toBe('locked')
     expect(homeUiStore.getSnapshot().ageGateOpen).toBe(true)
     expect(img.getAttribute('src')).toBeNull()
     expect(link.getAttribute('href')).toBeNull()
@@ -168,6 +172,7 @@ describe('ageGate decision and bottom floating dock controller', () => {
     confirmBtn.click()
     expect(isAgeGateOpen(document)).toBe(false)
     expect(document.documentElement.dataset[AGE_CONFIRMED_ATTR]).toBe('true')
+    expect(document.documentElement.dataset[AGE_GATE_ATTR]).toBe('open')
     expect(document.documentElement.dataset[AGE_GATE_CLOSING_ATTR]).toBe('true')
     expect(homeUiStore.getSnapshot().ageGateOpen).toBe(false)
     expect(img.getAttribute('srcset')).toBe(SAMPLE_SRCSET)
@@ -189,6 +194,7 @@ describe('ageGate decision and bottom floating dock controller', () => {
     localStorage.removeItem(CONFIRMED_AGE_KEY)
     window.dispatchEvent(new StorageEvent('storage', { key: CONFIRMED_AGE_KEY }))
     expect(isAgeGateOpen(document)).toBe(true)
+    expect(document.documentElement.dataset[AGE_GATE_ATTR]).toBe('locked')
     expect(homeUiStore.getSnapshot().ageGateOpen).toBe(true)
     expect(preHydrationCapsule.hasAttribute('inert')).toBe(true)
     expect(img.getAttribute('src')).toBeNull()
@@ -278,6 +284,7 @@ describe('ageGate decision and bottom floating dock controller', () => {
     expect(document.documentElement.dataset[AGE_CONFIRMED_ATTR]).toBeUndefined()
     expect(document.documentElement.dataset[AGE_GATE_CLOSING_ATTR]).toBeUndefined()
     expect(isAgeGateOpen(document)).toBe(true)
+    expect(document.documentElement.dataset[AGE_GATE_ATTR]).toBe('locked')
     expect(homeUiStore.getSnapshot().ageGateOpen).toBe(true)
     expect(img.getAttribute('src')).toBeNull()
     expect(link.getAttribute('href')).toBeNull()
@@ -287,5 +294,55 @@ describe('ageGate decision and bottom floating dock controller', () => {
 
     cleanup()
     window.removeEventListener(AGE_GATE_STATE_EVENT, onGateState)
+  })
+
+  it('promotes/demotes #opening-plate alongside #--------Commissions-------- and nudges on locked veil clicks', () => {
+    const opening = document.createElement('div')
+    opening.id = 'opening-plate'
+    opening.innerHTML = `
+      <figure data-commission-entry="true" data-commission-public-id="pub-lead">
+        <div class="art-stage">
+          <div data-commission-image="true" class="art-surface">
+            <img
+              data-img-k="${encodeDeferredImageSrc(SAMPLE_SRC)}"
+              data-img-s="${encodeDeferredImageSrcSet(SAMPLE_SRCSET)}"
+              data-img-a="Lead — Artist"
+              alt="Age-restricted preview"
+              width="1280"
+              height="525"
+            />
+            <div data-commission-veil="true" class="veil"></div>
+          </div>
+        </div>
+        <a data-locked-href="https://www.pixiv.net/artworks/99" aria-disabled="true" tabindex="-1">Pixiv &gt;</a>
+      </figure>
+    `
+    document.body.prepend(opening)
+
+    const cleanup = mountAgeGateController()!
+    const bar = document.querySelector<HTMLElement>('[data-age-gate-bar="true"]')!
+    const leadVeil = opening.querySelector<HTMLElement>('[data-commission-veil="true"]')!
+    const leadImg = opening.querySelector<HTMLImageElement>('img[data-img-k]')!
+    const leadLink = opening.querySelector<HTMLAnchorElement>('a[data-locked-href]')!
+
+    // Clicking the frosted veil on #opening-plate while locked nudges the AgeGate bar.
+    leadVeil.click()
+    expect(bar.dataset.nudge).toBe('true')
+    expect(leadImg.getAttribute('src')).toBeNull()
+
+    // Confirming promotes #opening-plate too.
+    document.querySelector<HTMLButtonElement>('[data-age-gate-confirm]')!.click()
+    expect(leadImg.getAttribute('src')).toBe(SAMPLE_SRC)
+    expect(leadImg.getAttribute('alt')).toBe('Lead — Artist')
+    expect(leadLink.getAttribute('href')).toBe('https://www.pixiv.net/artworks/99')
+
+    // Cross-tab revocation demotes #opening-plate back to locked.
+    localStorage.removeItem(CONFIRMED_AGE_KEY)
+    window.dispatchEvent(new StorageEvent('storage', { key: CONFIRMED_AGE_KEY }))
+    expect(leadImg.getAttribute('src')).toBeNull()
+    expect(leadImg.getAttribute('alt')).toBe('Age-restricted preview')
+    expect(leadLink.getAttribute('href')).toBeNull()
+
+    cleanup()
   })
 })

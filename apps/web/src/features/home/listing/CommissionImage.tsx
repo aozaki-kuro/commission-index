@@ -3,7 +3,6 @@ import type { OptimizedImageDescriptor } from './listingContracts'
 import {
   encodeDeferredImageSrc,
   encodeDeferredImageSrcSet,
-  isDarkFrostPalette,
   isImageActuallyLoaded,
 } from '@features/home/commission/commissionImageKey'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -11,8 +10,6 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 const useIsomorphicLayoutEffect = typeof window !== 'undefined'
   ? useLayoutEffect
   : useEffect
-
-const IMAGE_STYLE = { height: 'auto' } as const
 
 export interface CommissionImageProps {
   readonly publicId: string
@@ -25,6 +22,7 @@ export interface CommissionImageProps {
   readonly lockedPreviewAlt: string
   readonly ageConfirmed: boolean
   readonly sourceImageNotFoundLabel: string
+  readonly sizesOverride?: string
   readonly priority?: boolean
   readonly eager?: boolean
   /** True when the live DOM already carried `data-loaded` at hydration snapshot time or earlier in this session. */
@@ -40,6 +38,7 @@ function CommissionImageBase({
   lockedPreviewAlt,
   ageConfirmed,
   sourceImageNotFoundLabel,
+  sizesOverride,
   priority = false,
   eager = false,
   initialLoaded = false,
@@ -48,7 +47,7 @@ function CommissionImageBase({
   // Initialize from `initialLoaded` only (never `priority` unconditionally): pre-confirmed visits
   // already receive `data-loaded=""` on `fetchpriority="high"` from `HomePage.astro` before paint,
   // while freshly unlocked unhydrated visits must wait for real `load`/`decode` so hydration never
-  // mismatches and the frosted veil cross-fades cleanly without flashing an empty gray frame.
+  // mismatches and the frosted veil cross-fades cleanly without flashing an empty wall frame.
   const [loaded, setLoaded] = useState<boolean>(() => ageConfirmed && initialLoaded)
   if (!ageConfirmed && loaded) {
     setLoaded(false)
@@ -138,20 +137,20 @@ function CommissionImageBase({
     } as CSSProperties
   }, [image])
 
-  const darkFrostTone = useMemo(
-    () => isDarkFrostPalette(image?.frostPalette),
-    [image],
-  )
-
   if (!image) {
     return (
-      <div
-        data-commission-image="true"
-        data-commission-alt={copyrightText}
-        className="relative"
-      >
+      <div className="art-stage">
         <div
-          className="flex aspect-1280/525 items-center justify-center bg-gray-100 text-caption text-gray-600 dark:bg-gray-800 dark:text-gray-300"
+          data-commission-image="true"
+          data-commission-alt={copyrightText}
+          className="art-surface art-missing"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            fontSize: 'var(--text-sm)',
+            color: 'var(--mist)',
+          }}
         >
           {sourceImageNotFoundLabel}
         </div>
@@ -162,47 +161,45 @@ function CommissionImageBase({
   const loading = priority || eager
     ? 'eager'
     : 'lazy'
+  const resolvedSizes = sizesOverride ?? image.sizes
 
   return (
-    <div
-      data-commission-image="true"
-      data-commission-alt={copyrightText}
-      data-loaded={ageConfirmed && loaded
-        ? ''
-        : undefined}
-      style={frameStyle}
-      className="relative overflow-hidden bg-gray-100 dark:bg-gray-800"
-    >
+    <div className="art-stage">
       <div
-        data-commission-veil="true"
-        data-frost-tone={darkFrostTone ? 'dark' : undefined}
-        aria-hidden="true"
-        style={veilStyle}
-        className="commission-frost-veil"
-      >
-        <span className="commission-frost-badge">18+</span>
-      </div>
-      <img
-        ref={imgRef}
-        src={ageConfirmed ? image.src : undefined}
-        srcSet={ageConfirmed
-          ? (image.srcSet || undefined)
+        data-commission-image="true"
+        data-commission-alt={copyrightText}
+        data-loaded={ageConfirmed && loaded
+          ? ''
           : undefined}
-        data-img-k={encodedSrc}
-        data-img-s={encodedSrcSet || undefined}
-        data-img-a={imageAlt}
-        width={image.width}
-        height={image.height}
-        sizes={image.sizes}
-        alt={ageConfirmed ? imageAlt : lockedPreviewAlt}
-        className="pointer-events-none relative z-10 block w-full select-none"
-        loading={loading}
-        decoding="async"
-        fetchPriority={priority ? 'high' : 'low'}
-        style={IMAGE_STYLE}
-        onLoad={handleLoad}
-        onError={handleError}
-      />
+        style={frameStyle}
+        className="art-surface"
+      >
+        <img
+          ref={imgRef}
+          src={ageConfirmed ? image.src : undefined}
+          srcSet={ageConfirmed
+            ? (image.srcSet || undefined)
+            : undefined}
+          data-img-k={encodedSrc}
+          data-img-s={encodedSrcSet || undefined}
+          data-img-a={imageAlt}
+          width={image.width}
+          height={image.height}
+          sizes={resolvedSizes}
+          alt={ageConfirmed ? imageAlt : lockedPreviewAlt}
+          loading={loading}
+          decoding="async"
+          fetchPriority={priority ? 'high' : 'low'}
+          onLoad={handleLoad}
+          onError={handleError}
+        />
+        <div
+          data-commission-veil="true"
+          aria-hidden="true"
+          style={veilStyle}
+          className="veil"
+        />
+      </div>
     </div>
   )
 }

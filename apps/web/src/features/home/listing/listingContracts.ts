@@ -6,6 +6,7 @@ import type {
   ListingViewMode,
 } from '@lib/home/listingDisplayModel'
 import type { ListHydrationStatus } from './listingConstants'
+import { getHomeRoutePathname } from '@lib/navigation/homeLocation'
 
 export {
   COMMISSION_LIST_COMMITTED_EVENT,
@@ -15,6 +16,8 @@ export {
   COMMISSION_LIST_ROOT_SELECTOR,
   HOME_PENDING_INTEREST_MEMORY_KEY,
   type ListHydrationStatus,
+  OPENING_PLATE_ROOT_ID,
+  OPENING_PLATE_ROOT_SELECTOR,
 } from './listingConstants'
 
 export type CommissionPresentation = DerivedCommissionPresentation
@@ -95,6 +98,17 @@ const HIDDEN_HASH_NOTICE_COPY: Record<WebLocale, HiddenHashTargetNoticeCopy> = {
 
 export function getHiddenHashNoticeCopy(locale: WebLocale): HiddenHashTargetNoticeCopy {
   return HIDDEN_HASH_NOTICE_COPY[locale]
+}
+
+export function buildCharacterSectionLinkHref(
+  locale: WebLocale,
+  viewMode: ListingViewMode,
+  characterSectionId: string,
+): string {
+  if (viewMode === 'timeline') {
+    return `${getHomeRoutePathname(locale, 'character')}#${characterSectionId}`
+  }
+  return `#${characterSectionId}`
 }
 
 export function fromStoreViewMode(mode: HomeViewMode): ListingViewMode {

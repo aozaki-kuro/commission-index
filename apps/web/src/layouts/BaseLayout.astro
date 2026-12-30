@@ -12,31 +12,38 @@ interface Props {
   description?: string
   canonicalPath?: string
   lang?: string
+  // When true, the page renders its own top-level landmarks (spine, corner triggers, <main>, <footer>).
+  bareShell?: boolean
 }
 
-const { title, fullTitle, description = SiteMeta.description, canonicalPath = '/', lang = 'en' }
-  = Astro.props as Props
+const {
+  title,
+  fullTitle,
+  description = SiteMeta.description,
+  canonicalPath = '/',
+  lang = 'en',
+  bareShell = false,
+} = Astro.props as Props
 const pageTitle = fullTitle ?? (title
-? `${title} | ${SiteMeta.site}`
-: SiteMeta.site)
+  ? `${title} | ${SiteMeta.site}`
+  : SiteMeta.site)
 const socialTitle = fullTitle ?? SiteMeta.site
 const canonicalUrl = new URL(canonicalPath, SiteMeta.canonicalUrl).toString()
 const socialImageUrl = new URL(SiteMeta.socialImage, SiteMeta.canonicalUrl).toString()
 ---
 
 <!doctype html>
-<html lang={lang} class="font-sans">
+<html lang={lang}>
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <slot name="head-start" />
     {/* Do not preload web fonts: `<link rel="preload" as="font">` triggers Chromium's FontPreloadManager
-        render-blocking hold (120–170ms cold-start blank-screen hitch). Astro's <Font> emits metric-adjusted
-        fallback @font-face rules with `font-display: swap` so cold starts paint immediately with ~0 CLS and
-        always upgrade to IBM Plex Sans / Berkeley Mono (never stuck on Arial / Courier New), while warm visits
-        paint the webfonts on frame 0 with zero swap. */}
-    <Font cssVariable="--font-ibm-plex-sans" preload={false} />
-    <Font cssVariable="--font-berkeley-mono" preload={false} />
+        render-blocking hold on cold starts. Astro's <Font> emits metric-adjusted fallback @font-face rules
+        with `font-display: swap` so cold starts paint immediately with ~0 CLS while warm visits render on
+        frame 0 with zero swap. */}
+    <Font cssVariable="--font-shippori-mincho" preload={false} />
+    <Font cssVariable="--font-zen-kaku-gothic-new" preload={false} />
     <meta name="robots" content="noindex" />
     <meta name="application-name" content={SiteMeta.site} />
     <meta name="description" content={description} />
@@ -45,37 +52,70 @@ const socialImageUrl = new URL(SiteMeta.socialImage, SiteMeta.canonicalUrl).toSt
     <meta name="theme-color" content={SiteMeta.themeColor} />
     <script is:inline>
       (() => {
-        const darkModeMediaQuery = window.matchMedia('(prefers-color-scheme: dark)')
-        const lightThemeColor = '#ffffff'
-        const darkThemeColor = '#171717'
+        const storageKey = 'afterlight-theme'
+        const lightThemeColor = '#F7F8FB'
+        const darkThemeColor = '#141720'
+        const root = document.documentElement
+        const colorSchemeMeta = document.querySelector('meta[name="color-scheme"]')
+        const themeColorMeta = document.querySelector('meta[name="theme-color"]')
+        const darkModeMediaQuery = typeof window.matchMedia === 'function'
+          ? window.matchMedia('(prefers-color-scheme: dark)')
+          : null
 
-        if (darkModeMediaQuery.media === 'not all') {
-          return
-        }
-
-        const syncThemeColor = (prefersDark = darkModeMediaQuery.matches) => {
-          const themeColorMeta = document.querySelector('meta[name="theme-color"]')
-          if (!(themeColorMeta instanceof HTMLMetaElement)) {
-            return
+        const readStoredTheme = () => {
+          try {
+            const value = window.localStorage.getItem(storageKey)
+            return value === 'light' || value === 'dark'
+              ? value
+              : null
           }
-          themeColorMeta.content = prefersDark ? darkThemeColor : lightThemeColor
+          catch {
+            return null
+          }
         }
 
-        syncThemeColor()
+        const applyTheme = (stored = readStoredTheme(), prefersDark = Boolean(darkModeMediaQuery?.matches)) => {
+          if (stored === 'light' || stored === 'dark') {
+            root.dataset.theme = stored
+            if (colorSchemeMeta instanceof HTMLMetaElement)
+              colorSchemeMeta.content = stored
+          }
+          else {
+            delete root.dataset.theme
+            if (colorSchemeMeta instanceof HTMLMetaElement)
+              colorSchemeMeta.content = 'light dark'
+          }
 
-        if (typeof darkModeMediaQuery.addEventListener === 'function') {
-          darkModeMediaQuery.addEventListener('change', (event) => {
-            syncThemeColor(event.matches)
-          })
-          return
+          if (themeColorMeta instanceof HTMLMetaElement) {
+            const isDark = stored === 'dark' || (stored === null && prefersDark)
+            themeColorMeta.content = isDark
+              ? darkThemeColor
+              : lightThemeColor
+          }
         }
 
-        const legacyAddListener = Reflect.get(darkModeMediaQuery, 'addListener')
-        if (typeof legacyAddListener === 'function') {
-          legacyAddListener.call(darkModeMediaQuery, () => {
-            syncThemeColor()
-          })
+        applyTheme()
+
+        if (darkModeMediaQuery && darkModeMediaQuery.media !== 'not all') {
+          if (typeof darkModeMediaQuery.addEventListener === 'function') {
+            darkModeMediaQuery.addEventListener('change', (event) => {
+              applyTheme(readStoredTheme(), event.matches)
+            })
+          }
+          else {
+            const legacyAddListener = Reflect.get(darkModeMediaQuery, 'addListener')
+            if (typeof legacyAddListener === 'function') {
+              legacyAddListener.call(darkModeMediaQuery, () => {
+                applyTheme()
+              })
+            }
+          }
         }
+
+        window.addEventListener('storage', (event) => {
+          if (event.key === storageKey || event.key === null)
+            applyTheme()
+        })
       })()
     </script>
     <link rel="canonical" href={canonicalUrl} />
@@ -109,21 +149,15 @@ const socialImageUrl = new URL(SiteMeta.socialImage, SiteMeta.canonicalUrl).toSt
     <title>{pageTitle}</title>
   </head>
   <body>
-    <div class="
-      min-h-dvh antialiased
-      selection:bg-gray-400/25
-      dark:bg-gray-900
-    "
-    >
-      <main class="
-        mx-4 min-h-dvh max-w-2xl pt-7 pb-16 text-sm/relaxed
-        sm:pt-20 sm:pb-32 sm:text-base
-        md:mx-auto md:min-h-screen
-      "
-      >
-        <slot />
-      </main>
-      <AnalyticsScript />
-    </div>
+    {
+      bareShell
+        ? <slot />
+        : (
+            <main class="gallery-canvas" style="padding-inline: 1.25rem;">
+              <slot />
+            </main>
+          )
+    }
+    <AnalyticsScript />
   </body>
 </html>

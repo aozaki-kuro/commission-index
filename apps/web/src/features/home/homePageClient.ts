@@ -18,6 +18,7 @@ import {
   COMMISSION_LIST_RETRY_EVENT,
   COMMISSION_LIST_ROOT_ID,
 } from '@features/home/listing/listingConstants'
+import { mountAfterlightChrome } from '@features/home/mobile/afterlightChromeClient'
 import { homeUiStore, setListHydrationStatus } from '@features/home/store/homeUiStoreCore'
 import { ANALYTICS_EVENTS } from '@lib/analytics/events'
 import { trackRybbitEvent } from '@lib/analytics/track'
@@ -32,7 +33,11 @@ type Mount = () => Cleanup
 
 const EARLY_DEFERRED_TRIGGER_SELECTOR = [
   '#home-controls',
+  '#directory',
   '#commission-search',
+  '[data-open-find]',
+  '[data-open-index]',
+  '[data-archived-directory-char-link]',
   '[data-mobile-hamburger]',
   '[data-mobile-hamburger-inline-toggle]',
   '[data-mobile-keyword-trigger]',
@@ -83,6 +88,7 @@ export interface CommissionListHydrationRequestOptions {
 }
 
 interface HomePageClientDeps {
+  mountAfterlightChrome: Mount
   mountHomeHashTarget: Mount
   mountHomeScrollRestore: Mount
   mountImageFadeIn: Mount
@@ -139,6 +145,7 @@ function syncHeadMetadataForView(
 }
 
 const defaultDeps: HomePageClientDeps = {
+  mountAfterlightChrome: () => mountAfterlightChrome(),
   mountHomeHashTarget: () => mountHomeHashTarget(),
   mountHomeScrollRestore: () => mountHomeScrollRestore(),
   mountImageFadeIn: () => mountImageFadeIn(),
@@ -421,6 +428,7 @@ export function mountHomePageClient({ deps: depsOverrides }: MountHomePageClient
 
   try {
     cleanups.push(
+      deps.mountAfterlightChrome(),
       deps.mountHomeHashTarget(),
       deps.mountHomeScrollRestore(),
     )
@@ -508,6 +516,19 @@ export function mountHomePageClient({ deps: depsOverrides }: MountHomePageClient
 
     const initialLocation = parseHomeLocation(window.location.href)
     const listRoot = document.getElementById(COMMISSION_LIST_ROOT_ID)
+    const preBoot = (window as Window & {
+      __homePreBootQueue?: {
+        searchOpen?: unknown
+        archivedState?: 'open' | 'closed' | null
+        archivedJump?: boolean
+      }
+    }).__homePreBootQueue
+    const archivedPendingState = preBoot?.archivedState
+      ?? document.documentElement.dataset.archivedPendingState
+      ?? document.documentElement.dataset.archivedPendingIntent
+    const hasPendingArchivedOpen = archivedPendingState === 'open'
+      || Boolean(preBoot?.archivedJump && archivedPendingState !== 'closed')
+      || (listRoot?.dataset.archivedPendingExpand === 'true' && archivedPendingState !== 'closed')
     const hasUnresolvedArchivedHash = Boolean(
       initialLocation.viewMode === 'character'
       && initialLocation.hash
@@ -516,13 +537,14 @@ export function mountHomePageClient({ deps: depsOverrides }: MountHomePageClient
     )
     const hasPendingPreHydrationIntent
       = initialLocation.query.trim().length > 0
+        || Boolean(preBoot?.searchOpen)
         || Boolean(document.documentElement.dataset.searchPendingKeyword)
         || Boolean(document.documentElement.dataset.searchPendingOpen)
         || document.querySelector<HTMLElement>(INLINE_HAMBURGER_TOGGLE_SELECTOR)?.dataset.pendingOpen === 'true'
         || Boolean(document.querySelector<HTMLElement>(MOBILE_HAMBURGER_ROOT_SELECTOR)?.dataset.pendingOpenSource)
         || Boolean(document.querySelector('[data-commission-interest-key][data-pending-interest="true"]'))
         || Boolean(document.querySelector('[data-commission-view-panel="character"][data-archived-visibility="visible"]'))
-        || listRoot?.dataset.archivedPendingExpand === 'true'
+        || hasPendingArchivedOpen
         || hasUnresolvedArchivedHash
 
     if (hasPendingPreHydrationIntent) {

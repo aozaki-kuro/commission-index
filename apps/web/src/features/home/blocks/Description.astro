@@ -3,6 +3,7 @@ import type { Props as CommissionData } from '@commission-index/domain'
 import type { HomeUpdateSummary } from '@lib/home/updateSummary'
 import Update from '@features/home/blocks/Update.astro'
 import { getHomeLocaleMessages, normalizeHomeLocale } from '@features/home/i18n/homeLocale'
+import { buildHomeUpdateSummary } from '@lib/home/updateSummary'
 
 interface CommissionDescriptionProps {
   locale?: string
@@ -15,95 +16,66 @@ const { locale, commissionData, activeCharacters, updateSummary }
   = Astro.props as CommissionDescriptionProps
 const resolvedLocale = normalizeHomeLocale(locale)
 const messages = getHomeLocaleMessages(resolvedLocale)
-const introductionTitle = messages.description.introductionTitle
+const resolvedSummary = updateSummary ?? buildHomeUpdateSummary(commissionData, activeCharacters)
+
+let minYear = Number.POSITIVE_INFINITY
+let maxYear = Number.NEGATIVE_INFINITY
+for (const group of commissionData) {
+  for (const commission of group.Commissions) {
+    if (commission.Hidden === true)
+      continue
+    const rawYear = commission.commissionDate?.slice(0, 4)
+    if (rawYear && /^\d{4}$/.test(rawYear)) {
+      const year = Number(rawYear)
+      if (year < minYear)
+        minYear = year
+      if (year > maxYear)
+        maxYear = year
+    }
+  }
+}
+const yearSpan = Number.isFinite(minYear) && Number.isFinite(maxYear)
+  ? (minYear === maxYear
+      ? String(minYear)
+      : `${minYear}–${maxYear}`)
+  : ''
 ---
 
-<div id="--------Description--------">
-  <div class="
-    mb-[0.8rem] flex items-center justify-between gap-3
-    md:mb-[0.9rem] md:pb-2
-  "
-  >
-    <h1 class="mb-0 pb-0" data-i18n="description.heading">{messages.description.heading}</h1>
-    <button
-      type="button"
-      data-mobile-hamburger-inline-toggle="true"
-      aria-expanded="false"
-      aria-controls="mobile-character-menu"
-      aria-label={messages.controls.openNavigationMenu}
-      class="
-        -mr-2 inline-flex size-10 shrink-0 items-center justify-center
-        rounded-full text-gray-700 transition-opacity
-        hover:opacity-70
-        focus-visible:outline-2 focus-visible:outline-offset-2
-        focus-visible:outline-gray-500
-        dark:text-gray-200 dark:focus-visible:outline-gray-400
-        lg:hidden
-      "
-    >
-      <svg viewBox="0 0 24 24" width="1em" height="1em" class="size-5" aria-hidden="true">
-        <path
-          fill="none"
-          stroke="currentColor"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          stroke-width="1.8"
-          d="M4 6h16M4 12h16M4 18h16"
-        />
-      </svg>
-    </button>
-  </div>
-  {/* Capture taps before DOMContentLoaded mounts HomePageClient so the first tap on slow networks opens the menu. */}
-  <script is:inline>
-document.querySelector('[data-mobile-hamburger-inline-toggle="true"]')?.addEventListener('click', (event) => {
-  const button = event.currentTarget
-  if (button instanceof HTMLElement && button.dataset.mobileHamburgerReady !== 'true')
-    button.dataset.pendingOpen = 'true'
-})
-</script>
-  <div id="introduction" class="mb-2 pt-4">
-    <h2 class="group relative">
-      <span data-i18n="description.introductionTitle">{introductionTitle}</span>
-      <a
-        href="#introduction"
-        class="
-          ml-2 font-bold text-gray-500 no-underline opacity-0 transition-opacity
-          duration-200
-          group-hover:opacity-100
-          focus-visible:opacity-100 focus-visible:outline-2
-          focus-visible:outline-offset-2 focus-visible:outline-gray-500
-          dark:focus-visible:outline-gray-400
-          dark:text-gray-400
-        "
+<header class="exhibition-open" id="--------Description--------">
+  <div class="open-colophon">
+    <h1 class="open-title" id="brand-title" data-i18n="description.heading">{messages.description.heading}</h1>
+    <p class="open-meta num">
+      <span
+        id="open-count"
+        data-i18n="update.totalCommissions"
+        data-i18n-count={resolvedSummary.totalCommissions}
       >
-        #
-      </a>
-    </h2>
+        {messages.update.formatTotalCommissions(resolvedSummary.totalCommissions)}
+      </span>
+      {
+        yearSpan
+          ? <span>{yearSpan}</span>
+          : null
+      }
+      <button
+        type="button"
+        class="updates-trigger"
+        popovertarget="updates-pop"
+        id="open-recent-btn"
+        data-i18n="update.lastUpdate"
+      >
+        {messages.update.recentUpdates}
+      </button>
+    </p>
   </div>
+  <div class="vertical-seal" lang="ja" aria-hidden="true" id="vertical-seal">
+    {messages.description.verticalSeal}
+  </div>
+</header>
 
-  <p class="pt-4">
-    <span data-i18n="description.previewTextBeforeRss">{messages.description.previewTextBeforeRss}</span><a href="/rss.xml" target="_blank" data-i18n="description.rssLinkLabel">{messages.description.rssLinkLabel}</a><span data-i18n="description.previewTextAfterRss">{messages.description.previewTextAfterRss}</span>
-  </p>
-  <p
-    data-i18n="description.supportIllustratorsText"
-    class="
-      pt-4
-      md:pt-6
-    "
-  >{messages.description.supportIllustratorsText}</p>
-  <p class="
-    pt-4
-    md:pt-6
-  "
-  >
-    <span data-i18n="description.contactTextBeforeOdaibako">{messages.description.contactTextBeforeOdaibako}</span><a href="https://odaibako.net/u/CrystallizeSub" data-i18n="description.odaibakoLinkLabel">{messages.description.odaibakoLinkLabel}</a><span data-i18n="description.contactTextBetweenLinks">{messages.description.contactTextBetweenLinks}</span><a href="mailto:contact@crystallize.cc" data-i18n="description.emailLinkLabel">{messages.description.emailLinkLabel}</a><span data-i18n="description.contactTextAfterEmail">{messages.description.contactTextAfterEmail}</span>
-  </p>
-  <div>
-    <Update
-      locale={resolvedLocale}
-      commissionData={commissionData}
-      activeCharacters={activeCharacters}
-      summary={updateSummary}
-    />
-  </div>
-</div>
+<Update
+  locale={resolvedLocale}
+  commissionData={commissionData}
+  activeCharacters={activeCharacters}
+  summary={resolvedSummary}
+/>

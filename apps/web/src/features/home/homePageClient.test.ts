@@ -42,6 +42,7 @@ function createMockMounts() {
     order,
     cleanups,
     deps: {
+      mountAfterlightChrome: make('afterlightChrome'),
       mountHomeHashTarget: make('hashTarget'),
       mountHomeScrollRestore: make('scrollRestore'),
       mountImageFadeIn: make('imageFadeIn'),
@@ -83,6 +84,7 @@ describe('mountHomePageClient', () => {
     })
 
     expect(order).toEqual([
+      'afterlightChrome',
       'hashTarget',
       'scrollRestore',
       'imageFadeIn',
