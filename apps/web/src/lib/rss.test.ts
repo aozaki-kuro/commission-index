@@ -25,9 +25,9 @@ describe('rss', () => {
     expect(escapedItem.description).toContain('Artist]]]]><![CDATA[>One, published on 2026/01/01')
 
     const undatedAnon = buildRssItem(makeCommission({ commissionDate: null, creatorName: '   ' }))
-    expect(undatedAnon.creator).toBe('Anon')
+    expect(undatedAnon.creator).toBe('Artist undisclosed')
     expect(undatedAnon.pubDate).toBeNull()
-    expect(undatedAnon.description).toBe('<![CDATA[Illustrator: Anon]]>')
+    expect(undatedAnon.description).toBe('<![CDATA[Artist: Undisclosed]]>')
   })
 
   it('renders XML-escaped items and derives lastBuildDate deterministically from newest pubDate', () => {

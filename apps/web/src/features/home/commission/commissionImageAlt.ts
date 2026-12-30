@@ -5,11 +5,21 @@ interface CommissionImageAltInput {
   /** Display date as rendered beside the image; empty when unknown. */
   dateLabel: string
   partLabel: string | null
+  locale?: string
 }
 
 // The copyright line stays in `data-commission-alt` for the image notice; as alt it made a screen reader read
 // the same "©… & Crystallize" for every entry. Only text already rendered beside the image goes in here.
-export function buildCommissionImageAlt({ characterName, creatorLabel, dateLabel, partLabel }: CommissionImageAltInput): string {
+export function buildCommissionImageAlt({
+  characterName,
+  creatorLabel,
+  dateLabel,
+  partLabel,
+  locale,
+}: CommissionImageAltInput): string {
+  const separator = locale === 'zh-tw' || locale === 'ja'
+    ? '、'
+    : ', '
   return [
     characterName,
     creatorLabel,
@@ -18,5 +28,5 @@ export function buildCommissionImageAlt({ characterName, creatorLabel, dateLabel
   ]
     .map(part => part?.trim() ?? '')
     .filter(Boolean)
-    .join(', ')
+    .join(separator)
 }

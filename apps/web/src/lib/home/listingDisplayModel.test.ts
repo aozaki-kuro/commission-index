@@ -236,11 +236,17 @@ describe('listingDisplayModel', () => {
       entryHash: '#alice-1111111',
     })
 
-    const anonJa = deriveCommissionPresentation(anonymousSameDay, JA_STRINGS)
+    const anonJa = deriveCommissionPresentation(anonymousSameDay, JA_STRINGS, 'ja')
     expect(anonJa.isAnonymousCreator).toBe(true)
     expect(anonJa.creatorLabel).toBe('匿名')
     expect(anonJa.copyrightText).toBe('© 2026 匿名 & Crystallize')
-    expect(anonJa.imageAlt).toBe('Alice, 匿名, 2026/03/10')
+    expect(anonJa.imageAlt).toBe('Alice、匿名、2026/03/10')
+
+    const anonZhTw = deriveCommissionPresentation(anonymousSameDay, {
+      anonymousCreator: '繪師未公開',
+      formatPartLabel: n => `第 ${n} 張`,
+    }, 'zh-tw')
+    expect(anonZhTw.imageAlt).toBe('Alice、繪師未公開、2026/03/10')
 
     const undatedEn = deriveCommissionPresentation(undated, EN_STRINGS)
     expect(undatedEn.formattedDate).toBe('')

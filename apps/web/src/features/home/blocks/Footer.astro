@@ -11,22 +11,14 @@ const currentYear = new Date().getFullYear()
 ---
 
 <footer class="colophon-footer" id="colophon">
+  <p data-i18n="description.supportIllustratorsText">{messages.description.supportIllustratorsText}</p>
   <p>
     <span data-i18n="description.previewTextBeforeRss">{messages.description.previewTextBeforeRss}</span><a href="/rss.xml" target="_blank" rel="noopener noreferrer" data-i18n="description.rssLinkLabel">{messages.description.rssLinkLabel}</a><span data-i18n="description.previewTextAfterRss">{messages.description.previewTextAfterRss}</span>
   </p>
-  <p data-i18n="description.supportIllustratorsText">{messages.description.supportIllustratorsText}</p>
   <p>
     <span data-i18n="description.contactTextBeforeOdaibako">{messages.description.contactTextBeforeOdaibako}</span><a href="https://odaibako.net/u/CrystallizeSub" target="_blank" rel="noopener noreferrer" data-i18n="description.odaibakoLinkLabel">{messages.description.odaibakoLinkLabel}</a><span data-i18n="description.contactTextBetweenLinks">{messages.description.contactTextBetweenLinks}</span><a href="mailto:contact@crystallize.cc" data-i18n="description.emailLinkLabel">{messages.description.emailLinkLabel}</a><span data-i18n="description.contactTextAfterEmail">{messages.description.contactTextAfterEmail}</span>
   </p>
-  <p>
-    {
-      messages.footer.rightsLines.map((line, index) => (
-        <>
-          <span data-i18n="footer.rightsLine" data-i18n-index={index}>{line}</span>{' '}
-        </>
-      ))
-    }<span data-i18n="footer.obscuredNames">{messages.footer.obscuredNames}</span>{' '}<span data-i18n="footer.noIndexing">{messages.footer.noIndexing}</span>
-  </p>
+  <p data-i18n="footer.notice">{messages.footer.notice}</p>
   <div class="colophon-meta-row num">
     <span>© 2022–{currentYear} Crystallize</span>
     <a href="mailto:dmca@crystallize.cc">DMCA</a>

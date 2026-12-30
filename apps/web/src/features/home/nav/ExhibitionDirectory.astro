@@ -176,6 +176,12 @@ const resolvedArchivedCount = archivedCharacters.length > 0
         <a
           href={option.href}
           data-locale={option.locale}
+          lang={option.locale === 'zh-tw'
+            ? 'zh-Hant-TW'
+            : option.locale}
+          aria-label={option.locale === 'en'
+            ? 'English'
+            : undefined}
           aria-current={option.locale === normalizedLocale
             ? 'page'
             : undefined}

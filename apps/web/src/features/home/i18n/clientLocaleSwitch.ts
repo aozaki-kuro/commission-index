@@ -24,8 +24,8 @@ const STATIC_I18N_RESOLVERS: Record<string, StaticI18nResolver> = {
   'description.contactTextBetweenLinks': m => m.description.contactTextBetweenLinks,
   'description.emailLinkLabel': m => m.description.emailLinkLabel,
   'description.contactTextAfterEmail': m => m.description.contactTextAfterEmail,
+  'update.recentUpdates': m => m.update.recentUpdates,
   'update.noActiveUpdatesFound': m => m.update.noActiveUpdatesFound,
-  'update.lastUpdate': m => m.update.lastUpdate,
   'update.totalCommissions': (m, el) => {
     const count = Number(el.dataset.i18nCount ?? '0')
     const suffix = el.dataset.i18nMilestone === 'true'
@@ -33,12 +33,7 @@ const STATIC_I18N_RESOLVERS: Record<string, StaticI18nResolver> = {
       : ''
     return `${m.update.formatTotalCommissions(count)}${suffix}`
   },
-  'footer.rightsLine': (m, el) => {
-    const index = Number(el.dataset.i18nIndex ?? '0')
-    return m.footer.rightsLines[index] ?? ''
-  },
-  'footer.obscuredNames': m => m.footer.obscuredNames,
-  'footer.noIndexing': m => m.footer.noIndexing,
+  'footer.notice': m => m.footer.notice,
   'warning.title': m => m.warning.title,
   'warning.srDescription': m => m.warning.srDescription,
   'warning.contentLine1': m => m.warning.contentLine1,
