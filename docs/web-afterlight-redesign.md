@@ -79,7 +79,7 @@ Implemented via `<meta name="color-scheme" content="light dark">`, `:root { colo
 - **Fixed Left Book-Spine (`60px` wide, `border-right: 1px solid var(--rule)`):**
   - Every spine item spans the full `60px` physical width (`width: 100%`, never `inline-size: 100%` which maps to height under `writing-mode: vertical-rl`) for effortless pointer hit targeting.
   - Top: quiet vertical domain link `crystallize.cc` (`writing-mode: vertical-rl`, `13px` `--text-sm` floor, `--mist`).
-  - Center: vertical navigation links `<a href="..." aria-current="page">` (`Characters` / `Chronology`, localized `人物目錄` / `年表`, `人物目録` / `年表`) centered with a `5px` `--rose` active dot via `inline-flex` (`gap: 0.45rem`, no vertical-rl baseline drift).
+  - Center: vertical navigation links `<a href="..." aria-current="page">` (`Characters` / `Chronology`, localized `角色` / `年表`, `目次` / `年表`) centered with a `5px` `--rose` active dot via `inline-flex` (`gap: 0.45rem`, no vertical-rl baseline drift).
   - Bottom: vertical upright total work count `147` (`text-orientation: upright`, opens the left-anchored pure-SSR **Index sheet** beside the `60px` book spine from any scroll depth, including order switching, chapter jumps, language links, and a desktop `Find` handoff button).
 - **Top-Right Bare Text Cluster (`position: absolute`):** `Find   EN / 繁 / 日   ◐` anchored cleanly in the upper-right margin above the opening colophon (`padding-top: 4.5rem` clearance so it never collides with `委託索引` and scrolls away naturally instead of hovering over artwork).
 - **Zero Desktop First-Screen Duplication:** `.dir-modes` and `.dir-foot .lang-links` hide at `>= 64rem` because the book spine (`Characters / Chronology`) and top-right margin (`EN / 繁 / 日`) already own those controls.
