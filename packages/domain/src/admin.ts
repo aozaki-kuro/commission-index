@@ -45,10 +45,16 @@ export interface AdminCommissionSearchRow {
   sourceImageHash?: string | null
 }
 
+export interface HomeOpeningPlateAdminData {
+  commissionId: number | null
+  updatedAt: string | null
+}
+
 export interface AdminBootstrapData {
   characters: CharacterRow[]
   creatorAliases: CreatorAliasRow[]
   commissionSearchRows: AdminCommissionSearchRow[]
+  homeOpeningPlate?: HomeOpeningPlateAdminData
 }
 
 export interface HomeSuggestionAdminData {

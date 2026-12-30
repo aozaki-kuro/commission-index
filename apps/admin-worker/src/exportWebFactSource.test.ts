@@ -40,6 +40,7 @@ function fixture() {
     characterAliases: [],
     keywordAliases: [],
     featuredSearchKeywords: ['old'],
+    openingPlatePublicId: null,
   }
   const manifest: GeneratedSourceImageManifest = { meta, files: [], missing: [] }
   return { content, manifest }
@@ -73,15 +74,18 @@ function buildSnapshotRow({
     },
   ],
   imageRows = [],
+  openingPlateRows = [],
 }: {
   characters?: Array<Record<string, unknown>>
   commissions?: Array<Record<string, unknown>>
   imageRows?: Array<Record<string, unknown>>
+  openingPlateRows?: Array<Record<string, unknown>>
 } = {}) {
-  const row = Object.fromEntries(Array.from({ length: 7 }, (_, index) => [`table${index}`, '[]']))
+  const row = Object.fromEntries(Array.from({ length: 8 }, (_, index) => [`table${index}`, '[]']))
   row.table0 = JSON.stringify(characters)
   row.table1 = JSON.stringify(commissions)
   row.table6 = JSON.stringify(imageRows)
+  row.table7 = JSON.stringify(openingPlateRows)
   return row
 }
 
@@ -141,6 +145,9 @@ describe('事实源快照导出', () => {
     content.featuredSearchKeywords = ['new']
     expect(createSnapshot(content, manifest).content.meta.revision).not.toBe(first.content.meta.revision)
     content.featuredSearchKeywords = ['old']
+    content.openingPlatePublicId = 'a0ed1441-77c3-4f23-9f81-6d7c3ac95431'
+    expect(createSnapshot(content, manifest).content.meta.revision).not.toBe(first.content.meta.revision)
+    content.openingPlatePublicId = null
     manifest.files = [
       {
         commissionId: 1,
@@ -312,6 +319,154 @@ describe('事实源快照导出', () => {
 
     const exported = JSON.parse(readFileSync(path.join(directory, 'fact-source/content.json'), 'utf8'))
     expect(exported.featuredSearchKeywords).toEqual(['new remote content'])
+    expect(Object.hasOwn(exported, 'openingPlatePublicId')).toBe(true)
+    expect(exported.openingPlatePublicId).toBeNull()
+    expect(verifyExistingSnapshot(directory)).toBe(exported.meta.revision)
+  })
+
+  it('导出 openingPlatePublicId 仅包含可见且有图的作品，排除隐藏作品并保持 revision 确定性', async () => {
+    const { database } = createSQLiteD1()
+    const visiblePublicId = 'a0ed1441-77c3-4f23-9f81-6d7c3ac95431'
+    const hiddenPublicId = 'b1ed1441-77c3-4f23-9f81-6d7c3ac95432'
+    const noImagePublicId = 'c2ed1441-77c3-4f23-9f81-6d7c3ac95433'
+    database.exec(`
+      INSERT INTO characters(id, name, status, sort_order) VALUES (1, 'fixture', 'active', 1);
+      INSERT INTO commissions(id, public_id, character_id, file_name, links, commission_date, creator_name, hidden) VALUES
+        (1, '${visiblePublicId}', 1, '20260929_visible', '[]', '2026-09-29', 'artist', 0),
+        (2, '${hiddenPublicId}', 1, '20260930_hidden', '[]', '2026-09-30', 'artist', 1),
+        (3, '${noImagePublicId}', 1, '20261001_noimg', '[]', '2026-10-01', 'artist', 0);
+      INSERT INTO source_images(commission_file_name, object_key, mime_type, byte_size, sha256, commission_id) VALUES
+        ('20260929_visible', 'source-images/visible.png', 'image/png', 5, '${createHash('sha256').update('image').digest('hex')}', 1),
+        ('20260930_hidden', 'source-images/hidden.png', 'image/png', 5, '${createHash('sha256').update('image').digest('hex')}', 2);
+    `)
+
+    // 1. Auto (0 rows) -> []
+    expect(JSON.parse((database.prepare(factSourceSnapshotSql).get() as Record<string, string>).table7)).toEqual([])
+
+    // 2. Hidden commission -> excluded by WHERE commissions.hidden = 0
+    database.exec('INSERT INTO home_opening_plate(singleton_id, commission_id, updated_at) VALUES (1, 2, \'2026-01-01T00:00:00.000Z\')')
+    expect(JSON.parse((database.prepare(factSourceSnapshotSql).get() as Record<string, string>).table7)).toEqual([])
+
+    // 3. Commission without source_images row -> excluded by JOIN source_images
+    database.exec('UPDATE home_opening_plate SET commission_id = 3 WHERE singleton_id = 1')
+    expect(JSON.parse((database.prepare(factSourceSnapshotSql).get() as Record<string, string>).table7)).toEqual([])
+
+    // 4. Visible commission with source_images -> exported as publicId only (no integer id or updated_at)
+    database.exec('UPDATE home_opening_plate SET commission_id = 1, updated_at = \'2026-01-01T00:00:00.000Z\' WHERE singleton_id = 1')
+    const sqlRowA = database.prepare(factSourceSnapshotSql).get() as Record<string, string>
+    expect(JSON.parse(sqlRowA.table7)).toEqual([
+      { publicId: visiblePublicId },
+    ])
+
+    database.exec('UPDATE home_opening_plate SET updated_at = \'2026-09-09T12:34:56.000Z\' WHERE singleton_id = 1')
+    const sqlRowB = database.prepare(factSourceSnapshotSql).get() as Record<string, string>
+    expect(sqlRowB.table7).toBe(sqlRowA.table7)
+
+    // End-to-end export emits openingPlatePublicId and deterministic revision independent of updated_at.
+    const directory = temporaryDirectory()
+    const baseRow = buildSnapshotRow({
+      commissions: [
+        {
+          id: 1,
+          publicId: visiblePublicId,
+          characterId: 1,
+          commissionDate: '2026-09-29',
+          creatorName: 'artist',
+          fileName: '20260929_visible',
+          links: '[]',
+          hidden: 0,
+        },
+      ],
+      imageRows: [
+        {
+          commissionId: 1,
+          commissionFileName: '20260929_visible',
+          objectKey: 'source-images/visible.png',
+          mimeType: 'image/png',
+          byteSize: 5,
+          sha256: createHash('sha256').update('image').digest('hex'),
+        },
+      ],
+      openingPlateRows: [
+        { publicId: visiblePublicId },
+      ],
+    })
+    mockD1Snapshot(baseRow)
+    mockWranglerSpawn((args, child) => {
+      writeFileSync(args[args.indexOf('--file') + 1]!, 'image')
+      child.emit('close', 0)
+    })
+
+    await main(['--output-root', directory])
+    const exported = JSON.parse(readFileSync(path.join(directory, 'fact-source/content.json'), 'utf8')) as GeneratedFactSourceContent
+    expect(exported.openingPlatePublicId).toBe(visiblePublicId)
+    expect(verifyExistingSnapshot(directory)).toBe(exported.meta.revision)
+  })
+
+  it('导出查询支持 legacy commission_id IS NULL 源图回退并拒绝借用其他作品拥有的 source_images 行', async () => {
+    const { database } = createSQLiteD1()
+    const legacyPublicId = 'd3ed1441-77c3-4f23-9f81-6d7c3ac95434'
+    const ownerPublicId = 'e4ed1441-77c3-4f23-9f81-6d7c3ac95435'
+    const bystanderPublicId = 'f5ed1441-77c3-4f23-9f81-6d7c3ac95436'
+    const imageBytes = 'legacy-image-bytes'
+    const imageHash = createHash('sha256').update(imageBytes).digest('hex')
+
+    database.exec(`
+      INSERT INTO characters(id, name, status, sort_order) VALUES (1, 'fixture', 'active', 1);
+      INSERT INTO commissions(id, public_id, character_id, file_name, links, commission_date, creator_name, hidden) VALUES
+        (1, '${legacyPublicId}', 1, '20240501_legacy', '[]', '2024-05-01', 'artist', 0),
+        (2, '${ownerPublicId}', 1, '20240502_owner', '[]', '2024-05-02', 'artist', 0),
+        (3, '${bystanderPublicId}', 1, '20240503_colliding', '[]', '2024-05-03', 'artist', 0);
+      INSERT INTO source_images(commission_file_name, object_key, mime_type, byte_size, sha256, commission_id) VALUES
+        ('20240501_legacy', 'source-images/opaque-legacy-key.png', 'image/png', ${imageBytes.length}, '${imageHash}', NULL),
+        ('20240503_colliding', 'source-images/owned-by-2.png', 'image/png', ${imageBytes.length}, '${imageHash}', 2);
+      INSERT INTO home_opening_plate(singleton_id, commission_id, updated_at) VALUES (1, 1, '2026-01-01T00:00:00.000Z');
+    `)
+
+    // Legacy unowned row resolves by file_name for commission 1; commission 3 must NOT borrow commission 2's row.
+    const sqlRow = database.prepare(factSourceSnapshotSql).get() as Record<string, string>
+    expect(JSON.parse(sqlRow.table6)).toEqual([
+      {
+        commissionId: 1,
+        commissionFileName: '20240501_legacy',
+        objectKey: 'source-images/opaque-legacy-key.png',
+        mimeType: 'image/png',
+        byteSize: imageBytes.length,
+        sha256: imageHash,
+      },
+      {
+        commissionId: 2,
+        commissionFileName: '20240502_owner',
+        objectKey: 'source-images/owned-by-2.png',
+        mimeType: 'image/png',
+        byteSize: imageBytes.length,
+        sha256: imageHash,
+      },
+    ])
+    expect(JSON.parse(sqlRow.table7)).toEqual([
+      { publicId: legacyPublicId },
+    ])
+
+    // Pointing home_opening_plate at commission 3 (whose file_name belongs to commission 2) must export [].
+    database.exec('UPDATE home_opening_plate SET commission_id = 3 WHERE singleton_id = 1')
+    expect(JSON.parse((database.prepare(factSourceSnapshotSql).get() as Record<string, string>).table7)).toEqual([])
+
+    // End-to-end export with only the legacy-linked commission downloads its D1 object_key and emits openingPlatePublicId.
+    database.exec('DELETE FROM commissions WHERE id IN (2, 3)')
+    database.exec('INSERT INTO home_opening_plate(singleton_id, commission_id, updated_at) VALUES (1, 1, \'2026-01-01T00:00:00.000Z\')')
+    const legacyOnlyRow = database.prepare(factSourceSnapshotSql).get() as Record<string, string>
+    mockD1Snapshot(legacyOnlyRow)
+    const spawnSpy = mockWranglerSpawn((args, child) => {
+      writeFileSync(args[args.indexOf('--file') + 1]!, imageBytes)
+      child.emit('close', 0)
+    })
+
+    const directory = temporaryDirectory()
+    await main(['--output-root', directory])
+    expect(spawnSpy).toHaveBeenCalledTimes(1)
+    expect((spawnSpy.mock.calls[0]![1] as string[])[3]).toBe('commission-index-images/source-images/opaque-legacy-key.png')
+    const exported = JSON.parse(readFileSync(path.join(directory, 'fact-source/content.json'), 'utf8')) as GeneratedFactSourceContent
+    expect(exported.openingPlatePublicId).toBe(legacyPublicId)
     expect(verifyExistingSnapshot(directory)).toBe(exported.meta.revision)
   })
 

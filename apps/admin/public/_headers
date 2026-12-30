@@ -22,5 +22,8 @@
 /aliases
   Cache-Control: no-cache
 
+/featured
+  Cache-Control: no-cache
+
 /suggestion
   Cache-Control: no-cache

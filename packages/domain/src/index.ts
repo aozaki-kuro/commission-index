@@ -4,6 +4,7 @@ export type {
   AdminCommissionSearchRow,
   CharacterRow,
   CommissionRow,
+  HomeOpeningPlateAdminData,
   HomeSuggestionAdminData,
 } from './admin'
 export { ALIAS_SPLIT_PATTERN } from './aliasCore'
@@ -63,6 +64,11 @@ export type {
   GeneratedSourceImageManifestFile,
   GeneratedSourceImageManifestMissing,
 } from './factSource'
+export type { FrostPalette } from './frostPalette'
+export {
+  rgbToFrostHex,
+  sampleFrostPaletteFromRgb2x2,
+} from './frostPalette'
 export {
   dedupeKeywords,
   mergeKeywordAliasRows,

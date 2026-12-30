@@ -23,6 +23,7 @@ const commissions: CommissionRow[] = [1, 2].map(id => ({
   keyword: 'studio, skeb',
   links: ['https://example.com/work'],
   hidden: false,
+  sourceImageHash: `fixture-hash-${id}`,
 }))
 
 function deferred() {
@@ -151,8 +152,10 @@ async function waitForMaintenanceReady(page: Page, path: string) {
     await expect(page.getByRole('button', { name: 'Add entry for Character 1', exact: true })).toBeVisible()
   if (path === '/aliases')
     await expect(page.getByLabel('Character 1 aliases', { exact: true })).toBeEnabled()
-  if (path === '/suggestion')
+  if (path === '/featured') {
+    await expect(page.getByRole('heading', { level: 2, name: 'Opening lead plate' })).toBeVisible()
     await expect(page.getByRole('button', { name: 'Save suggestions' })).toBeEnabled()
+  }
   await page.evaluate(() => document.fonts.ready)
   await expect.poll(() => page.evaluate(() => document.getAnimations().filter(animation => animation.playState === 'running' && animation.effect?.getTiming().iterations !== Infinity).length), { timeout: 3000 }).toBe(0)
 }
@@ -207,7 +210,7 @@ test.describe('HiDPI 2560x1440 DPR2 light', () => {
       { path: '/', label: 'Overview' },
       { path: '/edit', label: 'Create & Edit' },
       { path: '/aliases', label: 'Aliases' },
-      { path: '/suggestion', label: 'Suggestion' },
+      { path: '/featured', label: 'Featured' },
     ]
     const measurements: Array<{ path: string, boundaries: Awaited<ReturnType<typeof collectWorkspaceBoundaries>> }> = []
     for (const [index, route] of routes.entries()) {
@@ -590,7 +593,7 @@ test('suggestion preserves editor geometry, reorder, and manual additions', asyn
   const gate = deferred()
   control.suggestionGate = gate.promise
   await page.setViewportSize({ width: 320, height: 844 })
-  await page.goto('/suggestion')
+  await page.goto('/featured')
   const save = page.getByRole('button', { name: 'Save suggestions', exact: true })
   await expect(save).toBeDisabled()
   await page.evaluate(() => document.fonts.ready)
@@ -619,7 +622,7 @@ test('mobile workspace, doubled desktop text, and short viewport skip link stay 
     '/',
     '/edit',
     '/aliases',
-    '/suggestion',
+    '/featured',
   ]) {
     await page.setViewportSize({ width: 320, height: 1000 })
     await page.goto(path)

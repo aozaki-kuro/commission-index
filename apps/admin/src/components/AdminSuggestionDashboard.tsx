@@ -218,9 +218,21 @@ export function AdminSuggestionDashboard({ featuredKeywords, keywordOptions, isR
   }
 
   return (
-    <form action={formAction} className="min-w-0 space-y-6 rounded-xl border border-gray-200 bg-card p-4 text-sm text-card-foreground sm:p-6 dark:border-gray-800">
+    <form
+      action={formAction}
+      aria-labelledby="featured-suggestions-title"
+      className="min-w-0 space-y-6 rounded-xl border border-gray-200 bg-card p-4 text-sm text-card-foreground sm:p-6 dark:border-gray-800"
+    >
       <input type="hidden" name="keywordsJson" value={JSON.stringify(selectedKeywords)} />
-      <header className="flex items-baseline justify-end border-b border-gray-200 pb-4 dark:border-gray-800">
+      <header className="flex flex-wrap items-start justify-between gap-3 border-b border-gray-200 pb-4 dark:border-gray-800">
+        <div className="min-w-0 space-y-1">
+          <h2 id="featured-suggestions-title" className="text-base font-semibold text-gray-900 dark:text-gray-100">
+            Search suggestions
+          </h2>
+          <p className="text-caption text-gray-500 dark:text-gray-400">
+            Choose up to six keywords visitors see first on the home page.
+          </p>
+        </div>
         <Badge variant="secondary" className="tabular-nums text-caption font-normal text-gray-600 dark:text-gray-300">
           {isReady
             ? `${selectedKeywords.length} / ${MAX_FEATURED_KEYWORDS} selected`

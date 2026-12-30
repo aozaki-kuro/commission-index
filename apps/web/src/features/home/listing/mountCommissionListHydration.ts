@@ -41,6 +41,7 @@ export interface PreHydrationDomSnapshot {
   readonly pendingArchivedCollapse: boolean
   readonly initialAgeConfirmed: boolean
   readonly initialLoadedPublicIds: ReadonlySet<string>
+  readonly initialOpeningLoadedPublicIds: ReadonlySet<string>
   readonly initialDomRecordedInterestKeys: ReadonlySet<string>
   readonly initialPendingInterestKeys: ReadonlySet<string>
   readonly initialMemoryPendingInterestKeys: ReadonlySet<string>
@@ -149,21 +150,21 @@ function doesCatalogMatchSsrDom(
     commissionsById.set(commission.publicId, commission)
   }
 
-  let excludedLeadPublicId: string | null = null
-  const openingEntries = openingPlateContainer
-    ? openingPlateContainer.querySelectorAll<HTMLElement>('[data-commission-entry="true"]')
+  const openingPlates = openingPlateContainer
+    ? openingPlateContainer.querySelectorAll<HTMLElement>('[data-opening-lead-plate="true"]')
     : null
-  if (openingEntries && openingEntries.length > 0) {
-    if (openingEntries.length !== 1)
+  if (openingPlates && openingPlates.length > 0) {
+    if (openingPlates.length !== 1)
       return false
     const expectedLeadId = catalog.projection.imagePriority[initialViewMode].priorityPublicId
     const expectedLead = expectedLeadId
       ? commissionsById.get(expectedLeadId)
       : null
-    if (!expectedLead || !doesDomEntryMatchCommission(openingEntries[0], expectedLead)) {
+    const openingPlate = openingPlates[0]!
+    const openingPublicId = openingPlate.dataset.openingLeadPublicId?.trim() || null
+    if (!expectedLead || openingPublicId !== expectedLead.publicId || openingPlate.hasAttribute('id')) {
       return false
     }
-    excludedLeadPublicId = expectedLead.publicId
   }
 
   const sections = initialViewMode === 'timeline'
@@ -186,9 +187,7 @@ function doesCatalogMatchSsrDom(
     if (domSection.id !== section.sectionId)
       return false
 
-    const expectedSectionIds = excludedLeadPublicId
-      ? section.commissionPublicIds.filter(id => id !== excludedLeadPublicId)
-      : section.commissionPublicIds
+    const expectedSectionIds = section.commissionPublicIds
 
     const sectionDomEntries = domSection.querySelectorAll<HTMLElement>('[data-commission-entry="true"]')
     if (sectionDomEntries.length !== expectedSectionIds.length)
@@ -344,22 +343,33 @@ export function snapshotPreHydrationDomState(
   }
 
   const initialLoadedPublicIds = new Set<string>()
+  const initialOpeningLoadedPublicIds = new Set<string>()
   const initialDomRecordedInterestKeys = new Set<string>()
   const initialPendingInterestKeys = new Set<string>()
   const initialTrackedInterestKeys = new Set<string>()
   const initialMemoryPendingInterestKeys = consumeWindowPendingInterestMemory(win)
 
-  for (const root of roots) {
-    for (const wrapper of root.querySelectorAll<HTMLElement>('[data-commission-image][data-loaded]')) {
-      const entry = wrapper.closest<HTMLElement>('[data-commission-entry="true"]')
-      const publicId = entry
-        ? resolvePublicIdFromEntry(entry)
-        : null
+  for (const wrapper of container.querySelectorAll<HTMLElement>('[data-commission-image][data-loaded]')) {
+    const entry = wrapper.closest<HTMLElement>('[data-commission-entry="true"]')
+    const publicId = entry
+      ? resolvePublicIdFromEntry(entry)
+      : null
+    if (publicId) {
+      initialLoadedPublicIds.add(publicId)
+    }
+  }
+
+  if (openingPlateContainer && openingPlateContainer !== container) {
+    for (const wrapper of openingPlateContainer.querySelectorAll<HTMLElement>('[data-commission-image][data-loaded]')) {
+      const plate = wrapper.closest<HTMLElement>('[data-opening-lead-plate="true"]')
+      const publicId = plate?.dataset.openingLeadPublicId?.trim() || null
       if (publicId) {
-        initialLoadedPublicIds.add(publicId)
+        initialOpeningLoadedPublicIds.add(publicId)
       }
     }
+  }
 
+  for (const root of roots) {
     for (const button of root.querySelectorAll<HTMLButtonElement>('[data-commission-interest-key]')) {
       const key = button.dataset.commissionInterestKey?.trim()
       if (!key)
@@ -389,6 +399,7 @@ export function snapshotPreHydrationDomState(
     pendingArchivedCollapse,
     initialAgeConfirmed,
     initialLoadedPublicIds,
+    initialOpeningLoadedPublicIds,
     initialDomRecordedInterestKeys,
     initialPendingInterestKeys,
     initialMemoryPendingInterestKeys,
@@ -634,7 +645,7 @@ export async function mountCommissionListHydration(
   const initialViewMode = resolveInitialViewModeFromContainer(container)
   const hasExternalOpeningPlate = Boolean(
     openingPlateContainer?.isConnected
-    && openingPlateContainer.querySelector('[data-commission-entry="true"]'),
+    && openingPlateContainer.querySelector('[data-opening-lead-plate="true"]'),
   )
   if (!doesCatalogMatchSsrDom(
     rawCatalog,
@@ -700,7 +711,8 @@ export async function mountCommissionListHydration(
   }
 
   const publicIds = new Set(rawCatalog.commissions.map(commission => commission.publicId))
-  const sharedLoadedPublicIds = new Set(snapshot.initialLoadedPublicIds)
+  const galleryLoadedPublicIds = new Set(snapshot.initialLoadedPublicIds)
+  const openingLoadedPublicIds = new Set(snapshot.initialOpeningLoadedPublicIds)
   const sharedInterestStore = createUnpublishedInterestStore({
     initialDomRecordedKeys: snapshot.initialDomRecordedInterestKeys,
     initialPendingClickKeys: snapshot.initialPendingInterestKeys,
@@ -748,7 +760,7 @@ export async function mountCommissionListHydration(
               initialViewMode: snapshot.initialViewMode,
               initialAgeConfirmed: snapshot.initialAgeConfirmed,
               initialLocaleMessages,
-              sharedLoadedPublicIds,
+              sharedLoadedPublicIds: openingLoadedPublicIds,
               sharedInterestStore,
               store,
               win,
@@ -768,7 +780,7 @@ export async function mountCommissionListHydration(
             initialAgeConfirmed: snapshot.initialAgeConfirmed,
             hasExternalOpeningPlate,
             initialLocaleMessages,
-            sharedLoadedPublicIds,
+            sharedLoadedPublicIds: galleryLoadedPublicIds,
             sharedInterestStore,
             store,
             win,

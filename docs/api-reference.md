@@ -168,6 +168,10 @@ All characters, a flat commission row list for admin search, and creator alias d
     keyword: string | null
     hidden: boolean
   }> // ordered by character sortOrder, character id, commissionDate desc, id desc
+  homeOpeningPlate: {
+    commissionId: number | null // curated commission ID, or null when Auto
+    updatedAt: string | null // ISO-8601 UTC timestamp of last save, or null when Auto
+  }
 }
 ```
 
@@ -210,6 +214,23 @@ including aliases). Dates are excluded and only a commission's primary creator i
 
 ```bash
 curl https://admin.crystallize.cc/api/admin/suggestion
+```
+
+### `GET /api/admin/home-opening-plate`
+
+Returns the current home page opening lead plate curation setting from the single-row `home_opening_plate` table (`0` rows = `Auto`). Requires `DB`.
+
+```typescript
+{
+  commissionId: number | null // curated visible commission ID with a source image, or null when Auto
+  updatedAt: string | null // ISO-8601 UTC timestamp of last save, or null when Auto
+}
+```
+
+If the stored row no longer points to a visible commission with a `source_images` row, both this endpoint and `GET /api/admin/bootstrap` return `{ "commissionId": null, "updatedAt": null }`.
+
+```bash
+curl https://admin.crystallize.cc/api/admin/home-opening-plate
 ```
 
 ### `GET /api/admin/characters/:id/commissions`
@@ -478,7 +499,10 @@ bytes.
 }
 ```
 
-If the new values equal the stored ones, nothing is written and the response is still `200`.
+If the new values equal the stored ones, nothing is written and the response is still `200`. When
+`hidden` is set to `true`, any `home_opening_plate` row pointing to this commission is atomically
+deleted in the same D1 batch so hidden works immediately reset to `Auto` and never resurrect if
+later un-hidden.
 
 **`200`:** `{ "status": "success", "message": "Commission dated 2024-03-15 updated." }`
 
@@ -505,8 +529,8 @@ curl -X PATCH https://admin.crystallize.cc/api/admin/commissions/12 \
 
 ### `DELETE /api/admin/commissions/:id`
 
-Deletes the commission row and its `source_images` row in one atomic D1 batch. The R2 object is
-kept (orphan). Requires `DB`.
+Deletes the commission row and its `source_images` row in one atomic D1 batch (`home_opening_plate`
+rows referencing it cascade-delete via foreign key). The R2 object is kept (orphan). Requires `DB`.
 
 **`200`:** `{ "status": "success", "message": "Commission deleted." }` — also returned when the
 ID does not exist (no-op).
@@ -679,6 +703,59 @@ curl -X POST https://admin.crystallize.cc/api/admin/suggestion \
   -H 'Content-Type: application/json' \
   -d '{"keywords": ["casual", "summer", "winter", "fantasy"]}'
 ```
+
+### `PUT /api/admin/home-opening-plate`
+
+Sets or resets the curated home page opening lead plate in the single-row `home_opening_plate` table (`singleton_id = 1`). Requires `DB`.
+
+```text
+{
+  commissionId: number | null // required key; positive safe integer to curate, or null to reset to Auto
+}
+```
+
+- When `commissionId` is `null`, deletes the `home_opening_plate` row (`Auto`).
+- When `commissionId` is a positive integer, atomically validates in D1 that the commission exists, is visible (`hidden = 0`), and has a `source_images` row (never probes R2 by filename), then upserts `singleton_id = 1`.
+
+**`200` (set):**
+
+```json
+{
+  "status": "success",
+  "message": "Home opening plate saved.",
+  "homeOpeningPlate": { "commissionId": 12, "updatedAt": "2026-10-09T10:00:00.000Z" }
+}
+```
+
+**`200` (reset):**
+
+```json
+{
+  "status": "success",
+  "message": "Home opening plate reset to automatic.",
+  "homeOpeningPlate": { "commissionId": null, "updatedAt": null }
+}
+```
+
+**Errors:**
+
+- `400` — invalid/missing `commissionId` (`Commission identifier must be a positive integer or null.`); unknown commission (`Commission not found.`); hidden commission (`Hidden commissions cannot be set as the opening plate.`); commission without a `source_images` row (`Opening plate commission must have a source image.`)
+- `413` — JSON body exceeds 1 MiB
+- `503` — missing `DB`
+
+```bash
+curl -X PUT https://admin.crystallize.cc/api/admin/home-opening-plate \
+  -H 'Content-Type: application/json' \
+  -d '{"commissionId": 12}'
+```
+
+---
+
+## Exported Fact-Source Contract
+
+`exportWebFactSource.ts` reads all tables in one D1 `SELECT` and writes `content.json` (`GeneratedFactSourceContent`), including:
+
+- `openingPlatePublicId: string | null` — always emitted as a key (`null` when Auto). Resolved by joining `home_opening_plate` with `commissions` and `source_images` with `WHERE commissions.hidden = 0`. Never contains internal integer `id` or `updated_at` timestamps so `meta.revision` stays deterministic.
 
 ---
 

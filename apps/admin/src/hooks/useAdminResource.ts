@@ -10,6 +10,7 @@ interface AdminResourceState<T> {
 type AdminResourceAction<T>
   = { type: 'loading' }
     | { payload: T, type: 'loaded' }
+    | { updater: (current: T | null) => T | null, type: 'patched' }
     | { message: string, type: 'failed' }
 
 function adminResourceReducer<T>(state: AdminResourceState<T>, action: AdminResourceAction<T>): AdminResourceState<T> {
@@ -26,6 +27,11 @@ function adminResourceReducer<T>(state: AdminResourceState<T>, action: AdminReso
         isLoading: false,
         payload: action.payload,
       }
+    case 'patched':
+      return {
+        ...state,
+        payload: action.updater(state.payload),
+      }
     case 'failed':
       return {
         ...state,
@@ -35,7 +41,10 @@ function adminResourceReducer<T>(state: AdminResourceState<T>, action: AdminReso
   }
 }
 
-export function useAdminResource<T>(path: string, fallbackMessage: string): [AdminResourceState<T>, () => void] {
+export function useAdminResource<T>(
+  path: string,
+  fallbackMessage: string,
+): [AdminResourceState<T>, () => void, (updater: (current: T | null) => T | null) => void] {
   const [state, dispatch] = useReducer(adminResourceReducer<T>, undefined, (): AdminResourceState<T> => {
     const payload = readCachedAdminJson<T>(path)
 
@@ -47,6 +56,9 @@ export function useAdminResource<T>(path: string, fallbackMessage: string): [Adm
   })
   const [reloadToken, setReloadToken] = useState(0)
   const reload = useCallback(() => setReloadToken(token => token + 1), [])
+  const patchPayload = useCallback((updater: (current: T | null) => T | null) => {
+    dispatch({ type: 'patched', updater })
+  }, [])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -82,5 +94,5 @@ export function useAdminResource<T>(path: string, fallbackMessage: string): [Adm
     return () => controller.abort()
   }, [path, fallbackMessage, reloadToken])
 
-  return [state, reload]
+  return [state, reload, patchPayload]
 }

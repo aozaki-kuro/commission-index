@@ -1,10 +1,14 @@
-import type { CharacterStatus } from '@commission-index/domain'
+import type { CharacterStatus, HomeOpeningPlateAdminData } from '@commission-index/domain'
 import type { FormState } from './formState'
 import { getAdminApiUrl } from './adminApi'
 
 interface AdminApiResponse {
   status: 'success' | 'error'
   message: string
+}
+
+export interface SaveHomeOpeningPlateResult extends FormState {
+  homeOpeningPlate?: HomeOpeningPlateAdminData
 }
 
 function toErrorState(error: unknown, fallback: string): FormState {
@@ -305,5 +309,43 @@ export async function saveHomeFeaturedKeywordsAction(
   }
   catch (error) {
     return toErrorState(error, 'Failed to save featured keywords.')
+  }
+}
+
+export async function saveHomeOpeningPlate(
+  commissionId: number | null,
+): Promise<SaveHomeOpeningPlateResult> {
+  try {
+    const response = await fetch(getAdminApiUrl('/api/admin/home-opening-plate'), {
+      method: 'PUT',
+      body: JSON.stringify({ commissionId }),
+      headers: {
+        'Content-Type': 'application/json',
+      },
+    })
+
+    const payload = await response.json().catch(() => null) as (
+      Partial<AdminApiResponse> & { homeOpeningPlate?: HomeOpeningPlateAdminData }
+    ) | null
+
+    if (!payload || (payload.status !== 'success' && payload.status !== 'error')) {
+      return {
+        status: 'error',
+        message: response.ok
+          ? 'Unexpected response payload.'
+          : `Request failed (${response.status}).`,
+      }
+    }
+
+    return {
+      status: payload.status,
+      message: payload.message ?? (payload.status === 'success'
+        ? 'Home opening plate saved.'
+        : 'Failed to save home opening plate.'),
+      homeOpeningPlate: payload.homeOpeningPlate,
+    }
+  }
+  catch (error) {
+    return toErrorState(error, 'Failed to save home opening plate.')
   }
 }

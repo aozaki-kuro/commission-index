@@ -1,4 +1,4 @@
-export type AdminSectionKey = 'overview' | 'edit' | 'aliases' | 'suggestion'
+export type AdminSectionKey = 'overview' | 'edit' | 'aliases' | 'featured'
 
 interface AdminSectionDefinition {
   key: AdminSectionKey
@@ -31,16 +31,18 @@ export const adminSections: AdminSectionDefinition[] = [
     description: 'Connect alternate names and keywords for search.',
   },
   {
-    key: 'suggestion',
-    label: 'Suggestion',
-    path: '/suggestion',
-    title: 'Suggestion',
-    description: 'Choose the keywords visitors see first on the home page.',
+    key: 'featured',
+    label: 'Featured',
+    path: '/featured',
+    title: 'Featured',
+    description: 'Curate the home page opening lead plate and initial search suggestions.',
   },
 ]
 
 const LEGACY_CREATE_PATH = '/create'
 const MERGED_EDIT_PATH = '/edit'
+const LEGACY_SUGGESTION_PATH = '/suggestion'
+const FEATURED_PATH = '/featured'
 
 const sectionByPath = new Map(adminSections.map(section => [section.path, section]))
 
@@ -61,6 +63,12 @@ export function resolveAdminRoutePath(pathname: string, syncHistory = false) {
       window.history.replaceState(null, '', MERGED_EDIT_PATH)
     }
     return MERGED_EDIT_PATH
+  }
+  if (normalized === LEGACY_SUGGESTION_PATH) {
+    if (syncHistory) {
+      window.history.replaceState(null, '', FEATURED_PATH)
+    }
+    return FEATURED_PATH
   }
   return normalized
 }

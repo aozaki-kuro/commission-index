@@ -171,3 +171,5 @@ export const webVisualFeaturedSearchKeywords: string[] = [
   '水手服',
   'space suit',
 ]
+
+export const webVisualOpeningPlatePublicId: string | null = null

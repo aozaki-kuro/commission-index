@@ -1,4 +1,4 @@
-import type { CharacterStatus } from '@commission-index/domain'
+import type { CharacterStatus, FrostPalette } from '@commission-index/domain'
 import { buildCommissionSearchDomKey } from '@commission-index/domain'
 import { buildCommissionImageAlt } from '@features/home/commission/commissionImageAlt'
 import { selectDisplayLinks } from '@features/home/commission/linkDisplay'
@@ -8,7 +8,7 @@ export type ListingViewMode = 'character' | 'timeline'
 
 export const HOME_DISPLAY_CATALOG_SCHEMA_VERSION = 1 as const
 
-export type FrostPalette = readonly [string, string, string, string]
+export type { FrostPalette }
 
 export interface OptimizedImageDescriptor {
   readonly src: string
@@ -322,16 +322,77 @@ export function deriveCommissionPresentation(
 }
 
 /**
- * Resolves the 1st (`priority`) and 2nd (`eager`) visible commission images across an ordered
- * list of sections. When `getDate` is provided, `priorityPublicId` selects the newest visible work
- * by ISO date (`YYYY-MM-DD` descending, tie-breaking by first appearance in `sections`, falling back
- * to undated entries only if no dated entry has an image), and `eagerPublicId` selects the first
- * remaining visible image in section order.
+ * Resolves the shared opening lead plate `publicId` used identically across both `character` and
+ * `timeline` views:
+ * 1. If curated `openingPlatePublicId` matches a visible public work (active OR archived) that
+ *    has an image, returns it.
+ * 2. Otherwise (`null`, hidden, deleted, or image-less), falls back deterministically to the
+ *    newest visible dated work with an image (tie-breaking by `timelineSections` order, then
+ *    character order; falling back to the first visible undated work with an image only if no
+ *    dated work has an image).
+ */
+export function resolveOpeningPlatePublicId(input: {
+  readonly openingPlatePublicId?: string | null
+  readonly activeCharacterSections: readonly ListingSectionProjection[]
+  readonly archivedCharacterSections: readonly ListingSectionProjection[]
+  readonly timelineSections: readonly ListingSectionProjection[]
+  readonly hasImage: (publicId: string) => boolean
+  readonly getDate: (publicId: string) => string | null | undefined
+}): string | null {
+  const publicIdSet = new Set<string>()
+  const candidateOrder: string[] = []
+  const pushUnique = (sections: readonly ListingSectionProjection[]) => {
+    for (const section of sections) {
+      for (const publicId of section.commissionPublicIds) {
+        if (!publicIdSet.has(publicId)) {
+          publicIdSet.add(publicId)
+          candidateOrder.push(publicId)
+        }
+      }
+    }
+  }
+
+  // Timeline order first so same-date ties deterministically pick the newest entry in
+  // `sortCommissionsByDate` order across active + archived characters.
+  pushUnique(input.timelineSections)
+  pushUnique(input.activeCharacterSections)
+  pushUnique(input.archivedCharacterSections)
+
+  const curatedId = input.openingPlatePublicId?.trim() || null
+  if (curatedId && publicIdSet.has(curatedId) && input.hasImage(curatedId)) {
+    return curatedId
+  }
+
+  let bestDatedId: string | null = null
+  let bestDate = ''
+  let firstWithImage: string | null = null
+
+  for (const publicId of candidateOrder) {
+    if (!input.hasImage(publicId))
+      continue
+    if (firstWithImage === null) {
+      firstWithImage = publicId
+    }
+    const date = input.getDate(publicId)?.trim() || ''
+    if (date && (!bestDate || date > bestDate)) {
+      bestDatedId = publicId
+      bestDate = date
+    }
+  }
+
+  return bestDatedId ?? firstWithImage
+}
+
+/**
+ * Resolves `priorityPublicId` (the opening lead plate, optionally shared across views via
+ * `priorityPublicIdOverride`) and `eagerPublicId` (the first visible gallery image in `sections`)
+ * for a single view.
  */
 export function resolveViewImagePriority(
   sections: readonly ListingSectionProjection[],
   hasImage: (publicId: string) => boolean,
   getDate?: (publicId: string) => string | null | undefined,
+  priorityPublicIdOverride?: string | null,
 ): ListingViewImagePriority {
   const orderedIds: string[] = []
   for (const section of sections) {
@@ -339,6 +400,15 @@ export function resolveViewImagePriority(
       if (hasImage(publicId)) {
         orderedIds.push(publicId)
       }
+    }
+  }
+
+  const eagerPublicId = orderedIds[0] ?? null
+
+  if (priorityPublicIdOverride !== undefined) {
+    return {
+      priorityPublicId: priorityPublicIdOverride,
+      eagerPublicId,
     }
   }
 
@@ -359,7 +429,6 @@ export function resolveViewImagePriority(
     }
   }
 
-  const eagerPublicId = orderedIds.find(id => id !== priorityPublicId) ?? null
   return { priorityPublicId, eagerPublicId }
 }
 
@@ -371,9 +440,18 @@ export function buildListingProjection(input: {
     string,
     Pick<CommissionDisplayModel, 'image'> & { readonly commissionDate?: string | null }
   >
+  readonly openingPlatePublicId?: string | null
 }): ListingProjection {
   const hasImage = (publicId: string) => Boolean(input.commissionsById.get(publicId)?.image)
   const getDate = (publicId: string) => input.commissionsById.get(publicId)?.commissionDate ?? null
+  const sharedOpeningPlatePublicId = resolveOpeningPlatePublicId({
+    openingPlatePublicId: input.openingPlatePublicId,
+    activeCharacterSections: input.activeCharacterSections,
+    archivedCharacterSections: input.archivedCharacterSections,
+    timelineSections: input.timelineSections,
+    hasImage,
+    getDate,
+  })
   const archivedCharacterCount = input.archivedCharacterSections.length
   const archivedCommissionCount = input.archivedCharacterSections.reduce(
     (sum, section) => sum + section.totalCommissions,
@@ -397,9 +475,20 @@ export function buildListingProjection(input: {
     totalPublicCommissions: activeCommissionCount + archivedCommissionCount,
     totalDatedCommissions,
     imagePriority: {
-      // Only active character sections are visible on initial load; archived starts collapsed.
-      character: resolveViewImagePriority(input.activeCharacterSections, hasImage, getDate),
-      timeline: resolveViewImagePriority(input.timelineSections, hasImage, getDate),
+      // Both views share the exact same opening plate; `eagerPublicId` is each view's first
+      // visible gallery image (active sections on Character, timeline sections on Timeline).
+      character: resolveViewImagePriority(
+        input.activeCharacterSections,
+        hasImage,
+        getDate,
+        sharedOpeningPlatePublicId,
+      ),
+      timeline: resolveViewImagePriority(
+        input.timelineSections,
+        hasImage,
+        getDate,
+        sharedOpeningPlatePublicId,
+      ),
     },
   }
 }

@@ -83,6 +83,9 @@ test.describe('desktop book spine, gallery geometry, and deep links', () => {
       const dirModesDisplay = getComputedStyle(document.querySelector('.dir-modes')!).display
       const dirLangDisplay = getComputedStyle(document.querySelector('.dir-foot .lang-links')!).display
       const leadPlate = document.querySelector<HTMLElement>('#opening-plate .exhibit-plate')
+      const openingPlateInnerIds = document.querySelectorAll('#opening-plate [id]').length
+      const allDomIds = Array.from(document.querySelectorAll('[id]')).map(el => el.id)
+      const duplicateDomIdCount = allDomIds.length - new Set(allDomIds).size
       const leftPlate = document.querySelector<HTMLElement>('#--------Commissions-------- .exhibit-plate[data-side="left"]')!
       const rightPlate = document.querySelector<HTMLElement>('#--------Commissions-------- .exhibit-plate[data-side="right"]')!
       const textParts: string[] = []
@@ -107,6 +110,8 @@ test.describe('desktop book spine, gallery geometry, and deep links', () => {
         leadWidth: leadPlate
           ? Math.round(leadPlate.getBoundingClientRect().width)
           : null,
+        openingPlateInnerIds,
+        duplicateDomIdCount,
         leftWidth: Math.round(leftPlate.getBoundingClientRect().width),
         rightWidth: Math.round(rightPlate.getBoundingClientRect().width),
         staggerDelta: Math.round(rightPlate.getBoundingClientRect().left - leftPlate.getBoundingClientRect().left),
@@ -132,6 +137,8 @@ test.describe('desktop book spine, gallery geometry, and deep links', () => {
     if (metrics.leadWidth !== null) {
       expect(metrics.leadWidth).toBe(640)
     }
+    expect(metrics.openingPlateInnerIds).toBe(0)
+    expect(metrics.duplicateDomIdCount).toBe(0)
     expect(metrics.leftWidth).toBe(640)
     expect(metrics.rightWidth).toBe(640)
     expect(metrics.staggerDelta).toBe(128)

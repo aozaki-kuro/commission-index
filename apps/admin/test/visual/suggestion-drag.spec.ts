@@ -25,7 +25,7 @@ const suggestionPayload: HomeSuggestionAdminData = {
 test('suggestion drag handles reorder to the top and bottom with unclipped drop indicators', async ({ page }) => {
   await mockAdminApi(page, { suggestion: suggestionPayload })
 
-  await page.goto('/suggestion')
+  await page.goto('/featured')
 
   const list = page.getByRole('list', { name: 'Featured keyword order' })
   const items = list.getByRole('listitem')

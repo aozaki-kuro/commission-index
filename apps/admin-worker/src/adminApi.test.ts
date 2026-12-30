@@ -876,7 +876,7 @@ describe('admin worker reads, source-image serving, writes, and proxies', () => 
     }
 
     const expectedCounts: Array<[string, number]> = [
-      ['/api/admin/bootstrap', 3],
+      ['/api/admin/bootstrap', 4],
       ['/api/admin/aliases/bootstrap', 5],
       ['/api/admin/suggestion', 5],
     ]
@@ -893,6 +893,10 @@ describe('admin worker reads, source-image serving, writes, and proxies', () => 
     }
 
     expect(payloads['/api/admin/bootstrap']!.characters).toHaveLength(2)
+    expect(payloads['/api/admin/bootstrap']!.homeOpeningPlate).toEqual({
+      commissionId: null,
+      updatedAt: null,
+    })
     expect((payloads['/api/admin/bootstrap']!.commissionSearchRows as Array<{ keyword: string }>).map(r => r.keyword)).toEqual(['maid, cafe', 'armor'])
     expect((payloads['/api/admin/bootstrap']!.commissionSearchRows as Array<{ sourceImageHash: string | null }>).map(r => r.sourceImageHash)).toEqual(['hash', null])
     expect(payloads['/api/admin/aliases/bootstrap']!.characterAliases).toContainEqual({
@@ -1125,6 +1129,137 @@ describe('admin worker reads, source-image serving, writes, and proxies', () => 
     expect(database.prepare('SELECT creator_name, aliases FROM creator_aliases').all()).toEqual([
       { creator_name: 'Other', aliases: '["o"]' },
     ])
+  })
+
+  it('serves and updates /api/admin/home-opening-plate, wires bootstrap, and enforces hidden/delete resets', async () => {
+    const { database, db } = createSQLiteD1()
+    seedAdminReadFixture(database)
+    insertCommission(database, {
+      id: 12,
+      characterId: 1,
+      fileName: '20250302_no-image',
+      hidden: 0,
+    })
+
+    // Missing DB binding on GET returns 503; PUT validates payload before checking DB binding.
+    expect((await handleAdminApiRequest(new Request(`${baseUrl}/api/admin/home-opening-plate`), {})).status).toBe(503)
+    for (const invalidBody of [
+      {},
+      { commissionId: '10' },
+      { commissionId: 0 },
+      { commissionId: -1 },
+      { commissionId: 1.5 },
+      { commissionId: true },
+    ]) {
+      const badRes = await handleAdminApiRequest(jsonReq('/api/admin/home-opening-plate', 'PUT', invalidBody), {})
+      expect(badRes.status).toBe(400)
+      expect(await badRes.json()).toEqual({
+        status: 'error',
+        message: 'Commission identifier must be a positive integer or null.',
+      })
+    }
+    expect((await handleAdminApiRequest(jsonReq('/api/admin/home-opening-plate', 'PUT', { commissionId: null }), {})).status).toBe(503)
+
+    // Initial GET is Auto.
+    const initialGet = await handleAdminApiRequest(new Request(`${baseUrl}/api/admin/home-opening-plate`), { DB: db })
+    expect(initialGet.status).toBe(200)
+    expect(await initialGet.json()).toEqual({
+      commissionId: null,
+      updatedAt: null,
+    })
+
+    // Reject missing, hidden (11), and image-less (12) commissions.
+    const missingRes = await handleAdminApiRequest(jsonReq('/api/admin/home-opening-plate', 'PUT', { commissionId: 999 }), { DB: db })
+    expect(missingRes.status).toBe(400)
+    expect(await missingRes.json()).toEqual({ status: 'error', message: 'Commission not found.' })
+
+    const hiddenRes = await handleAdminApiRequest(jsonReq('/api/admin/home-opening-plate', 'PUT', { commissionId: 11 }), { DB: db })
+    expect(hiddenRes.status).toBe(400)
+    expect(await hiddenRes.json()).toEqual({ status: 'error', message: 'Hidden commissions cannot be set as the opening plate.' })
+
+    const noImageRes = await handleAdminApiRequest(jsonReq('/api/admin/home-opening-plate', 'PUT', { commissionId: 12 }), { DB: db })
+    expect(noImageRes.status).toBe(400)
+    expect(await noImageRes.json()).toEqual({ status: 'error', message: 'Opening plate commission must have a source image.' })
+
+    // Set curated commission (10) -> visible in both GET /home-opening-plate and GET /bootstrap.
+    const setRes = await handleAdminApiRequest(jsonReq('/api/admin/home-opening-plate', 'PUT', { commissionId: 10 }), { DB: db })
+    expect(setRes.status).toBe(200)
+    const setPayload = await setRes.json() as { status: string, message: string, homeOpeningPlate: { commissionId: number, updatedAt: string } }
+    expect(setPayload).toEqual({
+      status: 'success',
+      message: 'Home opening plate saved.',
+      homeOpeningPlate: {
+        commissionId: 10,
+        updatedAt: expect.any(String),
+      },
+    })
+
+    const curatedGet = await handleAdminApiRequest(new Request(`${baseUrl}/api/admin/home-opening-plate`), { DB: db })
+    expect(curatedGet.status).toBe(200)
+    expect(await curatedGet.json()).toEqual(setPayload.homeOpeningPlate)
+
+    const bootAfterSet = await (await handleAdminApiRequest(new Request(`${baseUrl}/api/admin/bootstrap`), { DB: db })).json() as {
+      homeOpeningPlate: { commissionId: number | null, updatedAt: string | null }
+    }
+    expect(bootAfterSet.homeOpeningPlate).toEqual(setPayload.homeOpeningPlate)
+
+    // Hiding the curated commission via PATCH atomically resets opening plate to Auto, and un-hiding stays Auto.
+    const hideRes = await handleAdminApiRequest(jsonReq('/api/admin/commissions/10', 'PATCH', {
+      characterId: 1,
+      commissionDate: '2025-03-01',
+      creatorName: 'alice-maker',
+      workGroupId: null,
+      partNumber: null,
+      links: 'https://alice.example/a\nhttps://alice.example/b',
+      design: '',
+      description: 'soft lighting',
+      keyword: 'maid, cafe',
+      hidden: true,
+    }), { DB: db })
+    expect(hideRes.status).toBe(200)
+    expect(await (await handleAdminApiRequest(new Request(`${baseUrl}/api/admin/home-opening-plate`), { DB: db })).json()).toEqual({
+      commissionId: null,
+      updatedAt: null,
+    })
+
+    const unhideRes = await handleAdminApiRequest(jsonReq('/api/admin/commissions/10', 'PATCH', {
+      characterId: 1,
+      commissionDate: '2025-03-01',
+      creatorName: 'alice-maker',
+      workGroupId: null,
+      partNumber: null,
+      links: 'https://alice.example/a\nhttps://alice.example/b',
+      design: '',
+      description: 'soft lighting',
+      keyword: 'maid, cafe',
+      hidden: false,
+    }), { DB: db })
+    expect(unhideRes.status).toBe(200)
+    expect(await (await handleAdminApiRequest(new Request(`${baseUrl}/api/admin/home-opening-plate`), { DB: db })).json()).toEqual({
+      commissionId: null,
+      updatedAt: null,
+    })
+
+    // Re-curate then reset explicitly with { commissionId: null }.
+    expect((await handleAdminApiRequest(jsonReq('/api/admin/home-opening-plate', 'PUT', { commissionId: 10 }), { DB: db })).status).toBe(200)
+    const resetRes = await handleAdminApiRequest(jsonReq('/api/admin/home-opening-plate', 'PUT', { commissionId: null }), { DB: db })
+    expect(resetRes.status).toBe(200)
+    expect(await resetRes.json()).toEqual({
+      status: 'success',
+      message: 'Home opening plate reset to automatic.',
+      homeOpeningPlate: {
+        commissionId: null,
+        updatedAt: null,
+      },
+    })
+
+    // Re-curate then DELETE commission -> cascades cleanly to Auto.
+    expect((await handleAdminApiRequest(jsonReq('/api/admin/home-opening-plate', 'PUT', { commissionId: 10 }), { DB: db })).status).toBe(200)
+    expect((await handleAdminApiRequest(new Request(`${baseUrl}/api/admin/commissions/10`, { method: 'DELETE' }), { DB: db })).status).toBe(200)
+    expect(await (await handleAdminApiRequest(new Request(`${baseUrl}/api/admin/home-opening-plate`), { DB: db })).json()).toEqual({
+      commissionId: null,
+      updatedAt: null,
+    })
   })
 
   it('handles rebuild dispatch, Rybbit interest/link-clicks proxies, and /aliases/suggest routing', async () => {
