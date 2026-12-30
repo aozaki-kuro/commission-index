@@ -1,0 +1,244 @@
+---
+import type { CommissionViewMode } from '@features/home/commission/viewModeState'
+import type { HomeLocaleMessages, HomeLocaleOption } from '@features/home/i18n/homeLocale'
+import type { DirectoryCharacterItem, DirectoryYearItem } from '@features/home/nav/ExhibitionDirectory.astro'
+import { normalizeWebLocale } from '@config/locales'
+import { getHomeRoutePathname } from '@lib/navigation/homeLocation'
+
+interface IndexSheetDialogProps {
+  locale: string
+  viewMode?: CommissionViewMode
+  localeOptions: HomeLocaleOption[]
+  localeSwitcherLabel: string
+  controls: HomeLocaleMessages['controls']
+  workCountTemplateOne: string
+  workCountTemplateOther: string
+  activeCharacters: DirectoryCharacterItem[]
+  archivedCharacters?: DirectoryCharacterItem[]
+  archivedCharacterCount: number
+  timelineYears: DirectoryYearItem[]
+}
+
+const {
+  locale,
+  viewMode = 'character',
+  localeOptions,
+  localeSwitcherLabel,
+  controls,
+  workCountTemplateOne,
+  workCountTemplateOther,
+  activeCharacters,
+  archivedCharacters = [],
+  archivedCharacterCount,
+  timelineYears,
+} = Astro.props as IndexSheetDialogProps
+
+const normalizedLocale = normalizeWebLocale(locale)
+const characterHref = getHomeRoutePathname(normalizedLocale, 'character')
+const timelineHref = getHomeRoutePathname(normalizedLocale, 'timeline')
+const resolvedArchivedCount = archivedCharacters.length > 0
+  ? archivedCharacters.length
+  : archivedCharacterCount
+---
+
+<dialog
+  class="index-sheet"
+  id="index-dialog"
+  aria-labelledby="index-sheet-title"
+  tabindex="-1"
+  autofocus
+  {...({ closedby: 'any' } as Record<string, string>)}
+>
+  <div class="index-sheet-inner">
+    <div class="index-sheet-top">
+      <h2 id="index-sheet-title" data-i18n-control="index">{controls.index}</h2>
+      <div class="index-sheet-actions">
+        <button
+          type="button"
+          class="bare-trigger index-sheet-find-btn"
+          id="index-to-find-btn"
+          data-index-to-find="true"
+          data-i18n-control="find"
+        >
+          {controls.find}
+        </button>
+        <button
+          type="button"
+          class="bare-trigger"
+          id="close-index-btn"
+          data-close-index="true"
+          data-i18n-control="close"
+        >
+          {controls.close}
+        </button>
+      </div>
+    </div>
+
+    <nav
+      class="dir-modes index-sheet-modes"
+      aria-label={controls.orderAriaLabel}
+      data-i18n-aria-control="orderAriaLabel"
+    >
+      <a
+        href={characterHref}
+        class="dir-mode-btn"
+        data-mode="character"
+        data-view-mode="character"
+        data-index-view-mode-toggle="true"
+        aria-current={viewMode === 'character'
+          ? 'page'
+          : undefined}
+      >
+        <span class="mode-dot" aria-hidden="true"></span>
+        <span data-i18n-control="byCharacter">{controls.byCharacter}</span>
+      </a>
+      <a
+        href={timelineHref}
+        class="dir-mode-btn"
+        data-mode="timeline"
+        data-view-mode="timeline"
+        data-index-view-mode-toggle="true"
+        aria-current={viewMode === 'timeline'
+          ? 'page'
+          : undefined}
+      >
+        <span class="mode-dot" aria-hidden="true"></span>
+        <span data-i18n-control="byDate">{controls.byDate}</span>
+      </a>
+    </nav>
+
+    <div class="index-sheet-filter" id="index-sheet-filter" hidden>
+      <div class="index-sheet-filter-meta">
+        <button
+          type="button"
+          class="index-sheet-filter-query"
+          id="index-sheet-filter-q"
+          data-index-edit-find="true"
+        >
+        </button>
+        <span
+          class="num index-sheet-filter-count"
+          id="index-sheet-filter-count"
+          data-template-one={workCountTemplateOne}
+          data-template-other={workCountTemplateOther}
+        >
+        </span>
+      </div>
+      <button
+        type="button"
+        class="index-sheet-clear-btn"
+        id="index-sheet-clear-btn"
+        data-index-clear-search="true"
+        data-i18n-control="clear"
+      >
+        {controls.clear}
+      </button>
+    </div>
+
+    <div class="index-sheet-chapters">
+      <div
+        class="dir-names index-sheet-names"
+        id="index-names-character"
+        data-directory-names="character"
+        hidden={viewMode !== 'character'}
+      >
+        {activeCharacters.map(item => (
+          <a
+            class="dir-name-link index-section-link"
+            href={item.sectionHash}
+            data-index-section-id={item.sectionId}
+            data-dir-section-id={item.sectionId}
+          >
+            <span>{item.displayName}</span>
+            <span class="num">{item.count}</span>
+          </a>
+        ))}
+        {resolvedArchivedCount > 0 && (
+          <button
+            type="button"
+            class="dir-name-link dir-archived-toggle"
+            id="index-archived-toggle"
+            data-toggle-index-archived="true"
+            aria-expanded="false"
+            aria-controls="index-archived-list"
+          >
+            <span data-i18n-control="archivedCharacters">{controls.archivedCharacters}</span>
+            <span class="num">{resolvedArchivedCount}</span>
+            <span class="disclosure-cue" aria-hidden="true"></span>
+          </button>
+        )}
+      </div>
+
+      {archivedCharacters.length > 0 && (
+        <div
+          class="dir-archived-names index-sheet-archived-names"
+          id="index-archived-list"
+          hidden
+        >
+          {archivedCharacters.map(item => (
+            <a
+              class="dir-name-link dir-archived-char index-section-link"
+              href={item.sectionHash}
+              data-archived-directory-char-link="true"
+              data-index-nav-link="true"
+              data-section-id={item.sectionId}
+            >
+              <span>{item.displayName}</span>
+              <span class="num">{item.count}</span>
+            </a>
+          ))}
+        </div>
+      )}
+
+      <div
+        class="dir-names index-sheet-names"
+        id="index-names-timeline"
+        data-directory-names="timeline"
+        hidden={viewMode !== 'timeline'}
+      >
+        {timelineYears.map(item => (
+          <a
+            class="dir-name-link num index-section-link"
+            href={item.sectionHash}
+            data-index-section-id={item.sectionId}
+            data-dir-section-id={item.sectionId}
+          >
+            <span>{item.year}</span>
+            <span>{item.count}</span>
+          </a>
+        ))}
+      </div>
+    </div>
+
+    <div class="dir-foot index-sheet-foot">
+      <nav
+        class="lang-links"
+        aria-label={localeSwitcherLabel}
+        data-i18n-aria-locale-switcher="true"
+      >
+        {localeOptions.map(option => (
+          <a
+            href={option.href}
+            data-locale={option.locale}
+            aria-current={option.locale === normalizedLocale
+              ? 'page'
+              : undefined}
+          >
+            {option.label}
+          </a>
+        ))}
+      </nav>
+      <div class="dir-info-links">
+        <a href="/rss.xml" id="index-rss-link">RSS</a>
+        <a
+          href="#colophon"
+          id="index-about-link"
+          data-index-colophon-link="true"
+          data-i18n-control="about"
+        >
+          {controls.about}
+        </a>
+      </div>
+    </div>
+  </div>
+</dialog>

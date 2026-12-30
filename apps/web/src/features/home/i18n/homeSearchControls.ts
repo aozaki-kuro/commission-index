@@ -14,6 +14,7 @@ export interface HomeSearchControls {
   searchAndTagsLabel: string
   browseKeywordsTitle: string
   popular: string
+  tags: string
   syntaxTitle: string
   syntaxExamples: HomeSearchSyntaxExample[]
   clear: string
@@ -45,8 +46,9 @@ const HOME_SEARCH_CONTROLS: Record<HomeSearchLocale, HomeSearchControls> = {
     searchInputPlaceholder: 'Search characters, artists, tags...',
     searchCommissions: 'Find commissions',
     searchAndTagsLabel: 'Find & tags',
-    browseKeywordsTitle: 'Popular',
+    browseKeywordsTitle: 'Tags',
     popular: 'Popular',
+    tags: 'Tags',
     syntaxTitle: 'Search syntax',
     syntaxExamples: [
       { query: 'Lucia 七市', desc: 'Both terms (AND)' },
@@ -85,8 +87,9 @@ const HOME_SEARCH_CONTROLS: Record<HomeSearchLocale, HomeSearchControls> = {
     searchInputPlaceholder: '搜尋角色、繪師或標籤...',
     searchCommissions: '搜尋委託',
     searchAndTagsLabel: '搜尋與標籤',
-    browseKeywordsTitle: '常用標籤',
+    browseKeywordsTitle: '標籤',
     popular: '常用標籤',
+    tags: '標籤',
     syntaxTitle: '搜尋語法',
     syntaxExamples: [
       { query: 'Lucia 七市', desc: '同時符合（AND）' },
@@ -121,8 +124,9 @@ const HOME_SEARCH_CONTROLS: Record<HomeSearchLocale, HomeSearchControls> = {
     searchInputPlaceholder: 'キャラクター、作者、タグで探す...',
     searchCommissions: 'コミッションを探す',
     searchAndTagsLabel: '検索とタグ',
-    browseKeywordsTitle: 'おすすめ',
+    browseKeywordsTitle: 'タグ',
     popular: 'おすすめ',
+    tags: 'タグ',
     syntaxTitle: '検索構文',
     syntaxExamples: [
       { query: 'Lucia 七市', desc: '両方を含む（AND）' },

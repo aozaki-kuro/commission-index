@@ -1,5 +1,5 @@
 import type { AdminSectionKey } from '../app/sections'
-import { IconArrowUpRight, IconHome, IconListDetails, IconSearch, IconTags } from '@tabler/icons-react'
+import { IconArrowUpRight, IconHome, IconListDetails, IconStar, IconTags } from '@tabler/icons-react'
 import { useSyncExternalStore } from 'react'
 import { adminSections } from '../app/sections'
 import { focusOutlineClass } from '../lib/cn'
@@ -10,7 +10,7 @@ const icons = {
   overview: IconHome,
   edit: IconListDetails,
   aliases: IconTags,
-  suggestion: IconSearch,
+  featured: IconStar,
 }
 
 function LiveBuildVersion() {

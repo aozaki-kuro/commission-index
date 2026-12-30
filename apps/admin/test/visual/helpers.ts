@@ -1,4 +1,11 @@
-import type { AdminAliasesData, AdminBootstrapData, AdminCommissionSearchRow, CommissionRow, HomeSuggestionAdminData } from '@commission-index/domain'
+import type {
+  AdminAliasesData,
+  AdminBootstrapData,
+  AdminCommissionSearchRow,
+  CommissionRow,
+  HomeOpeningPlateAdminData,
+  HomeSuggestionAdminData,
+} from '@commission-index/domain'
 import type { Locator, Page, Route } from '@playwright/test'
 import { Buffer } from 'node:buffer'
 import { expect } from '@playwright/test'
@@ -176,6 +183,7 @@ const fixtureCommissions: CommissionRow[] = [
     description: 'Full body',
     keyword: 'Summer, Studio, Rain',
     hidden: false,
+    sourceImageHash: 'fixture-hash-1',
   },
   {
     id: 2,
@@ -192,6 +200,7 @@ const fixtureCommissions: CommissionRow[] = [
     description: null,
     keyword: 'Summer, Winter',
     hidden: false,
+    sourceImageHash: 'fixture-hash-2',
   },
   {
     id: 3,
@@ -208,6 +217,7 @@ const fixtureCommissions: CommissionRow[] = [
     description: null,
     keyword: 'Winter, Snow',
     hidden: false,
+    sourceImageHash: 'fixture-hash-3',
   },
 ]
 
@@ -227,6 +237,10 @@ const fixtureBootstrap: AdminBootstrapData = {
     },
     { creatorName: 'Kumo', commissionCount: 1, aliases: [] },
   ],
+  homeOpeningPlate: {
+    commissionId: null,
+    updatedAt: null,
+  },
 }
 
 const fixtureAliases: AdminAliasesData = {
@@ -295,6 +309,7 @@ export interface MockAdminApiOptions {
   bootstrap?: AdminBootstrapData | (() => AdminBootstrapData)
   bootstrapGate?: () => Promise<void>
   buildInfoNow?: boolean
+  homeOpeningPlate?: HomeOpeningPlateAdminData | (() => HomeOpeningPlateAdminData)
   onRoute?: (route: Route, pathname: string, method: string) => Promise<boolean>
   rebuildGate?: () => Promise<void>
   suggestion?: HomeSuggestionAdminData | (() => HomeSuggestionAdminData)
@@ -326,6 +341,10 @@ export async function mockAdminApi(
     sourceImageBody: null,
     sourceImageContentType: '',
   }
+  let mutableOpeningPlate: HomeOpeningPlateAdminData = resolveOption(options.homeOpeningPlate, {
+    commissionId: null,
+    updatedAt: null,
+  })
 
   await page.route('**/build-info.json', async (route) => {
     const timestamp = options.buildInfoNow
@@ -354,7 +373,11 @@ export async function mockAdminApi(
 
     if (/\/commissions\/[^/]+\/source-image(?:\/.*)?$/.test(pathname)) {
       if (method === 'GET') {
-        await route.fulfill({ contentType: 'image/svg+xml', body: fixtureImageSvg })
+        await route.fulfill({
+          headers: { 'Access-Control-Allow-Origin': '*' },
+          contentType: 'image/svg+xml',
+          body: fixtureImageSvg,
+        })
         return
       }
       if (method === 'POST') {
@@ -365,6 +388,30 @@ export async function mockAdminApi(
         })
         return
       }
+    }
+    if (pathname.endsWith('/home-opening-plate') && method === 'PUT') {
+      const body = request.postDataJSON() as { commissionId?: number | null }
+      capture.mutations.push({
+        path: pathname,
+        body,
+      })
+      const commissionId = body?.commissionId ?? null
+      mutableOpeningPlate = {
+        commissionId,
+        updatedAt: commissionId === null
+          ? null
+          : '2026-09-29T00:00:00.000Z',
+      }
+      await route.fulfill({
+        json: {
+          status: 'success',
+          message: commissionId === null
+            ? 'Home opening plate reset to automatic.'
+            : 'Home opening plate saved.',
+          homeOpeningPlate: mutableOpeningPlate,
+        },
+      })
+      return
     }
     if (pathname.endsWith('/rebuild') && method === 'POST' && options.rebuildGate) {
       capture.rebuildRequests += 1
@@ -407,8 +454,25 @@ export async function mockAdminApi(
       if (pathname.endsWith('/bootstrap')) {
         capture.bootstrapRequests += 1
         await options.bootstrapGate?.()
+        const resolved = resolveOption(options.bootstrap, fixtureBootstrap)
+        const resolvedPlate = options.bootstrap
+          ? (resolved.homeOpeningPlate ?? mutableOpeningPlate)
+          : options.homeOpeningPlate
+            ? resolveOption(options.homeOpeningPlate, mutableOpeningPlate)
+            : mutableOpeningPlate
         await route.fulfill({
-          json: resolveOption(options.bootstrap, fixtureBootstrap),
+          json: {
+            ...resolved,
+            homeOpeningPlate: resolvedPlate,
+          },
+        })
+        return
+      }
+      if (pathname.endsWith('/home-opening-plate')) {
+        await route.fulfill({
+          json: options.homeOpeningPlate
+            ? resolveOption(options.homeOpeningPlate, mutableOpeningPlate)
+            : mutableOpeningPlate,
         })
         return
       }

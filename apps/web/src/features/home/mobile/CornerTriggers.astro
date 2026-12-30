@@ -38,7 +38,6 @@ function resolveShortLabel(option: HomeLocaleOption): string {
     class="bare-trigger"
     id="open-index-btn"
     data-open-index="true"
-    data-mobile-keyword-trigger="true"
     data-i18n-control="index"
   >
     {controls.index}
@@ -47,13 +46,13 @@ function resolveShortLabel(option: HomeLocaleOption): string {
 <div class="corner-right" id="corner-right">
   <button
     type="button"
-    class="bare-trigger"
+    class="bare-trigger corner-find-trigger"
     id="corner-find"
     data-open-find="true"
     data-mobile-keyword-trigger="true"
-    data-i18n-control="find"
   >
-    {controls.find}
+    <span data-i18n-control="find">{controls.find}</span>
+    <span class="corner-find-count num" id="corner-find-count" hidden></span>
   </button>
   <nav
     class="desktop-corner-lang"

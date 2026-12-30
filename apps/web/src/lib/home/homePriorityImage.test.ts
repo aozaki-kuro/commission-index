@@ -31,57 +31,82 @@ function makeCommission(publicId: string, withImage: boolean): CommissionDisplay
 }
 
 describe('resolvePriorityImageFromCatalog', () => {
-  it('returns distinct per-view priority images directly from catalog descriptors and undefined when absent', () => {
+  it('returns the shared opening plate priority image across both views (auto and curated) and undefined when absent', () => {
     const c1 = makeCommission('11111111-1111-4111-8111-111111111111', true)
     const c2 = makeCommission('22222222-2222-4222-8222-222222222222', true)
     const commissions = [c1, c2]
-    const catalog: HomeDisplayCatalog = {
+    const activeCharacterSections = [
+      {
+        kind: 'character' as const,
+        sectionId: 'alpha',
+        titleId: 'title-alpha',
+        sectionHash: '#alpha',
+        titleHash: '#title-alpha',
+        displayName: 'Alpha',
+        status: 'active' as const,
+        commissionPublicIds: [c1.publicId],
+        totalCommissions: 1,
+      },
+    ]
+    const timelineSections = [
+      {
+        kind: 'timeline' as const,
+        sectionId: 'timeline-year-2026',
+        titleId: 'title-timeline-year-2026',
+        sectionHash: '#timeline-year-2026',
+        titleHash: '#title-timeline-year-2026',
+        displayName: '2026',
+        yearKey: '2026',
+        commissionPublicIds: [c2.publicId, c1.publicId],
+        totalCommissions: 2,
+      },
+    ]
+    const commissionsById = new Map(commissions.map(item => [item.publicId, item]))
+
+    // Auto fallback shares the newest dated timeline work (c2) across both character and timeline views.
+    const autoCatalog: HomeDisplayCatalog = {
       schemaVersion: HOME_DISPLAY_CATALOG_SCHEMA_VERSION,
       catalogVersion: 'v1',
       commissions,
       projection: buildListingProjection({
-        activeCharacterSections: [
-          {
-            kind: 'character',
-            sectionId: 'alpha',
-            titleId: 'title-alpha',
-            sectionHash: '#alpha',
-            titleHash: '#title-alpha',
-            displayName: 'Alpha',
-            status: 'active',
-            commissionPublicIds: [c1.publicId],
-            totalCommissions: 1,
-          },
-        ],
+        activeCharacterSections,
         archivedCharacterSections: [],
-        timelineSections: [
-          {
-            kind: 'timeline',
-            sectionId: 'timeline-year-2026',
-            titleId: 'title-timeline-year-2026',
-            sectionHash: '#timeline-year-2026',
-            titleHash: '#title-timeline-year-2026',
-            displayName: '2026',
-            yearKey: '2026',
-            commissionPublicIds: [c2.publicId, c1.publicId],
-            totalCommissions: 2,
-          },
-        ],
-        commissionsById: new Map(commissions.map(item => [item.publicId, item])),
+        timelineSections,
+        commissionsById,
       }),
     }
 
-    expect(resolvePriorityImageFromCatalog(catalog, 'character')).toEqual({
-      publicId: c1.publicId,
-      ...c1.image,
+    expect(resolvePriorityImageFromCatalog(autoCatalog, 'character')).toEqual({
+      publicId: c2.publicId,
+      ...c2.image,
     })
-    expect(resolvePriorityImageFromCatalog(catalog, 'timeline')).toEqual({
+    expect(resolvePriorityImageFromCatalog(autoCatalog, 'timeline')).toEqual({
       publicId: c2.publicId,
       ...c2.image,
     })
 
+    // Curated openingPlatePublicId overrides both views identically.
+    const curatedCatalog: HomeDisplayCatalog = {
+      ...autoCatalog,
+      projection: buildListingProjection({
+        activeCharacterSections,
+        archivedCharacterSections: [],
+        timelineSections,
+        commissionsById,
+        openingPlatePublicId: c1.publicId,
+      }),
+    }
+    expect(resolvePriorityImageFromCatalog(curatedCatalog, 'character')).toEqual({
+      publicId: c1.publicId,
+      ...c1.image,
+    })
+    expect(resolvePriorityImageFromCatalog(curatedCatalog, 'timeline')).toEqual({
+      publicId: c1.publicId,
+      ...c1.image,
+    })
+
     const emptyCatalog: HomeDisplayCatalog = {
-      ...catalog,
+      ...autoCatalog,
       commissions: [],
       projection: buildListingProjection({
         activeCharacterSections: [],

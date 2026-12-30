@@ -6,6 +6,7 @@ import type {
   CharacterStatus,
   CommissionRow,
   CreatorAliasRow,
+  HomeOpeningPlateAdminData,
   HomeSuggestionAdminData,
   KeywordAliasRow,
 } from '@commission-index/domain'
@@ -25,7 +26,7 @@ import {
   parseCommissionLinksJson,
   splitKeywordTerms,
 } from '@commission-index/domain'
-import { queryBatch, queryRows, resolveD1Database } from './adminPersistence'
+import { ensureHomeOpeningPlateTable, queryBatch, queryRows, resolveD1Database } from './adminPersistence'
 import { getSourceImageMimeType } from './adminSourceImages'
 
 interface ApiState {
@@ -94,6 +95,11 @@ interface FeaturedKeywordRow {
   keyword: string
 }
 
+interface HomeOpeningPlateRow {
+  commissionId: number
+  updatedAt: string
+}
+
 interface R2HttpMetadataLike {
   contentType?: string | null
 }
@@ -115,6 +121,19 @@ interface R2BucketLike {
 const CHARACTER_COMMISSIONS_ID_PATTERN = /^\/api\/admin\/characters\/(\d+)\/commissions$/
 const COMMISSION_SOURCE_IMAGE_ID_PATTERN = /^\/api\/admin\/commissions\/(\d+)\/source-image$/
 const MAX_POPULAR_KEYWORDS = 240
+const HOME_OPENING_PLATE_QUERY = `
+  SELECT
+    home_opening_plate.commission_id as commissionId,
+    home_opening_plate.updated_at as updatedAt
+  FROM home_opening_plate
+  JOIN commissions ON commissions.id = home_opening_plate.commission_id
+  LEFT JOIN source_images si_id ON si_id.commission_id = commissions.id
+  LEFT JOIN source_images si_fn ON si_id.commission_id IS NULL AND si_fn.commission_id IS NULL AND si_fn.commission_file_name = commissions.file_name
+  WHERE home_opening_plate.singleton_id = 1
+    AND commissions.hidden = 0
+    AND COALESCE(si_id.object_key, si_fn.object_key) IS NOT NULL
+  LIMIT 1
+`
 
 export function json(payload: unknown, status = 200, cacheControl = 'no-store') {
   return new Response(JSON.stringify(payload), {
@@ -226,8 +245,48 @@ function mapCommissionRow(row: BootstrapCommissionRow) {
   }
 }
 
+function mapHomeOpeningPlateRow(row?: HomeOpeningPlateRow): HomeOpeningPlateAdminData {
+  if (!row) {
+    return {
+      commissionId: null,
+      updatedAt: null,
+    }
+  }
+
+  return {
+    commissionId: Number(row.commissionId),
+    updatedAt: String(row.updatedAt),
+  }
+}
+
+function isMissingHomeOpeningPlateTableError(error: unknown) {
+  const causeMessage = error instanceof Error && error.cause instanceof Error
+    ? error.cause.message
+    : ''
+  const text = error instanceof Error
+    ? `${error.message} ${causeMessage}`
+    : String(error)
+  return /no such table:\s*home_opening_plate/i.test(text)
+}
+
+async function withHomeOpeningPlateTable<T>(
+  db: D1DatabaseLike,
+  operation: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await operation()
+  }
+  catch (error) {
+    if (!isMissingHomeOpeningPlateTableError(error)) {
+      throw error
+    }
+    await ensureHomeOpeningPlateTable(db)
+    return operation()
+  }
+}
+
 async function loadAdminBootstrapData(db: D1DatabaseLike): Promise<AdminBootstrapData> {
-  const [characterRows, rawRows, creatorAliasRows] = await queryBatch(db, [
+  const [characterRows, rawRows, creatorAliasRows, openingPlateRows] = await withHomeOpeningPlateTable(db, () => queryBatch(db, [
     {
       query: `
         SELECT
@@ -273,10 +332,14 @@ async function loadAdminBootstrapData(db: D1DatabaseLike): Promise<AdminBootstra
         ORDER BY creator_name ASC
       `,
     },
-  ]) as [
+    {
+      query: HOME_OPENING_PLATE_QUERY,
+    },
+  ])) as [
     Array<Omit<CharacterCountRow, 'commissionCount'>>,
     BootstrapCommissionRow[],
     CreatorAliasJsonRow[],
+    HomeOpeningPlateRow[],
   ]
 
   const characterCommissionCounts = new Map<number, number>()
@@ -309,7 +372,13 @@ async function loadAdminBootstrapData(db: D1DatabaseLike): Promise<AdminBootstra
     characters,
     creatorAliases: buildCreatorAliasesAdminDataFromCounts(creatorCounts, creatorAliasRows),
     commissionSearchRows: rawRows.map(mapCommissionRow),
+    homeOpeningPlate: mapHomeOpeningPlateRow(openingPlateRows[0]),
   }
+}
+
+async function loadHomeOpeningPlateAdminData(db: D1DatabaseLike): Promise<HomeOpeningPlateAdminData> {
+  const rows = await withHomeOpeningPlateTable(db, () => queryRows<HomeOpeningPlateRow>(db, HOME_OPENING_PLATE_QUERY))
+  return mapHomeOpeningPlateRow(rows[0])
 }
 
 async function loadAdminAliasesData(db: D1DatabaseLike): Promise<AdminAliasesData> {
@@ -796,6 +865,19 @@ export async function handleAdminReadRequest(
     }
     catch (error) {
       return failureFrom(error, 'Failed to load suggestion data.', 500)
+    }
+  }
+
+  if (pathname === '/api/admin/home-opening-plate') {
+    if (!db) {
+      return missingDbBinding()
+    }
+
+    try {
+      return json(await loadHomeOpeningPlateAdminData(db))
+    }
+    catch (error) {
+      return failureFrom(error, 'Failed to load home opening plate.', 500)
     }
   }
 

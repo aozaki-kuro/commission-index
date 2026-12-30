@@ -86,6 +86,10 @@ interface FeaturedKeywordRow {
   keyword: string
 }
 
+interface OpeningPlateRow {
+  publicId: string
+}
+
 interface SourceImageRow {
   byteSize: number
   commissionId: number
@@ -323,6 +327,13 @@ function buildKeywordAliases(rows: KeywordAliasRow[]): KeywordAliasEntry[] {
 
 function buildFeaturedSearchKeywords(rows: FeaturedKeywordRow[]): string[] {
   return dedupeKeywords(rows.map(row => String(row.keyword)))
+}
+
+function buildOpeningPlatePublicId(rows: OpeningPlateRow[]): string | null {
+  const publicId = rows[0]?.publicId
+  return typeof publicId === 'string' && publicId.trim()
+    ? publicId.trim()
+    : null
 }
 
 function ensureOutputImagePath(outputImagesDir: string, fileName: string): string {
@@ -787,7 +798,11 @@ const factSourceSnapshotTables = [
       'byteSize',
       'sha256',
     ],
-    query: 'SELECT source_images.commission_id as commissionId, commissions.file_name as commissionFileName, source_images.object_key as objectKey, source_images.mime_type as mimeType, source_images.byte_size as byteSize, source_images.sha256 as sha256 FROM source_images JOIN commissions ON commissions.id = source_images.commission_id ORDER BY source_images.commission_id ASC',
+    query: 'SELECT commissions.id as commissionId, commissions.file_name as commissionFileName, COALESCE(si_id.object_key, si_fn.object_key) as objectKey, COALESCE(si_id.mime_type, si_fn.mime_type) as mimeType, COALESCE(si_id.byte_size, si_fn.byte_size) as byteSize, COALESCE(si_id.sha256, si_fn.sha256) as sha256 FROM commissions LEFT JOIN source_images si_id ON si_id.commission_id = commissions.id LEFT JOIN source_images si_fn ON si_id.commission_id IS NULL AND si_fn.commission_id IS NULL AND si_fn.commission_file_name = commissions.file_name WHERE COALESCE(si_id.object_key, si_fn.object_key) IS NOT NULL ORDER BY commissions.id ASC',
+  },
+  {
+    fields: ['publicId'],
+    query: 'SELECT commissions.public_id as publicId FROM home_opening_plate JOIN commissions ON commissions.id = home_opening_plate.commission_id LEFT JOIN source_images si_id ON si_id.commission_id = commissions.id LEFT JOIN source_images si_fn ON si_id.commission_id IS NULL AND si_fn.commission_id IS NULL AND si_fn.commission_file_name = commissions.file_name WHERE home_opening_plate.singleton_id = 1 AND commissions.hidden = 0 AND COALESCE(si_id.object_key, si_fn.object_key) IS NOT NULL LIMIT 1',
   },
 ]
 
@@ -796,6 +811,18 @@ export const factSourceSnapshotSql = `SELECT ${factSourceSnapshotTables.map(({ f
   `(SELECT json_group_array(json_object(${fields.map(field => `'${field}', ${field}`).join(', ')})) FROM (${query})) AS table${index}`,
 ).join(', ')}`
 
+// Read-only fallback snapshot for remote D1 instances before migration 0006 creates home_opening_plate.
+export const factSourceSnapshotSqlWithoutOpeningPlate = `SELECT ${factSourceSnapshotTables.slice(0, -1).map(({ fields, query }, index) =>
+  `(SELECT json_group_array(json_object(${fields.map(field => `'${field}', ${field}`).join(', ')})) FROM (${query})) AS table${index}`,
+).join(', ')}`
+
+function isMissingHomeOpeningPlateTableError(error: unknown) {
+  const message = error instanceof Error
+    ? error.message
+    : String(error)
+  return /no such table:\s*home_opening_plate/i.test(message)
+}
+
 function loadRemoteFactSource({
   databaseBinding,
   usePreview,
@@ -803,7 +830,19 @@ function loadRemoteFactSource({
   databaseBinding: string
   usePreview: boolean
 }): Omit<GeneratedFactSourceContent, 'meta'> & { sourceImages: SourceImageRow[] } {
-  const snapshotRows = executeRemoteStatements([factSourceSnapshotSql], { databaseBinding, usePreview })
+  let snapshotRows: unknown[][]
+  let hasOpeningPlateTable = true
+  try {
+    snapshotRows = executeRemoteStatements([factSourceSnapshotSql], { databaseBinding, usePreview })
+  }
+  catch (error) {
+    if (!isMissingHomeOpeningPlateTableError(error)) {
+      throw error
+    }
+    hasOpeningPlateTable = false
+    snapshotRows = executeRemoteStatements([factSourceSnapshotSqlWithoutOpeningPlate], { databaseBinding, usePreview })
+  }
+
   const snapshot = snapshotRows[0]?.[0] as Record<string, string> | undefined
   if (!snapshot) {
     throw new Error('D1 未返回完整事实源快照。')
@@ -817,7 +856,12 @@ function loadRemoteFactSource({
     rawKeywordAliasRows,
     rawFeaturedKeywordRows,
     rawSourceImageRows,
-  ] = factSourceSnapshotTables.map((_, index) => JSON.parse(snapshot[`table${index}`]) as unknown[])
+    rawOpeningPlateRows = [],
+  ] = factSourceSnapshotTables.map((_, index) => (
+    !hasOpeningPlateTable && index === factSourceSnapshotTables.length - 1
+      ? []
+      : JSON.parse(snapshot[`table${index}`]) as unknown[]
+  ))
 
   const characters = buildCharacterRecords(
     rawCharacterRows as CharacterRow[],
@@ -830,6 +874,7 @@ function loadRemoteFactSource({
     characterAliases: buildCharacterAliases(rawCharacterAliasRows as CharacterAliasRow[]),
     keywordAliases: buildKeywordAliases(rawKeywordAliasRows as KeywordAliasRow[]),
     featuredSearchKeywords: buildFeaturedSearchKeywords(rawFeaturedKeywordRows as FeaturedKeywordRow[]),
+    openingPlatePublicId: buildOpeningPlatePublicId(rawOpeningPlateRows as OpeningPlateRow[]),
     sourceImages: (rawSourceImageRows as SourceImageRow[]).map(row => ({
       byteSize: Number(row.byteSize),
       commissionId: Number(row.commissionId),
@@ -896,6 +941,7 @@ export async function main(argv: string[] = process.argv.slice(2)) {
     characterAliases: factSource.characterAliases,
     keywordAliases: factSource.keywordAliases,
     featuredSearchKeywords: factSource.featuredSearchKeywords,
+    openingPlatePublicId: factSource.openingPlatePublicId,
   } satisfies SnapshotContentInput
   const snapshot = createSnapshot(content, { meta, files: imageExport.files, missing: imageExport.missing })
   writeJsonFile(path.join(factSourceDir, 'content.json'), snapshot.content)
@@ -910,6 +956,7 @@ export async function main(argv: string[] = process.argv.slice(2)) {
       `characterAliases=${factSource.characterAliases.length}`,
       `keywordAliases=${factSource.keywordAliases.length}`,
       `featuredKeywords=${factSource.featuredSearchKeywords.length}`,
+      `openingPlate=${factSource.openingPlatePublicId ?? 'auto'}`,
       `materializedImages=${imageExport.files.length}`,
       `downloadedImages=${imageExport.downloadedCount}`,
       `reusedImages=${imageExport.reusedCount}`,

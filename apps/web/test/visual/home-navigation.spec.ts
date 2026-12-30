@@ -83,6 +83,9 @@ test.describe('desktop book spine, gallery geometry, and deep links', () => {
       const dirModesDisplay = getComputedStyle(document.querySelector('.dir-modes')!).display
       const dirLangDisplay = getComputedStyle(document.querySelector('.dir-foot .lang-links')!).display
       const leadPlate = document.querySelector<HTMLElement>('#opening-plate .exhibit-plate')
+      const openingPlateInnerIds = document.querySelectorAll('#opening-plate [id]').length
+      const allDomIds = Array.from(document.querySelectorAll('[id]')).map(el => el.id)
+      const duplicateDomIdCount = allDomIds.length - new Set(allDomIds).size
       const leftPlate = document.querySelector<HTMLElement>('#--------Commissions-------- .exhibit-plate[data-side="left"]')!
       const rightPlate = document.querySelector<HTMLElement>('#--------Commissions-------- .exhibit-plate[data-side="right"]')!
       const textParts: string[] = []
@@ -107,6 +110,8 @@ test.describe('desktop book spine, gallery geometry, and deep links', () => {
         leadWidth: leadPlate
           ? Math.round(leadPlate.getBoundingClientRect().width)
           : null,
+        openingPlateInnerIds,
+        duplicateDomIdCount,
         leftWidth: Math.round(leftPlate.getBoundingClientRect().width),
         rightWidth: Math.round(rightPlate.getBoundingClientRect().width),
         staggerDelta: Math.round(rightPlate.getBoundingClientRect().left - leftPlate.getBoundingClientRect().left),
@@ -132,6 +137,8 @@ test.describe('desktop book spine, gallery geometry, and deep links', () => {
     if (metrics.leadWidth !== null) {
       expect(metrics.leadWidth).toBe(640)
     }
+    expect(metrics.openingPlateInnerIds).toBe(0)
+    expect(metrics.duplicateDomIdCount).toBe(0)
     expect(metrics.leftWidth).toBe(640)
     expect(metrics.rightWidth).toBe(640)
     expect(metrics.staggerDelta).toBe(128)
@@ -402,25 +409,28 @@ test.describe('mobile bare corners, directory, and restore', () => {
 
     const cornerLeft = page.locator('#corner-left')
     const cornerRight = page.locator('#corner-right')
-    await expect(cornerLeft).toBeVisible()
+    // Top-left Index stays hidden on Screen 1 while #directory is on-screen; Find + theme stay visible.
+    await expect(cornerLeft).toHaveClass(/is-directory-visible/)
     await expect(cornerRight).toBeVisible()
-    await expect(cornerLeft).not.toHaveClass(/is-scrolled/)
-    await expect(cornerLeft).not.toHaveClass(/is-scroll-hidden/)
+    await expect(cornerRight).not.toHaveClass(/is-scrolled/)
+    await expect(cornerRight).not.toHaveClass(/is-scroll-hidden/)
 
     // Scroll to 40px: frosted wash activates while still visible.
     await page.evaluate(() => window.scrollTo(0, 40))
-    await expect(cornerLeft).toHaveClass(/is-scrolled/)
-    await expect(cornerLeft).not.toHaveClass(/is-scroll-hidden/)
+    await expect(cornerRight).toHaveClass(/is-scrolled/)
+    await expect(cornerRight).not.toHaveClass(/is-scroll-hidden/)
 
-    // Scroll down past 72px: corners hide cleanly.
-    await page.evaluate(() => window.scrollTo(0, 260))
+    // Scroll down past #directory: corners hide cleanly on downward scroll.
+    await page.evaluate(() => window.scrollTo(0, 950))
     await expect(cornerLeft).toHaveClass(/is-scroll-hidden/)
     await expect(cornerRight).toHaveClass(/is-scroll-hidden/)
 
-    // Upward scroll restores corners immediately.
-    await page.evaluate(() => window.scrollTo(0, 220))
+    // Upward scroll deep in gallery restores BOTH Index and Find + theme immediately.
+    await page.evaluate(() => window.scrollTo(0, 880))
+    await expect(cornerLeft).not.toHaveClass(/is-directory-visible/)
     await expect(cornerLeft).not.toHaveClass(/is-scroll-hidden/)
     await expect(cornerRight).not.toHaveClass(/is-scroll-hidden/)
+    await expect(cornerLeft).toBeVisible()
 
     // Theme toggle persists `'afterlight-theme'` and updates `data-theme`.
     await page.locator('#theme-corner-btn').click()
@@ -499,7 +509,7 @@ test.describe('mobile bare corners, directory, and restore', () => {
     await page.goto('/')
     await expectFixtureData(page)
     const root = page.locator('#--------Commissions--------')
-    const dirModes = page.locator('.dir-modes')
+    const dirModes = page.locator('#directory .dir-modes')
     const dateLink = dirModes.locator('a[data-view-mode="timeline"]')
     const charLink = dirModes.locator('a[data-view-mode="character"]')
 
@@ -540,7 +550,7 @@ test.describe('mobile bare corners, directory, and restore', () => {
 
     await page.goto('/')
     await expectFixtureData(page)
-    const dirModes = page.locator('.dir-modes')
+    const dirModes = page.locator('#directory .dir-modes')
     const dateLink = dirModes.locator('a[data-view-mode="timeline"]')
 
     await dateLink.focus()

@@ -592,9 +592,9 @@ export function CommissionListView({
     : null
 
   const imagePriority = catalog.projection.imagePriority[effectiveViewMode]
-  const excludedLeadPublicId = hasExternalOpeningPlate && !effectiveHasActiveSearch
-    ? imagePriority.priorityPublicId
-    : null
+  const galleryPriorityPublicId = hasExternalOpeningPlate
+    ? null
+    : imagePriority.priorityPublicId
   const isEmptySearch = effectiveHasActiveSearch
     && listingResult.visibleMatchedCount === 0
     && listingResult.hiddenArchivedMatchedCount === 0
@@ -607,35 +607,25 @@ export function CommissionListView({
           data-commission-view-active="true"
         >
           {hiddenHashNotice}
-          {catalog.projection.timelineSections.map((section, sectionIndex) => {
-            const excludesLead = Boolean(
-              excludedLeadPublicId && section.commissionPublicIds.includes(excludedLeadPublicId),
-            )
-            return (
-              <CommissionSection
-                key={section.sectionId}
-                section={section}
-                locale={effectiveLocale}
-                commissionsById={commissionsById}
-                listingMessages={localeMessages.listing}
-                lockedPreviewAlt={localeMessages.warning.lockedPreviewAlt}
-                ageConfirmed={effectiveAgeConfirmed}
-                hidden={effectiveHasActiveSearch && !listingResult.visibleSectionIds.has(section.sectionId)}
-                hasActiveSearch={effectiveHasActiveSearch}
-                matchedPublicIds={effectiveMatchedPublicIds}
-                priorityPublicId={excludedLeadPublicId
-                  ? null
-                  : imagePriority.priorityPublicId}
-                eagerPublicId={imagePriority.eagerPublicId}
-                excludePublicId={excludesLead ? excludedLeadPublicId : null}
-                startSide={sectionIndex === 0 && excludedLeadPublicId
-                  ? 'right'
-                  : 'left'}
-                isImageInitiallyLoaded={isImageInitiallyLoaded}
-                onImageLoaded={markImageLoaded}
-              />
-            )
-          })}
+          {catalog.projection.timelineSections.map(section => (
+            <CommissionSection
+              key={section.sectionId}
+              section={section}
+              locale={effectiveLocale}
+              commissionsById={commissionsById}
+              listingMessages={localeMessages.listing}
+              lockedPreviewAlt={localeMessages.warning.lockedPreviewAlt}
+              ageConfirmed={effectiveAgeConfirmed}
+              hidden={effectiveHasActiveSearch && !listingResult.visibleSectionIds.has(section.sectionId)}
+              hasActiveSearch={effectiveHasActiveSearch}
+              matchedPublicIds={effectiveMatchedPublicIds}
+              priorityPublicId={galleryPriorityPublicId}
+              eagerPublicId={imagePriority.eagerPublicId}
+              startSide="left"
+              isImageInitiallyLoaded={isImageInitiallyLoaded}
+              onImageLoaded={markImageLoaded}
+            />
+          ))}
           {isEmptySearch
             ? (
                 <p
@@ -663,35 +653,25 @@ export function CommissionListView({
         data-archived-visibility={effectiveArchivedVisible ? 'visible' : 'hidden'}
       >
         {hiddenHashNotice}
-        {catalog.projection.activeCharacterSections.map((section, sectionIndex) => {
-          const excludesLead = Boolean(
-            excludedLeadPublicId && section.commissionPublicIds.includes(excludedLeadPublicId),
-          )
-          return (
-            <CommissionSection
-              key={section.sectionId}
-              section={section}
-              locale={effectiveLocale}
-              commissionsById={commissionsById}
-              listingMessages={localeMessages.listing}
-              lockedPreviewAlt={localeMessages.warning.lockedPreviewAlt}
-              ageConfirmed={effectiveAgeConfirmed}
-              hidden={effectiveHasActiveSearch && !listingResult.visibleSectionIds.has(section.sectionId)}
-              hasActiveSearch={effectiveHasActiveSearch}
-              matchedPublicIds={effectiveMatchedPublicIds}
-              priorityPublicId={excludedLeadPublicId
-                ? null
-                : imagePriority.priorityPublicId}
-              eagerPublicId={imagePriority.eagerPublicId}
-              excludePublicId={excludesLead ? excludedLeadPublicId : null}
-              startSide={sectionIndex === 0 && excludedLeadPublicId
-                ? 'right'
-                : 'left'}
-              isImageInitiallyLoaded={isImageInitiallyLoaded}
-              onImageLoaded={markImageLoaded}
-            />
-          )
-        })}
+        {catalog.projection.activeCharacterSections.map(section => (
+          <CommissionSection
+            key={section.sectionId}
+            section={section}
+            locale={effectiveLocale}
+            commissionsById={commissionsById}
+            listingMessages={localeMessages.listing}
+            lockedPreviewAlt={localeMessages.warning.lockedPreviewAlt}
+            ageConfirmed={effectiveAgeConfirmed}
+            hidden={effectiveHasActiveSearch && !listingResult.visibleSectionIds.has(section.sectionId)}
+            hasActiveSearch={effectiveHasActiveSearch}
+            matchedPublicIds={effectiveMatchedPublicIds}
+            priorityPublicId={galleryPriorityPublicId}
+            eagerPublicId={imagePriority.eagerPublicId}
+            startSide="left"
+            isImageInitiallyLoaded={isImageInitiallyLoaded}
+            onImageLoaded={markImageLoaded}
+          />
+        ))}
         {catalog.projection.archivedCharacterSections.length > 0
           ? (
               <ArchivedDisclosure
@@ -716,7 +696,7 @@ export function CommissionListView({
                         hasActiveSearch={effectiveHasActiveSearch}
                         matchedPublicIds={effectiveMatchedPublicIds}
                         priorityPublicId={null}
-                        eagerPublicId={imagePriority.eagerPublicId}
+                        eagerPublicId={null}
                         startSide="left"
                         isImageInitiallyLoaded={isImageInitiallyLoaded}
                         onImageLoaded={markImageLoaded}

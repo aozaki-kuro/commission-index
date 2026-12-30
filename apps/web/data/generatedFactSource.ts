@@ -117,6 +117,14 @@ export function validateGeneratedFactSourceSnapshot(
   if (!Array.isArray(content.characters)) {
     throw new TypeError('Generated fact-source content has an invalid characters list.')
   }
+  if (
+    Object.hasOwn(content, 'openingPlatePublicId')
+    && content.openingPlatePublicId !== null
+    && content.openingPlatePublicId !== undefined
+    && (typeof content.openingPlatePublicId !== 'string' || !CANONICAL_UUID_PATTERN.test(content.openingPlatePublicId))
+  ) {
+    throw new Error(`Invalid openingPlatePublicId in generated fact source: ${String(content.openingPlatePublicId)}`)
+  }
 
   const ids = new Set<number>()
   const publicIds = new Set<string>()

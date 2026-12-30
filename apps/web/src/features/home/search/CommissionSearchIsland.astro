@@ -2,31 +2,24 @@
 import type { CommissionViewMode } from '@features/home/commission/viewModeState'
 import type { SearchSuggestionAliasGroup } from '@features/home/search/commissionSearchIndex'
 import type { SearchIndexCountItem } from '@features/home/search/SearchSpotlightDialog'
-import type { KeywordBrowseGroup } from '@lib/home/keywordBrowseGroups'
 import { SearchSpotlightIsland } from '@features/home/search/SearchSpotlightIsland'
 
 interface Props {
   locale?: string
   viewMode?: CommissionViewMode
-  featuredKeywords?: string[]
   suggestionAliasGroups?: SearchSuggestionAliasGroup[]
+  tagIndexItems?: SearchIndexCountItem[]
   characterIndexItems?: SearchIndexCountItem[]
   artistIndexItems?: SearchIndexCountItem[]
-  keywordBrowseCharactersLabel?: string
-  keywordBrowseSections?: { kind?: 'active' | 'archived', label: string, groups: KeywordBrowseGroup[] }[]
-  keywordBrowseArtists?: { label: string, creators: string[] }
 }
 
 const {
   locale,
   viewMode = 'character',
-  featuredKeywords = [],
   suggestionAliasGroups = [],
-  characterIndexItems,
-  artistIndexItems,
-  keywordBrowseCharactersLabel,
-  keywordBrowseSections = [],
-  keywordBrowseArtists,
+  tagIndexItems = [],
+  characterIndexItems = [],
+  artistIndexItems = [],
 } = Astro.props as Props
 ---
 
@@ -34,13 +27,10 @@ const {
   client:home="search"
   locale={locale}
   viewMode={viewMode}
-  featuredKeywords={featuredKeywords}
   suggestionAliasGroups={suggestionAliasGroups}
+  tagIndexItems={tagIndexItems}
   characterIndexItems={characterIndexItems}
   artistIndexItems={artistIndexItems}
-  keywordBrowseCharactersLabel={keywordBrowseCharactersLabel}
-  keywordBrowseSections={keywordBrowseSections}
-  keywordBrowseArtists={keywordBrowseArtists}
 />
 
 {/* Fallback pre-hydration capture when rendered standalone (HomePage.astro's early-<body>
@@ -98,12 +88,7 @@ const {
       : null
     if (!target)
       return
-    const indexBtn = target.closest('[data-open-index="true"]')
-    if (indexBtn instanceof HTMLElement) {
-      queueOpen({ focusInput: false, toggle: false, triggerEl: indexBtn })
-      return
-    }
-    const findBtn = target.closest('[data-open-find="true"]')
+    const findBtn = target.closest('[data-open-find="true"], [data-index-to-find="true"], [data-index-edit-find="true"]')
     if (findBtn instanceof HTMLElement) {
       queueOpen({
         focusInput: true,

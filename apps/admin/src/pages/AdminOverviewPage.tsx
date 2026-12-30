@@ -788,7 +788,9 @@ export function AdminOverviewPage() {
           onClose={handleCloseDrawer}
           onCloseAutoFocus={handleDrawerCloseAutoFocus}
           onDelete={handleDrawerDelete}
+          onOpeningPlateChange={() => reloadOverview()}
           onSaveSuccess={handleDrawerSaveSuccess}
+          openingPlateCommissionId={resolvedBootstrap?.homeOpeningPlate?.commissionId ?? null}
         />
       )}
     </div>

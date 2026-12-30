@@ -49,7 +49,7 @@ parts. It maintains a separate static public index rather than serving as a mark
 - Overview: ranked Latest, Most wanted, and Popular artwork cards with inline editing, collection totals, publication status, and connection diagnostics.
 - Create & Edit: browse all commissions in a flattened character-section gallery with orthogonal search and Character dropdown filtering, create new commissions (globally or directly under a character), click thumbnails to edit or delete records and replace images, manage characters (create, rename, reorder/archive, delete) in a dedicated dialog, and preview bulk keyword replacements in one workspace. Partial successes must remain visible and recoverable.
 - Aliases: maintain alternate character names, creator names, and keywords in a compact responsive grid while retaining drafts across tabs; filter by missing entries, review optional AI/hint suggestions in floating popovers or a batch review dialog on creator and keyword tabs without shifting the grid, and save only changed rows.
-- Suggestion: choose and order up to six initial public-search keywords from the pool or manual input.
+- Featured: curate the home page opening lead plate (with responsive and 18+ ambient veil preview) and choose and order up to six initial public-search keywords from the pool or manual input.
 - `Active` and `Archived` are character states. Archived characters are folded by default on the
   public site. Archiving is distinct from an individual work's `Hidden` setting.
 - User-facing work identity is the immutable `publicId`; internal numeric IDs and asset keys are

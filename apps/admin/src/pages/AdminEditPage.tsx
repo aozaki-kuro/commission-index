@@ -398,6 +398,7 @@ export function AdminEditPage({ onReady }: { onReady?: () => void }) {
         isCharacterDataStale={isCharacterDataStale}
         isRefreshing={state.isLoading && state.payload !== null}
         onRefresh={refreshData}
+        openingPlateCommissionId={state.payload?.homeOpeningPlate?.commissionId ?? null}
       />
     </>
   )

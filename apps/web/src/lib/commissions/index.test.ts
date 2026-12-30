@@ -1,7 +1,11 @@
 import type { CharacterAliasEntry, CharacterCommissions, CharacterRecord, Commission, KeywordAliasEntry } from '@commission-index/domain'
 import type { CommissionWithCharacter } from './index'
 import { buildCommissionData } from '@data/commissionData'
-import { buildCreatorBrowseTerms, buildKeywordBrowseGroups } from '@lib/home/keywordBrowseGroups'
+import {
+  buildCreatorBrowseTerms,
+  buildKeywordBrowseGroups,
+  buildTagBrowseTerms,
+} from '@lib/home/keywordBrowseGroups'
 import { buildHomeUpdateSummary, isMilestoneCommissionCount } from '@lib/home/updateSummary'
 import { describe, expect, it } from 'vitest'
 import {
@@ -198,6 +202,10 @@ describe('commissions aggregation and hidden filtering', () => {
         baseKeyword: 'cafe',
         aliases: ['café'],
       },
+      {
+        baseKeyword: 'Red',
+        aliases: ['crimson-tag'],
+      },
     ]
     const characterAliases: CharacterAliasEntry[] = [
       {
@@ -219,5 +227,20 @@ describe('commissions aggregation and hidden filtering', () => {
       },
     ])
     expect(buildCreatorBrowseTerms(characters)).toEqual(['Artist A', 'Artist B'])
+    // Also excludes a keyword alias whose canonical baseKeyword resolves to a character name.
+    const withCrossAlias: CharacterCommissions[] = [
+      {
+        Character: 'Blue',
+        Commissions: [
+          ...characters[0]!.Commissions,
+          makeCommission({ id: 4, creatorName: 'Artist B', Keyword: 'crimson-tag' }),
+        ],
+      },
+      ...characters.slice(1),
+    ]
+    expect(buildTagBrowseTerms(withCrossAlias, keywordAliases, characterAliases)).toEqual([
+      { name: 'cafe', count: 2 },
+      { name: 'Sailor Uniform', count: 2 },
+    ])
   })
 })

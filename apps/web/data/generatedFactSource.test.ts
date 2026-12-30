@@ -67,12 +67,22 @@ afterEach(() => {
 })
 
 describe('generatedFactSource', () => {
-  it('validates a well-formed snapshot and collects hidden commission IDs', () => {
+  it('validates a well-formed snapshot (with omitted, null, or UUID openingPlatePublicId) and collects hidden commission IDs', () => {
     const { content, manifest } = createValidSnapshot()
     expect(() => validateGeneratedFactSourceSnapshot(content, manifest)).not.toThrow()
     expect([
       ...collectHiddenCommissionIds(content as never),
     ]).toEqual([101])
+
+    expect(() => validateGeneratedFactSourceSnapshot({
+      ...content,
+      openingPlatePublicId: null,
+    }, manifest)).not.toThrow()
+
+    expect(() => validateGeneratedFactSourceSnapshot({
+      ...content,
+      openingPlatePublicId: COMMISSION_PUBLIC_ID,
+    }, manifest)).not.toThrow()
   })
 
   it.each([
@@ -92,6 +102,12 @@ describe('generatedFactSource', () => {
       'invalid publicId',
       (c: ReturnType<typeof createValidSnapshot>['content']) => {
         c.characters[0].commissions[0].publicId = 'not-a-uuid'
+      },
+    ],
+    [
+      'invalid openingPlatePublicId',
+      (c: ReturnType<typeof createValidSnapshot>['content']) => {
+        ;(c as Record<string, unknown>).openingPlatePublicId = 'not-a-uuid'
       },
     ],
     [

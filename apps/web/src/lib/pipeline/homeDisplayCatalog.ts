@@ -47,7 +47,9 @@ export type CommissionImageOptimizer = (
 ) => Promise<Pick<GetImageResult, 'src' | 'srcSet' | 'attributes' | 'options'>>
 
 export interface HomeDisplayCatalogDeps {
-  readonly payload: Pick<SitePayload, 'characterStatus' | 'commissionMap' | 'timelineGroups'>
+  readonly payload: Pick<SitePayload, 'characterStatus' | 'commissionMap' | 'timelineGroups'> & {
+    readonly openingPlatePublicId?: string | null
+  }
   readonly resolveSourceImage: (commissionId: number) => ImageMetadata | null
   readonly resolveSourceImageFilePath?: (commissionId: number) => string | null
   readonly sampleFrostPalette?: (filePath: string) => Promise<FrostPalette | undefined>
@@ -276,6 +278,7 @@ export async function createHomeDisplayCatalogArtifact(
     archivedCharacterSections,
     timelineSections,
     commissionsById,
+    openingPlatePublicId: payload.openingPlatePublicId ?? null,
   })
 
   const catalogBody = {

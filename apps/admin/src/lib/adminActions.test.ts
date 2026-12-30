@@ -4,6 +4,7 @@ import {
   addCommissionAction,
   replaceCommissionSourceImageAction,
   saveHomeFeaturedKeywordsAction,
+  saveHomeOpeningPlate,
   saveKeywordAliasesBatchAction,
   updateCommissionAction,
 } from './adminActions'
@@ -212,5 +213,56 @@ describe('commission admin actions and API boundary', () => {
     expect(getCommissionSourceImageUrl(42, 0, null)).toBe(base)
     expect(getCommissionSourceImageUrl(42, 0, 'abc123')).toBe(`${base}?v=abc123`)
     expect(getCommissionSourceImageUrl(42, 999, 'abc123')).toBe(`${base}?v=999`)
+  })
+
+  it('saves and resets home opening plate via PUT /api/admin/home-opening-plate', async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        status: 'success',
+        message: 'Home opening plate saved.',
+        homeOpeningPlate: { commissionId: 12, updatedAt: '2026-10-01T00:00:00.000Z' },
+      }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        status: 'success',
+        message: 'Home opening plate reset to automatic.',
+        homeOpeningPlate: { commissionId: null, updatedAt: null },
+      }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        status: 'error',
+        message: 'Hidden commissions cannot be set as the opening plate.',
+      }), { status: 400 }))
+      .mockRejectedValueOnce(new Error('Network down'))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(saveHomeOpeningPlate(12)).resolves.toEqual({
+      status: 'success',
+      message: 'Home opening plate saved.',
+      homeOpeningPlate: { commissionId: 12, updatedAt: '2026-10-01T00:00:00.000Z' },
+    })
+    expect(fetchMock.mock.calls[0]![1]).toMatchObject({
+      method: 'PUT',
+      body: JSON.stringify({ commissionId: 12 }),
+    })
+
+    await expect(saveHomeOpeningPlate(null)).resolves.toEqual({
+      status: 'success',
+      message: 'Home opening plate reset to automatic.',
+      homeOpeningPlate: { commissionId: null, updatedAt: null },
+    })
+    expect(fetchMock.mock.calls[1]![1]).toMatchObject({
+      method: 'PUT',
+      body: JSON.stringify({ commissionId: null }),
+    })
+
+    await expect(saveHomeOpeningPlate(99)).resolves.toEqual({
+      status: 'error',
+      message: 'Hidden commissions cannot be set as the opening plate.',
+      homeOpeningPlate: undefined,
+    })
+
+    await expect(saveHomeOpeningPlate(12)).resolves.toEqual({
+      status: 'error',
+      message: 'Network down',
+    })
   })
 })

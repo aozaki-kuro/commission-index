@@ -17,7 +17,7 @@ export interface CommissionCardProps {
   readonly ageConfirmed: boolean
   readonly side?: 'left' | 'right'
   readonly showCharacterLink?: boolean
-  readonly isLead?: boolean
+  readonly isOpeningLead?: boolean
   readonly hidden?: boolean
   readonly priority?: boolean
   readonly eager?: boolean
@@ -35,7 +35,7 @@ function CommissionCardBase({
   ageConfirmed,
   side = 'left',
   showCharacterLink = false,
-  isLead = false,
+  isOpeningLead = false,
   hidden = false,
   priority = false,
   eager = false,
@@ -48,7 +48,9 @@ function CommissionCardBase({
   )
 
   const shouldRenderLegacyAnchor
-    = Boolean(entry.legacyDateAnchorId) && entry.legacyDateAnchorId !== entry.elementId
+    = !isOpeningLead
+      && Boolean(entry.legacyDateAnchorId)
+      && entry.legacyDateAnchorId !== entry.elementId
   const isOffscreenCv = !priority && !eager
 
   return (
@@ -63,12 +65,14 @@ function CommissionCardBase({
           )
         : null}
       <figure
-        id={entry.elementId}
+        id={isOpeningLead ? undefined : entry.elementId}
         className={hidden ? 'exhibit-plate hidden' : 'exhibit-plate'}
-        data-commission-entry="true"
-        data-commission-public-id={entry.publicId}
-        data-character-section-id={sectionId}
-        data-commission-search-key={entry.searchKey}
+        data-opening-lead-plate={isOpeningLead ? 'true' : undefined}
+        data-opening-lead-public-id={isOpeningLead ? entry.publicId : undefined}
+        data-commission-entry={isOpeningLead ? undefined : 'true'}
+        data-commission-public-id={isOpeningLead ? undefined : entry.publicId}
+        data-character-section-id={isOpeningLead ? undefined : sectionId}
+        data-commission-search-key={isOpeningLead ? undefined : entry.searchKey}
         data-side={side}
         data-cv={isOffscreenCv ? 'true' : undefined}
         data-offscreen-cv={isOffscreenCv ? 'true' : undefined}
@@ -81,7 +85,7 @@ function CommissionCardBase({
           lockedPreviewAlt={lockedPreviewAlt}
           ageConfirmed={ageConfirmed}
           sourceImageNotFoundLabel={listingMessages.sourceImageNotFound}
-          sizesOverride={priority || isLead
+          sizesOverride={priority || isOpeningLead
             ? COMMISSION_LEAD_IMAGE_SIZES
             : undefined}
           priority={priority}

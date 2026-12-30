@@ -183,63 +183,75 @@ const resolvedArchivedCount = archivedCharacters.length > 0
   </div>
 </section>
 
-{/* Pre-boot fallback for ultra-early directory mode / section taps before afterlightChromeClient attaches. */}
+{/* Pre-boot fallback: suppress mobile top-left Index while #directory is already visible at scroll-top,
+    and handle ultra-early directory mode / section taps before afterlightChromeClient attaches. */}
 <script is:inline>
-document.getElementById('directory')?.addEventListener('click', (event) => {
-  if (
-    document.documentElement.dataset.afterlightChromeReady === 'true'
-    || document.documentElement.dataset.afterlightDirBound === 'true'
-  ) {
+(() => {
+  const dirEl = document.getElementById('directory')
+  if (!dirEl)
     return
+  if (window.scrollY <= 12 && window.innerWidth < 1024 && !window.location.hash) {
+    const rect = dirEl.getBoundingClientRect()
+    if (rect.height > 0 && rect.bottom > 0 && rect.top < window.innerHeight) {
+      document.getElementById('corner-left')?.classList.add('is-directory-visible')
+    }
   }
-  if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
-    return
-  const target = event.target instanceof Element
-    ? event.target
-    : null
-  if (!target)
-    return
-  const sectionLink = target.closest('a[data-dir-section-id]')
-  if (sectionLink instanceof HTMLAnchorElement && sectionLink.getAttribute('aria-disabled') !== 'true') {
-    document.documentElement.dataset.homeCvBypass = 'true'
-    return
-  }
-  const modeLink = target.closest('a[data-mobile-view-mode-toggle="true"]')
-  if (!(modeLink instanceof HTMLAnchorElement))
-    return
-  try {
-    const targetUrl = new URL(modeLink.href, window.location.href)
-    if (targetUrl.origin !== window.location.origin || (targetUrl.hash && targetUrl.hash !== '#'))
+  dirEl.addEventListener('click', (event) => {
+    if (
+      document.documentElement.dataset.afterlightChromeReady === 'true'
+      || document.documentElement.dataset.afterlightDirBound === 'true'
+    ) {
       return
-    const currentQ = new URLSearchParams(window.location.search).get('q')?.trim()
-    let appendedQ = false
-    if (currentQ && !targetUrl.searchParams.get('q')?.trim()) {
-      targetUrl.searchParams.set('q', currentQ)
-      appendedQ = true
     }
-    const y = Math.max(0, Math.round(window.scrollY || 0))
-    const hasSearchQuery = Boolean(targetUrl.searchParams.get('q')?.trim())
-    if (y > 0 || hasSearchQuery) {
-      try {
-        window.sessionStorage.setItem('home:view-switch-scroll-intent', JSON.stringify({
-          pathname: targetUrl.pathname,
-          search: targetUrl.search,
-          mode: 'preserve',
-          y,
-          createdAt: Date.now(),
-        }))
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
+      return
+    const target = event.target instanceof Element
+      ? event.target
+      : null
+    if (!target)
+      return
+    const sectionLink = target.closest('a[data-dir-section-id]')
+    if (sectionLink instanceof HTMLAnchorElement && sectionLink.getAttribute('aria-disabled') !== 'true') {
+      document.documentElement.dataset.homeCvBypass = 'true'
+      return
+    }
+    const modeLink = target.closest('a[data-mobile-view-mode-toggle="true"]')
+    if (!(modeLink instanceof HTMLAnchorElement))
+      return
+    try {
+      const targetUrl = new URL(modeLink.href, window.location.href)
+      if (targetUrl.origin !== window.location.origin || (targetUrl.hash && targetUrl.hash !== '#'))
+        return
+      const currentQ = new URLSearchParams(window.location.search).get('q')?.trim()
+      let appendedQ = false
+      if (currentQ && !targetUrl.searchParams.get('q')?.trim()) {
+        targetUrl.searchParams.set('q', currentQ)
+        appendedQ = true
       }
-      catch {
-        // Storage blocked or quota exceeded.
+      const y = Math.max(0, Math.round(window.scrollY || 0))
+      const hasSearchQuery = Boolean(targetUrl.searchParams.get('q')?.trim())
+      if (y > 0 || hasSearchQuery) {
+        try {
+          window.sessionStorage.setItem('home:view-switch-scroll-intent', JSON.stringify({
+            pathname: targetUrl.pathname,
+            search: targetUrl.search,
+            mode: 'preserve',
+            y,
+            createdAt: Date.now(),
+          }))
+        }
+        catch {
+          // Storage blocked or quota exceeded.
+        }
+      }
+      if (appendedQ) {
+        event.preventDefault()
+        window.location.assign(targetUrl.toString())
       }
     }
-    if (appendedQ) {
-      event.preventDefault()
-      window.location.assign(targetUrl.toString())
+    catch {
+      // Malformed URL: fall back cleanly to native navigation.
     }
-  }
-  catch {
-    // Malformed URL: fall back cleanly to native navigation.
-  }
-})
+  })
+})()
 </script>

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { ARCHIVED_CHARACTERS_SHOW_REQUEST_EVENT } from '@features/home/commission/archivedCharactersState'
+import { COMMISSION_LIST_COMMITTED_EVENT } from '@features/home/listing/listingConstants'
 import {
   getHomeUiState,
   homeUiStore,
@@ -14,6 +15,30 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mountAfterlightChrome } from './afterlightChromeClient'
 import { AFTERLIGHT_THEME_STORAGE_KEY, DARK_THEME_COLOR, LIGHT_THEME_COLOR } from './afterlightTheme'
 
+function installJsdomDialogPolyfill() {
+  if (typeof HTMLDialogElement === 'undefined')
+    return
+  Object.defineProperty(HTMLDialogElement.prototype, 'open', {
+    configurable: true,
+    get() {
+      return this.hasAttribute('open')
+    },
+    set(val: boolean) {
+      if (val)
+        this.setAttribute('open', '')
+      else
+        this.removeAttribute('open')
+    },
+  })
+  HTMLDialogElement.prototype.showModal = function () {
+    this.setAttribute('open', '')
+  }
+  HTMLDialogElement.prototype.close = function () {
+    this.removeAttribute('open')
+    this.dispatchEvent(new Event('close'))
+  }
+}
+
 function setupAfterlightChromeDom() {
   document.head.innerHTML = `
     <meta name="color-scheme" content="light dark">
@@ -21,10 +46,13 @@ function setupAfterlightChromeDom() {
   `
   document.body.innerHTML = `
     <div class="corner-left" id="corner-left">
-      <button type="button" class="bare-trigger" id="open-index-btn" data-open-index="true">Index</button>
+      <button type="button" class="bare-trigger" id="open-index-btn" data-open-index="true" data-i18n-control="index">Index</button>
     </div>
     <div class="corner-right" id="corner-right">
-      <button type="button" class="bare-trigger" id="corner-find" data-open-find="true">Find</button>
+      <button type="button" class="bare-trigger corner-find-trigger" id="corner-find" data-open-find="true">
+        <span data-i18n-control="find">Find</span>
+        <span class="corner-find-count num" id="corner-find-count" hidden></span>
+      </button>
       <nav class="desktop-corner-lang" aria-label="Language">
         <a href="/" class="bare-trigger" data-locale="en" aria-current="page">EN</a>
         <span aria-hidden="true">/</span>
@@ -71,6 +99,53 @@ function setupAfterlightChromeDom() {
         </div>
       </div>
     </section>
+    <dialog class="index-sheet" id="index-dialog" aria-labelledby="index-sheet-title" tabindex="-1" closedby="any">
+      <div class="index-sheet-inner">
+        <div class="index-sheet-top">
+          <h2 id="index-sheet-title" data-i18n-control="index">Index</h2>
+          <div class="index-sheet-actions">
+            <button type="button" class="bare-trigger index-sheet-find-btn" id="index-to-find-btn" data-index-to-find="true" data-i18n-control="find">Find</button>
+            <button type="button" class="bare-trigger" id="close-index-btn" data-close-index="true" data-i18n-control="close">Close</button>
+          </div>
+        </div>
+        <nav class="dir-modes index-sheet-modes" aria-label="Order">
+          <a href="/" class="dir-mode-btn" data-mode="character" data-view-mode="character" data-index-view-mode-toggle="true" aria-current="page">By character</a>
+          <a href="/timeline/" class="dir-mode-btn" data-mode="timeline" data-view-mode="timeline" data-index-view-mode-toggle="true">By date</a>
+        </nav>
+        <div class="index-sheet-filter" id="index-sheet-filter" hidden>
+          <div class="index-sheet-filter-meta">
+            <button type="button" class="index-sheet-filter-query" id="index-sheet-filter-q" data-index-edit-find="true"></button>
+            <span class="num index-sheet-filter-count" id="index-sheet-filter-count" data-template-one="{n} work" data-template-other="{n} works"></span>
+          </div>
+          <button type="button" class="index-sheet-clear-btn" id="index-sheet-clear-btn" data-index-clear-search="true" data-i18n-control="clear">Clear</button>
+        </div>
+        <div class="index-sheet-chapters">
+          <div class="dir-names index-sheet-names" id="index-names-character" data-directory-names="character">
+            <a class="dir-name-link index-section-link" href="#alpha" data-index-section-id="alpha" data-dir-section-id="alpha"><span>Alpha</span><span class="num">24</span></a>
+            <button type="button" class="dir-name-link dir-archived-toggle" id="index-archived-toggle" data-toggle-index-archived="true" aria-expanded="false" aria-controls="index-archived-list">
+              <span>Archived</span><span class="num">8</span><span class="disclosure-cue" aria-hidden="true"></span>
+            </button>
+          </div>
+          <div class="dir-archived-names index-sheet-archived-names" id="index-archived-list" hidden>
+            <a class="dir-name-link dir-archived-char index-section-link" href="#orion" data-archived-directory-char-link="true" data-index-nav-link="true" data-section-id="orion"><span>Orion</span><span class="num">6</span></a>
+          </div>
+          <div class="dir-names index-sheet-names" id="index-names-timeline" data-directory-names="timeline" hidden>
+            <a class="dir-name-link num index-section-link" href="#timeline-year-2026" data-index-section-id="timeline-year-2026" data-dir-section-id="timeline-year-2026"><span>2026</span><span>12</span></a>
+          </div>
+        </div>
+        <div class="dir-foot index-sheet-foot">
+          <nav class="lang-links" aria-label="Language">
+            <a href="/" data-locale="en" aria-current="page">EN</a>
+            <a href="/zh-tw/" data-locale="zh-tw">繁體中文</a>
+            <a href="/ja/" data-locale="ja">日本語</a>
+          </nav>
+          <div class="dir-info-links">
+            <a href="/rss.xml" id="index-rss-link">RSS</a>
+            <a href="#colophon" id="index-about-link" data-index-colophon-link="true">About</a>
+          </div>
+        </div>
+      </div>
+    </dialog>
     <div id="--------Commissions--------">
       <div data-commission-view-panel="character" data-archived-visibility="hidden" data-commission-view-active="true">
         <section id="alpha"><h2 id="title-alpha">Alpha</h2></section>
@@ -82,11 +157,13 @@ function setupAfterlightChromeDom() {
         </details>
       </div>
     </div>
+    <footer id="colophon">Colophon</footer>
   `
 }
 
 describe('afterlightChromeClient', () => {
   beforeEach(() => {
+    installJsdomDialogPolyfill()
     homeUiStore.reset()
     resetHomeNavigationTransaction()
     localStorage.clear()
@@ -118,7 +195,7 @@ describe('afterlightChromeClient', () => {
     vi.restoreAllMocks()
   })
 
-  it('splits Index vs Find focus intent cleanly, passes triggerEl for WebKit focus restore, and toggles light/dark theme with persistence', () => {
+  it('opens pure-SSR #index-dialog without waking search, hands off to Find on request, and toggles theme with persistence', () => {
     const openEvents: Array<{ focusInput?: boolean, triggerEl?: HTMLElement | null }> = []
     const onOpen = (event: Event) => {
       openEvents.push((event as CustomEvent<{ focusInput?: boolean, triggerEl?: HTMLElement | null }>).detail ?? {})
@@ -128,24 +205,58 @@ describe('afterlightChromeClient', () => {
     const cleanup = mountAfterlightChrome()
     expect(document.documentElement.dataset.afterlightChromeReady).toBe('true')
 
+    const indexDialog = document.getElementById('index-dialog') as HTMLDialogElement
     const indexBtn = document.getElementById('open-index-btn')!
     const spineCount = document.getElementById('spine-count')!
     const findBtn = document.getElementById('corner-find')!
 
-    // Mobile Index & desktop spine 147 open WITHOUT focusing the search input, passing triggerEl.
+    // 1. Mobile Index opens pure-SSR #index-dialog (zero search panel event!) and restores focus on close.
     indexBtn.click()
-    spineCount.click()
-    expect(openEvents[0]?.focusInput).toBe(false)
-    expect(openEvents[0]?.triggerEl).toBe(indexBtn)
-    expect(openEvents[1]?.focusInput).toBe(false)
-    expect(openEvents[1]?.triggerEl).toBe(spineCount)
+    expect(indexDialog.open).toBe(true)
+    expect(document.activeElement).toBe(indexDialog)
+    expect(openEvents).toHaveLength(0)
 
-    // Find opens WITH search input focused, passing triggerEl.
+    document.getElementById('close-index-btn')!.click()
+    expect(indexDialog.open).toBe(false)
+    expect(document.activeElement).toBe(indexBtn)
+
+    // 2. Desktop spine 147 opens #index-dialog; clicking Find inside Index closes Index and opens Find with focusInput: true.
+    spineCount.click()
+    expect(indexDialog.open).toBe(true)
+    document.getElementById('index-to-find-btn')!.click()
+    expect(indexDialog.open).toBe(false)
+    expect(openEvents).toHaveLength(1)
+    expect(openEvents[0]?.focusInput).toBe(true)
+    expect(openEvents[0]?.triggerEl).toBe(spineCount)
+
+    // 2b. Pressing `/` or `Cmd+K` while #index-dialog is open closes Index cleanly and hands off to Find without stacking.
+    indexBtn.click()
+    expect(indexDialog.open).toBe(true)
+    indexDialog.dispatchEvent(new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true }))
+    expect(indexDialog.open).toBe(false)
+    expect(openEvents).toHaveLength(2)
+    expect(openEvents[1]?.focusInput).toBe(true)
+    expect(openEvents[1]?.triggerEl).toBe(indexBtn)
+
+    // 2c. Reverse order: opening Index while #find-dialog is open closes #find-dialog cleanly (never stacks modals).
+    const mockFindDialog = document.createElement('dialog')
+    mockFindDialog.id = 'find-dialog'
+    document.body.appendChild(mockFindDialog)
+    mockFindDialog.showModal()
+    expect(mockFindDialog.open).toBe(true)
+    indexBtn.click()
+    expect(mockFindDialog.open).toBe(false)
+    expect(indexDialog.open).toBe(true)
+    document.getElementById('close-index-btn')!.click()
+    mockFindDialog.remove()
+
+    // 3. Corner Find opens search dialog WITH search input focused.
     findBtn.click()
+    expect(openEvents).toHaveLength(3)
     expect(openEvents[2]?.focusInput).toBe(true)
     expect(openEvents[2]?.triggerEl).toBe(findBtn)
 
-    // Theme toggle persists to `afterlight-theme` and syncs meta tags.
+    // 4. Theme toggle persists to `afterlight-theme` and syncs meta tags.
     const themeBtn = document.getElementById('theme-corner-btn')!
     themeBtn.click()
     expect(document.documentElement.dataset.theme).toBe('dark')
@@ -162,13 +273,72 @@ describe('afterlightChromeClient', () => {
     expect(document.documentElement.dataset.afterlightChromeReady).toBeUndefined()
   })
 
-  it('switches view mode in place via spine & directory links, respects modified clicks, and swaps directory strips', () => {
+  it('syncs Find corner count badge and Index active filter row with one-tap Clear', () => {
+    const cleanup = mountAfterlightChrome()
+    const cornerCount = document.getElementById('corner-find-count')!
+    const indexFilter = document.getElementById('index-sheet-filter')!
+    const indexFilterQ = document.getElementById('index-sheet-filter-q')!
+    const indexFilterCount = document.getElementById('index-sheet-filter-count')!
+
+    expect(cornerCount.hidden).toBe(true)
+    expect(indexFilter.hidden).toBe(true)
+
+    setSearchQuery('七市')
+    setSearchProjection({
+      matchedPublicIds: new Set(['p1', 'p2', 'p3', 'p4', 'p5']),
+      visibleSectionIds: new Set(['alpha']),
+      hasActiveSearch: true,
+      hiddenArchivedMatchedCount: 2,
+    })
+
+    // Corner badge and Index count report visible matches (`5 - 2 = 3`), matching `#filter-count`.
+    expect(cornerCount.hidden).toBe(false)
+    expect(cornerCount.textContent).toBe('3')
+    expect(indexFilter.hidden).toBe(false)
+    expect(indexFilterQ.textContent).toBe('七市')
+    expect(indexFilterCount.textContent).toBe('3 works')
+
+    // Keyboard Clear inside open #index-dialog resets search and moves focus to #close-index-btn (never drops to BODY).
+    const indexDialog = document.getElementById('index-dialog') as HTMLDialogElement
+    document.getElementById('open-index-btn')!.click()
+    const clearBtn = document.getElementById('index-sheet-clear-btn')!
+    clearBtn.focus()
+    clearBtn.click()
+    expect(getHomeUiState().searchQuery).toBe('')
+    expect(getHomeUiState().hasActiveSearch).toBe(false)
+    expect(cornerCount.hidden).toBe(true)
+    expect(indexFilter.hidden).toBe(true)
+    expect(indexDialog.open).toBe(true)
+    expect(document.activeElement).toBe(document.getElementById('close-index-btn'))
+
+    // Post-commit list sync refreshes aria-current="location" inside open #index-dialog.
+    const alphaSection = document.getElementById('alpha')!
+    alphaSection.getBoundingClientRect = () => ({
+      top: 40,
+      bottom: 400,
+      left: 0,
+      right: 390,
+      width: 390,
+      height: 360,
+      x: 0,
+      y: 40,
+      toJSON: () => ({}),
+    })
+    window.dispatchEvent(new CustomEvent(COMMISSION_LIST_COMMITTED_EVENT))
+    expect(indexDialog.querySelector('a[data-index-section-id="alpha"]')?.getAttribute('aria-current')).toBe('location')
+
+    cleanup()
+  })
+
+  it('switches view mode in place via spine, directory, and Index links and swaps both directory strips', () => {
     const cleanup = mountAfterlightChrome()
 
     const spineChar = document.getElementById('spine-char') as HTMLAnchorElement
     const spineDate = document.getElementById('spine-date') as HTMLAnchorElement
     const charStrip = document.getElementById('dir-names-character')!
     const timelineStrip = document.getElementById('dir-names-timeline')!
+    const indexCharStrip = document.getElementById('index-names-character')!
+    const indexTimelineStrip = document.getElementById('index-names-timeline')!
 
     // Preserves ?q= and work-level #hash in hrefs.
     window.history.replaceState(null, '', '/#alpha-1234567')
@@ -190,7 +360,7 @@ describe('afterlightChromeClient', () => {
     expect(cmdClick.defaultPrevented).toBe(false)
     expect(getHomeUiState().viewMode).toBe('character')
 
-    // Unmodified primary click switches view in place & swaps directory strips.
+    // Unmodified primary click switches view in place & swaps BOTH inline directory and Index sheet strips.
     setSearchQuery('')
     spineDate.click()
     expect(getHomeUiState().viewMode).toBe('date')
@@ -199,6 +369,8 @@ describe('afterlightChromeClient', () => {
     expect(spineDate.getAttribute('aria-current')).toBe('page')
     expect(charStrip.hidden).toBe(true)
     expect(timelineStrip.hidden).toBe(false)
+    expect(indexCharStrip.hidden).toBe(true)
+    expect(indexTimelineStrip.hidden).toBe(false)
 
     // Switch back via directory mode link.
     const dirCharBtn = document.querySelector<HTMLAnchorElement>('.dir-modes a[data-view-mode="character"]')!
@@ -207,20 +379,22 @@ describe('afterlightChromeClient', () => {
     expect(window.location.pathname).toBe('/')
     expect(charStrip.hidden).toBe(false)
     expect(timelineStrip.hidden).toBe(true)
+    expect(indexCharStrip.hidden).toBe(false)
+    expect(indexTimelineStrip.hidden).toBe(true)
 
     cleanup()
   })
 
-  it('toggles Archived directory inline with zero scroll/focus steal, expands+lands on archived character link, and hides on 0 archived search matches', () => {
+  it('toggles Archived inline in both directory and Index sheet, expands+lands on archived character, and jumps cleanly from Index', () => {
     const showSpy = vi.fn()
     window.addEventListener(ARCHIVED_CHARACTERS_SHOW_REQUEST_EVENT, showSpy)
 
     const cleanup = mountAfterlightChrome()
 
-    const alphaLink = document.querySelector<HTMLAnchorElement>('a[data-dir-section-id="alpha"]')!
+    const alphaLink = document.querySelector<HTMLAnchorElement>('#directory a[data-dir-section-id="alpha"]')!
     const archivedToggle = document.querySelector<HTMLButtonElement>('[data-toggle-archived-dir="true"]')!
     const archivedDirList = document.getElementById('dir-archived-list')!
-    const orionDirLink = document.querySelector<HTMLAnchorElement>('[data-archived-directory-char-link="true"]')!
+    const orionDirLink = document.querySelector<HTMLAnchorElement>('#dir-archived-list [data-archived-directory-char-link="true"]')!
     const orionSection = document.getElementById('orion')!
 
     // 1. Clicking Archived toggle expands #dir-archived-list inline with zero scroll & zero focus steal.
@@ -266,16 +440,36 @@ describe('afterlightChromeClient', () => {
     expect(archivedToggle.hidden).toBe(false)
     expect(archivedDirList.hidden).toBe(false)
 
-    // 3. Clicking a specific archived character link expands archived <details> and scrolls directly to #orion.
+    // 3. Clicking an archived character link inside #index-dialog closes Index and expands+scrolls to #orion.
+    const indexDialog = document.getElementById('index-dialog') as HTMLDialogElement
+    document.getElementById('open-index-btn')!.click()
+    expect(indexDialog.open).toBe(true)
+
+    const indexArchivedToggle = document.getElementById('index-archived-toggle')!
+    const indexArchivedList = document.getElementById('index-archived-list')!
+    indexArchivedToggle.click()
+    expect(indexArchivedToggle.getAttribute('aria-expanded')).toBe('true')
+    expect(indexArchivedList.hidden).toBe(false)
+
+    const indexOrionLink = indexArchivedList.querySelector<HTMLAnchorElement>('[data-archived-directory-char-link="true"]')!
     const archivedDetails = document.getElementById('archived-sec') as HTMLDetailsElement
     expect(archivedDetails.open).toBe(false)
-    orionDirLink.click()
+    indexOrionLink.click()
 
+    expect(indexDialog.open).toBe(false)
     expect(showSpy).toHaveBeenCalledOnce()
     expect(getHomeUiState().archivedVisible).toBe(true)
     expect(archivedDetails.open).toBe(true)
     expect(document.documentElement.dataset.homeCvBypass).toBe('true')
     expect(orionSection.scrollIntoView).toHaveBeenCalled()
+
+    // 4. Clicking active chapter link inside #index-dialog closes Index and jumps via hash (never filters).
+    document.getElementById('open-index-btn')!.click()
+    const indexAlphaLink = indexDialog.querySelector<HTMLAnchorElement>('a[data-index-section-id="alpha"]')!
+    indexAlphaLink.click()
+    expect(indexDialog.open).toBe(false)
+    expect(window.location.hash).toBe('#alpha')
+    expect(getHomeUiState().hasActiveSearch).toBe(false)
 
     window.removeEventListener(ARCHIVED_CHARACTERS_SHOW_REQUEST_EVENT, showSpy)
     cleanup()

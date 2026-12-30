@@ -147,4 +147,68 @@ describe('floatingButtonsAutoHide (Afterlight corner triggers)', () => {
 
     dispose()
   })
+
+  it('hides mobile top-left Index while #directory is intersecting and reveals it once scrolled past', () => {
+    const dir = document.createElement('section')
+    dir.id = 'directory'
+    dir.getBoundingClientRect = () => ({
+      top: 340,
+      bottom: 520,
+      left: 0,
+      right: 390,
+      width: 390,
+      height: 180,
+      x: 0,
+      y: 340,
+      toJSON: () => ({}),
+    })
+    document.body.appendChild(dir)
+
+    const callbacks: IntersectionObserverCallback[] = []
+    const disconnectSpy = vi.fn()
+    const observeSpy = vi.fn()
+    class MockIntersectionObserver {
+      constructor(cb: IntersectionObserverCallback) {
+        callbacks.push(cb)
+      }
+
+      observe = observeSpy
+      disconnect = disconnectSpy
+      unobserve = vi.fn()
+      takeRecords = () => []
+      root = null
+      rootMargin = ''
+      thresholds = [0]
+    }
+    vi.stubGlobal('IntersectionObserver', MockIntersectionObserver)
+
+    const left = document.getElementById('corner-left')!
+    const dispose = mountFloatingButtonsAutoHide()
+
+    // Initial synchronous rect check marks Index hidden on Screen 1.
+    expect(observeSpy).toHaveBeenCalledWith(dir)
+    expect(left.classList.contains('is-directory-visible')).toBe(true)
+
+    // Scrolling past #directory clears is-directory-visible so Index can appear.
+    callbacks[0]?.(
+      [
+        { isIntersecting: false } as IntersectionObserverEntry,
+      ],
+      {} as IntersectionObserver,
+    )
+    expect(left.classList.contains('is-directory-visible')).toBe(false)
+
+    // Scrolling back up into #directory hides Index again.
+    callbacks[0]?.(
+      [
+        { isIntersecting: true } as IntersectionObserverEntry,
+      ],
+      {} as IntersectionObserver,
+    )
+    expect(left.classList.contains('is-directory-visible')).toBe(true)
+
+    dispose()
+    expect(disconnectSpy).toHaveBeenCalled()
+    expect(left.classList.contains('is-directory-visible')).toBe(false)
+  })
 })

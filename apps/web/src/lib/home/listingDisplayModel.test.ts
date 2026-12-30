@@ -17,6 +17,7 @@ import {
   indexCommissionsByPublicId,
   isValidHomeDisplayCatalog,
   resolveListingAnchor,
+  resolveOpeningPlatePublicId,
   resolveViewImagePriority,
 } from './listingDisplayModel'
 
@@ -322,11 +323,11 @@ describe('listingDisplayModel', () => {
 
     expect(resolveViewImagePriority(sections, id => id !== 'missing-img')).toEqual({
       priorityPublicId: 'only-2027',
-      eagerPublicId: 'first-2026',
+      eagerPublicId: 'only-2027',
     })
 
     // With `getDate`, selects the newest dated visible image across sections as `priorityPublicId`
-    // and the first remaining image in section order as `eagerPublicId`.
+    // and the first visible gallery image in section order as `eagerPublicId`.
     const dates: Record<string, string | null> = {
       'only-2027': '2026-10-28',
       'first-2026': '2026-12-22',
@@ -342,6 +343,124 @@ describe('listingDisplayModel', () => {
       priorityPublicId: 'first-2026',
       eagerPublicId: 'only-2027',
     })
+
+    // With an explicit shared override, pins `priorityPublicId` while keeping `eagerPublicId`
+    // on the first visible gallery image in this view.
+    expect(
+      resolveViewImagePriority(
+        sections,
+        id => id !== 'missing-img',
+        id => dates[id] ?? null,
+        'archived-curated',
+      ),
+    ).toEqual({
+      priorityPublicId: 'archived-curated',
+      eagerPublicId: 'only-2027',
+    })
+  })
+
+  it('shares curated openingPlatePublicId (active or archived) across character and timeline views, and falls back deterministically to newest dated work', () => {
+    const { commissions, commissionsById, projection } = buildTestDataset()
+    const [aliceFirst, aliceSecond, bobUndated, claraArchived] = commissions
+
+    // Default auto mode (null): newest visible dated work with an image is shared across both views.
+    expect(projection.imagePriority).toEqual({
+      character: {
+        priorityPublicId: aliceFirst.publicId,
+        eagerPublicId: aliceFirst.publicId,
+      },
+      timeline: {
+        priorityPublicId: aliceFirst.publicId,
+        eagerPublicId: aliceFirst.publicId,
+      },
+    })
+
+    // Curated active work (even undated) wins for BOTH views while eagerPublicId stays each view's first visible gallery image.
+    const curatedActiveProjection = buildListingProjection({
+      activeCharacterSections: projection.activeCharacterSections,
+      archivedCharacterSections: projection.archivedCharacterSections,
+      timelineSections: projection.timelineSections,
+      commissionsById,
+      openingPlatePublicId: bobUndated.publicId,
+    })
+    expect(curatedActiveProjection.imagePriority).toEqual({
+      character: {
+        priorityPublicId: bobUndated.publicId,
+        eagerPublicId: aliceFirst.publicId,
+      },
+      timeline: {
+        priorityPublicId: bobUndated.publicId,
+        eagerPublicId: aliceFirst.publicId,
+      },
+    })
+
+    // Curated archived work wins for BOTH views!
+    const curatedArchivedProjection = buildListingProjection({
+      activeCharacterSections: projection.activeCharacterSections,
+      archivedCharacterSections: projection.archivedCharacterSections,
+      timelineSections: projection.timelineSections,
+      commissionsById,
+      openingPlatePublicId: claraArchived.publicId,
+    })
+    expect(curatedArchivedProjection.imagePriority).toEqual({
+      character: {
+        priorityPublicId: claraArchived.publicId,
+        eagerPublicId: aliceFirst.publicId,
+      },
+      timeline: {
+        priorityPublicId: claraArchived.publicId,
+        eagerPublicId: aliceFirst.publicId,
+      },
+    })
+
+    // Invalid, hidden/unknown, or image-less curated ID falls back deterministically to the newest dated work with an image.
+    const commissionsWithoutSecondImage = new Map(commissionsById)
+    commissionsWithoutSecondImage.set(aliceSecond.publicId, { ...aliceSecond, image: null })
+    const fallbackUnknown = buildListingProjection({
+      activeCharacterSections: projection.activeCharacterSections,
+      archivedCharacterSections: projection.archivedCharacterSections,
+      timelineSections: projection.timelineSections,
+      commissionsById: commissionsWithoutSecondImage,
+      openingPlatePublicId: '99999999-9999-4999-8999-999999999999',
+    })
+    expect(fallbackUnknown.imagePriority.character.priorityPublicId).toBe(aliceFirst.publicId)
+    expect(fallbackUnknown.imagePriority.timeline.priorityPublicId).toBe(aliceFirst.publicId)
+
+    const fallbackImageLess = buildListingProjection({
+      activeCharacterSections: projection.activeCharacterSections,
+      archivedCharacterSections: projection.archivedCharacterSections,
+      timelineSections: projection.timelineSections,
+      commissionsById: commissionsWithoutSecondImage,
+      openingPlatePublicId: aliceSecond.publicId,
+    })
+    expect(fallbackImageLess.imagePriority.character.priorityPublicId).toBe(aliceFirst.publicId)
+    expect(fallbackImageLess.imagePriority.timeline.priorityPublicId).toBe(aliceFirst.publicId)
+
+    // Auto fallback also picks an archived work when it is the newest visible dated work with an image.
+    const newerArchivedId = resolveOpeningPlatePublicId({
+      openingPlatePublicId: null,
+      activeCharacterSections: projection.activeCharacterSections,
+      archivedCharacterSections: projection.archivedCharacterSections,
+      timelineSections: [
+        {
+          kind: 'timeline',
+          sectionId: getTimelineYearSectionId('2027'),
+          titleId: getTimelineYearTitleId('2027'),
+          sectionHash: '#timeline-year-2027',
+          titleHash: '#title-timeline-year-2027',
+          displayName: '2027',
+          yearKey: '2027',
+          commissionPublicIds: [claraArchived.publicId],
+          totalCommissions: 1,
+        },
+        ...projection.timelineSections,
+      ],
+      hasImage: id => Boolean(commissionsById.get(id)?.image),
+      getDate: id => (id === claraArchived.publicId
+        ? '2027-01-15'
+        : commissionsById.get(id)?.commissionDate ?? null),
+    })
+    expect(newerArchivedId).toBe(claraArchived.publicId)
   })
 
   it('resolves all 7 anchor formats including UUID rename fallback and timeline boundaries', () => {

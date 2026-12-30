@@ -160,7 +160,7 @@ export function OpeningLeadPlate({
         ageConfirmed={effectiveAgeConfirmed}
         side="left"
         showCharacterLink={true}
-        isLead={true}
+        isOpeningLead={true}
         priority={true}
         eager={false}
         initialLoaded={isImageInitiallyLoaded(leadEntry.publicId)}

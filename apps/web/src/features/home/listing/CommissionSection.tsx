@@ -16,7 +16,6 @@ export interface CommissionSectionProps {
   readonly matchedPublicIds: ReadonlySet<string> | null
   readonly priorityPublicId: string | null
   readonly eagerPublicId: string | null
-  readonly excludePublicId?: string | null
   readonly startSide?: 'left' | 'right'
   readonly isImageInitiallyLoaded: (publicId: string) => boolean
   readonly onImageLoaded: (publicId: string) => void
@@ -56,7 +55,6 @@ function CommissionSectionBase({
   matchedPublicIds,
   priorityPublicId,
   eagerPublicId,
-  excludePublicId = null,
   startSide = 'left',
   isImageInitiallyLoaded,
   onImageLoaded,
@@ -91,18 +89,12 @@ function CommissionSectionBase({
     section.totalCommissions,
   ])
 
-  const renderedIds = useMemo(() => {
-    if (!excludePublicId || hasActiveSearch)
-      return section.commissionPublicIds
-    return section.commissionPublicIds.filter(id => id !== excludePublicId)
-  }, [excludePublicId, hasActiveSearch, section.commissionPublicIds])
-
   const showCharacterLink = section.kind === 'timeline'
   const isCharacterSection = section.kind === 'character'
   const isTimelineSection = section.kind === 'timeline'
 
   let visiblePlateIndex = 0
-  const cards = renderedIds.map((publicId) => {
+  const cards = section.commissionPublicIds.map((publicId) => {
     const entry = commissionsById.get(publicId)
     if (!entry)
       return null
@@ -168,13 +160,11 @@ function CommissionSectionBase({
               {listingMessages.toBeAnnounced}
             </p>
           )
-        : renderedIds.length > 0
-          ? (
-              <div className="plates">
-                {cards}
-              </div>
-            )
-          : null}
+        : (
+            <div className="plates">
+              {cards}
+            </div>
+          )}
     </section>
   )
 }

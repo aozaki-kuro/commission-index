@@ -14,8 +14,6 @@ import type {
   SearchIndexCountItem,
   SearchSpotlightDialogView,
   SearchSyntaxExample,
-  SpotlightKeywordBrowseArtists,
-  SpotlightKeywordBrowseSection,
 } from '@features/home/search/SearchSpotlightDialog'
 import type { SearchIndexStatus } from '@features/home/store/homeUiStore'
 import type { OpenCommissionSearchPanelDetail } from '@lib/navigation/jumpToCommissionSearch'
@@ -32,16 +30,12 @@ import { notifyInitialSearchQueryReady } from '@features/home/homeScrollRestore'
 import { resolveHomeSearchControls } from '@features/home/i18n/homeSearchControls'
 import { COMMISSION_LIST_RETRY_EVENT, COMMISSION_LIST_ROOT_ID } from '@features/home/listing/listingConstants'
 import {
-  buildPopularKeywordPoolFromEntries,
   getCachedHomeSearchEntries,
   loadHomeSearchEntriesSafe,
   retryHomeSearchEntries,
   revalidateHomeSearchEntries,
 } from '@features/home/search/commissionSearchDeferred'
-import {
-  buildSearchIndex,
-  computeFeaturedKeywordChips,
-} from '@features/home/search/commissionSearchIndex'
+import { buildSearchIndex } from '@features/home/search/commissionSearchIndex'
 import {
   computeSearchModel,
   createSearchUsageTracker,
@@ -80,9 +74,6 @@ import { getHomeNavigationTransaction } from '@lib/navigation/homeNavigationTran
 import { OPEN_COMMISSION_SEARCH_PANEL_EVENT } from '@lib/navigation/jumpToCommissionSearch'
 import {
   applySuggestionToQuery,
-  collapseAliasKeywordVariants,
-  getPopularKeywordBatch,
-  MAX_VISIBLE_POPULAR_KEYWORDS,
   normalizeQuery,
 } from '@lib/search/index'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -110,10 +101,9 @@ const FALLBACK_SYNTAX_EXAMPLES: Record<'en' | 'zh-tw' | 'ja', readonly SearchSyn
 
 const FALLBACK_AFTERLIGHT_LABELS: Record<'en' | 'zh-tw' | 'ja', {
   find: string
-  index: string
   close: string
   clear: string
-  popular: string
+  tags: string
   characters: string
   artists: string
   syntaxTitle: string
@@ -121,10 +111,9 @@ const FALLBACK_AFTERLIGHT_LABELS: Record<'en' | 'zh-tw' | 'ja', {
 }> = {
   'en': {
     find: 'Find',
-    index: 'Index',
     close: 'Close',
     clear: 'Clear',
-    popular: 'Popular',
+    tags: 'Tags',
     characters: 'Characters',
     artists: 'Artists',
     syntaxTitle: 'Search syntax',
@@ -132,10 +121,9 @@ const FALLBACK_AFTERLIGHT_LABELS: Record<'en' | 'zh-tw' | 'ja', {
   },
   'zh-tw': {
     find: '搜尋',
-    index: '目錄',
     close: '關閉',
     clear: '清除',
-    popular: '常用關鍵字',
+    tags: '標籤',
     characters: '角色',
     artists: '繪師',
     syntaxTitle: '搜尋語法',
@@ -143,12 +131,11 @@ const FALLBACK_AFTERLIGHT_LABELS: Record<'en' | 'zh-tw' | 'ja', {
   },
   'ja': {
     find: '探す',
-    index: '目録',
     close: '閉じる',
     clear: 'クリア',
-    popular: 'よく使われるタグ',
+    tags: 'タグ',
     characters: 'キャラクター',
-    artists: '絵師',
+    artists: '作者',
     syntaxTitle: '検索のヒント',
     revealArchived: '停止中を表示',
   },
@@ -170,19 +157,13 @@ const EMPTY_PANEL_VIEW: SearchSpotlightDialogView = {
   activePositiveTerms: new Set(),
 }
 
-export type KeywordBrowseSection = SpotlightKeywordBrowseSection
-export type KeywordBrowseArtists = SpotlightKeywordBrowseArtists
-
 export interface SearchSpotlightIslandProps {
   locale?: string
   viewMode?: CommissionViewMode
-  featuredKeywords?: string[]
   suggestionAliasGroups?: SearchSuggestionAliasGroup[]
+  tagIndexItems?: SearchIndexCountItem[]
   characterIndexItems?: SearchIndexCountItem[]
   artistIndexItems?: SearchIndexCountItem[]
-  keywordBrowseCharactersLabel?: string
-  keywordBrowseSections?: KeywordBrowseSection[]
-  keywordBrowseArtists?: KeywordBrowseArtists
 }
 
 function openNativeModalDialog(dialog: HTMLDialogElement): void {
@@ -200,13 +181,10 @@ function openNativeModalDialog(dialog: HTMLDialogElement): void {
 export function SearchSpotlightIsland({
   locale,
   viewMode: initialViewMode = 'character',
-  featuredKeywords = [],
   suggestionAliasGroups = [],
-  characterIndexItems,
-  artistIndexItems,
-  keywordBrowseCharactersLabel,
-  keywordBrowseSections = [],
-  keywordBrowseArtists,
+  tagIndexItems = [],
+  characterIndexItems = [],
+  artistIndexItems = [],
 }: SearchSpotlightIslandProps) {
   const storeLocale = useHomeUiState(state => state.locale)
   const storeMessages = useHomeUiState(state => state.localeMessages)
@@ -225,56 +203,22 @@ export function SearchSpotlightIsland({
   const fallbackLabels = FALLBACK_AFTERLIGHT_LABELS[activeLocale]
 
   const findHeading = storeMessages?.controls.find ?? fallbackLabels.find
-  const indexHeading = storeMessages?.controls.index ?? fallbackLabels.index
   const closeLabel = storeMessages?.controls.close ?? controls.closeSearchPanel
   const clearLabel = controls.clear
-  const popularLabel = controls.popular
-  const charactersLabel = storeMessages?.controls.browseCharacters
-    ?? keywordBrowseCharactersLabel
-    ?? fallbackLabels.characters
-  const artistsLabel = storeMessages?.controls.browseArtists
-    ?? keywordBrowseArtists?.label
-    ?? fallbackLabels.artists
+  const tagsLabel = storeMessages?.controls.tags ?? controls.tags ?? fallbackLabels.tags
+  const charactersLabel = storeMessages?.controls.browseCharacters ?? fallbackLabels.characters
+  const artistsLabel = storeMessages?.controls.browseArtists ?? fallbackLabels.artists
   const syntaxTitle = controls.syntaxTitle
   const revealArchivedLabel = controls.revealArchived
   const syntaxExamples: readonly SearchSyntaxExample[] = controls.syntaxExamples.length > 0
     ? controls.syntaxExamples
     : FALLBACK_SYNTAX_EXAMPLES[activeLocale]
 
-  const featuredKeywordBatch = useMemo(
-    () => computeFeaturedKeywordChips(featuredKeywords, suggestionAliasGroups),
-    [featuredKeywords, suggestionAliasGroups],
-  )
-  const hasFeaturedKeywords = featuredKeywordBatch.length > 0
-
-  const resolvedCharacterItems = useMemo<SearchIndexCountItem[]>(() => {
-    if (characterIndexItems && characterIndexItems.length > 0)
-      return characterIndexItems
-    const items: SearchIndexCountItem[] = []
-    for (const section of keywordBrowseSections) {
-      for (const group of section.groups) {
-        items.push({ name: group.character, count: 0 })
-      }
-    }
-    return items
-  }, [characterIndexItems, keywordBrowseSections])
-
-  const resolvedArtistItems = useMemo<SearchIndexCountItem[]>(() => {
-    if (artistIndexItems && artistIndexItems.length > 0)
-      return artistIndexItems
-    if (keywordBrowseArtists && keywordBrowseArtists.creators.length > 0) {
-      return keywordBrowseArtists.creators.map(name => ({ name, count: 0 }))
-    }
-    return []
-  }, [artistIndexItems, keywordBrowseArtists])
-
   // UI state
-  const [dialogMode, setDialogMode] = useState<'find' | 'index'>('find')
   const [inputText, setInputText] = useState('')
   const [activeQuery, setActiveQuery] = useState('')
   const [activeMatchedCount, setActiveMatchedCount] = useState<number | undefined>(undefined)
   const [hiddenArchivedCount, setHiddenArchivedCount] = useState(0)
-  const [popularKeywords, setPopularKeywords] = useState<string[]>(featuredKeywordBatch)
   const [panelView, setPanelView] = useState<SearchSpotlightDialogView>(EMPTY_PANEL_VIEW)
 
   // Refs
@@ -292,7 +236,6 @@ export function SearchSpotlightIsland({
   const externalEntriesRef = useRef<CommissionSearchEntrySource[] | null>(null)
   const searchIndexRef = useRef<SearchIndex | null>(null)
   const querySourceRef = useRef<SearchQuerySource>('url_query')
-  const popularKeywordPoolRef = useRef<string[] | null>(null)
   const modeRef = useRef<CommissionViewMode>(initialViewMode)
   const panelStateRef = useRef<PanelLoadedState>({ archivedVisible: false })
   const initialSearchNotifiedRef = useRef(true)
@@ -351,12 +294,9 @@ export function SearchSpotlightIsland({
     fuseStatusRef.current = 'idle'
     fuseHydrationHandleRef.current?.cancel()
     fuseHydrationHandleRef.current = null
-    popularKeywordPoolRef.current = hasFeaturedKeywords
-      ? null
-      : buildPopularKeywordPoolFromEntries(entries)
     updateIndexStatus('ready')
     scheduleRecomputeRef.current({ immediate: true })
-  }, [hasFeaturedKeywords, updateIndexStatus])
+  }, [updateIndexStatus])
 
   const revalidateLoadedSearchEntries = useCallback(async (
     provisionalEntries?: CommissionSearchEntrySource[],
@@ -420,7 +360,6 @@ export function SearchSpotlightIsland({
       hasPendingUnverifiedFallbackRef.current = false
       externalEntriesRef.current = null
       searchIndexRef.current = null
-      popularKeywordPoolRef.current = null
       fuseHydrationHandleRef.current?.cancel()
       fuseHydrationHandleRef.current = null
       fuseStatusRef.current = 'idle'
@@ -516,19 +455,6 @@ export function SearchSpotlightIsland({
     window.dispatchEvent(new Event(COMMISSION_LIST_RETRY_EVENT))
   }, [])
 
-  const computePopularKeywords = useCallback((): string[] => {
-    if (hasFeaturedKeywords)
-      return featuredKeywordBatch
-
-    if (popularKeywordPoolRef.current === null) {
-      popularKeywordPoolRef.current = externalEntriesRef.current
-        ? buildPopularKeywordPoolFromEntries(externalEntriesRef.current)
-        : []
-    }
-    const collapsed = collapseAliasKeywordVariants(popularKeywordPoolRef.current, suggestionAliasGroups, 0)
-    return getPopularKeywordBatch(collapsed, 0, MAX_VISIBLE_POPULAR_KEYWORDS)
-  }, [featuredKeywordBatch, hasFeaturedKeywords, suggestionAliasGroups])
-
   const recompute = useCallback(() => {
     if (disposedRef.current)
       return
@@ -560,13 +486,6 @@ export function SearchSpotlightIsland({
       }))
       return
     }
-
-    const nextPopularKeywords = computePopularKeywords()
-    setPopularKeywords((prev) => {
-      if (prev.length === nextPopularKeywords.length && prev.every((k, i) => k === nextPopularKeywords[i]))
-        return prev
-      return nextPopularKeywords
-    })
 
     const model = computeSearchModel({
       query: queryRef.current,
@@ -690,7 +609,6 @@ export function SearchSpotlightIsland({
       activePositiveTerms: extractActivePositiveTerms(queryRef.current),
     })
   }, [
-    computePopularKeywords,
     controls,
     scheduleAddressSync,
     suggestionAliasGroups,
@@ -755,11 +673,29 @@ export function SearchSpotlightIsland({
       return
     }
 
-    const explicitTrigger = detail.triggerEl instanceof HTMLElement && !dialog.contains(detail.triggerEl)
+    // Never stack `#find-dialog` over an open `#index-dialog` (e.g. `/` or `Cmd/Ctrl+K` or pre-boot replay).
+    const openIndexDialog = document.getElementById('index-dialog')
+    if (openIndexDialog instanceof HTMLDialogElement && openIndexDialog.open) {
+      openIndexDialog.dataset.suppressFocusRestore = 'true'
+      openIndexDialog.removeAttribute('data-closing')
+      if (typeof openIndexDialog.close === 'function') {
+        openIndexDialog.close()
+      }
+      else {
+        openIndexDialog.removeAttribute('open')
+        openIndexDialog.dispatchEvent(new Event('close'))
+      }
+    }
+
+    const explicitTrigger = detail.triggerEl instanceof HTMLElement
+      && !dialog.contains(detail.triggerEl)
+      && !(openIndexDialog && openIndexDialog.contains(detail.triggerEl))
       ? detail.triggerEl
       : null
     const activeEl = document.activeElement
-    const fallbackTrigger = activeEl instanceof HTMLElement && !dialog.contains(activeEl)
+    const fallbackTrigger = activeEl instanceof HTMLElement
+      && !dialog.contains(activeEl)
+      && !(openIndexDialog && openIndexDialog.contains(activeEl))
       ? activeEl
       : null
     const resolvedOpener = explicitTrigger ?? fallbackTrigger
@@ -767,13 +703,8 @@ export function SearchSpotlightIsland({
       lastOpenerRef.current = resolvedOpener
     }
 
-    // Split focus cleanly:
-    // - `focusInput: false` (Index button / desktop spine 147) opens dialog & focuses dialog container (NO mobile keyboard pop!)
-    // - `focusInput: true` (Find button / Cmd+K / `/`) opens dialog & focuses underline <input type="search">!
-    const shouldFocusInput = detail.focusInput === true
-    setDialogMode(shouldFocusInput
-      ? 'find'
-      : 'index')
+    // Find dialog focuses the underline <input type="search"> by default (`focusInput !== false`).
+    const shouldFocusInput = detail.focusInput !== false
     setInputText(queryRef.current)
     prepareSearchInteraction()
     clearDialogEntering()
@@ -949,9 +880,6 @@ export function SearchSpotlightIsland({
       initialSearchNotifiedRef.current = false
       querySourceRef.current = 'url_query'
       prepareSearchInteraction()
-    }
-    else if (!hasFeaturedKeywords) {
-      requestSearchIndex()
     }
 
     const onDialogClose = () => {
@@ -1174,10 +1102,8 @@ export function SearchSpotlightIsland({
     clearDialogEntering,
     closeDialog,
     handlePickTerm,
-    hasFeaturedKeywords,
     openDialog,
     prepareSearchInteraction,
-    requestSearchIndex,
     revalidateLoadedSearchEntries,
     scheduleRecompute,
     setInputQuery,
@@ -1288,14 +1214,12 @@ export function SearchSpotlightIsland({
       <SearchSpotlightDialog
         dialogRef={dialogRef}
         inputRef={inputRef}
-        dialogHeading={dialogMode === 'index'
-          ? indexHeading
-          : findHeading}
+        dialogHeading={findHeading}
         closeLabel={closeLabel}
         clearLabel={clearLabel}
-        popularLabel={popularLabel}
-        charactersLabel={charactersLabel}
         artistsLabel={artistsLabel}
+        tagsLabel={tagsLabel}
+        charactersLabel={charactersLabel}
         syntaxTitle={syntaxTitle}
         syntaxExamples={syntaxExamples}
         revealArchivedLabel={revealArchivedLabel}
@@ -1304,9 +1228,9 @@ export function SearchSpotlightIsland({
         liveMatchHint={liveMatchHint}
         panelView={panelView}
         isListHydrationFailed={isListHydrationFailed}
-        popularKeywords={popularKeywords}
-        characterItems={resolvedCharacterItems}
-        artistItems={resolvedArtistItems}
+        artistItems={artistIndexItems}
+        tagItems={tagIndexItems}
+        characterItems={characterIndexItems}
         onRequestClose={closeDialog}
         onFormSubmit={handleFormSubmit}
         onInputChange={handleInputChange}
