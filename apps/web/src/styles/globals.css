@@ -1406,77 +1406,6 @@ html[data-theme='dark'],
     color: var(--mist);
   }
 
-  /* Exclusive single bottom AgeGate bar */
-  .gate-wrap {
-    position: fixed;
-    inset: auto 0 0 0;
-    z-index: 50;
-    background: color-mix(in oklab, var(--paper) 94%, transparent);
-    -webkit-backdrop-filter: blur(16px);
-    backdrop-filter: blur(16px);
-    border-top: 1px solid var(--rule);
-    padding: 0.75rem 1.25rem max(0.875rem, var(--safe-b));
-  }
-
-  .gate-wrap[hidden] {
-    display: none;
-  }
-
-  .gate-inner {
-    max-inline-size: 46rem;
-    margin-inline: auto;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 1rem;
-  }
-
-  .gate-inner p {
-    margin: 0;
-    font-size: var(--text-sm);
-    color: var(--ink);
-    text-wrap: pretty;
-  }
-
-  .gate-enter {
-    position: relative;
-    flex-shrink: 0;
-    min-block-size: 44px;
-    padding-inline: 0.5rem;
-    font-family: var(--font-serif);
-    font-size: var(--text-base);
-    color: var(--ink);
-    border-bottom: 1.5px solid var(--rose);
-    white-space: nowrap;
-    touch-action: manipulation;
-  }
-
-  .gate-enter::before {
-    content: '';
-    position: absolute;
-    inset: -2px -6px;
-    border-radius: 6px;
-    outline: 2px none transparent;
-    pointer-events: none;
-  }
-
-  .gate-inner[data-nudge='true'] .gate-enter::before {
-    outline-style: solid;
-    outline-color: var(--rose);
-  }
-
-  @media (prefers-reduced-motion: no-preference) {
-    .gate-inner[data-nudge='true'] .gate-enter::before {
-      animation: afterlight-nudge 900ms linear forwards;
-    }
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .gate-inner[data-nudge='true'] .gate-enter::before {
-      opacity: 1;
-    }
-  }
-
   /* Adaptive-height editorial Index sheet (`目次笺`): pure SSR chapter jump & order/locale sheet */
   dialog.index-sheet {
     margin: 0;
@@ -2359,14 +2288,9 @@ html[data-theme='dark'],
       max-inline-size: calc(48rem + 2 * var(--gutter));
       padding-inline: var(--gutter);
     }
-
-    .gate-wrap {
-      inset-inline-start: 3.75rem;
-    }
   }
 
   @media (forced-colors: active) {
-    .gate-wrap,
     .updates-pop,
     dialog.index-sheet,
     dialog.paper-dialog {
@@ -2386,19 +2310,6 @@ html[data-theme='dark'],
     .spine-nav a[aria-current='page'] .mode-dot {
       background: Highlight;
     }
-  }
-}
-
-@keyframes afterlight-nudge {
-  0% {
-    opacity: 0;
-  }
-  14%,
-  60% {
-    opacity: 1;
-  }
-  100% {
-    opacity: 0;
   }
 }
 
