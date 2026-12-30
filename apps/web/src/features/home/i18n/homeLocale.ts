@@ -92,6 +92,10 @@ export interface HomeLocaleMessages {
     loadArchivedCharacters: string
     archivedCharactersCollapsedTitle: string
     archivedCharactersCollapsedHint: string
+    archivedFolioTitle: string
+    archivedFolioExpand: string
+    archivedFolioCollapse: string
+    archivedFolioLoading: string
     activeCharacters: string
     archivedCharacters: string
     browseCharacters: string
@@ -99,6 +103,8 @@ export interface HomeLocaleMessages {
     timelineTitle: string
     noActiveCharacters: string
     noArchivedCharacters: string
+    formatArchivedCharacterCount: (count: number) => string
+    formatArchivedWorkCount: (count: number) => string
     formatCollapsedArchivedSummary: (characterCount: number, commissionCount: number) => string
   }
 }
@@ -200,9 +206,13 @@ const HOME_LOCALE_MESSAGES: Record<HomeLocale, HomeLocaleMessages> = {
       byDate: 'By date',
       closeNavigationMenu: 'Close navigation menu',
       openNavigationMenu: 'Open navigation menu',
-      loadArchivedCharacters: 'Show archived',
+      loadArchivedCharacters: 'Show works',
       archivedCharactersCollapsedTitle: 'Archived characters stay folded by default',
       archivedCharactersCollapsedHint: 'Expand only when you want to browse the older entries.',
+      archivedFolioTitle: 'Earlier works',
+      archivedFolioExpand: 'Load works',
+      archivedFolioCollapse: 'Hide works',
+      archivedFolioLoading: 'Loading works…',
       activeCharacters: 'Active',
       archivedCharacters: 'Archived',
       browseCharacters: 'Characters',
@@ -210,6 +220,12 @@ const HOME_LOCALE_MESSAGES: Record<HomeLocale, HomeLocaleMessages> = {
       timelineTitle: 'Chronology',
       noActiveCharacters: 'No active characters.',
       noArchivedCharacters: 'No archived characters.',
+      formatArchivedCharacterCount: count => `${count} ${count === 1
+        ? 'character'
+        : 'characters'}`,
+      formatArchivedWorkCount: count => `${count} ${count === 1
+        ? 'work'
+        : 'works'}`,
       formatCollapsedArchivedSummary: (characterCount, commissionCount) =>
         `${characterCount} archived character${characterCount === 1
           ? ''
@@ -303,9 +319,13 @@ const HOME_LOCALE_MESSAGES: Record<HomeLocale, HomeLocaleMessages> = {
       byDate: '依日期',
       closeNavigationMenu: '關閉導覽選單',
       openNavigationMenu: '開啟導覽選單',
-      loadArchivedCharacters: '展開停更角色',
+      loadArchivedCharacters: '展開作品',
       archivedCharactersCollapsedTitle: '停更角色預設會先收起',
       archivedCharactersCollapsedHint: '想查看較舊的委託時，再展開即可。',
+      archivedFolioTitle: '往日作品',
+      archivedFolioExpand: '展開作品',
+      archivedFolioCollapse: '收起作品',
+      archivedFolioLoading: '正在載入作品…',
       activeCharacters: '活躍角色',
       archivedCharacters: '停更角色',
       browseCharacters: '角色',
@@ -313,6 +333,8 @@ const HOME_LOCALE_MESSAGES: Record<HomeLocale, HomeLocaleMessages> = {
       timelineTitle: '年表',
       noActiveCharacters: '目前沒有活躍角色。',
       noArchivedCharacters: '目前沒有停更角色。',
+      formatArchivedCharacterCount: count => `${count} 位角色`,
+      formatArchivedWorkCount: count => `${count} 件作品`,
       formatCollapsedArchivedSummary: (characterCount, commissionCount) =>
         `${characterCount} 位停更角色 / ${commissionCount} 筆委託`,
     },
@@ -402,16 +424,22 @@ const HOME_LOCALE_MESSAGES: Record<HomeLocale, HomeLocaleMessages> = {
       byDate: '日付順',
       closeNavigationMenu: 'ナビゲーションメニューを閉じる',
       openNavigationMenu: 'ナビゲーションメニューを開く',
-      loadArchivedCharacters: '停止中を表示',
-      archivedCharactersCollapsedTitle: '停止中のキャラクターは初期状態で折りたたみ表示です',
+      loadArchivedCharacters: '作品をひらく',
+      archivedCharactersCollapsedTitle: 'アーカイブのキャラクターは初期状態で折りたたみ表示です',
       archivedCharactersCollapsedHint: '過去のコミッションを見たいときだけ展開できます。',
+      archivedFolioTitle: 'これまでの作品',
+      archivedFolioExpand: '作品をひらく',
+      archivedFolioCollapse: '作品をとじる',
+      archivedFolioLoading: '作品を読み込み中…',
       activeCharacters: '公開中',
-      archivedCharacters: '停止中',
+      archivedCharacters: 'アーカイブ',
       browseCharacters: 'キャラクター',
       browseArtists: '作者',
       timelineTitle: '年表',
       noActiveCharacters: '活動中のキャラクターはありません。',
-      noArchivedCharacters: '停止中のキャラクターはありません。',
+      noArchivedCharacters: 'アーカイブのキャラクターはありません。',
+      formatArchivedCharacterCount: count => `${count}人`,
+      formatArchivedWorkCount: count => `${count}作品`,
       formatCollapsedArchivedSummary: (characterCount, commissionCount) =>
         `停止中キャラクター ${characterCount} 人 / コミッション ${commissionCount} 件`,
     },

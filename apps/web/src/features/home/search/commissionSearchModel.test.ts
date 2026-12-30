@@ -7,7 +7,6 @@ import { buildSearchIndex, deriveSearchProjection } from './commissionSearchInde
 import {
   computeSearchModel,
   createSearchUsageTracker,
-  normalizeAutoShownArchivedQuery,
   startSearchIndexFuseHydration,
 } from './commissionSearchModel'
 
@@ -106,25 +105,10 @@ describe('pure commissionSearchIndex and commissionSearchModel', () => {
       querySource: 'input',
     })
     expect(exactArchived.hiddenArchivedMatchedCount).toBe(1)
-    expect(exactArchived.shouldAutoShowArchived).toBe(true)
+    expect(exactArchived.shouldAutoShowArchived).toBe(false)
+    expect(exactArchived.shouldShowHiddenArchivedNotice).toBe(true)
 
-    // Passing recorded autoShownArchivedQuery suppresses duplicate auto-reveal purely.
-    const afterManualCollapse = computeSearchModel({
-      query: 'Winter',
-      mode: 'character',
-      panelState: { archivedVisible: false },
-      externalEntries: FIXTURE_ENTRIES,
-      indexStatus: 'ready',
-      shouldWarmFuse: false,
-      isSuggestionPanelDismissed: false,
-      autoShownArchivedQuery: normalizeAutoShownArchivedQuery('Winter'),
-      controls,
-      suggestionAliasGroups: [],
-      querySource: 'input',
-    })
-    expect(afterManualCollapse.shouldAutoShowArchived).toBe(false)
-
-    // Shared ?q= URL still auto-reveals a different query.
+    // Shared ?q= URL also requires explicit user reveal instead of implicit auto-expand.
     const urlArchived = computeSearchModel({
       query: 'wint',
       mode: 'character',
@@ -133,17 +117,14 @@ describe('pure commissionSearchIndex and commissionSearchModel', () => {
       indexStatus: 'ready',
       shouldWarmFuse: false,
       isSuggestionPanelDismissed: false,
-      autoShownArchivedQuery: normalizeAutoShownArchivedQuery('Winter'),
       controls,
       suggestionAliasGroups: [],
       querySource: 'url_query',
     })
-    expect(urlArchived.shouldAutoShowArchived).toBe(true)
+    expect(urlArchived.shouldAutoShowArchived).toBe(false)
+    expect(urlArchived.shouldShowHiddenArchivedNotice).toBe(true)
 
-    // Once archived is expanded, archived entries count as visible (not hidden).
-    // Crucially, autoShownArchivedQuery MUST NOT be reset just because visibleMatchedCount > 0,
-    // so manually collapsing archived for the same query ("nayuta" / "Winter") stays collapsed.
-    let recordedAutoShown: string | null = normalizeAutoShownArchivedQuery('Winter')
+    // Once archived is expanded explicitly, archived entries count as visible (not hidden).
     const expandedArchived = computeSearchModel({
       query: 'Winter',
       mode: 'character',
@@ -152,7 +133,6 @@ describe('pure commissionSearchIndex and commissionSearchModel', () => {
       indexStatus: 'ready',
       shouldWarmFuse: false,
       isSuggestionPanelDismissed: false,
-      autoShownArchivedQuery: recordedAutoShown,
       controls,
       suggestionAliasGroups: [],
       querySource: 'input',
@@ -160,12 +140,8 @@ describe('pure commissionSearchIndex and commissionSearchModel', () => {
     expect(expandedArchived.visibleEntriesCount).toBe(3)
     expect(expandedArchived.visibleMatchedCount).toBe(1)
     expect(expandedArchived.hiddenArchivedMatchedCount).toBe(0)
-    expect(expandedArchived.shouldResetAutoShownArchived).toBe(false)
 
-    // User manually collapses archived while still searching the exact same query: must stay collapsed!
-    if (expandedArchived.shouldResetAutoShownArchived) {
-      recordedAutoShown = null
-    }
+    // Manually collapsing archived while still searching the exact same query stays collapsed.
     const afterManualCollapsePostExpand = computeSearchModel({
       query: 'Winter',
       mode: 'character',
@@ -174,47 +150,15 @@ describe('pure commissionSearchIndex and commissionSearchModel', () => {
       indexStatus: 'ready',
       shouldWarmFuse: false,
       isSuggestionPanelDismissed: false,
-      autoShownArchivedQuery: recordedAutoShown,
       controls,
       suggestionAliasGroups: [],
       querySource: 'input',
     })
     expect(afterManualCollapsePostExpand.shouldAutoShowArchived).toBe(false)
-    expect(afterManualCollapsePostExpand.shouldResetAutoShownArchived).toBe(false)
-
-    // Changing to a different query or clearing resets the guard cleanly.
-    const changedQuery = computeSearchModel({
-      query: 'Summer',
-      mode: 'character',
-      panelState: { archivedVisible: false },
-      externalEntries: FIXTURE_ENTRIES,
-      indexStatus: 'ready',
-      shouldWarmFuse: false,
-      isSuggestionPanelDismissed: false,
-      autoShownArchivedQuery: recordedAutoShown,
-      controls,
-      suggestionAliasGroups: [],
-      querySource: 'input',
-    })
-    expect(changedQuery.shouldResetAutoShownArchived).toBe(true)
-
-    const clearedQuery = computeSearchModel({
-      query: '',
-      mode: 'character',
-      panelState: { archivedVisible: false },
-      externalEntries: FIXTURE_ENTRIES,
-      indexStatus: 'ready',
-      shouldWarmFuse: false,
-      isSuggestionPanelDismissed: false,
-      autoShownArchivedQuery: recordedAutoShown,
-      controls,
-      suggestionAliasGroups: [],
-      querySource: 'input',
-    })
-    expect(clearedQuery.shouldResetAutoShownArchived).toBe(true)
+    expect(afterManualCollapsePostExpand.shouldShowHiddenArchivedNotice).toBe(true)
   })
 
-  it('keeps archived collapsed after manual collapse following nayuta auto-expand (P1-6)', () => {
+  it('requires explicit reveal for archived masked query "nayuta" and stays collapsed after manual collapse', () => {
     const nayutaPublicId = '00000000-0000-4000-8000-000000000009'
     const entries: CommissionSearchEntrySource[] = [
       ...FIXTURE_ENTRIES,
@@ -230,9 +174,7 @@ describe('pure commissionSearchIndex and commissionSearchModel', () => {
       },
     ]
 
-    let autoShownArchivedQuery: string | null = null
-
-    // Step 1: Searching "nayuta" matches archived masked character "N*yuta" and requests auto-expand.
+    // Step 1: Searching "nayuta" matches archived masked character "N*yuta" and surfaces explicit reveal notice without implicit auto-expand.
     const step1 = computeSearchModel({
       query: 'nayuta',
       mode: 'character',
@@ -241,17 +183,16 @@ describe('pure commissionSearchIndex and commissionSearchModel', () => {
       indexStatus: 'ready',
       shouldWarmFuse: false,
       isSuggestionPanelDismissed: false,
-      autoShownArchivedQuery,
       controls,
       suggestionAliasGroups: [],
       querySource: 'input',
     })
     expect(step1.visibleMatchedCount).toBe(0)
     expect(step1.hiddenArchivedMatchedCount).toBe(1)
-    expect(step1.shouldAutoShowArchived).toBe(true)
-    autoShownArchivedQuery = normalizeAutoShownArchivedQuery('nayuta')
+    expect(step1.shouldShowHiddenArchivedNotice).toBe(true)
+    expect(step1.shouldAutoShowArchived).toBe(false)
 
-    // Step 2: Archived expands -> visibleMatchedCount becomes 1, but guard MUST NOT be reset.
+    // Step 2: Explicit reveal expands archived -> visibleMatchedCount becomes 1.
     const step2 = computeSearchModel({
       query: 'nayuta',
       mode: 'character',
@@ -260,19 +201,14 @@ describe('pure commissionSearchIndex and commissionSearchModel', () => {
       indexStatus: 'ready',
       shouldWarmFuse: false,
       isSuggestionPanelDismissed: false,
-      autoShownArchivedQuery,
       controls,
       suggestionAliasGroups: [],
       querySource: 'input',
     })
     expect(step2.visibleMatchedCount).toBe(1)
     expect(step2.hiddenArchivedMatchedCount).toBe(0)
-    expect(step2.shouldResetAutoShownArchived).toBe(false)
-    if (step2.shouldResetAutoShownArchived) {
-      autoShownArchivedQuery = null
-    }
 
-    // Step 3: User manually collapses archived while query is still "nayuta" -> must stay collapsed.
+    // Step 3: User manually collapses archived while query is still "nayuta" -> stays collapsed.
     const step3 = computeSearchModel({
       query: 'nayuta',
       mode: 'character',
@@ -281,7 +217,6 @@ describe('pure commissionSearchIndex and commissionSearchModel', () => {
       indexStatus: 'ready',
       shouldWarmFuse: false,
       isSuggestionPanelDismissed: false,
-      autoShownArchivedQuery,
       controls,
       suggestionAliasGroups: [],
       querySource: 'input',
@@ -289,7 +224,7 @@ describe('pure commissionSearchIndex and commissionSearchModel', () => {
     expect(step3.visibleMatchedCount).toBe(0)
     expect(step3.hiddenArchivedMatchedCount).toBe(1)
     expect(step3.shouldAutoShowArchived).toBe(false)
-    expect(step3.shouldResetAutoShownArchived).toBe(false)
+    expect(step3.shouldShowHiddenArchivedNotice).toBe(true)
   })
 
   it('excludes undated entries in timeline mode and projects timeline-year-YYYY visibleSectionIds', () => {

@@ -19,7 +19,6 @@ import {
   filterSuggestions,
   getMatchedEntryIds,
   hydrateSearchIndexFuse,
-  isExactSuggestionMatch,
   normalizeQuery,
   parseSuggestionInputState,
   resolveSuggestionContextMatchedIds,
@@ -40,10 +39,6 @@ export function getUrlQuerySnapshot(): string {
   if (typeof window === 'undefined')
     return ''
   return new URLSearchParams(window.location.search).get('q') ?? ''
-}
-
-export function normalizeAutoShownArchivedQuery(query: string): string {
-  return normalizeQuery(query)
 }
 
 // ==================== Pure memo caches (keyed weakly by immutable inputs) ====================
@@ -204,8 +199,6 @@ export interface SearchModelInput {
   fuseStatus?: FuseHydrationStatus
   shouldWarmFuse: boolean
   isSuggestionPanelDismissed: boolean
-  /** Normalized query for which archived auto-reveal already ran; kept in caller state. */
-  autoShownArchivedQuery?: string | null
   controls: SearchControls
   suggestionAliasGroups: SearchSuggestionAliasGroup[]
   /** What last set the query; reported once per mount via `createSearchUsageTracker`. */
@@ -231,8 +224,6 @@ export interface SearchModelOutput {
   readonly shouldHydrateFuse: boolean
   /** True when caller should invoke `searchUsageTracker.trackIfEligible(...)`. */
   readonly shouldTrackSearchUsage: boolean
-  /** True when caller should clear its recorded `autoShownArchivedQuery`. */
-  readonly shouldResetAutoShownArchived: boolean
   readonly suggestionViewModels: SuggestionViewModel[]
   readonly suggestionOperator: SuggestionTokenOperator
   readonly suggestionIsExclusion: boolean
@@ -264,10 +255,8 @@ export function computeSearchModel(input: SearchModelInput): SearchModelOutput {
     fuseStatus = 'idle',
     shouldWarmFuse,
     isSuggestionPanelDismissed,
-    autoShownArchivedQuery = null,
     controls,
     suggestionAliasGroups,
-    querySource,
   } = input
 
   const { archivedVisible } = panelState
@@ -300,7 +289,6 @@ export function computeSearchModel(input: SearchModelInput): SearchModelOutput {
       canRetryFuse: fuseStatus === 'error',
       shouldHydrateFuse: false,
       shouldTrackSearchUsage: false,
-      shouldResetAutoShownArchived: !hasQuery,
       suggestionViewModels: [],
       suggestionOperator,
       suggestionIsExclusion,
@@ -349,16 +337,6 @@ export function computeSearchModel(input: SearchModelInput): SearchModelOutput {
     ? 0
     : rawProjection.hiddenArchivedMatchedCount
 
-  const normalizedAutoShown = autoShownArchivedQuery
-    ? normalizeQuery(autoShownArchivedQuery)
-    : null
-  // Only reset the auto-show guard when search is cleared or the user changed to a different query.
-  // Never reset just because `visibleMatchedCount > 0`, otherwise auto-expanding archived immediately
-  // clears the guard and makes a subsequent manual collapse bounce back open.
-  const shouldResetAutoShownArchived
-    = !hasQuery
-      || (normalizedAutoShown !== null && normalizedQuery !== normalizedAutoShown)
-
   const suggestionContextMatchedIds = resolveSuggestionContextMatchedIds({
     rawQuery: query,
     suggestionQuery,
@@ -377,24 +355,9 @@ export function computeSearchModel(input: SearchModelInput): SearchModelOutput {
     isExclusionSuggestion: suggestionIsExclusion,
   })
 
-  // Auto-show archived only when the query looks "complete":
-  // - Ends with a space (user finished typing a keyword, clicked a chip, or picked a suggestion)
-  // - Came from a shared `?q=` URL
-  // - Or exactly matches a suggestion term (including masked character names like "nayuta" -> "n*yuta")
-  const queryLooksComplete
-    = query.endsWith(' ')
-      || querySource === 'url_query'
-      || filteredSuggestions.some(s => isExactSuggestionMatch(s.term, normalizedQuery))
-
-  const shouldAutoShowArchived
-    = !isDegradedFuseResult
-      && normalizedAutoShown !== normalizedQuery
-      && mode === 'character'
-      && !archivedVisible
-      && hasQuery
-      && visibleMatchedCount === 0
-      && hiddenArchivedMatchedCount > 0
-      && queryLooksComplete
+  // Never implicitly auto-expand archived sections during search; surface the hidden archived
+  // match count with an explicit reveal action so archived content only mounts on user choice.
+  const shouldAutoShowArchived = false
 
   const suggestionSourceLabels = getSuggestionSourceLabels(controls)
   const hasSuggestionResults = filteredSuggestions.length > 0
@@ -455,7 +418,6 @@ export function computeSearchModel(input: SearchModelInput): SearchModelOutput {
     canRetryFuse: effectiveFuseStatus === 'error',
     shouldHydrateFuse,
     shouldTrackSearchUsage,
-    shouldResetAutoShownArchived,
     suggestionViewModels,
     suggestionOperator,
     suggestionIsExclusion,

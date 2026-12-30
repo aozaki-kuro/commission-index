@@ -95,8 +95,6 @@ const ERROR_ROW_STYLE = {
 
 const ACTION_LINK_STYLE = {
   color: 'var(--water)',
-  textDecoration: 'underline',
-  textUnderlineOffset: '4px',
   flexShrink: 0,
 } as const
 

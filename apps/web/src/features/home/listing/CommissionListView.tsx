@@ -217,17 +217,11 @@ export function CommissionListView({
   }, [interestStore, unpublishedPublicIds])
 
   const liveSlice = readHomeUiListingSlice(storeState)
-  const [archivedEverExpanded, setArchivedEverExpanded] = useState(initialArchivedVisible)
 
   const effectiveLocale = hasHydrated ? liveSlice.locale : initialLocale
   const effectiveViewMode = hasHydrated ? liveSlice.viewMode : initialViewMode
   const effectiveArchivedVisible = hasHydrated ? liveSlice.archivedVisible : initialArchivedVisible
-  if (effectiveArchivedVisible && !archivedEverExpanded) {
-    setArchivedEverExpanded(true)
-  }
-  const shouldMountArchivedSections = hasHydrated
-    ? (effectiveArchivedVisible || archivedEverExpanded)
-    : initialArchivedVisible
+  const shouldMountArchivedSections = effectiveArchivedVisible
   const effectiveAgeConfirmed = hasHydrated
     ? !storeState.ageGateOpen
     : initialAgeConfirmed
@@ -668,39 +662,32 @@ export function CommissionListView({
   const hasArchivedSearchMatches = listingResult.visibleArchivedSectionCount > 0
     || listingResult.hiddenArchivedMatchedCount > 0
   const showArchivedDisclosure = !effectiveHasActiveSearch || hasArchivedSearchMatches
-  let matchedArchivedCharacterCount = catalog.projection.archivedCharacterCount
-  if (effectiveHasActiveSearch) {
-    matchedArchivedCharacterCount = 0
-    for (const section of catalog.projection.archivedCharacterSections) {
-      if (listingResult.matchedSectionIds.has(section.sectionId)) {
-        matchedArchivedCharacterCount += 1
-      }
-    }
-  }
-  let matchedArchivedCommissionCount = catalog.projection.archivedCommissionCount
-  if (effectiveHasActiveSearch) {
-    if (effectiveArchivedVisible) {
-      let activeMatchedCount = 0
-      if (listingResult.visibleActiveSectionCount > 0 && effectiveMatchedPublicIds) {
-        for (const section of catalog.projection.activeCharacterSections) {
-          for (const id of section.commissionPublicIds) {
-            if (effectiveMatchedPublicIds.has(id)) {
-              activeMatchedCount += 1
-            }
-          }
-        }
-      }
-      matchedArchivedCommissionCount = Math.max(0, listingResult.totalMatchedCount - activeMatchedCount)
-    }
-    else {
-      matchedArchivedCommissionCount = listingResult.hiddenArchivedMatchedCount
-    }
-  }
   // During active search:
-  // - Hide the `<summary>` header once archived search results are expanded (no misleading `Archived (8) 50 ^`).
-  // - Suppress the top divider when 0 active sections are visible above (no double rule beneath `.filter-band`).
+  // - Hide the `<summary>` header once archived search results are expanded (no redundant folio above matches).
+  // - Suppress the top gap/divider when 0 active sections are visible above (no double gap beneath `.filter-band`).
   const hideArchivedSummary = effectiveHasActiveSearch && effectiveArchivedVisible
   const showArchivedTopDivider = !effectiveHasActiveSearch || listingResult.visibleActiveSectionCount > 0
+
+  let displayedArchivedCharacterCount = catalog.projection.archivedCharacterCount
+  let displayedArchivedCommissionCount = catalog.projection.archivedCommissionCount
+  if (effectiveHasActiveSearch && effectiveMatchedPublicIds !== null) {
+    let matchedArchivedCharacters = 0
+    let matchedArchivedWorks = 0
+    for (const section of catalog.projection.archivedCharacterSections) {
+      let sectionMatches = 0
+      for (const publicId of section.commissionPublicIds) {
+        if (effectiveMatchedPublicIds.has(publicId)) {
+          sectionMatches += 1
+        }
+      }
+      if (sectionMatches > 0) {
+        matchedArchivedCharacters += 1
+        matchedArchivedWorks += sectionMatches
+      }
+    }
+    displayedArchivedCharacterCount = matchedArchivedCharacters
+    displayedArchivedCommissionCount = matchedArchivedWorks
+  }
 
   return (
     <UnpublishedInterestContext value={interestStore}>
@@ -736,8 +723,8 @@ export function CommissionListView({
                 showDisclosure={showArchivedDisclosure}
                 hideSummary={hideArchivedSummary}
                 showTopDivider={showArchivedTopDivider}
-                archivedCharacterCount={matchedArchivedCharacterCount}
-                archivedCommissionCount={matchedArchivedCommissionCount}
+                archivedCharacterCount={displayedArchivedCharacterCount}
+                archivedCommissionCount={displayedArchivedCommissionCount}
                 controls={localeMessages.controls}
                 onToggleArchived={handleToggleArchived}
               >

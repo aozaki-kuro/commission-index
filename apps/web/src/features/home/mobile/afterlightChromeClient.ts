@@ -55,8 +55,10 @@ import { toggleAfterlightTheme } from './afterlightTheme'
 type Cleanup = () => void
 
 const ARCHIVED_DETAILS_ID = 'archived-sec'
+const ARCHIVED_DIR_ANNEX_ID = 'dir-archived-annex'
 const ARCHIVED_DIR_LIST_ID = 'dir-archived-list'
 const INDEX_DIALOG_ID = 'index-dialog'
+const INDEX_ARCHIVED_ANNEX_ID = 'index-archived-annex'
 const INDEX_ARCHIVED_LIST_ID = 'index-archived-list'
 const CHROME_READY_DATASET_KEY = 'afterlightChromeReady'
 const DIR_BOUND_DATASET_KEY = 'afterlightDirBound'
@@ -226,8 +228,14 @@ export function mountAfterlightChrome({
         link.removeAttribute('aria-current')
       }
     }
-    if (currentIsArchived && activeViewMode === 'character') {
-      indexArchivedExpanded = true
+    const indexArchivedToggleBtn = indexDialog.querySelector<HTMLButtonElement>('[data-toggle-index-archived="true"]')
+    if (indexArchivedToggleBtn) {
+      if (currentIsArchived && activeViewMode === 'character') {
+        indexArchivedToggleBtn.dataset.containsCurrent = 'true'
+      }
+      else {
+        delete indexArchivedToggleBtn.dataset.containsCurrent
+      }
     }
   }
 
@@ -401,8 +409,12 @@ export function mountAfterlightChrome({
       }
     }
 
+    const archivedDirAnnex = doc.getElementById(ARCHIVED_DIR_ANNEX_ID)
     const archivedToggleBtn = doc.querySelector<HTMLButtonElement>('[data-toggle-archived-dir="true"]')
     const archivedDirList = doc.getElementById(ARCHIVED_DIR_LIST_ID)
+    if (archivedDirAnnex) {
+      archivedDirAnnex.hidden = isTimelineView
+    }
     syncArchivedToggleState(archivedToggleBtn, archivedDirExpanded)
     if (archivedDirList) {
       const shouldHideArchivedList = isTimelineView || disableArchivedDirectory || !archivedDirExpanded
@@ -412,8 +424,12 @@ export function mountAfterlightChrome({
       }
     }
 
+    const indexArchivedAnnex = doc.getElementById(INDEX_ARCHIVED_ANNEX_ID)
     const indexArchivedToggleBtn = doc.querySelector<HTMLButtonElement>('[data-toggle-index-archived="true"]')
     const indexArchivedList = doc.getElementById(INDEX_ARCHIVED_LIST_ID)
+    if (indexArchivedAnnex) {
+      indexArchivedAnnex.hidden = isTimelineView
+    }
     syncArchivedToggleState(indexArchivedToggleBtn, indexArchivedExpanded)
     if (indexArchivedList) {
       indexArchivedList.hidden = isTimelineView || disableArchivedDirectory || !indexArchivedExpanded
@@ -531,6 +547,7 @@ export function mountAfterlightChrome({
       lastIndexOpener = resolvedOpener
     }
     restoreFocusOnIndexClose = true
+    indexArchivedExpanded = false
 
     const activeViewMode = toCommissionViewMode(homeUiStore.getSnapshot().viewMode)
     syncIndexCurrentSection(activeViewMode)

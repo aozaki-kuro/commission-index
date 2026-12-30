@@ -35,11 +35,15 @@ function ArchivedDisclosureBase({
   onToggleArchived,
   children,
 }: ArchivedDisclosureProps) {
+  const detailsRef = useRef<HTMLDetailsElement | null>(null)
+  const summaryRef = useRef<HTMLElement | null>(null)
   const containerRef = useRef<HTMLDivElement | null>(null)
   const activeAnimRef = useRef<Animation | null>(null)
   const pendingUserExpandRef = useRef(false)
+  const pendingTailCollapseRef = useRef(false)
   const [isCollapsing, setIsCollapsing] = useState(false)
   const collapsing = archivedVisible && isCollapsing
+  const visuallyExpanded = archivedVisible && !collapsing
 
   const stopActiveAnimation = () => {
     const anim = activeAnimRef.current
@@ -55,14 +59,22 @@ function ArchivedDisclosureBase({
   }
 
   // Only animate expand on explicit user click of `<summary>` (never on initial load, hash deep
-  // link, reload restore, or view-switch remount). Also cancel held collapse `fill: 'forwards'`
-  // strictly after React commits `.hidden` to eliminate any 1-frame flash.
+  // link, reload restore, or view-switch remount). On collapse, cancel held WAAPI `fill: 'forwards'`
+  // strictly after React commits `.hidden` / unmount, and when collapsed from `.archived-tail`,
+  // synchronously re-center `#archived-sec` and return focus to `<summary>`.
   useIsomorphicLayoutEffect(() => {
     if (!archivedVisible) {
       pendingUserExpandRef.current = false
       stopActiveAnimation()
+      if (pendingTailCollapseRef.current) {
+        pendingTailCollapseRef.current = false
+        detailsRef.current?.scrollIntoView?.({ behavior: 'auto', block: 'center' })
+        summaryRef.current?.focus?.({ preventScroll: true })
+      }
       return
     }
+
+    pendingTailCollapseRef.current = false
 
     if (!pendingUserExpandRef.current)
       return
@@ -108,6 +120,7 @@ function ArchivedDisclosureBase({
 
   const handleSummaryClick = (event: MouseEvent<HTMLElement>) => {
     event.preventDefault()
+    pendingTailCollapseRef.current = false
 
     const container = containerRef.current
     const canAnimate = typeof window !== 'undefined'
@@ -197,13 +210,21 @@ function ArchivedDisclosureBase({
           return
         setIsCollapsing(false)
         // Keep `fill: 'forwards'` active until `useIsomorphicLayoutEffect` cancels it right after
-        // React commits `archivedVisible = false` (`.hidden`), preventing a 1-frame snap-back.
+        // React commits `archivedVisible = false` (unmount + `.hidden`), preventing a 1-frame snap-back.
         onToggleArchived(false)
       },
       () => {
         // Cancelled mid-flight.
       },
     )
+  }
+
+  const handleTailCollapse = () => {
+    stopActiveAnimation()
+    setIsCollapsing(false)
+    pendingUserExpandRef.current = false
+    pendingTailCollapseRef.current = true
+    onToggleArchived(false)
   }
 
   const handleToggle = (event: SyntheticEvent<HTMLDetailsElement>) => {
@@ -214,12 +235,16 @@ function ArchivedDisclosureBase({
       stopActiveAnimation()
       setIsCollapsing(false)
       pendingUserExpandRef.current = false
+      pendingTailCollapseRef.current = false
       onToggleArchived(nextOpen)
     }
   }
 
+  const showTailCollapse = archivedVisible && Boolean(children) && !hideSummary
+
   return (
     <details
+      ref={detailsRef}
       id="archived-sec"
       data-archived-details="true"
       data-archived-collapsing={collapsing ? 'true' : undefined}
@@ -234,36 +259,54 @@ function ArchivedDisclosureBase({
       onToggle={handleToggle}
     >
       <summary
+        ref={summaryRef}
+        className="archived-folio-summary"
         data-load-archived-characters="true"
         onClick={handleSummaryClick}
       >
-        <span>
-          {controls.archivedCharacters}
-          {' '}
-          (
-          {archivedCharacterCount}
-          )
+        <span className="archived-folio-title">
+          {controls.archivedFolioTitle}
+        </span>
+        <span className="archived-folio-counts num">
+          <span>{controls.formatArchivedCharacterCount(archivedCharacterCount)}</span>
+          <span>{controls.formatArchivedWorkCount(archivedCommissionCount)}</span>
         </span>
         <span
-          className="num"
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '0.5rem',
-            fontFamily: 'var(--font-sans)',
-            fontSize: 'var(--text-sm)',
-          }}
+          className="archived-folio-action"
+          data-expanded={visuallyExpanded ? 'true' : 'false'}
         >
-          <span>{archivedCommissionCount}</span>
+          <span>
+            {visuallyExpanded
+              ? controls.archivedFolioCollapse
+              : controls.archivedFolioExpand}
+          </span>
           <span className="disclosure-cue" aria-hidden="true" />
         </span>
       </summary>
+      <p className="archived-loading" role="status" aria-live="polite">
+        {controls.archivedFolioLoading}
+      </p>
       <div
         ref={containerRef}
         data-archived-sections-container="true"
         className={archivedVisible ? '' : 'hidden'}
       >
         {children}
+        {showTailCollapse
+          ? (
+              <div className="archived-tail">
+                <button
+                  type="button"
+                  className="archived-tail-btn"
+                  data-collapse-archived-tail="true"
+                  onClick={handleTailCollapse}
+                >
+                  <span>{controls.archivedFolioCollapse}</span>
+                  <span className="disclosure-cue" aria-hidden="true" />
+                </button>
+              </div>
+            )
+          : null}
       </div>
     </details>
   )

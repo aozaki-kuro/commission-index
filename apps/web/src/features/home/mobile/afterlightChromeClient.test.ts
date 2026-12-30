@@ -77,12 +77,14 @@ function setupAfterlightChromeDom() {
       </nav>
       <div class="dir-names" id="dir-names-character" data-directory-names="character">
         <a class="dir-name-link" href="#alpha" data-dir-section-id="alpha"><span>Alpha</span><span class="num">24</span></a>
-        <button type="button" class="dir-name-link dir-archived-toggle" data-toggle-archived-dir="true" aria-expanded="false" aria-controls="dir-archived-list">
+      </div>
+      <div class="dir-annex" id="dir-archived-annex" data-directory-names="character">
+        <button type="button" class="dir-archived-toggle" data-toggle-archived-dir="true" aria-expanded="false" aria-controls="dir-archived-list">
           <span>Archived</span><span class="num">8</span><span class="disclosure-cue" aria-hidden="true"></span>
         </button>
-      </div>
-      <div class="dir-archived-names" id="dir-archived-list" hidden>
-        <a class="dir-name-link dir-archived-char" href="#orion" data-archived-directory-char-link="true" data-section-id="orion"><span>Orion</span><span class="num">6</span></a>
+        <div class="dir-archived-names" id="dir-archived-list" hidden>
+          <a class="dir-name-link dir-archived-char" href="#orion" data-archived-directory-char-link="true" data-section-id="orion"><span>Orion</span><span class="num">6</span></a>
+        </div>
       </div>
       <div class="dir-names" id="dir-names-timeline" data-directory-names="timeline" hidden>
         <a class="dir-name-link num" href="#timeline-year-2026" data-dir-section-id="timeline-year-2026"><span>2026</span><span>12</span></a>
@@ -122,12 +124,14 @@ function setupAfterlightChromeDom() {
         <div class="index-sheet-chapters">
           <div class="dir-names index-sheet-names" id="index-names-character" data-directory-names="character">
             <a class="dir-name-link index-section-link" href="#alpha" data-index-section-id="alpha" data-dir-section-id="alpha"><span>Alpha</span><span class="num">24</span></a>
-            <button type="button" class="dir-name-link dir-archived-toggle" id="index-archived-toggle" data-toggle-index-archived="true" aria-expanded="false" aria-controls="index-archived-list">
+          </div>
+          <div class="index-sheet-archived-annex" id="index-archived-annex" data-directory-names="character">
+            <button type="button" class="dir-archived-toggle index-archived-toggle" id="index-archived-toggle" data-toggle-index-archived="true" aria-expanded="false" aria-controls="index-archived-list">
               <span>Archived</span><span class="num">8</span><span class="disclosure-cue" aria-hidden="true"></span>
             </button>
-          </div>
-          <div class="dir-archived-names index-sheet-archived-names" id="index-archived-list" hidden>
-            <a class="dir-name-link dir-archived-char index-section-link" href="#orion" data-archived-directory-char-link="true" data-index-nav-link="true" data-section-id="orion"><span>Orion</span><span class="num">6</span></a>
+            <div class="dir-archived-names index-sheet-archived-names" id="index-archived-list" hidden>
+              <a class="dir-name-link dir-archived-char index-section-link" href="#orion" data-archived-directory-char-link="true" data-index-nav-link="true" data-section-id="orion"><span>Orion</span><span class="num">6</span></a>
+            </div>
           </div>
           <div class="dir-names index-sheet-names" id="index-names-timeline" data-directory-names="timeline" hidden>
             <a class="dir-name-link num index-section-link" href="#timeline-year-2026" data-index-section-id="timeline-year-2026" data-dir-section-id="timeline-year-2026"><span>2026</span><span>12</span></a>
@@ -474,8 +478,41 @@ describe('afterlightChromeClient', () => {
     expect(document.documentElement.dataset.homeCvBypass).toBe('true')
     expect(orionSection.scrollIntoView).toHaveBeenCalled()
 
-    // 4. Clicking active chapter link inside #index-dialog closes Index and jumps via hash (never filters).
+    // 4. Reopening #index-dialog while viewing an archived section resets #index-archived-list to
+    // collapsed (never auto-expands or syncs with #directory) and marks data-contains-current="true".
+    const alphaSection = document.getElementById('alpha')!
+    alphaSection.getBoundingClientRect = () => ({
+      top: -500,
+      bottom: -100,
+      left: 0,
+      right: 390,
+      width: 390,
+      height: 400,
+      x: 0,
+      y: -500,
+      toJSON: () => ({}),
+    })
+    orionSection.getBoundingClientRect = () => ({
+      top: 40,
+      bottom: 440,
+      left: 0,
+      right: 390,
+      width: 390,
+      height: 400,
+      x: 0,
+      y: 40,
+      toJSON: () => ({}),
+    })
     document.getElementById('open-index-btn')!.click()
+    expect(indexArchivedToggle.getAttribute('aria-expanded')).toBe('false')
+    expect(indexArchivedList.hidden).toBe(true)
+    expect(indexArchivedToggle.dataset.containsCurrent).toBe('true')
+    expect(indexOrionLink.getAttribute('aria-current')).toBe('location')
+    // Directory archived state remains independent.
+    expect(archivedToggle.getAttribute('aria-expanded')).toBe('true')
+    expect(archivedDirList.hidden).toBe(false)
+
+    // 5. Clicking active chapter link inside #index-dialog closes Index and jumps via hash (never filters).
     const indexAlphaLink = indexDialog.querySelector<HTMLAnchorElement>('a[data-index-section-id="alpha"]')!
     indexAlphaLink.click()
     expect(indexDialog.open).toBe(false)

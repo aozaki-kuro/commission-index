@@ -40,7 +40,6 @@ import {
   computeSearchModel,
   createSearchUsageTracker,
   getUrlQuerySnapshot,
-  normalizeAutoShownArchivedQuery,
   startSearchIndexFuseHydration,
 } from '@features/home/search/commissionSearchModel'
 import {
@@ -137,7 +136,7 @@ const FALLBACK_AFTERLIGHT_LABELS: Record<'en' | 'zh-tw' | 'ja', {
     characters: 'Characters',
     artists: 'Artists',
     syntaxTitle: 'Search syntax',
-    revealArchived: 'Show archived',
+    revealArchived: 'Show works',
   },
   'zh-tw': {
     find: '搜尋',
@@ -147,7 +146,7 @@ const FALLBACK_AFTERLIGHT_LABELS: Record<'en' | 'zh-tw' | 'ja', {
     characters: '角色',
     artists: '繪師',
     syntaxTitle: '搜尋語法',
-    revealArchived: '顯示停更角色',
+    revealArchived: '展開作品',
   },
   'ja': {
     find: '探す',
@@ -157,7 +156,7 @@ const FALLBACK_AFTERLIGHT_LABELS: Record<'en' | 'zh-tw' | 'ja', {
     characters: 'キャラクター',
     artists: '作者',
     syntaxTitle: '検索のヒント',
-    revealArchived: '停止中を表示',
+    revealArchived: '作品をひらく',
   },
 }
 
@@ -267,7 +266,6 @@ export function SearchSpotlightIsland({
   const initialSearchNotifiedRef = useRef(true)
   const indexStatusRef = useRef<SearchIndexStatus>('idle')
   const fuseStatusRef = useRef<FuseHydrationStatus>('idle')
-  const autoShownArchivedQueryRef = useRef<string | null>(null)
   const lastScheduledAddressQueryRef = useRef('')
   const hasPendingUnverifiedFallbackRef = useRef(false)
   const searchIndexRequestSeqRef = useRef(0)
@@ -523,15 +521,10 @@ export function SearchSpotlightIsland({
       fuseStatus: fuseStatusRef.current,
       shouldWarmFuse: shouldWarmFuseRef.current,
       isSuggestionPanelDismissed: false,
-      autoShownArchivedQuery: autoShownArchivedQueryRef.current,
       controls,
       suggestionAliasGroups,
       querySource: querySourceRef.current,
     })
-
-    if (model.shouldResetAutoShownArchived) {
-      autoShownArchivedQueryRef.current = null
-    }
 
     if (model.shouldHydrateFuse && fuseStatusRef.current === 'idle') {
       fuseStatusRef.current = 'loading'
@@ -559,27 +552,14 @@ export function SearchSpotlightIsland({
       querySource: querySourceRef.current,
     })
 
-    const shouldAutoRevealArchived = !listFailed && model.shouldAutoShowArchived
-    if (shouldAutoRevealArchived) {
-      autoShownArchivedQueryRef.current = normalizeAutoShownArchivedQuery(queryRef.current)
-      setArchivedVisible(true)
-      requestArchivedCharactersVisibility(window, 'visible')
-    }
-
     if (listFailed) {
       clearSearchProjection()
     }
     else {
       setSearchProjection({
-        matchedPublicIds: shouldAutoRevealArchived
-          ? null
-          : model.matchedPublicIds,
-        visibleSectionIds: shouldAutoRevealArchived
-          ? null
-          : model.visibleSectionIds,
-        hasActiveSearch: shouldAutoRevealArchived
-          ? false
-          : model.hasActiveSearch,
+        matchedPublicIds: model.matchedPublicIds,
+        visibleSectionIds: model.visibleSectionIds,
+        hasActiveSearch: model.hasActiveSearch,
         hiddenArchivedMatchedCount: model.hiddenArchivedMatchedCount,
       })
     }
@@ -1512,17 +1492,22 @@ export function SearchSpotlightIsland({
             </span>
           )}
           {renderedBand.showHiddenArchivedInBand && (
-            <button
-              type="button"
-              id="reveal-arch-btn"
-              tabIndex={isBandClosing
-                ? -1
-                : undefined}
-              style={{ color: 'var(--water)', textDecoration: 'underline', textUnderlineOffset: '4px' }}
-              onClick={handleRevealArchived}
-            >
-              {`${controls.formatHiddenArchivedResultsNotice(renderedBand.hiddenArchivedCount)} (${revealArchivedLabel})`}
-            </button>
+            <span style={{ display: 'inline-flex', alignItems: 'baseline', gap: '0.5rem' }}>
+              <span style={{ color: 'var(--mist)' }}>
+                {controls.formatHiddenArchivedResultsNotice(renderedBand.hiddenArchivedCount)}
+              </span>
+              <button
+                type="button"
+                id="reveal-arch-btn"
+                tabIndex={isBandClosing
+                  ? -1
+                  : undefined}
+                style={{ color: 'var(--water)' }}
+                onClick={handleRevealArchived}
+              >
+                {revealArchivedLabel}
+              </button>
+            </span>
           )}
           {!renderedBand.hasActiveFilter && renderedBand.hasIndexError && (
             <span style={{ color: 'var(--mist)' }}>{controls.searchIndexLoadFailed}</span>

@@ -100,7 +100,9 @@ describe('mountHomeScrollRestore', () => {
     history.replaceState(null, '', '/ja/')
     document.body.innerHTML = `
       <div data-commission-view-panel="character" data-archived-visibility="visible" data-commission-view-active="true">
-        <div data-commission-entry="true" data-commission-search-key="alice::pub-archived-1"></div>
+        <div data-archived-sections-container="true">
+          <div data-commission-entry="true" data-commission-search-key="alice::pub-archived-1"></div>
+        </div>
       </div>
     `
     const entry = document.querySelector<HTMLElement>('[data-commission-entry]')!
@@ -996,5 +998,122 @@ describe('mountHomeScrollRestore', () => {
     })
 
     cleanup()
+  })
+
+  it('keeps archived collapsed on reload when scrolled back up to an active character, and restores expanded when scrolled or focused inside archived', () => {
+    history.replaceState(null, '', '/')
+    document.body.innerHTML = `
+      <div id="--------Commissions--------" data-commission-list-hydrated="true">
+        <div data-commission-view-panel="character" data-archived-visibility="visible" data-commission-view-active="true">
+          <section id="active-room">
+            <div id="active-entry" data-commission-entry="true" data-commission-public-id="pub-active">
+              <a id="active-link" href="#active-entry">Active</a>
+            </div>
+          </section>
+          <details id="archived-sec" data-archived-details="true" open>
+            <summary>Earlier works</summary>
+            <div id="archived-box" data-archived-sections-container="true">
+              <section id="archived-room">
+                <div id="archived-entry" data-commission-entry="true" data-commission-public-id="pub-arch">
+                  <a id="archived-link" href="#archived-entry">Archived</a>
+                </div>
+              </section>
+            </div>
+          </details>
+        </div>
+      </div>
+    `
+    const activeEntry = document.getElementById('active-entry')!
+    const archivedBox = document.getElementById('archived-box')!
+    const archivedEntry = document.getElementById('archived-entry')!
+    const activeLink = document.getElementById('active-link')!
+    const archivedLink = document.getElementById('archived-link')!
+
+    // Case A: Archived is expanded, but user scrolled back up to an active character (focus not in archived).
+    vi.spyOn(activeEntry, 'getBoundingClientRect').mockReturnValue({ top: 100, bottom: 400, height: 300 } as DOMRect)
+    vi.spyOn(archivedBox, 'getBoundingClientRect').mockReturnValue({ top: 2400, bottom: 5400, height: 3000 } as DOMRect)
+    vi.spyOn(archivedEntry, 'getBoundingClientRect').mockReturnValue({ top: 2500, bottom: 2800, height: 300 } as DOMRect)
+    activeLink.focus()
+    vi.stubGlobal('scrollY', 320)
+
+    const cleanupPersistActive = mountHomeScrollRestore({
+      deps: {
+        readNavigationType: () => 'navigate',
+      },
+    })
+    window.dispatchEvent(new Event('pagehide'))
+    cleanupPersistActive()
+
+    const savedAtActive = JSON.parse(sessionStorage.getItem('home:scroll-state') ?? 'null') as HomeScrollSnapshot
+    expect(savedAtActive.archivedVisible).toBe(false)
+    expect(savedAtActive.anchorPublicId).toBe('pub-active')
+
+    // Reload from that snapshot must NOT expand archived.
+    const requestArchivedOnActiveReload = vi.fn()
+    const restoreScrollOnActiveReload = vi.fn()
+    document.querySelector<HTMLElement>('[data-commission-view-panel="character"]')!.dataset.archivedVisibility = 'hidden'
+    const cleanupReloadActive = mountHomeScrollRestore({
+      deps: {
+        readNavigationType: () => 'reload',
+        requestArchivedVisible: requestArchivedOnActiveReload,
+        restoreScrollPosition: restoreScrollOnActiveReload,
+      },
+    })
+    expect(requestArchivedOnActiveReload).not.toHaveBeenCalled()
+    expect(restoreScrollOnActiveReload).toHaveBeenCalledWith(window, { x: 0, y: 320 })
+    cleanupReloadActive()
+
+    // Case B: Expanded archived + scrolled inside an archived section -> persists archivedVisible: true -> reload expands & lands.
+    document.querySelector<HTMLElement>('[data-commission-view-panel="character"]')!.dataset.archivedVisibility = 'visible'
+    vi.spyOn(activeEntry, 'getBoundingClientRect').mockReturnValue({ top: -2000, bottom: -1700, height: 300 } as DOMRect)
+    vi.spyOn(archivedBox, 'getBoundingClientRect').mockReturnValue({ top: -200, bottom: 2800, height: 3000 } as DOMRect)
+    vi.spyOn(archivedEntry, 'getBoundingClientRect').mockReturnValue({ top: 64, bottom: 364, height: 300 } as DOMRect)
+    activeLink.blur()
+    vi.stubGlobal('scrollY', 3100)
+
+    const cleanupPersistArchived = mountHomeScrollRestore({
+      deps: {
+        readNavigationType: () => 'navigate',
+      },
+    })
+    window.dispatchEvent(new Event('pagehide'))
+    cleanupPersistArchived()
+
+    const savedInArchived = JSON.parse(sessionStorage.getItem('home:scroll-state') ?? 'null') as HomeScrollSnapshot
+    expect(savedInArchived.archivedVisible).toBe(true)
+    expect(savedInArchived.anchorPublicId).toBe('pub-arch')
+
+    const requestArchivedOnArchivedReload = vi.fn()
+    const restoreScrollOnArchivedReload = vi.fn()
+    document.querySelector<HTMLElement>('[data-commission-view-panel="character"]')!.dataset.archivedVisibility = 'hidden'
+    const cleanupReloadArchived = mountHomeScrollRestore({
+      deps: {
+        readNavigationType: () => 'reload',
+        requestArchivedVisible: requestArchivedOnArchivedReload,
+        restoreScrollPosition: restoreScrollOnArchivedReload,
+      },
+    })
+    expect(requestArchivedOnArchivedReload).toHaveBeenCalledWith(window)
+    expect(restoreScrollOnArchivedReload).toHaveBeenCalledWith(window, { x: 0, y: 3100 })
+    cleanupReloadArchived()
+
+    // Case C: Expanded archived + keyboard focus inside archived container -> persists archivedVisible: true.
+    document.querySelector<HTMLElement>('[data-commission-view-panel="character"]')!.dataset.archivedVisibility = 'visible'
+    vi.spyOn(activeEntry, 'getBoundingClientRect').mockReturnValue({ top: 100, bottom: 400, height: 300 } as DOMRect)
+    vi.spyOn(archivedBox, 'getBoundingClientRect').mockReturnValue({ top: 2400, bottom: 5400, height: 3000 } as DOMRect)
+    vi.spyOn(archivedEntry, 'getBoundingClientRect').mockReturnValue({ top: 2500, bottom: 2800, height: 300 } as DOMRect)
+    archivedLink.focus()
+    vi.stubGlobal('scrollY', 320)
+
+    const cleanupPersistFocused = mountHomeScrollRestore({
+      deps: {
+        readNavigationType: () => 'navigate',
+      },
+    })
+    window.dispatchEvent(new Event('pagehide'))
+    cleanupPersistFocused()
+
+    const savedFocused = JSON.parse(sessionStorage.getItem('home:scroll-state') ?? 'null') as HomeScrollSnapshot
+    expect(savedFocused.archivedVisible).toBe(true)
   })
 })

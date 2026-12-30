@@ -112,9 +112,14 @@ function extractEntryPublicId(entry: HTMLElement): string | null {
   return publicId || null
 }
 
-function findViewportAnchor(doc: Document): { anchorPublicId: string | null, anchorOffset: number | null } {
+function findViewportAnchor(doc: Document, win: Window): {
+  anchorPublicId: string | null
+  anchorOffset: number | null
+  anchorInArchived: boolean
+} {
   const root: ParentNode = doc.querySelector<HTMLElement>(ACTIVE_VIEW_PANEL_SELECTOR) ?? doc
   const entries = root.querySelectorAll<HTMLElement>(COMMISSION_ENTRY_SELECTOR)
+  const viewportHeight = win.innerHeight || doc.documentElement?.clientHeight || 0
 
   for (const entry of entries) {
     if (!isEntryVisibleForAnchoring(entry))
@@ -124,19 +129,41 @@ function findViewportAnchor(doc: Document): { anchorPublicId: string | null, anc
       continue
     const publicId = extractEntryPublicId(entry)
     if (publicId) {
+      const intersectsViewport = viewportHeight > 0
+        ? rect.top < viewportHeight
+        : rect.top <= 0
       return {
         anchorPublicId: publicId,
         anchorOffset: Math.round(rect.top),
+        anchorInArchived: intersectsViewport
+          && Boolean(entry.closest('[data-archived-sections-container="true"]')),
       }
     }
   }
 
-  return { anchorPublicId: null, anchorOffset: null }
+  return { anchorPublicId: null, anchorOffset: null, anchorInArchived: false }
+}
+
+function isViewportInsideArchivedContainer(archivedContainer: HTMLElement | null): boolean {
+  if (!archivedContainer || archivedContainer.classList.contains('hidden'))
+    return false
+  const rect = archivedContainer.getBoundingClientRect()
+  return rect.height > 0 && rect.top <= 0 && rect.bottom > 0
+}
+
+function isFocusInsideArchivedContainer(doc: Document, archivedContainer: HTMLElement | null): boolean {
+  if (!archivedContainer || archivedContainer.classList.contains('hidden'))
+    return false
+  const active = doc.activeElement
+  return active instanceof Element && archivedContainer.contains(active)
 }
 
 /**
  * Captures the current scroll snapshot (route, query, archived visibility, nearest visible artwork anchor
  * + viewport offset, and absolute `x`/`y`) for reload and per-entry Back/Forward history restoration.
+ * Only records `archivedVisible: true` when archived is expanded AND either the viewport scroll position /
+ * captured anchor or keyboard focus is genuinely inside `[data-archived-sections-container="true"]`,
+ * so reloading at scroll-top, an active room, or below in the footer resets to collapsed.
  */
 export function captureHomeScrollSnapshot(
   win: Window = window,
@@ -144,8 +171,16 @@ export function captureHomeScrollSnapshot(
 ): HomeScrollSnapshot {
   const parsed = parseHomeLocation(win.location.href)
   const characterPanel = doc.querySelector<HTMLElement>(CHARACTER_PANEL_SELECTOR)
-  const archivedVisible = characterPanel?.dataset.archivedVisibility === 'visible'
-  const { anchorPublicId, anchorOffset } = findViewportAnchor(doc)
+  const archivedContainer = characterPanel?.querySelector<HTMLElement>('[data-archived-sections-container="true"]') ?? null
+  const domArchivedVisible = parsed.viewMode === 'character'
+    && characterPanel?.dataset.archivedVisibility === 'visible'
+  const { anchorPublicId, anchorOffset, anchorInArchived } = findViewportAnchor(doc, win)
+  const focusInArchived = domArchivedVisible && isFocusInsideArchivedContainer(doc, archivedContainer)
+  const viewportInArchived = domArchivedVisible && (
+    anchorInArchived
+    || (!anchorPublicId && isViewportInsideArchivedContainer(archivedContainer))
+  )
+  const archivedVisible = domArchivedVisible && (viewportInArchived || focusInArchived)
   return {
     pathname: win.location.pathname,
     search: win.location.search,

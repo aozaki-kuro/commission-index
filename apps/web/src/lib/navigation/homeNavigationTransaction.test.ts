@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  captureHomeScrollSnapshot,
   createHomeNavigationTransaction,
   getHomeNavigationTransaction,
   HOME_HISTORY_SCROLL_STATE_FIELD,
@@ -316,7 +317,9 @@ describe('homeNavigationTransaction', () => {
 
     document.body.innerHTML = `
       <div data-commission-view-panel="character" data-archived-visibility="visible" data-commission-view-active="true">
-        <div data-commission-entry="true" data-commission-search-key="alice::pub-a"></div>
+        <div data-archived-sections-container="true">
+          <div data-commission-entry="true" data-commission-search-key="alice::pub-a"></div>
+        </div>
       </div>
     `
     const entry = document.querySelector<HTMLElement>('[data-commission-entry]')!
@@ -377,6 +380,91 @@ describe('homeNavigationTransaction', () => {
     })
 
     unmount()
+  })
+
+  it('records archivedVisible: true ONLY when scroll position/anchor or focus is genuinely inside archived container', () => {
+    document.body.innerHTML = `
+      <div data-commission-view-panel="character" data-archived-visibility="visible" data-commission-view-active="true">
+        <section id="active-room">
+          <div id="active-entry" data-commission-entry="true" data-commission-public-id="pub-active">
+            <a id="active-link" href="#active-entry">Active</a>
+          </div>
+        </section>
+        <details id="archived-sec" data-archived-details="true" open>
+          <summary>Earlier works</summary>
+          <div id="archived-box" data-archived-sections-container="true">
+            <section id="archived-room">
+              <div id="archived-entry" data-commission-entry="true" data-commission-public-id="pub-arch">
+                <a id="archived-link" href="#archived-entry">Archived</a>
+              </div>
+            </section>
+          </div>
+        </details>
+      </div>
+      <footer id="colophon">Colophon</footer>
+    `
+    const activeEntry = document.getElementById('active-entry')!
+    const archivedBox = document.getElementById('archived-box')!
+    const archivedEntry = document.getElementById('archived-entry')!
+    const activeLink = document.getElementById('active-link')!
+    const archivedLink = document.getElementById('archived-link')!
+
+    // 1. Expanded archived, scrolled back up to active character room, focus not in archived -> archivedVisible: false.
+    vi.spyOn(activeEntry, 'getBoundingClientRect').mockReturnValue({ top: 120, bottom: 420, height: 300 } as DOMRect)
+    vi.spyOn(archivedBox, 'getBoundingClientRect').mockReturnValue({ top: 2400, bottom: 5400, height: 3000 } as DOMRect)
+    vi.spyOn(archivedEntry, 'getBoundingClientRect').mockReturnValue({ top: 2500, bottom: 2800, height: 300 } as DOMRect)
+    activeLink.focus()
+    vi.stubGlobal('scrollY', 0)
+    expect(captureHomeScrollSnapshot(window, document)).toMatchObject({
+      archivedVisible: false,
+      anchorPublicId: 'pub-active',
+    })
+
+    // 2. Expanded archived, scrolled past archived into footer below (`archivedBox.bottom <= 0`) -> archivedVisible: false.
+    vi.spyOn(activeEntry, 'getBoundingClientRect').mockReturnValue({ top: -4000, bottom: -3700, height: 300 } as DOMRect)
+    vi.spyOn(archivedBox, 'getBoundingClientRect').mockReturnValue({ top: -3200, bottom: -100, height: 3100 } as DOMRect)
+    vi.spyOn(archivedEntry, 'getBoundingClientRect').mockReturnValue({ top: -1500, bottom: -1200, height: 300 } as DOMRect)
+    activeLink.blur()
+    vi.stubGlobal('scrollY', 6200)
+    expect(captureHomeScrollSnapshot(window, document)).toMatchObject({
+      archivedVisible: false,
+      anchorPublicId: null,
+    })
+
+    // 3. Expanded archived, scrolled inside archived section (`anchorInArchived`) -> archivedVisible: true.
+    vi.spyOn(activeEntry, 'getBoundingClientRect').mockReturnValue({ top: -2000, bottom: -1700, height: 300 } as DOMRect)
+    vi.spyOn(archivedBox, 'getBoundingClientRect').mockReturnValue({ top: -200, bottom: 2800, height: 3000 } as DOMRect)
+    vi.spyOn(archivedEntry, 'getBoundingClientRect').mockReturnValue({ top: 48, bottom: 348, height: 300 } as DOMRect)
+    vi.stubGlobal('scrollY', 3100)
+    expect(captureHomeScrollSnapshot(window, document)).toMatchObject({
+      archivedVisible: true,
+      anchorPublicId: 'pub-arch',
+      anchorOffset: 48,
+    })
+
+    // 4. Expanded archived, keyboard focus inside archived container -> archivedVisible: true even if scrolled above.
+    vi.spyOn(activeEntry, 'getBoundingClientRect').mockReturnValue({ top: 120, bottom: 420, height: 300 } as DOMRect)
+    vi.spyOn(archivedBox, 'getBoundingClientRect').mockReturnValue({ top: 2400, bottom: 5400, height: 3000 } as DOMRect)
+    vi.spyOn(archivedEntry, 'getBoundingClientRect').mockReturnValue({ top: 2500, bottom: 2800, height: 300 } as DOMRect)
+    archivedLink.focus()
+    expect(captureHomeScrollSnapshot(window, document)).toMatchObject({
+      archivedVisible: true,
+      anchorPublicId: 'pub-active',
+    })
+
+    // 5. Archived-only search expanded, scrolled back to scrollY === 0 with first archived entry
+    // completely below the viewport (`rect.top >= innerHeight`) and focus outside archived -> archivedVisible: false.
+    activeEntry.classList.add('hidden')
+    archivedLink.blur()
+    vi.stubGlobal('innerHeight', 800)
+    vi.stubGlobal('scrollY', 0)
+    vi.spyOn(archivedBox, 'getBoundingClientRect').mockReturnValue({ top: 920, bottom: 3920, height: 3000 } as DOMRect)
+    vi.spyOn(archivedEntry, 'getBoundingClientRect').mockReturnValue({ top: 960, bottom: 1260, height: 300 } as DOMRect)
+    expect(captureHomeScrollSnapshot(window, document)).toMatchObject({
+      archivedVisible: false,
+      anchorPublicId: 'pub-arch',
+      anchorOffset: 960,
+    })
   })
 
   it('strips stale __homeNavScroll on search-input/search-clear and rejects mismatched history snapshots on popstate', () => {
