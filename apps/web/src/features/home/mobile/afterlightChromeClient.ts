@@ -58,7 +58,6 @@ import { toggleAfterlightTheme } from './afterlightTheme'
 type Cleanup = () => void
 
 const ARCHIVED_DETAILS_ID = 'archived-sec'
-const ARCHIVED_DIR_ANNEX_ID = 'dir-archived-annex'
 const ARCHIVED_DIR_LIST_ID = 'dir-archived-list'
 const INDEX_DIALOG_ID = 'index-dialog'
 const INDEX_ARCHIVED_ANNEX_ID = 'index-archived-annex'
@@ -199,6 +198,7 @@ export function mountAfterlightChrome({
 
   const initialArchivedToggle = doc.querySelector<HTMLButtonElement>('[data-toggle-archived-dir="true"]')
   let archivedDirExpanded = initialArchivedToggle?.getAttribute('aria-expanded') === 'true'
+  let lastObservedSearchQuery = homeUiStore.getSnapshot().searchQuery.trim()
   const archivedDirFlip = createArchivedDirectoryFlipController({
     win,
     doc,
@@ -396,6 +396,17 @@ export function mountAfterlightChrome({
     const isTimelineView = activeViewMode !== 'character'
     const disableArchivedDirectory = !isTimelineView && !hasArchivedMatch
 
+    // Collapse the inline directory archived drawer synchronously on search-query transitions
+    // (within the user's input event) so later async search-projection updates never collapse
+    // it past the 500ms `hadRecentInput` CLS window.
+    const trimmedQuery = activeQuery.trim()
+    if (trimmedQuery !== lastObservedSearchQuery) {
+      lastObservedSearchQuery = trimmedQuery
+      if (trimmedQuery.length > 0 && archivedDirExpanded) {
+        archivedDirExpanded = false
+      }
+    }
+
     const syncArchivedToggleState = (btn: HTMLButtonElement | null, expanded: boolean) => {
       if (!btn)
         return
@@ -418,12 +429,8 @@ export function mountAfterlightChrome({
       }
     }
 
-    const archivedDirAnnex = doc.getElementById(ARCHIVED_DIR_ANNEX_ID)
     const archivedToggleBtn = doc.querySelector<HTMLButtonElement>('[data-toggle-archived-dir="true"]')
     const archivedDirList = doc.getElementById(ARCHIVED_DIR_LIST_ID)
-    if (archivedDirAnnex) {
-      archivedDirAnnex.hidden = isTimelineView
-    }
     syncArchivedToggleState(archivedToggleBtn, archivedDirExpanded)
     if (archivedDirList) {
       const shouldHideArchivedList = isTimelineView || disableArchivedDirectory || !archivedDirExpanded

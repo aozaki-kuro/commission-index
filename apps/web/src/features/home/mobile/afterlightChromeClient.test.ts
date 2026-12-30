@@ -77,14 +77,12 @@ function setupAfterlightChromeDom() {
       </nav>
       <div class="dir-names" id="dir-names-character" data-directory-names="character">
         <a class="dir-name-link" href="#alpha" data-dir-section-id="alpha"><span>Alpha</span><span class="num">24</span></a>
-      </div>
-      <div class="dir-annex" id="dir-archived-annex" data-directory-names="character">
-        <button type="button" class="dir-archived-toggle" data-toggle-archived-dir="true" aria-expanded="false" aria-controls="dir-archived-list">
+        <button type="button" class="dir-name-link dir-archived-toggle" data-toggle-archived-dir="true" aria-expanded="false" aria-controls="dir-archived-list">
           <span>Archived</span><span class="num">8</span><span class="disclosure-cue" aria-hidden="true"></span>
         </button>
-        <div class="dir-archived-names" id="dir-archived-list" hidden>
-          <a class="dir-name-link dir-archived-char" href="#orion" data-archived-directory-char-link="true" data-section-id="orion"><span>Orion</span><span class="num">6</span></a>
-        </div>
+      </div>
+      <div class="dir-archived-names" id="dir-archived-list" hidden>
+        <a class="dir-name-link dir-archived-char" href="#orion" data-archived-directory-char-link="true" data-section-id="orion"><span>Orion</span><span class="num">6</span></a>
       </div>
       <div class="dir-names" id="dir-names-timeline" data-directory-names="timeline" hidden>
         <a class="dir-name-link num" href="#timeline-year-2026" data-dir-section-id="timeline-year-2026"><span>2026</span><span>12</span></a>
@@ -452,6 +450,16 @@ describe('afterlightChromeClient', () => {
     })
     expect(archivedToggle.hidden).toBe(false)
     expect(archivedToggle.disabled).toBe(false)
+    expect(archivedToggle.getAttribute('aria-expanded')).toBe('true')
+    expect(archivedDirList.hidden).toBe(false)
+
+    // 2b. Entering a new search query synchronously collapses #dir-archived-list inside the input tick
+    // (avoiding a >500ms delayed collapse CLS when async search projection settles).
+    setSearchQuery('alpha')
+    expect(archivedToggle.getAttribute('aria-expanded')).toBe('false')
+    expect(archivedDirList.hidden).toBe(true)
+    setSearchQuery('')
+    archivedToggle.click()
     expect(archivedToggle.getAttribute('aria-expanded')).toBe('true')
     expect(archivedDirList.hidden).toBe(false)
 

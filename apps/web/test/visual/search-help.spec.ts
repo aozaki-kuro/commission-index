@@ -120,7 +120,7 @@ test('desktop Index sheet (pure SSR, zero React/catalog fetch) and Find workbenc
   await expect(indexDialog).toBeHidden()
 
   // A query with 0 archived matches dims & disables Archived in place (preventing directory row jump).
-  const archivedDirToggle = page.locator('#dir-archived-annex button[data-toggle-archived-dir="true"]')
+  const archivedDirToggle = page.locator('#dir-names-character button[data-toggle-archived-dir="true"]')
   await page.locator('#filter-q').click()
   await expect(findDialog).toBeVisible()
   await input.fill('spring')

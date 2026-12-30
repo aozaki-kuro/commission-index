@@ -807,27 +807,12 @@ html[data-theme='dark'],
     color: var(--mist);
   }
 
-  .dir-annex {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 0.25rem;
-    margin-block-start: -0.125rem;
-  }
-
-  .dir-annex[hidden] {
-    display: none;
-  }
-
   .dir-archived-toggle {
-    font-family: var(--font-sans);
-    font-size: var(--text-sm);
-    font-weight: 400;
     min-inline-size: var(--target);
     min-block-size: var(--target);
     display: inline-flex;
     align-items: center;
-    gap: 0.45rem;
+    gap: 0.4rem;
     color: var(--mist);
     transition:
       color var(--dur-micro) var(--ease-tactile),
@@ -1787,6 +1772,10 @@ html[data-theme='dark'],
   }
 
   .index-archived-toggle {
+    font-family: var(--font-sans);
+    font-size: var(--text-sm);
+    font-weight: 400;
+    gap: 0.45rem;
     min-block-size: max(var(--target), 44px);
   }
 

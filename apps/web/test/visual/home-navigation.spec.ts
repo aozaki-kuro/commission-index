@@ -212,9 +212,8 @@ test.describe('desktop book spine, gallery geometry, and deep links', () => {
     await expectNearTop(page.locator('h2').filter({ hasText: '枫霜 Kaede' }).first())
 
     await page.evaluate(() => window.scrollTo(0, 0))
-    // Archived toggle lives in its own `.dir-annex` below `#dir-names-character` (active characters only).
-    await expect(page.locator('#dir-names-character button[data-toggle-archived-dir="true"]')).toHaveCount(0)
-    const archivedToggle = page.locator('#dir-archived-annex button[data-toggle-archived-dir="true"]')
+    // Archived toggle sits inline at the end of `#dir-names-character` (single-row editorial directory).
+    const archivedToggle = page.locator('#dir-names-character button[data-toggle-archived-dir="true"]')
     const archivedList = page.locator('#dir-archived-list')
     await expect(archivedToggle).toHaveAttribute('aria-expanded', 'false')
     await expect(archivedList).toBeHidden()
