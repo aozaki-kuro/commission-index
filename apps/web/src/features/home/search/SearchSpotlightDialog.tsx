@@ -1,6 +1,5 @@
 import type { HomeSearchControls } from '@features/home/i18n/homeSearchControls'
 import type { SuggestionViewModel } from '@features/home/search/commissionSearchModel'
-import type { KeywordBrowseGroup } from '@lib/home/keywordBrowseGroups'
 import type {
   CompositionEvent,
   FormEvent,
@@ -16,17 +15,6 @@ export interface SearchIndexCountItem {
 export interface SearchSyntaxExample {
   query: string
   desc: string
-}
-
-export interface SpotlightKeywordBrowseSection {
-  kind?: 'active' | 'archived'
-  label: string
-  groups: KeywordBrowseGroup[]
-}
-
-export interface SpotlightKeywordBrowseArtists {
-  label: string
-  creators: string[]
 }
 
 export interface SearchSpotlightDialogView {
@@ -51,9 +39,9 @@ export interface SearchSpotlightDialogProps {
   dialogHeading: string
   closeLabel: string
   clearLabel: string
-  popularLabel: string
-  charactersLabel: string
   artistsLabel: string
+  tagsLabel: string
+  charactersLabel: string
   syntaxTitle: string
   syntaxExamples: readonly SearchSyntaxExample[]
   revealArchivedLabel: string
@@ -62,9 +50,9 @@ export interface SearchSpotlightDialogProps {
   liveMatchHint: string
   panelView: SearchSpotlightDialogView
   isListHydrationFailed: boolean
-  popularKeywords: readonly string[]
-  characterItems: readonly SearchIndexCountItem[]
   artistItems: readonly SearchIndexCountItem[]
+  tagItems: readonly SearchIndexCountItem[]
+  characterItems: readonly SearchIndexCountItem[]
   onRequestClose: () => void
   onFormSubmit: (event: FormEvent<HTMLFormElement>) => void
   onInputChange: (nextValue: string) => void
@@ -104,7 +92,7 @@ const ACTION_LINK_STYLE = {
   flexShrink: 0,
 } as const
 
-const SYNTAX_SUMMARY_STYLE = {
+const DISCLOSURE_SUMMARY_STYLE = {
   cursor: 'pointer',
   listStyle: 'none',
   display: 'inline-flex',
@@ -120,9 +108,9 @@ export function SearchSpotlightDialog({
   dialogHeading,
   closeLabel,
   clearLabel,
-  popularLabel,
-  charactersLabel,
   artistsLabel,
+  tagsLabel,
+  charactersLabel,
   syntaxTitle,
   syntaxExamples,
   revealArchivedLabel,
@@ -131,9 +119,9 @@ export function SearchSpotlightDialog({
   liveMatchHint,
   panelView,
   isListHydrationFailed,
-  popularKeywords,
-  characterItems,
   artistItems,
+  tagItems,
+  characterItems,
   onRequestClose,
   onFormSubmit,
   onInputChange,
@@ -298,51 +286,6 @@ export function SearchSpotlightDialog({
           </p>
         )}
 
-        {popularKeywords.length > 0 && (
-          <div>
-            <p className="paper-group-title">{popularLabel}</p>
-            <div className="paper-flow" id="s-featured">
-              {popularKeywords.map(keyword => (
-                <button
-                  key={keyword}
-                  type="button"
-                  className="paper-word"
-                  data-q={keyword}
-                  data-browse-term={keyword}
-                  onClick={() => onPickTerm(keyword, 'keyword')}
-                >
-                  {keyword}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {characterItems.length > 0 && (
-          <div>
-            <p className="paper-group-title">{charactersLabel}</p>
-            <div className="paper-flow" id="s-chars">
-              {characterItems.map(item => (
-                <button
-                  key={item.name}
-                  type="button"
-                  className="paper-word"
-                  data-q={item.name}
-                  data-browse-term={item.name}
-                  onClick={() => onPickTerm(item.name, 'keyword')}
-                >
-                  <span>{item.name}</span>
-                  {item.count > 0 && (
-                    <span className="num" style={COUNT_SPAN_STYLE}>
-                      {item.count}
-                    </span>
-                  )}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-
         {artistItems.length > 0 && (
           <div>
             <p className="paper-group-title">{artistsLabel}</p>
@@ -368,9 +311,63 @@ export function SearchSpotlightDialog({
           </div>
         )}
 
+        {tagItems.length > 0 && (
+          <div>
+            <p className="paper-group-title">{tagsLabel}</p>
+            <div className="paper-flow" id="s-tags">
+              {tagItems.map(item => (
+                <button
+                  key={item.name}
+                  type="button"
+                  className="paper-word"
+                  data-q={item.name}
+                  data-browse-term={item.name}
+                  onClick={() => onPickTerm(item.name, 'keyword')}
+                >
+                  <span>{item.name}</span>
+                  {item.count > 0 && (
+                    <span className="num" style={COUNT_SPAN_STYLE}>
+                      {item.count}
+                    </span>
+                  )}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {characterItems.length > 0 && (
+          <details className="paper-chars-details" id="s-chars-details">
+            <summary className="paper-group-title paper-chars-summary" style={DISCLOSURE_SUMMARY_STYLE}>
+              <span>{charactersLabel}</span>
+              <span className="num" style={COUNT_SPAN_STYLE}>{characterItems.length}</span>
+              <span className="disclosure-cue" aria-hidden="true" />
+            </summary>
+            <div className="paper-flow" id="s-chars" style={{ marginTop: '0.5rem' }}>
+              {characterItems.map(item => (
+                <button
+                  key={item.name}
+                  type="button"
+                  className="paper-word"
+                  data-q={item.name}
+                  data-browse-term={item.name}
+                  onClick={() => onPickTerm(item.name, 'keyword')}
+                >
+                  <span>{item.name}</span>
+                  {item.count > 0 && (
+                    <span className="num" style={COUNT_SPAN_STYLE}>
+                      {item.count}
+                    </span>
+                  )}
+                </button>
+              ))}
+            </div>
+          </details>
+        )}
+
         {syntaxExamples.length > 0 && (
           <details className="paper-syntax-details">
-            <summary className="paper-group-title paper-syntax-summary" style={SYNTAX_SUMMARY_STYLE}>
+            <summary className="paper-group-title paper-syntax-summary" style={DISCLOSURE_SUMMARY_STYLE}>
               <span>{syntaxTitle}</span>
               <span className="disclosure-cue" aria-hidden="true" />
             </summary>

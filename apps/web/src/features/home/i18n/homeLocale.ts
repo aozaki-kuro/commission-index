@@ -81,6 +81,7 @@ export interface HomeLocaleMessages {
     directoryAriaLabel: string
     orderAriaLabel: string
     openDirectoryAndSearch: string
+    tags: string
     search: string
     browseKeywordsButton: string
     backToTop: string
@@ -190,7 +191,8 @@ const HOME_LOCALE_MESSAGES: Record<HomeLocale, HomeLocaleMessages> = {
       spineAriaLabel: 'Exhibition spine',
       directoryAriaLabel: 'Exhibition directory',
       orderAriaLabel: 'Order',
-      openDirectoryAndSearch: 'Open directory and search',
+      openDirectoryAndSearch: 'Open index',
+      tags: 'Tags',
       search: 'Find',
       browseKeywordsButton: 'Browse keywords',
       backToTop: 'Back to top',
@@ -292,7 +294,8 @@ const HOME_LOCALE_MESSAGES: Record<HomeLocale, HomeLocaleMessages> = {
       spineAriaLabel: '展覽書脊導覽',
       directoryAriaLabel: '展覽目錄',
       orderAriaLabel: '排序方式',
-      openDirectoryAndSearch: '開啟目錄與搜尋',
+      openDirectoryAndSearch: '開啟目錄',
+      tags: '標籤',
       search: '搜尋',
       browseKeywordsButton: '瀏覽關鍵字',
       backToTop: '回到頂部',
@@ -390,7 +393,8 @@ const HOME_LOCALE_MESSAGES: Record<HomeLocale, HomeLocaleMessages> = {
       spineAriaLabel: '展示背表紙ナビゲーション',
       directoryAriaLabel: '展示目録',
       orderAriaLabel: '並び順',
-      openDirectoryAndSearch: '目録と検索を開く',
+      openDirectoryAndSearch: '目録を開く',
+      tags: 'タグ',
       search: '探す',
       browseKeywordsButton: 'キーワード一覧',
       backToTop: '先頭へ戻る',

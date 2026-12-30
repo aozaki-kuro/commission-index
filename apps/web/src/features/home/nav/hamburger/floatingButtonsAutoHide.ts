@@ -2,8 +2,10 @@ import { AGE_GATE_STATE_EVENT } from '@features/home/warning/ageGate'
 
 const CORNER_LEFT_SELECTOR = '.corner-left'
 const CORNER_RIGHT_SELECTOR = '.corner-right'
+const DIRECTORY_SELECTOR = '#directory'
 const SCROLLED_CLASS = 'is-scrolled'
 const SCROLL_HIDDEN_CLASS = 'is-scroll-hidden'
+const DIRECTORY_VISIBLE_CLASS = 'is-directory-visible'
 const DESKTOP_MEDIA_QUERY = '(min-width: 64rem)'
 
 // Pure bare text at scroll-top (`<= 12px`), frosted paper wash past `12px`, hide on downward
@@ -22,6 +24,7 @@ interface MountFloatingButtonsAutoHideOptions {
 /**
  * Passive scroll-state controller for Afterlight mobile corner triggers (`Index` top-left,
  * `Find` + `◐` top-right):
+ * - First screen while `#directory` is visible: hides redundant top-left `Index` (`is-directory-visible`).
  * - At scroll-top (`y <= 12px`): transparent bare text (`is-scrolled` off).
  * - Scrolled (`y > 12px`): subtle frosted paper wash (`is-scrolled` on, `border-radius: 0`).
  * - Downward scroll past `72px`: hides cleanly (`is-scroll-hidden` on; CSS `:not(:focus-within)` keeps keyboard focus visible).
@@ -54,6 +57,7 @@ export function mountFloatingButtonsAutoHide({
 
   let lastY = clampY()
   let active = false
+  let directoryObserver: IntersectionObserver | null = null
 
   const setScrolled = (scrolled: boolean) => {
     for (const el of corners) {
@@ -65,6 +69,50 @@ export function mountFloatingButtonsAutoHide({
     for (const el of corners) {
       el.classList.toggle(SCROLL_HIDDEN_CLASS, hidden)
     }
+  }
+
+  const setDirectoryVisible = (visible: boolean) => {
+    cornerLeft?.classList.toggle(DIRECTORY_VISIBLE_CLASS, visible)
+  }
+
+  const detachDirectoryObserver = () => {
+    directoryObserver?.disconnect()
+    directoryObserver = null
+    setDirectoryVisible(false)
+  }
+
+  const attachDirectoryObserver = () => {
+    detachDirectoryObserver()
+    if (!cornerLeft)
+      return
+    const directoryEl = doc.querySelector<HTMLElement>(DIRECTORY_SELECTOR)
+    if (!directoryEl)
+      return
+
+    const rect = directoryEl.getBoundingClientRect()
+    const hasLayoutBox = rect.height > 0 || rect.top !== 0 || rect.bottom !== 0
+    if (hasLayoutBox) {
+      setDirectoryVisible(rect.bottom > 0 && rect.top < win.innerHeight)
+    }
+
+    const winWithIo = win as Window & { IntersectionObserver?: typeof IntersectionObserver }
+    const ObserverCtor = winWithIo.IntersectionObserver
+      ?? (typeof IntersectionObserver !== 'undefined'
+        ? IntersectionObserver
+        : undefined)
+    if (typeof ObserverCtor !== 'function')
+      return
+
+    const observer = new ObserverCtor((entries) => {
+      if (!active)
+        return
+      const latest = entries[entries.length - 1]
+      if (latest) {
+        setDirectoryVisible(latest.isIntersecting)
+      }
+    }, { threshold: 0 })
+    directoryObserver = observer
+    observer.observe(directoryEl)
   }
 
   const showNow = () => {
@@ -104,6 +152,7 @@ export function mountFloatingButtonsAutoHide({
       return
     active = true
     showNow()
+    attachDirectoryObserver()
     win.addEventListener('scroll', onScroll, { passive: true })
     win.addEventListener(AGE_GATE_STATE_EVENT, onAgeGateStateChange)
   }
@@ -114,6 +163,7 @@ export function mountFloatingButtonsAutoHide({
     active = false
     win.removeEventListener('scroll', onScroll)
     win.removeEventListener(AGE_GATE_STATE_EVENT, onAgeGateStateChange)
+    detachDirectoryObserver()
     setScrolled(false)
     setHidden(false)
   }

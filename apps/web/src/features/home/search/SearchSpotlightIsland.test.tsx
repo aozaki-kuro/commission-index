@@ -101,18 +101,21 @@ function mountListingDom() {
 
 const DEFAULT_PROPS = {
   locale: 'en',
-  featuredKeywords: ['Summer', 'Rain'],
   suggestionAliasGroups: [],
+  artistIndexItems: [
+    { name: 'Artist', count: 1 },
+  ],
+  tagIndexItems: [
+    { name: 'Summer', count: 1 },
+    { name: 'Rain', count: 1 },
+  ],
   characterIndexItems: [
     { name: 'Alpha', count: 2 },
     { name: 'Beta', count: 1 },
   ],
-  artistIndexItems: [
-    { name: 'Artist', count: 1 },
-  ],
 }
 
-describe('searchSpotlightIsland (Afterlight full-paper Find & Index dialog)', () => {
+describe('searchSpotlightIsland (Afterlight full-paper Find workbench)', () => {
   const dom = createDomHarness()
 
   beforeEach(() => {
@@ -146,42 +149,47 @@ describe('searchSpotlightIsland (Afterlight full-paper Find & Index dialog)', ()
     vi.restoreAllMocks()
   })
 
-  it('renders native <dialog closedby="any"> with <h2> heading, underline search input, tabular counts, and syntax <details> in SSR', () => {
+  it('renders native <dialog closedby="any"> with Artists -> Tags -> collapsed Characters -> Search syntax and zero Popular duplication', () => {
     const html = renderToStaticMarkup(<SearchSpotlightIsland {...DEFAULT_PROPS} />)
     expect(html).toContain('<dialog')
     expect(html).toContain('class="paper-dialog"')
     expect(html).toContain('id="find-dialog"')
     expect(html).toContain('closedby="any"')
-    expect(html).toContain('<h2 id="find-title">')
+    expect(html).toContain('<h2 id="find-title">Find</h2>')
     expect(html).not.toContain('<h1')
     expect(html).toContain('type="search"')
     expect(html).toContain('class="underline-input"')
     expect(html).toContain('id="search-clear-btn"')
     expect(html).toContain('id="live-match-hint"')
-    expect(html).toContain('id="s-featured"')
-    expect(html).toContain('id="s-chars"')
+    expect(html).not.toContain('id="s-featured"')
     expect(html).toContain('id="s-artists"')
+    expect(html).toContain('id="s-tags"')
+    expect(html).toContain('id="s-chars-details"')
+    expect(html).toContain('id="s-chars"')
     expect(html).toContain('<details class="paper-syntax-details"')
     expect(html).toContain('class="disclosure-cue"')
     expect(html).not.toContain('⌄')
     expect(html).not.toContain('·')
     expect(html).not.toContain('･')
+    // Order: Artists before Tags before Characters before Search syntax.
+    expect(html.indexOf('id="s-artists"')).toBeLessThan(html.indexOf('id="s-tags"'))
+    expect(html.indexOf('id="s-tags"')).toBeLessThan(html.indexOf('id="s-chars-details"'))
+    expect(html.indexOf('id="s-chars-details"')).toBeLessThan(html.indexOf('id="s-syntax"'))
   })
 
-  it('splits focus cleanly between Index (focuses dialog container) and Find / Cmd+K (focuses underline input)', async () => {
+  it('focuses underline search input on Find / Cmd+K and toggles cleanly', async () => {
     await dom.render(<SearchSpotlightIsland {...DEFAULT_PROPS} />)
 
     const dialog = document.getElementById('find-dialog') as HTMLDialogElement
     const title = document.getElementById('find-title')!
     const input = document.getElementById('commission-search-input') as HTMLInputElement
 
-    // 1. Open via Index (focusInput: false) -> heading is Index, dialog gets focus (NOT input).
     await act(async () => {
-      openCommissionSearchPanel({ focusInput: false })
+      openCommissionSearchPanel({ focusInput: true })
     })
     expect(dialog.open).toBe(true)
-    expect(title.textContent).toBe('Index')
-    expect(document.activeElement).toBe(dialog)
+    expect(title.textContent).toBe('Find')
+    expect(document.activeElement).toBe(input)
     expect(getHomeUiState().searchOpen).toBe(true)
 
     // Close via quiet Close button.
@@ -191,15 +199,18 @@ describe('searchSpotlightIsland (Afterlight full-paper Find & Index dialog)', ()
     expect(dialog.open).toBe(false)
     expect(getHomeUiState().searchOpen).toBe(false)
 
-    // 2. Open via Find (focusInput: true) -> heading is Find, input gets focus.
+    // Cmd+K opens and toggles closed.
     await act(async () => {
-      openCommissionSearchPanel({ focusInput: true })
+      document.dispatchEvent(new KeyboardEvent('keydown', {
+        key: 'k',
+        metaKey: true,
+        bubbles: true,
+        cancelable: true,
+      }))
     })
     expect(dialog.open).toBe(true)
-    expect(title.textContent).toBe('Find')
     expect(document.activeElement).toBe(input)
 
-    // 3. Cmd+K toggles closed when already open.
     await act(async () => {
       document.dispatchEvent(new KeyboardEvent('keydown', {
         key: 'k',
@@ -211,18 +222,18 @@ describe('searchSpotlightIsland (Afterlight full-paper Find & Index dialog)', ()
     expect(dialog.open).toBe(false)
   })
 
-  it('applies query filtering via Popular/Characters/Artists terms, shows Clear & filter-band, and reveals hidden archived matches', async () => {
+  it('applies query filtering via Tags / Artists terms, shows Clear & filter-band, and reveals hidden archived matches', async () => {
     await dom.render(<SearchSpotlightIsland {...DEFAULT_PROPS} />)
 
     const dialog = document.getElementById('find-dialog') as HTMLDialogElement
     const filterBand = document.getElementById('commission-search')!
     expect(filterBand.dataset.active).toBe('false')
 
-    // Open Index and click "Summer" popular keyword.
+    // Open Find and click "Summer" secondary tag.
     await act(async () => {
-      openCommissionSearchPanel({ focusInput: false })
+      openCommissionSearchPanel({ focusInput: true })
     })
-    const summerBtn = document.querySelector<HTMLButtonElement>('#s-featured button[data-q="Summer"]')!
+    const summerBtn = document.querySelector<HTMLButtonElement>('#s-tags button[data-q="Summer"]')!
     await act(async () => {
       summerBtn.click()
     })

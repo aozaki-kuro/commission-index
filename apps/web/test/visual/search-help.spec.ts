@@ -9,45 +9,67 @@ test.beforeEach(async ({ page }) => {
   })
 })
 
-test('desktop Find, Index (spine count), and Cmd+K split focus cleanly, render counts & syntax <details>, and filter works', async ({ page }) => {
+test('desktop Index sheet (pure SSR, zero React/catalog fetch) and Find workbench stay orthogonal with Artists -> Tags -> collapsed Characters', async ({ page }) => {
+  const lazyHydrationRequests: string[] = []
+  page.on('request', (request) => {
+    const url = request.url()
+    if (/SearchSpotlightIsland|home-search-entries|vendor-react|mountCommissionListHydration|home-display-catalog/i.test(url)) {
+      lazyHydrationRequests.push(url)
+    }
+  })
+
   await page.setViewportSize({ width: 1280, height: 800 })
   await page.goto('/')
   await expectFixtureData(page)
 
-  const dialog = page.locator('#find-dialog')
-  const title = page.locator('#find-title')
+  const indexDialog = page.locator('#index-dialog')
+  const indexTitle = page.locator('#index-sheet-title')
+  const findDialog = page.locator('#find-dialog')
+  const findTitle = page.locator('#find-title')
   const input = page.locator('#commission-search-input')
   const clearInDialog = page.locator('#search-clear-btn')
   const liveHint = page.locator('#live-match-hint')
   const filterBand = page.locator('#commission-search')
+  const cornerFindCount = page.locator('#corner-find-count')
 
-  // 1. Desktop spine work count opens full-paper Index WITHOUT focusing the search input.
+  // 1. Desktop spine work count opens pure-SSR Index sheet WITHOUT hydrating React, list, catalog, or search.
   await page.locator('#spine-count').click()
-  await expect(dialog).toBeVisible()
-  await expect(title).toHaveText('Index')
-  await expect(dialog).toBeFocused()
-  await expect(input).not.toBeFocused()
-  await expect(page.locator('#find-dialog h1')).toHaveCount(0)
+  await expect(indexDialog).toBeVisible()
+  await expect(indexTitle).toHaveText('Index')
+  await expect(indexDialog).toBeFocused()
+  await expect(indexDialog.locator('input')).toHaveCount(0)
+  await expect(indexDialog.locator('h1')).toHaveCount(0)
+  await expect(indexDialog.locator('#index-names-character a[data-index-section-id]').first()).toBeVisible()
+  await expect(page.locator('#index-to-find-btn')).toBeVisible()
+  expect(lazyHydrationRequests).toEqual([])
+  await expect(page.locator('#--------Commissions--------')).not.toHaveAttribute('data-commission-list-hydrated', 'true')
 
-  // Popular, Characters (with tabular counts), Artists (with tabular counts), and Search syntax <details> are present.
-  await expect(page.locator('#s-featured .paper-word').first()).toBeVisible()
-  await expect(page.locator('#s-chars .paper-word .num').first()).toBeVisible()
-  await expect(page.locator('#s-artists .paper-word .num').first()).toBeVisible()
-  const syntaxDetails = dialog.locator('details')
-  await expect(syntaxDetails).toBeVisible()
-  await syntaxDetails.locator('> summary').click()
-  await expect(page.locator('#s-syntax .paper-word')).toHaveCount(3)
-
-  // Close restores focus cleanly to the opener without leaving overflow: hidden on html/body.
-  await page.locator('#close-find-btn').click()
-  await expect(dialog).toBeHidden()
+  // Close restores focus cleanly to the spine opener without leaving overflow: hidden on html/body.
+  await page.locator('#close-index-btn').click()
+  await expect(indexDialog).toBeHidden()
   await expect(page.locator('#spine-count')).toBeFocused()
 
-  // 2. Desktop Find trigger & Cmd+K focus the underline <input type="search">.
-  await page.locator('#corner-find').click()
-  await expect(dialog).toBeVisible()
-  await expect(title).toHaveText('Find')
+  // 1b. Pressing `/` while Index is open closes Index cleanly and opens Find (never stacks two modals).
+  await page.locator('#spine-count').click()
+  await expect(indexDialog).toBeVisible()
+  await page.keyboard.press('/')
+  await expect(indexDialog).toBeHidden()
+  await expect(findDialog).toBeVisible()
   await expect(input).toBeFocused()
+  await page.locator('#close-find-btn').click()
+  await expect(findDialog).toBeHidden()
+  await expect(indexDialog).toBeHidden()
+  await expect(page.locator('#spine-count')).toBeFocused()
+
+  // 2. Desktop Index -> Find handoff opens Find workbench with search input focused.
+  await page.locator('#spine-count').click()
+  await expect(indexDialog).toBeVisible()
+  await page.locator('#index-to-find-btn').click()
+  await expect(indexDialog).toBeHidden()
+  await expect(findDialog).toBeVisible()
+  await expect(findTitle).toHaveText('Find')
+  await expect(input).toBeFocused()
+  await expect(page.locator('#find-dialog h1')).toHaveCount(0)
 
   const htmlOverflow = await page.evaluate(() => ({
     htmlOverflow: getComputedStyle(document.documentElement).overflow,
@@ -56,30 +78,50 @@ test('desktop Find, Index (spine count), and Cmd+K split focus cleanly, render c
   expect(htmlOverflow.htmlOverflow).not.toBe('hidden')
   expect(htmlOverflow.bodyOverflow).not.toBe('hidden')
 
-  // Typing updates live match count, reveals quiet text Clear button, and shows live suggestions.
-  await input.fill('Lumi')
+  // Artists (with counts), Tags (with counts, replacing Popular), collapsed Characters, and Search syntax <details>.
+  await expect(page.locator('#s-featured')).toHaveCount(0)
+  await expect(page.locator('#s-artists .paper-word .num').first()).toBeVisible()
+  await expect(page.locator('#s-tags .paper-word .num').first()).toBeVisible()
+  const charsDetails = page.locator('#s-chars-details')
+  await expect(charsDetails).toBeVisible()
+  await expect(charsDetails).not.toHaveAttribute('open', '')
+  await charsDetails.locator('> summary').click()
+  await expect(page.locator('#s-chars .paper-word .num').first()).toBeVisible()
+
+  const syntaxDetails = findDialog.locator('.paper-syntax-details')
+  await expect(syntaxDetails).toBeVisible()
+  await syntaxDetails.locator('> summary').click()
+  await expect(page.locator('#s-syntax .paper-word')).toHaveCount(3)
+
+  // Typing a mixed active+archived query ("rooftop" = 1 active + 1 hidden archived) keeps corner badge,
+  // Index count, and #filter-count consistent on visible matches (1), and updates live suggestions.
+  await input.fill('rooftop')
   await expect(clearInDialog).toBeVisible()
-  await expect(liveHint).not.toBeEmpty()
+  await expect(liveHint).toHaveText('1 work')
   await expect(page.locator('#search-suggestion-list .paper-word').first()).toBeVisible()
 
-  // Submitting closes the dialog and reveals the in-flow filter band.
+  // Submitting closes Find, activates the filter band, and updates corner Find count badge to visible count (1).
   await page.keyboard.press('Enter')
-  await expect(dialog).toBeHidden()
+  await expect(findDialog).toBeHidden()
   await expect(filterBand).toHaveAttribute('data-active', 'true')
-  await expect(page.locator('#filter-q')).toHaveText('Lumi')
-  await expect(page.locator('#filter-count')).not.toBeEmpty()
-  await expect(page).toHaveURL(/[?&]q=Lumi/)
+  await expect(page.locator('#filter-q')).toHaveText('rooftop')
+  await expect(page.locator('#filter-count')).toHaveText('1 work')
+  await expect(cornerFindCount).toBeVisible()
+  await expect(cornerFindCount).toHaveText('1')
+  await expect(page).toHaveURL(/[?&]q=rooftop/)
 
-  // Reopening from filter-band query text focuses input; clearing resets filter cleanly.
-  await page.locator('#filter-q').click()
-  await expect(dialog).toBeVisible()
-  await expect(input).toBeFocused()
-  await clearInDialog.click()
-  await expect(input).toHaveValue('')
-  await expect(clearInDialog).toBeHidden()
-  await page.keyboard.press('Escape')
-  await expect(dialog).toBeHidden()
+  // Opening Index while filtered surfaces active query row with matching visible count (1 work) and one-tap Clear.
+  await page.locator('#spine-count').click()
+  await expect(indexDialog).toBeVisible()
+  await expect(page.locator('#index-sheet-filter')).toBeVisible()
+  await expect(page.locator('#index-sheet-filter-q')).toHaveText('rooftop')
+  await expect(page.locator('#index-sheet-filter-count')).toHaveText('1 work')
+  await page.locator('#index-sheet-clear-btn').click()
+  await expect(page.locator('#index-sheet-filter')).toBeHidden()
+  await expect(cornerFindCount).toBeHidden()
   await expect(filterBand).toHaveAttribute('data-active', 'false')
+  await page.locator('#close-index-btn').click()
+  await expect(indexDialog).toBeHidden()
 })
 
 test('fuzzy suggestions match misspelled prefixes and anchored subsequences', async ({ page }) => {
@@ -125,41 +167,71 @@ test('desktop Cmd+K mid-page opens full-paper Find dialog without scrolling page
   await expect(dialog).toBeHidden()
 })
 
-test('mobile splits Index (no keyboard focus) vs Find (focuses input) and applies popular term clicks', async ({ page }) => {
+test('mobile hides top-left Index on Screen 1, reveals pure-SSR Index sheet deep in gallery, and isolates Find filtering', async ({ page }) => {
+  const lazyHydrationRequests: string[] = []
+  page.on('request', (request) => {
+    const url = request.url()
+    if (/SearchSpotlightIsland|home-search-entries|vendor-react|mountCommissionListHydration|home-display-catalog/i.test(url)) {
+      lazyHydrationRequests.push(url)
+    }
+  })
+
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/')
   await expectFixtureData(page)
 
-  const dialog = page.locator('#find-dialog')
-  const title = page.locator('#find-title')
+  const cornerLeft = page.locator('#corner-left')
+  const indexBtn = page.locator('#open-index-btn')
+  const indexDialog = page.locator('#index-dialog')
+  const findDialog = page.locator('#find-dialog')
   const input = page.locator('#commission-search-input')
   const filterBand = page.locator('#commission-search')
+  const cornerFindCount = page.locator('#corner-find-count')
 
-  // Tapping mobile top-left Index opens dialog focusing container (never popping virtual keyboard).
-  await page.locator('#open-index-btn').click()
-  await expect(dialog).toBeVisible()
-  await expect(title).toHaveText('Index')
-  await expect(dialog).toBeFocused()
-  await expect(input).not.toBeFocused()
+  // 1. On Screen 1 while #directory is visible, top-left Index stays hidden to avoid duplicate directories.
+  await expect(cornerLeft).toHaveClass(/is-directory-visible/)
 
-  // Tapping a popular keyword closes the dialog and activates the filter band.
-  const firstPopular = page.locator('#s-featured .paper-word').first()
-  const keyword = await firstPopular.getAttribute('data-q')
-  await firstPopular.click()
-  await expect(dialog).toBeHidden()
-  await expect(filterBand).toHaveAttribute('data-active', 'true')
-  await expect(page.locator('#filter-q')).toHaveText(keyword!)
+  // 2. Scroll past #directory and scroll up slightly -> Index reappears.
+  await page.evaluate(() => window.scrollTo(0, 950))
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve(undefined))))
+  await page.evaluate(() => window.scrollTo(0, 880))
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve(undefined))))
+  await expect(cornerLeft).not.toHaveClass(/is-directory-visible/)
+  await expect(indexBtn).toBeVisible()
 
-  // Tapping mobile top-right Find opens dialog and focuses the underline search input.
+  // 3. Tapping mobile Index opens adaptive-height SSR Index sheet with ZERO React/list/search fetch.
+  await indexBtn.click()
+  await expect(indexDialog).toBeVisible()
+  await expect(indexDialog).toBeFocused()
+  await expect(indexDialog.locator('input')).toHaveCount(0)
+  expect(lazyHydrationRequests).toEqual([])
+  await expect(page.locator('#--------Commissions--------')).not.toHaveAttribute('data-commission-list-hydrated', 'true')
+
+  // Tapping a chapter anchor inside Index closes the sheet and jumps without activating search filter.
+  const firstChapter = indexDialog.locator('#index-names-character a[data-index-section-id]').first()
+  const targetSectionId = await firstChapter.getAttribute('data-index-section-id')
+  await firstChapter.click()
+  await expect(indexDialog).toBeHidden()
+  await expect(page).toHaveURL(new RegExp(`#${targetSectionId}$`))
+  await expect(filterBand).toHaveAttribute('data-active', 'false')
+
+  // 4. Tapping mobile top-right Find opens Find workbench with input focused, and picking a Tag filters + shows Find count.
   await page.locator('#corner-find').click()
-  await expect(dialog).toBeVisible()
-  await expect(title).toHaveText('Find')
+  await expect(findDialog).toBeVisible()
+  await expect(page.locator('#find-title')).toHaveText('Find')
   await expect(input).toBeFocused()
 
-  await page.locator('#close-find-btn').click()
-  await expect(dialog).toBeHidden()
+  const firstTag = page.locator('#s-tags .paper-word').first()
+  const tagName = await firstTag.getAttribute('data-q')
+  await firstTag.click()
+  await expect(findDialog).toBeHidden()
+  await expect(filterBand).toHaveAttribute('data-active', 'true')
+  await expect(page.locator('#filter-q')).toHaveText(tagName!)
+  await expect(cornerFindCount).toBeVisible()
+
   await page.locator('#clear-q-btn').click()
   await expect(filterBand).toHaveAttribute('data-active', 'false')
+  await expect(cornerFindCount).toBeHidden()
 })
 
 test('early pre-hydration Find tap queues open and replays once SearchSpotlightIsland hydrates', async ({ page }) => {

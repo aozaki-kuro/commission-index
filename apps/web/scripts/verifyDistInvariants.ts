@@ -13,7 +13,7 @@ import {
 } from '../src/features/home/commission/commissionImageKey'
 
 const FORBIDDEN_MODULEPRELOAD_RE
-  = /(?:^|\/)(?:vendor-react|vendor-ui|vendor-search|homelocale|mountcommissionlisthydration)(?:[.\-_]|$)/i
+  = /(?:^|\/)(?:vendor-react|vendor-ui|vendor-search|homelocale|mountcommissionlisthydration|searchspotlightisland)(?:[.\-_]|$)/i
 
 const normWs = (v: string | null | undefined) => (v ?? '').replace(/\s+/g, ' ').trim()
 const exists = (p: string) => fs.access(p).then(() => true, () => false)

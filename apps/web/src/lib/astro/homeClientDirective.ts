@@ -4,7 +4,7 @@ export type HomeClientDirectiveTarget = 'search'
 
 const OPEN_SEARCH_PANEL_EVENT = 'commission:open-search-panel'
 const LOCALE_SWITCHED_EVENT = 'home:locale-switched'
-const SEARCH_TRIGGER_SELECTOR = '[data-open-find="true"], [data-open-index="true"], [data-mobile-keyword-trigger="true"]'
+const SEARCH_TRIGGER_SELECTOR = '[data-open-find="true"], [data-mobile-keyword-trigger="true"], [data-index-to-find="true"], [data-index-edit-find="true"]'
 
 function hasInitialSearchIntent(): boolean {
   const preBoot = (window as Window & {
@@ -39,8 +39,8 @@ function isEditableTarget(target: EventTarget | null): boolean {
 
 /**
  * Custom Astro client directive (`client:home="search"`) that keeps frame-0 React hydration at
- * strictly zero on `scrollY === 0` and wakes `SearchSpotlightIsland` only on explicit user intent
- * (`Find`, `Index`, desktop spine count, `Cmd/Ctrl+K`, `/`, `?q=`, or locale switch).
+ * strictly zero on `scrollY === 0` (and stays unloaded when opening pure-SSR `Index`) and wakes
+ * `SearchSpotlightIsland` only on explicit search intent (`Find`, `Cmd/Ctrl+K`, `/`, `?q=`, or locale switch).
  */
 const homeClientDirective: ClientDirective = (load, _options, el) => {
   let hydrated = false
