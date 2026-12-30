@@ -356,3 +356,118 @@ test('streaming-HTML pre-boot Find tap (before <main> arrives) opens Find dialog
     await new Promise<void>(resolve => proxyServer.close(() => resolve()))
   }
 })
+
+test('Index sheet Archived disclosure runs GPU-only WAAPI animation cleanly on both desktop and mobile', async ({ page }) => {
+  for (const mode of ['desktop', 'mobile'] as const) {
+    if (mode === 'desktop') {
+      await page.setViewportSize({ width: 1280, height: 800 })
+    }
+    else {
+      await page.setViewportSize({ width: 390, height: 844 })
+    }
+
+    await page.goto('/')
+    await expectFixtureData(page)
+
+    if (mode === 'desktop') {
+      await page.locator('#spine-count').click()
+    }
+    else {
+      await page.evaluate(() => window.scrollTo(0, 950))
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve(undefined))))
+      await page.evaluate(() => window.scrollTo(0, 880))
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve(undefined))))
+      await page.locator('#open-index-btn').click()
+    }
+
+    const indexDialog = page.locator('#index-dialog')
+    const archivedToggle = page.locator('#index-archived-toggle')
+    const archivedList = page.locator('#index-archived-list')
+    await expect(indexDialog).toBeVisible()
+    await expect(archivedList).toBeHidden()
+
+    // Instrument WAAPI inside #index-dialog to verify strictly compositor-only keyframes (no height/grid-row).
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        __indexArchivedKeyframes?: Array<Record<string, unknown>>
+        __indexDialogAnimated?: boolean
+      }
+      w.__indexArchivedKeyframes = []
+      w.__indexDialogAnimated = false
+      const dialog = document.getElementById('index-dialog')!
+      const origAnimate = Element.prototype.animate
+      Element.prototype.animate = function patchedAnimate(keyframes, options) {
+        if (this === dialog || dialog.contains(this)) {
+          if (this === dialog) {
+            w.__indexDialogAnimated = true
+          }
+          const list = Array.isArray(keyframes)
+            ? keyframes
+            : []
+          for (const frame of list) {
+            if (frame && typeof frame === 'object') {
+              w.__indexArchivedKeyframes!.push({ ...(frame as Record<string, unknown>) })
+            }
+          }
+        }
+        return origAnimate.call(this, keyframes, options)
+      }
+    })
+
+    // 1. Expand Archived -> starts GPU animations, reveals list, settles cleanly with animating flags cleared.
+    await archivedToggle.click()
+    await expect(archivedToggle).toHaveAttribute('aria-expanded', 'true')
+    await expect(archivedList).toBeVisible()
+
+    const expandCheck = await page.evaluate(() => {
+      const w = window as unknown as {
+        __indexArchivedKeyframes?: Array<Record<string, unknown>>
+        __indexDialogAnimated?: boolean
+      }
+      const frames = w.__indexArchivedKeyframes ?? []
+      return {
+        frameCount: frames.length,
+        dialogAnimated: Boolean(w.__indexDialogAnimated),
+        hasLayoutProp: frames.some(f => 'height' in f || 'blockSize' in f || 'gridTemplateRows' in f),
+        hasTransformOrOpacity: frames.some(f => 'transform' in f || 'opacity' in f),
+      }
+    })
+    expect(expandCheck.frameCount).toBeGreaterThan(0)
+    expect(expandCheck.dialogAnimated).toBe(mode === 'mobile')
+    expect(expandCheck.hasLayoutProp).toBe(false)
+    expect(expandCheck.hasTransformOrOpacity).toBe(true)
+
+    await expect(archivedList).not.toHaveAttribute('data-animating', 'true')
+    await expect(indexDialog).not.toHaveAttribute('data-archived-animating', 'true')
+
+    // 2. Collapse Archived -> animates shut and hides after WAAPI finishes, clearing all temporary attributes.
+    await archivedToggle.click()
+    await expect(archivedToggle).toHaveAttribute('aria-expanded', 'false')
+    await expect(archivedList).toBeHidden()
+    await expect(archivedList).not.toHaveAttribute('data-animating', 'true')
+    await expect(indexDialog).not.toHaveAttribute('data-archived-animating', 'true')
+
+    // 3. Rapid double-click (true mid-flight reversal): verify the animating clip never intercepts
+    // pointer hit-testing over `#index-archived-toggle`, and reverse while `data-animating="true"`.
+    await archivedToggle.click()
+    await page.waitForTimeout(40)
+    const midFlightHit = await page.evaluate(() => {
+      const btn = document.getElementById('index-archived-toggle')!
+      const clip = document.getElementById('index-archived-list')!
+      const rect = btn.getBoundingClientRect()
+      const hitEl = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)
+      return {
+        isAnimating: clip.dataset.animating === 'true',
+        hitsToggle: Boolean(hitEl && (hitEl === btn || btn.contains(hitEl))),
+      }
+    })
+    expect(midFlightHit.isAnimating).toBe(true)
+    expect(midFlightHit.hitsToggle).toBe(true)
+    await archivedToggle.click()
+    await expect(archivedToggle).toHaveAttribute('aria-expanded', 'false')
+    await expect(archivedList).toHaveAttribute('inert', '')
+    await expect(archivedList).toBeHidden()
+    await expect(archivedList).not.toHaveAttribute('data-animating', 'true')
+    await expect(archivedList).not.toHaveAttribute('inert', '')
+  }
+})

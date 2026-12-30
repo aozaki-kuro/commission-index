@@ -18,7 +18,10 @@ import {
   COMMISSION_LIST_RETRY_EVENT,
   COMMISSION_LIST_ROOT_ID,
 } from '@features/home/listing/listingConstants'
-import { createArchivedDirectoryFlipController } from '@features/home/motion/afterlightMotion'
+import {
+  createArchivedDirectoryFlipController,
+  createIndexArchivedFlipController,
+} from '@features/home/motion/afterlightMotion'
 import { mountFloatingButtonsAutoHide } from '@features/home/nav/hamburger/floatingButtonsAutoHide'
 import {
   buildNavLocaleSwitchHref,
@@ -203,6 +206,12 @@ export function mountAfterlightChrome({
   })
   const initialIndexArchivedToggle = doc.querySelector<HTMLButtonElement>('[data-toggle-index-archived="true"]')
   let indexArchivedExpanded = initialIndexArchivedToggle?.getAttribute('aria-expanded') === 'true'
+  const indexArchivedFlip = createIndexArchivedFlipController({
+    win,
+    doc,
+    dialogId: INDEX_DIALOG_ID,
+    listId: INDEX_ARCHIVED_LIST_ID,
+  })
 
   const indexDialog = doc.getElementById(INDEX_DIALOG_ID) as HTMLDialogElement | null
   let lastIndexOpener: HTMLElement | null = null
@@ -432,7 +441,11 @@ export function mountAfterlightChrome({
     }
     syncArchivedToggleState(indexArchivedToggleBtn, indexArchivedExpanded)
     if (indexArchivedList) {
-      indexArchivedList.hidden = isTimelineView || disableArchivedDirectory || !indexArchivedExpanded
+      const shouldHideIndexArchivedList = isTimelineView || disableArchivedDirectory || !indexArchivedExpanded
+      if (shouldHideIndexArchivedList !== indexArchivedList.hidden) {
+        indexArchivedFlip.cancel()
+        indexArchivedList.hidden = shouldHideIndexArchivedList
+      }
     }
 
     // Backwards-compatible guard if a legacy jump link is rendered in isolation.
@@ -493,7 +506,18 @@ export function mountAfterlightChrome({
     }
   }
 
+  const cancelIndexArchivedFlipAndSync = () => {
+    indexArchivedFlip.cancel()
+    if (!indexArchivedExpanded) {
+      const indexArchivedList = doc.getElementById(INDEX_ARCHIVED_LIST_ID)
+      if (indexArchivedList && !indexArchivedList.hidden) {
+        indexArchivedList.hidden = true
+      }
+    }
+  }
+
   const closeIndexDialog = (options: { restoreFocus?: boolean, immediate?: boolean } = {}) => {
+    cancelIndexArchivedFlipAndSync()
     restoreFocusOnIndexClose = options.restoreFocus !== false
     if (!indexDialog || !indexDialog.open) {
       setMobileMenuOpen(false)
@@ -548,6 +572,7 @@ export function mountAfterlightChrome({
     }
     restoreFocusOnIndexClose = true
     indexArchivedExpanded = false
+    indexArchivedFlip.cancel()
 
     const activeViewMode = toCommissionViewMode(homeUiStore.getSnapshot().viewMode)
     syncIndexCurrentSection(activeViewMode)
@@ -574,6 +599,9 @@ export function mountAfterlightChrome({
   }
 
   const onIndexDialogClose = () => {
+    if (indexDialog?.open)
+      return
+    cancelIndexArchivedFlipAndSync()
     setMobileMenuOpen(false)
     if (indexDialog?.dataset.suppressFocusRestore === 'true') {
       delete indexDialog.dataset.suppressFocusRestore
@@ -631,6 +659,7 @@ export function mountAfterlightChrome({
   }
 
   const onIndexDialogCancel = (event: Event) => {
+    cancelIndexArchivedFlipAndSync()
     restoreFocusOnIndexClose = true
     if (!indexDialog)
       return
@@ -802,17 +831,14 @@ export function mountAfterlightChrome({
       return
     }
 
-    // 3c. In-place Archived disclosure button inside `#index-dialog`
+    // 3c. In-place Archived disclosure button inside `#index-dialog` (pure GPU counter-translated curtain + FLIP)
     const indexArchivedToggle = target.closest<HTMLButtonElement>('[data-toggle-index-archived="true"]')
     if (indexArchivedToggle) {
       indexArchivedExpanded = !indexArchivedExpanded
       indexArchivedToggle.setAttribute('aria-expanded', indexArchivedExpanded
         ? 'true'
         : 'false')
-      const indexArchivedList = doc.getElementById(INDEX_ARCHIVED_LIST_ID)
-      if (indexArchivedList) {
-        indexArchivedList.hidden = !indexArchivedExpanded
-      }
+      indexArchivedFlip.toggle(indexArchivedExpanded)
       return
     }
 
@@ -1008,6 +1034,7 @@ export function mountAfterlightChrome({
   return () => {
     abortController.abort()
     archivedDirFlip.cancel()
+    indexArchivedFlip.cancel()
     if (postCommitSyncRafId !== null) {
       win.cancelAnimationFrame(postCommitSyncRafId)
       postCommitSyncRafId = null

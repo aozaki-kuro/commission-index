@@ -177,22 +177,28 @@ const resolvedArchivedCount = archivedCharacters.length > 0
 
           {archivedCharacters.length > 0 && (
             <div
-              class="dir-archived-names index-sheet-archived-names"
+              class="index-sheet-archived-clip"
               id="index-archived-list"
+              data-index-archived-clip="true"
               hidden
             >
-              {archivedCharacters.map(item => (
-                <a
-                  class="dir-name-link dir-archived-char index-section-link"
-                  href={item.sectionHash}
-                  data-archived-directory-char-link="true"
-                  data-index-nav-link="true"
-                  data-section-id={item.sectionId}
-                >
-                  <span>{item.displayName}</span>
-                  <span class="num">{item.count}</span>
-                </a>
-              ))}
+              <div
+                class="dir-archived-names index-sheet-archived-names"
+                data-index-archived-content="true"
+              >
+                {archivedCharacters.map(item => (
+                  <a
+                    class="dir-name-link dir-archived-char index-section-link"
+                    href={item.sectionHash}
+                    data-archived-directory-char-link="true"
+                    data-index-nav-link="true"
+                    data-section-id={item.sectionId}
+                  >
+                    <span>{item.displayName}</span>
+                    <span class="num">{item.count}</span>
+                  </a>
+                ))}
+              </div>
             </div>
           )}
         </div>
