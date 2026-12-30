@@ -116,7 +116,7 @@ describe('ageGate decision and bottom floating dock controller', () => {
     })).toBe(true)
   })
 
-  it('nudges the dock on plate click, runs 150ms asymmetric unlock handoff, promotes DOM immediately, and re-locks on cross-tab clear', () => {
+  it('nudges the dock on plate click, runs 280ms asymmetric unlock handoff, promotes DOM immediately, and re-locks on cross-tab clear', () => {
     const events: boolean[] = []
     const onGateState = (event: Event) => {
       events.push((event as CustomEvent<{ open: boolean }>).detail.open)
@@ -164,11 +164,11 @@ describe('ageGate decision and bottom floating dock controller', () => {
     // Confirming mid-nudge clears `data-nudge` immediately so the dock exit runs cleanly.
     veil.click()
     expect(bar.dataset.nudge).toBe('true')
-    // At t = 0ms: confirms immediately, promotes images & links, starts 150ms dock exit (`data-age-gate-closing`),
-    // and defers `age-gate-state-change` (`open: false`) until t = 150ms so the mobile capsule never overlaps.
+    // At t = 0ms: confirms immediately, promotes images & links, starts 280ms dock exit (`data-age-gate-closing`),
+    // and defers `age-gate-state-change` (`open: false`) until t = 280ms so the mobile capsule never overlaps.
     confirmBtn.click()
     expect(bar.dataset.nudge).toBeUndefined()
-    // Repeat keyboard activation during the 150ms exit animation must be a no-op (idempotent).
+    // Repeat keyboard activation during the 280ms exit animation must be a no-op (idempotent).
     confirmBtn.click()
     expect(isAgeGateOpen(document)).toBe(false)
     expect(document.documentElement.dataset[AGE_CONFIRMED_ATTR]).toBe('true')
@@ -184,8 +184,8 @@ describe('ageGate decision and bottom floating dock controller', () => {
     expect(trackRybbitEvent).toHaveBeenCalledTimes(2)
     expect(trackRybbitEvent).toHaveBeenNthCalledWith(2, 'age_gate', { action: 'confirmed' })
 
-    // At t = 150ms: dock exit settles, dispatches `open: false`, and clears pre-hydration capsule `inert`.
-    vi.advanceTimersByTime(150)
+    // At t = 280ms: dock exit settles, dispatches `open: false`, and clears pre-hydration capsule `inert`.
+    vi.advanceTimersByTime(280)
     expect(document.documentElement.dataset[AGE_GATE_CLOSING_ATTR]).toBeUndefined()
     expect(preHydrationCapsule.hasAttribute('inert')).toBe(false)
     expect(events).toEqual([true, false])
@@ -254,7 +254,7 @@ describe('ageGate decision and bottom floating dock controller', () => {
     expect(trackRybbitEvent).toHaveBeenNthCalledWith(2, 'age_gate', { action: 'confirmed' })
     expect(events).toEqual([])
 
-    vi.advanceTimersByTime(150)
+    vi.advanceTimersByTime(280)
     expect(document.documentElement.dataset[AGE_GATE_CLOSING_ATTR]).toBeUndefined()
     expect(events).toEqual([false])
 

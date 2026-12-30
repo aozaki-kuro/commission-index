@@ -189,4 +189,39 @@ describe('localeSwitchTrigger hydration-failure fallback', () => {
     unmountTx()
     window.history.replaceState(null, '', '/')
   })
+
+  it('propagates applyHomeLocaleToDocument errors out of View Transition and falls back to location.assign', async () => {
+    document.body.innerHTML = '<div id="--------Commissions--------"></div>'
+    Object.defineProperty(document, 'startViewTransition', {
+      configurable: true,
+      value: vi.fn((cb: () => void | Promise<void>) => {
+        const updateCallbackDone = Promise.resolve().then(() => cb())
+        return {
+          ready: Promise.resolve(),
+          finished: Promise.resolve(),
+          updateCallbackDone,
+          skipTransition: vi.fn(),
+        }
+      }),
+    })
+
+    try {
+      const { fakeWin, assign } = createMockWindow('https://crystallize.cc/?q=rain')
+      const switched = await switchHomeLocale('ja', {
+        historyMode: 'push',
+        win: fakeWin,
+        doc: document,
+        loadModule: () => Promise.resolve({
+          applyHomeLocaleToDocument: () => {
+            throw new Error('DOM patch failed')
+          },
+        }),
+      })
+      expect(switched).toBe(false)
+      expect(assign).toHaveBeenCalledWith('/ja/?q=rain')
+    }
+    finally {
+      Reflect.deleteProperty(document, 'startViewTransition')
+    }
+  })
 })

@@ -91,7 +91,7 @@ const messages = getHomeLocaleMessages(normalizeHomeLocale(locale))
         if (anchor.dataset.ageGateBound === 'true')
           return
         delete document.documentElement.dataset.ageGateClosing
-      }, 150)
+      }, 280)
     }
   })
 })()
@@ -123,8 +123,8 @@ const messages = getHomeLocaleMessages(normalizeHomeLocale(locale))
     border-top: 1px solid var(--rule);
     padding: 0.75rem 1.25rem max(0.875rem, env(safe-area-inset-bottom, 0px));
     transition:
-      opacity 150ms var(--ease),
-      transform 150ms var(--ease),
+      opacity 220ms var(--ease-enter),
+      transform 280ms var(--ease-enter),
       visibility 0s linear 0s;
   }
 
@@ -163,11 +163,19 @@ const messages = getHomeLocaleMessages(normalizeHomeLocale(locale))
     white-space: nowrap;
     touch-action: manipulation;
     user-select: none;
-    transition: opacity 150ms var(--ease);
+    transition:
+      opacity 160ms var(--ease-tactile),
+      transform 140ms var(--ease-tactile);
   }
 
   [data-age-gate-confirm]:hover {
     opacity: 0.78;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    [data-age-gate-confirm]:active {
+      transform: scale(0.97);
+    }
   }
 
   /* Stationary nudge ring on `::before`. Keep `outline-style: none` at rest so Windows
@@ -232,16 +240,16 @@ const messages = getHomeLocaleMessages(normalizeHomeLocale(locale))
     visibility: hidden;
     pointer-events: none;
     transition:
-      opacity 150ms var(--ease),
-      transform 150ms var(--ease),
-      visibility 0s linear 150ms;
+      opacity 200ms var(--ease-exit),
+      transform 280ms var(--ease-enter),
+      visibility 0s linear 280ms;
   }
 
   @media (prefers-reduced-motion: no-preference) {
     html[data-age-gate-closing='true'] [data-age-gate-bar-anchor='true'],
     html[data-search-panel-open='true'] [data-age-gate-bar-anchor='true'],
     html[data-mobile-menu-open='true'] [data-age-gate-bar-anchor='true'] {
-      transform: translateY(10px);
+      transform: translateY(100%);
     }
   }
 
@@ -249,8 +257,9 @@ const messages = getHomeLocaleMessages(normalizeHomeLocale(locale))
     html[data-age-gate-closing='true'] [data-age-gate-bar-anchor='true'],
     html[data-search-panel-open='true'] [data-age-gate-bar-anchor='true'],
     html[data-mobile-menu-open='true'] [data-age-gate-bar-anchor='true'] {
-      transition-duration: 0ms;
-      transition-delay: 0ms;
+      transition:
+        opacity 100ms var(--ease-exit),
+        visibility 0s linear 100ms;
     }
   }
 
@@ -283,7 +292,7 @@ const messages = getHomeLocaleMessages(normalizeHomeLocale(locale))
     cursor: pointer;
     user-select: none;
     transition:
-      opacity 220ms var(--ease),
+      opacity var(--dur-veil) var(--ease-enter),
       visibility 0s linear 0s;
   }
 
@@ -298,8 +307,16 @@ const messages = getHomeLocaleMessages(normalizeHomeLocale(locale))
     opacity: 0;
     visibility: hidden;
     transition:
-      opacity 220ms var(--ease),
-      visibility 0s linear 220ms;
+      opacity var(--dur-veil) var(--ease-enter),
+      visibility 0s linear var(--dur-veil);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html[data-age-confirmed='true'] [data-commission-image][data-loaded] > [data-commission-veil='true'] {
+      transition:
+        opacity 120ms var(--ease-exit),
+        visibility 0s linear 120ms;
+    }
   }
 
   @media (prefers-reduced-transparency: reduce) {

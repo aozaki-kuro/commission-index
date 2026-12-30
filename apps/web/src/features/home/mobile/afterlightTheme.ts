@@ -1,8 +1,13 @@
+import { animateThemeGlyphFlip, runAfterlightViewTransition } from '@features/home/motion/afterlightMotion'
+
 export type AfterlightTheme = 'light' | 'dark'
 
 export const AFTERLIGHT_THEME_STORAGE_KEY = 'afterlight-theme'
 export const LIGHT_THEME_COLOR = '#F7F8FB'
 export const DARK_THEME_COLOR = '#141720'
+
+// Tracks in-flight View Transition target theme so rapid double-clicks alternate cleanly.
+const pendingThemes = new WeakMap<Document, AfterlightTheme>()
 
 export function getCurrentAfterlightTheme(
   win: Window = window,
@@ -31,10 +36,10 @@ function syncThemeMeta(theme: AfterlightTheme, doc: Document): void {
   }
 }
 
-export function applyAfterlightTheme(
+function commitAfterlightTheme(
   theme: AfterlightTheme,
-  win: Window = window,
-  doc: Document = win.document,
+  win: Window,
+  doc: Document,
 ): void {
   doc.documentElement.dataset.theme = theme
   syncThemeMeta(theme, doc)
@@ -46,13 +51,42 @@ export function applyAfterlightTheme(
   }
 }
 
+export function applyAfterlightTheme(
+  theme: AfterlightTheme,
+  win: Window = window,
+  doc: Document = win.document,
+): void {
+  pendingThemes.delete(doc)
+  commitAfterlightTheme(theme, win, doc)
+}
+
 export function toggleAfterlightTheme(
   win: Window = window,
   doc: Document = win.document,
 ): AfterlightTheme {
-  const next: AfterlightTheme = getCurrentAfterlightTheme(win, doc) === 'dark'
+  const current = pendingThemes.get(doc) ?? getCurrentAfterlightTheme(win, doc)
+  const next: AfterlightTheme = current === 'dark'
     ? 'light'
     : 'dark'
-  applyAfterlightTheme(next, win, doc)
+  pendingThemes.set(doc, next)
+  runAfterlightViewTransition({
+    kind: 'theme',
+    win,
+    doc,
+    update: () => {
+      if (pendingThemes.get(doc) === next) {
+        pendingThemes.delete(doc)
+      }
+      commitAfterlightTheme(next, win, doc)
+    },
+    onReady: () => {
+      animateThemeGlyphFlip(next === 'dark', win, doc)
+    },
+    onFinished: () => {
+      if (pendingThemes.get(doc) === next) {
+        pendingThemes.delete(doc)
+      }
+    },
+  })
   return next
 }

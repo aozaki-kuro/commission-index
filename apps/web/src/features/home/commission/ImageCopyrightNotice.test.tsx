@@ -84,6 +84,7 @@ describe('imageCopyrightNotice & mountCommissionImageNoticeClient', () => {
       left: 500 - 356,
       top: 400 - 120,
       text: '© Artist & Crystallize',
+      transformOrigin: '356px 120px',
     })
   })
 
