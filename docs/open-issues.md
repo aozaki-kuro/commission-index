@@ -17,8 +17,7 @@
 
 - **Playwright 无移动端 project**：`config/playwright.config.ts` 默认视口 1440×1600、无 `deviceScaleFactor`、只有 `web` / `admin` 两个 project；移动端只靠个别 spec 内 `setViewportSize`（320 / 390 等），不模拟 DPR 与触屏。
 - **web 视觉无暗色与年龄门首帧用例**：web 视觉 spec 都不切 `colorScheme`（配置固定 light），且都预写 `hasConfirmedAge` 跳过年龄门。
-- **真实浏览器 / 无障碍实测缺口**：读屏、200% 文字缩放、reduced motion 的完整验收；真机性能实测（DPR 3 iPhone 冷缓存下 LCP 图宽度与字体预加载先后、Chrome 4× CPU 下滚动到底后的 pulse 动画与图层数、无交互会话里搜索 controller/索引拉取及点击关键词的 INP）；真实 GitHub push/rebuild 并发下的最终 Worker revision。
-- **WebKit 下 popover 关闭无淡出**（help popover 与桌面 browse popover）：WebKit 不支持 `overlay`，`hidePopover()` 后第一帧即 `display: none`，Chromium 按 `allow-discrete` 正常淡出（相关 WebKit bug [299081](https://bugs.webkit.org/show_bug.cgi?id=299081)）。移动端全屏 browse 面板已由 `browsePopoverClose.ts` 接管关闭；桌面两个小弹层只有 120ms，且桌面 browse 还有 light dismiss 路径，暂不修。
+- **真实浏览器 / 无障碍实测缺口**：读屏、200% 文字缩放、reduced motion 的完整验收；真机性能实测（DPR 3 iPhone 冷缓存下 LCP 图宽度与字体预加载先后、无交互会话里搜索 controller/索引拉取及点击关键词的 INP）；真实 GitHub push/rebuild 并发下的最终 Worker revision。
 - **Linux 基线与 CI 视觉回归**：目前只有 `-darwin` 基线，CI 不跑 `test:visual`。补 `-linux` 基线并在 CI 运行 `test:visual` 需要 Playwright docker 镜像（保证字体与渲染一致）。
 
 ## 仍需 owner 决定 / 操作
