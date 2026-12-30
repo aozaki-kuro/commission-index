@@ -51,9 +51,9 @@ const timelineHref = getHomeRoutePathname(normalizedLocale, 'timeline')
       aria-current={viewMode === 'character'
         ? 'page'
         : undefined}
-      data-i18n-control="spineCharacters"
     >
-      {controls.spineCharacters}
+      <span class="mode-dot" aria-hidden="true"></span>
+      <span data-i18n-control="spineCharacters">{controls.spineCharacters}</span>
     </a>
     <a
       href={timelineHref}
@@ -64,9 +64,9 @@ const timelineHref = getHomeRoutePathname(normalizedLocale, 'timeline')
       aria-current={viewMode === 'timeline'
         ? 'page'
         : undefined}
-      data-i18n-control="spineChronology"
     >
-      {controls.spineChronology}
+      <span class="mode-dot" aria-hidden="true"></span>
+      <span data-i18n-control="spineChronology">{controls.spineChronology}</span>
     </a>
   </nav>
   <button

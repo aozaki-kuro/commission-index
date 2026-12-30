@@ -1,6 +1,7 @@
 import type { WebLocale } from '@config/locales'
 import { normalizeWebLocale } from '@config/locales'
 import { COMMISSION_LIST_ROOT_ID } from '@features/home/listing/listingConstants'
+import { runAfterlightViewTransition } from '@features/home/motion/afterlightMotion'
 import { homeUiStore } from '@features/home/store/homeUiStoreCore'
 import { buildHomeLocaleSwitchUrl, parseHomeLocation } from '@lib/navigation/homeLocation'
 import {
@@ -125,13 +126,46 @@ export async function switchHomeLocale(
       return false
     }
 
-    module.applyHomeLocaleToDocument(nextLocale, doc)
+    let committed = false
+    let commitError: unknown = null
+    let hasCommitError = false
+    const commitLocale = () => {
+      if (!isCurrentRequest())
+        return
+      try {
+        module.applyHomeLocaleToDocument(nextLocale, doc)
+
+        if (historyMode === 'push') {
+          // Re-read the latest view/query/hash after async chunk load so edits made in flight are never overwritten.
+          tx.commitLocaleSwitch(nextLocale)
+        }
+        committed = true
+      }
+      catch (error) {
+        commitError = error
+        hasCommitError = true
+      }
+    }
 
     if (historyMode === 'push') {
-      // Re-read the latest view/query/hash after async chunk load so edits made in flight are never overwritten.
-      tx.commitLocaleSwitch(nextLocale)
+      const vt = runAfterlightViewTransition({
+        kind: 'locale',
+        win,
+        doc,
+        update: commitLocale,
+      })
+      await vt.updateDone
+      if (hasCommitError) {
+        throw commitError
+      }
+      return committed
     }
-    return true
+
+    commitLocale()
+    if (hasCommitError) {
+      throw commitError
+    }
+    return committed
   }
   catch {
     if (isCurrentRequest() && historyMode === 'push') {

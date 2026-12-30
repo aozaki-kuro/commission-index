@@ -79,6 +79,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 const RECOMPUTE_DEBOUNCE_MS = 100
+const DIALOG_ENTER_STAGGER_WINDOW_MS = 420
 
 const FALLBACK_SYNTAX_EXAMPLES: Record<'en' | 'zh-tw' | 'ja', readonly SearchSyntaxExample[]> = {
   'en': [
@@ -249,6 +250,7 @@ export function SearchSpotlightIsland({
   const isComposingRef = useRef(false)
   const compositionJustEndedRef = useRef(false)
   const compositionEndTimerIdRef = useRef(0)
+  const enterTimerIdRef = useRef(0)
   const lastObservedUrlRef = useRef({ pathname: '', search: '' })
   const recomputeTimerIdRef = useRef(0)
   const recomputeRafIdRef = useRef(0)
@@ -640,14 +642,26 @@ export function SearchSpotlightIsland({
     scheduleRecomputeRef.current = scheduleRecompute
   }, [scheduleRecompute])
 
+  const clearDialogEntering = useCallback(() => {
+    if (enterTimerIdRef.current) {
+      window.clearTimeout(enterTimerIdRef.current)
+      enterTimerIdRef.current = 0
+    }
+    const dialog = dialogRef.current
+    if (dialog) {
+      delete dialog.dataset.entering
+    }
+  }, [])
+
   const closeDialog = useCallback(() => {
+    clearDialogEntering()
     const dialog = dialogRef.current
     if (!dialog || !dialog.open) {
       setSearchOpen(false)
       return
     }
     void closeDialogAnimated(dialog)
-  }, [])
+  }, [clearDialogEntering])
 
   const openDialog = useCallback((detail: OpenCommissionSearchPanelDetail = {}) => {
     const dialog = dialogRef.current
@@ -693,7 +707,13 @@ export function SearchSpotlightIsland({
     const shouldFocusInput = detail.focusInput !== false
     setInputText(queryRef.current)
     prepareSearchInteraction()
+    clearDialogEntering()
+    dialog.dataset.entering = 'true'
     openNativeModalDialog(dialog)
+    enterTimerIdRef.current = window.setTimeout(() => {
+      enterTimerIdRef.current = 0
+      delete dialog.dataset.entering
+    }, DIALOG_ENTER_STAGGER_WINDOW_MS)
     setSearchOpen(true)
 
     if (shouldFocusInput) {
@@ -712,7 +732,7 @@ export function SearchSpotlightIsland({
     else {
       dialog.focus({ preventScroll: true })
     }
-  }, [closeDialog, prepareSearchInteraction])
+  }, [clearDialogEntering, closeDialog, prepareSearchInteraction])
 
   const handleInputChange = useCallback((nextValue: string) => {
     // During CJK IME composition, update only the local input draft so partial kana/pinyin
@@ -863,6 +883,7 @@ export function SearchSpotlightIsland({
     }
 
     const onDialogClose = () => {
+      clearDialogEntering()
       setSearchOpen(false)
       const opener = lastOpenerRef.current
       lastOpenerRef.current = null
@@ -1060,6 +1081,7 @@ export function SearchSpotlightIsland({
         window.clearTimeout(compositionEndTimerIdRef.current)
         compositionEndTimerIdRef.current = 0
       }
+      clearDialogEntering()
       fuseHydrationHandleRef.current?.cancel()
       fuseHydrationHandleRef.current = null
       detachLightDismiss()
@@ -1077,6 +1099,7 @@ export function SearchSpotlightIsland({
       }
     }
   }, [
+    clearDialogEntering,
     closeDialog,
     handlePickTerm,
     openDialog,

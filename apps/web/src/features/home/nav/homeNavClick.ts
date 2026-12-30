@@ -11,6 +11,11 @@ import {
   COMMISSION_LIST_RETRY_EVENT,
   COMMISSION_LIST_ROOT_ID,
 } from '@features/home/listing/listingConstants'
+import {
+  animateCommissionPanelEnter,
+  runAfterlightViewTransition,
+  waitForCommissionListCommit,
+} from '@features/home/motion/afterlightMotion'
 import { homeUiStore, toStoreViewMode } from '@features/home/store/homeUiStoreCore'
 import { ANALYTICS_EVENTS } from '@lib/analytics/events'
 import {
@@ -58,11 +63,29 @@ export function commitInPlaceViewSwitch(
     knownSectionIds?: ReadonlySet<string>
     source?: ViewSwitchTriggerSource
     scrollPlan?: ViewSwitchScrollPlan
+    doc?: Document
   },
 ): void {
-  getHomeNavigationTransaction().commitViewSwitch(nextMode, options)
-  homeUiStore.setViewMode(toStoreViewMode(nextMode))
-  win.dispatchEvent(new Event(COMMISSION_VIEW_MODE_CHANGE_EVENT))
+  const doc = options?.doc ?? win.document
+  const applySwitch = () => {
+    getHomeNavigationTransaction().commitViewSwitch(nextMode, options)
+    homeUiStore.setViewMode(toStoreViewMode(nextMode))
+    win.dispatchEvent(new Event(COMMISSION_VIEW_MODE_CHANGE_EVENT))
+  }
+
+  runAfterlightViewTransition({
+    kind: 'view-switch',
+    win,
+    doc,
+    update: () => {
+      const waitPromise = waitForCommissionListCommit(win, doc, nextMode)
+      applySwitch()
+      return waitPromise
+    },
+    onReady: () => {
+      animateCommissionPanelEnter(nextMode, win, doc)
+    },
+  })
 }
 
 /**
@@ -215,6 +238,7 @@ export function handleViewModeLinkClick({
     knownSectionIds,
     source,
     scrollPlan,
+    doc,
   })
   onSwitched?.()
   return 'switched'

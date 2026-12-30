@@ -70,9 +70,8 @@ const resolvedArchivedCount = archivedCharacters.length > 0
       aria-current={viewMode === 'character'
         ? 'page'
         : undefined}
-      data-i18n-control="byCharacter"
     >
-      {controls.byCharacter}
+      <span data-i18n-control="byCharacter">{controls.byCharacter}</span>
     </a>
     <a
       href={timelineHref}
@@ -83,9 +82,8 @@ const resolvedArchivedCount = archivedCharacters.length > 0
       aria-current={viewMode === 'timeline'
         ? 'page'
         : undefined}
-      data-i18n-control="byDate"
     >
-      {controls.byDate}
+      <span data-i18n-control="byDate">{controls.byDate}</span>
     </a>
   </nav>
 

@@ -27,7 +27,7 @@ export { AGE_GATE_STATE_EVENT }
 const AGE_CONFIRM_EVENT = 'age-confirm-changed'
 const BAR_ANCHOR_SELECTOR = '[data-age-gate-bar-anchor="true"]'
 const BAR_SELECTOR = '[data-age-gate-bar="true"]'
-const DOCK_EXIT_DURATION_MS = 150
+const DOCK_EXIT_DURATION_MS = 280
 // Covers the 900ms CTA nudge ring and the 950ms reduced-motion static ring.
 const NUDGE_DURATION_MS = 950
 
