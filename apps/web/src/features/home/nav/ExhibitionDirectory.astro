@@ -1,0 +1,245 @@
+---
+import type { CommissionViewMode } from '@features/home/commission/viewModeState'
+import type { HomeLocaleMessages, HomeLocaleOption } from '@features/home/i18n/homeLocale'
+import { normalizeWebLocale } from '@config/locales'
+import { getHomeRoutePathname } from '@lib/navigation/homeLocation'
+
+export interface DirectoryCharacterItem {
+  displayName: string
+  sectionId: string
+  sectionHash: string
+  count: number
+}
+
+export interface DirectoryYearItem {
+  year: string
+  sectionId: string
+  sectionHash: string
+  count: number
+}
+
+interface ExhibitionDirectoryProps {
+  locale: string
+  viewMode?: CommissionViewMode
+  localeOptions: HomeLocaleOption[]
+  localeSwitcherLabel: string
+  controls: HomeLocaleMessages['controls']
+  activeCharacters: DirectoryCharacterItem[]
+  archivedCharacters?: DirectoryCharacterItem[]
+  archivedCharacterCount: number
+  timelineYears: DirectoryYearItem[]
+  knownSectionIds?: string[]
+}
+
+const {
+  locale,
+  viewMode = 'character',
+  localeOptions,
+  localeSwitcherLabel,
+  controls,
+  activeCharacters,
+  archivedCharacters = [],
+  archivedCharacterCount,
+  timelineYears,
+  knownSectionIds = [],
+} = Astro.props as ExhibitionDirectoryProps
+
+const normalizedLocale = normalizeWebLocale(locale)
+const characterHref = getHomeRoutePathname(normalizedLocale, 'character')
+const timelineHref = getHomeRoutePathname(normalizedLocale, 'timeline')
+const resolvedArchivedCount = archivedCharacters.length > 0
+  ? archivedCharacters.length
+  : archivedCharacterCount
+---
+
+<section
+  class="directory-band"
+  id="directory"
+  data-exhibition-directory="true"
+  data-known-section-ids={knownSectionIds.join(',')}
+  aria-label={controls.directoryAriaLabel}
+  data-i18n-aria-control="directoryAriaLabel"
+>
+  <nav class="dir-modes" aria-label={controls.orderAriaLabel} data-i18n-aria-control="orderAriaLabel">
+    <a
+      href={characterHref}
+      class="dir-mode-btn"
+      data-mode="character"
+      data-view-mode="character"
+      data-mobile-view-mode-toggle="true"
+      aria-current={viewMode === 'character'
+        ? 'page'
+        : undefined}
+      data-i18n-control="byCharacter"
+    >
+      {controls.byCharacter}
+    </a>
+    <a
+      href={timelineHref}
+      class="dir-mode-btn"
+      data-mode="timeline"
+      data-view-mode="timeline"
+      data-mobile-view-mode-toggle="true"
+      aria-current={viewMode === 'timeline'
+        ? 'page'
+        : undefined}
+      data-i18n-control="byDate"
+    >
+      {controls.byDate}
+    </a>
+  </nav>
+
+  <div
+    class="dir-names"
+    id="dir-names-character"
+    data-directory-names="character"
+    hidden={viewMode !== 'character'}
+  >
+    {activeCharacters.map(item => (
+      <a
+        class="dir-name-link"
+        href={item.sectionHash}
+        data-dir-section-id={item.sectionId}
+      >
+        <span>{item.displayName}</span>
+        <span class="num">{item.count}</span>
+      </a>
+    ))}
+    {resolvedArchivedCount > 0 && (
+      <button
+        type="button"
+        class="dir-name-link dir-archived-toggle"
+        data-toggle-archived-dir="true"
+        aria-expanded="false"
+        aria-controls="dir-archived-list"
+      >
+        <span data-i18n-control="archivedCharacters">{controls.archivedCharacters}</span>
+        <span class="num">{resolvedArchivedCount}</span>
+        <span class="disclosure-cue" aria-hidden="true"></span>
+      </button>
+    )}
+  </div>
+
+  {archivedCharacters.length > 0 && (
+    <div
+      class="dir-archived-names"
+      id="dir-archived-list"
+      hidden
+    >
+      {archivedCharacters.map(item => (
+        <a
+          class="dir-name-link dir-archived-char"
+          href={item.sectionHash}
+          data-archived-directory-char-link="true"
+          data-section-id={item.sectionId}
+        >
+          <span>{item.displayName}</span>
+          <span class="num">{item.count}</span>
+        </a>
+      ))}
+    </div>
+  )}
+
+  <div
+    class="dir-names"
+    id="dir-names-timeline"
+    data-directory-names="timeline"
+    hidden={viewMode !== 'timeline'}
+  >
+    {timelineYears.map(item => (
+      <a
+        class="dir-name-link num"
+        href={item.sectionHash}
+        data-dir-section-id={item.sectionId}
+      >
+        <span>{item.year}</span>
+        <span>{item.count}</span>
+      </a>
+    ))}
+  </div>
+
+  <div class="dir-foot">
+    <nav
+      class="lang-links"
+      aria-label={localeSwitcherLabel}
+      data-i18n-aria-locale-switcher="true"
+    >
+      {localeOptions.map(option => (
+        <a
+          href={option.href}
+          data-locale={option.locale}
+          aria-current={option.locale === normalizedLocale
+            ? 'page'
+            : undefined}
+        >
+          {option.label}
+        </a>
+      ))}
+    </nav>
+    <div class="dir-info-links">
+      <a href="/rss.xml" id="dir-rss-link">RSS</a>
+      <a href="#colophon" id="about-jump-link" data-i18n-control="about">{controls.about}</a>
+    </div>
+  </div>
+</section>
+
+{/* Pre-boot fallback for ultra-early directory mode / section taps before afterlightChromeClient attaches. */}
+<script is:inline>
+document.getElementById('directory')?.addEventListener('click', (event) => {
+  if (
+    document.documentElement.dataset.afterlightChromeReady === 'true'
+    || document.documentElement.dataset.afterlightDirBound === 'true'
+  ) {
+    return
+  }
+  if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
+    return
+  const target = event.target instanceof Element
+    ? event.target
+    : null
+  if (!target)
+    return
+  const sectionLink = target.closest('a[data-dir-section-id]')
+  if (sectionLink instanceof HTMLAnchorElement && sectionLink.getAttribute('aria-disabled') !== 'true') {
+    document.documentElement.dataset.homeCvBypass = 'true'
+    return
+  }
+  const modeLink = target.closest('a[data-mobile-view-mode-toggle="true"]')
+  if (!(modeLink instanceof HTMLAnchorElement))
+    return
+  try {
+    const targetUrl = new URL(modeLink.href, window.location.href)
+    if (targetUrl.origin !== window.location.origin || (targetUrl.hash && targetUrl.hash !== '#'))
+      return
+    const currentQ = new URLSearchParams(window.location.search).get('q')?.trim()
+    let appendedQ = false
+    if (currentQ && !targetUrl.searchParams.get('q')?.trim()) {
+      targetUrl.searchParams.set('q', currentQ)
+      appendedQ = true
+    }
+    const y = Math.max(0, Math.round(window.scrollY || 0))
+    const hasSearchQuery = Boolean(targetUrl.searchParams.get('q')?.trim())
+    if (y > 0 || hasSearchQuery) {
+      try {
+        window.sessionStorage.setItem('home:view-switch-scroll-intent', JSON.stringify({
+          pathname: targetUrl.pathname,
+          search: targetUrl.search,
+          mode: 'preserve',
+          y,
+          createdAt: Date.now(),
+        }))
+      }
+      catch {
+        // Storage blocked or quota exceeded.
+      }
+    }
+    if (appendedQ) {
+      event.preventDefault()
+      window.location.assign(targetUrl.toString())
+    }
+  }
+  catch {
+    // Malformed URL: fall back cleanly to native navigation.
+  }
+})
+</script>

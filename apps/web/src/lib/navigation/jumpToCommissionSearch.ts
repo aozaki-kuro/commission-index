@@ -7,6 +7,7 @@ export interface OpenCommissionSearchPanelDetail {
   focusCursor?: 'select' | 'end'
   showSuggestions?: boolean
   toggle?: boolean
+  triggerEl?: HTMLElement | null
 }
 
 interface JumpToCommissionSearchOptions {

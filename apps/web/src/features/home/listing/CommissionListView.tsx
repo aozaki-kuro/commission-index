@@ -1,9 +1,12 @@
 import type { WebLocale } from '@config/locales'
 import type { HomeLocaleMessages } from '@features/home/i18n/homeLocale'
 import type { HomeUiState, HomeUiStore } from '@features/home/store/homeUiStoreCore'
-import type { UnpublishedInterestTrackProperties } from './interestStore'
-import type { CommissionListCommittedDetail, HomeDisplayCatalog, ListingViewMode } from './listingContracts'
-import { Button } from '@commission-index/ui/button'
+import type { UnpublishedInterestStore, UnpublishedInterestTrackProperties } from './interestStore'
+import type {
+  CommissionListCommittedDetail,
+  HomeDisplayCatalog,
+  ListingViewMode,
+} from './listingContracts'
 import {
   ARCHIVED_CHARACTERS_COLLAPSE_REQUEST_EVENT,
   ARCHIVED_CHARACTERS_COLLAPSED_EVENT,
@@ -44,8 +47,12 @@ export interface CommissionListViewProps {
   readonly initialArchivedVisible?: boolean
   /** True when the live DOM already promoted images (confirmed returning visitor or pre-hydration confirm). */
   readonly initialAgeConfirmed?: boolean
+  /** True when `#opening-plate` renders the active view's lead work above the directory band. */
+  readonly hasExternalOpeningPlate?: boolean
   readonly initialLocaleMessages?: HomeLocaleMessages
   readonly initialLoadedPublicIds?: ReadonlySet<string>
+  readonly sharedLoadedPublicIds?: Set<string>
+  readonly sharedInterestStore?: UnpublishedInterestStore
   readonly initialDomRecordedInterestKeys?: ReadonlySet<string>
   readonly initialPendingInterestKeys?: ReadonlySet<string>
   readonly initialMemoryPendingInterestKeys?: ReadonlySet<string>
@@ -83,8 +90,11 @@ export function CommissionListView({
   initialViewMode,
   initialArchivedVisible = false,
   initialAgeConfirmed = false,
+  hasExternalOpeningPlate = false,
   initialLocaleMessages,
   initialLoadedPublicIds,
+  sharedLoadedPublicIds,
+  sharedInterestStore,
   initialDomRecordedInterestKeys,
   initialPendingInterestKeys,
   initialMemoryPendingInterestKeys,
@@ -161,7 +171,7 @@ export function CommissionListView({
 
   const loadedPublicIdsRef = useRef<Set<string> | null>(null)
   if (loadedPublicIdsRef.current === null) {
-    loadedPublicIdsRef.current = new Set(initialLoadedPublicIds ?? [])
+    loadedPublicIdsRef.current = sharedLoadedPublicIds ?? new Set(initialLoadedPublicIds ?? [])
   }
 
   const isImageInitiallyLoaded = useCallback(
@@ -173,8 +183,8 @@ export function CommissionListView({
     loadedPublicIdsRef.current?.add(publicId)
   }, [])
 
-  const [interestStore] = useState(() =>
-    createUnpublishedInterestStore({
+  const [fallbackInterestStore] = useState(() =>
+    sharedInterestStore ?? createUnpublishedInterestStore({
       initialDomRecordedKeys: initialDomRecordedInterestKeys,
       initialPendingClickKeys: initialPendingInterestKeys,
       initialMemoryPendingKeys: initialMemoryPendingInterestKeys,
@@ -183,6 +193,7 @@ export function CommissionListView({
       trackEvent: trackInterestEvent,
     }),
   )
+  const interestStore = sharedInterestStore ?? fallbackInterestStore
 
   const commissionsById = useMemo(
     () => indexCommissionsByPublicId(catalog.commissions),
@@ -203,6 +214,7 @@ export function CommissionListView({
 
   const liveSlice = readHomeUiListingSlice(storeState)
   const [archivedEverExpanded, setArchivedEverExpanded] = useState(initialArchivedVisible)
+
   const effectiveLocale = hasHydrated ? liveSlice.locale : initialLocale
   const effectiveViewMode = hasHydrated ? liveSlice.viewMode : initialViewMode
   const effectiveArchivedVisible = hasHydrated ? liveSlice.archivedVisible : initialArchivedVisible
@@ -248,7 +260,7 @@ export function CommissionListView({
     ],
   )
 
-  // Keep `#--------Commissions--------[data-search-active]` synchronized for Spotlight min-height CSS.
+  // Keep `#--------Commissions--------[data-search-active]` synchronized.
   useEffect(() => {
     if (!resolvedWindow)
       return
@@ -266,6 +278,7 @@ export function CommissionListView({
   }, [resolvedWindow, effectiveHasActiveSearch])
 
   const didCommitHydrationRef = useRef(false)
+  const lastAutoExpandedHashRef = useRef<string | null>(null)
   const onHydrationCommittedRef = useRef(onHydrationCommitted)
   onHydrationCommittedRef.current = onHydrationCommitted
 
@@ -276,7 +289,12 @@ export function CommissionListView({
       return
 
     const handleShowRequest = () => store.setArchivedVisible(true)
-    const handleCollapseRequest = () => store.setArchivedVisible(false)
+    const handleCollapseRequest = () => {
+      if (activeHash) {
+        lastAutoExpandedHashRef.current = activeHash
+      }
+      store.setArchivedVisible(false)
+    }
 
     resolvedWindow.addEventListener(ARCHIVED_CHARACTERS_SHOW_REQUEST_EVENT, handleShowRequest)
     resolvedWindow.addEventListener(ARCHIVED_CHARACTERS_COLLAPSE_REQUEST_EVENT, handleCollapseRequest)
@@ -284,11 +302,33 @@ export function CommissionListView({
     if (!didCommitHydrationRef.current) {
       didCommitHydrationRef.current = true
       const rootEl = resolvedWindow.document.getElementById(COMMISSION_LIST_ROOT_ID)
-      const hasPendingArchivedExpand = rootEl?.dataset.archivedPendingExpand === 'true'
+      const htmlDataset = resolvedWindow.document.documentElement.dataset
+      const hasPendingArchivedCollapse = rootEl?.dataset.archivedPendingCollapse === 'true'
+        || htmlDataset.archivedPendingIntent === 'closed'
+        || htmlDataset.archivedPendingState === 'closed'
+      const hasPendingArchivedExpand = !hasPendingArchivedCollapse
+        && (
+          rootEl?.dataset.archivedPendingExpand === 'true'
+          || htmlDataset.archivedPendingIntent === 'open'
+          || htmlDataset.archivedPendingState === 'open'
+        )
       if (rootEl && 'archivedPendingExpand' in rootEl.dataset) {
         delete rootEl.dataset.archivedPendingExpand
       }
-      if (!initialArchivedVisible) {
+      if (rootEl && 'archivedPendingCollapse' in rootEl.dataset) {
+        delete rootEl.dataset.archivedPendingCollapse
+      }
+      delete htmlDataset.archivedPendingIntent
+      delete htmlDataset.archivedPendingState
+      if (hasPendingArchivedCollapse) {
+        if (activeHash) {
+          lastAutoExpandedHashRef.current = activeHash
+        }
+        if (store.getSnapshot().archivedVisible) {
+          store.setArchivedVisible(false)
+        }
+      }
+      else if (!initialArchivedVisible) {
         const characterPanel = resolvedWindow.document.querySelector<HTMLElement>('[data-commission-view-panel="character"]')
         if (
           (hasPendingArchivedExpand || characterPanel?.dataset.archivedVisibility === 'visible')
@@ -309,6 +349,7 @@ export function CommissionListView({
     initialArchivedVisible,
     resolvedWindow,
     store,
+    activeHash,
   ])
 
   const prevArchivedVisibleRef = useRef<boolean>(initialArchivedVisible)
@@ -346,8 +387,6 @@ export function CommissionListView({
     resolvedWindow,
     onArchivedVisibilityChange,
   ])
-
-  const lastAutoExpandedHashRef = useRef<string | null>(null)
 
   // Auto-expand lazy archived sections when an explicit `#hash` targets an archived section or
   // commission (and is not currently hidden by an active search filter). Guarded per-hash so
@@ -439,9 +478,12 @@ export function CommissionListView({
     store,
   ])
 
-  const handleShowArchived = useCallback(() => {
-    store.setArchivedVisible(true)
-  }, [store])
+  const handleToggleArchived = useCallback((nextVisible: boolean) => {
+    if (!nextVisible && activeHash) {
+      lastAutoExpandedHashRef.current = activeHash
+    }
+    store.setArchivedVisible(nextVisible)
+  }, [activeHash, store])
 
   const hiddenHashTarget = useMemo(() => {
     if (!hasHydrated || !effectiveHasActiveSearch || !activeHash)
@@ -532,25 +574,30 @@ export function CommissionListView({
           role="status"
           data-hidden-hash-target-notice="true"
           data-hidden-hash-target-id={hiddenHashTarget.elementId}
-          className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-gray-200 bg-gray-50 px-4 py-3 text-sm text-gray-700 dark:border-gray-800 dark:bg-gray-900 dark:text-gray-200"
+          className="filter-band"
+          data-active="true"
         >
           <span>{hiddenHashCopy.message}</span>
-          <Button
+          <button
             type="button"
-            variant="unstyled"
-            size="none"
             data-clear-filter-for-hash="true"
-            data-link-style="true"
             onClick={handleClearFilterForHash}
-            className="shrink-0 border-0 bg-transparent p-0 text-sm font-medium text-gray-900 dark:text-gray-100"
+            className="bare-trigger"
+            style={{ color: 'var(--water)', flexShrink: 0 }}
           >
             {hiddenHashCopy.clearActionLabel}
-          </Button>
+          </button>
         </div>
       )
     : null
 
   const imagePriority = catalog.projection.imagePriority[effectiveViewMode]
+  const excludedLeadPublicId = hasExternalOpeningPlate && !effectiveHasActiveSearch
+    ? imagePriority.priorityPublicId
+    : null
+  const isEmptySearch = effectiveHasActiveSearch
+    && listingResult.visibleMatchedCount === 0
+    && listingResult.hiddenArchivedMatchedCount === 0
 
   if (effectiveViewMode === 'timeline') {
     return (
@@ -560,27 +607,53 @@ export function CommissionListView({
           data-commission-view-active="true"
         >
           {hiddenHashNotice}
-          {catalog.projection.timelineSections.map(section => (
-            <CommissionSection
-              key={section.sectionId}
-              section={section}
-              commissionsById={commissionsById}
-              listingMessages={localeMessages.listing}
-              lockedPreviewAlt={localeMessages.warning.lockedPreviewAlt}
-              ageConfirmed={effectiveAgeConfirmed}
-              hidden={effectiveHasActiveSearch && !listingResult.visibleSectionIds.has(section.sectionId)}
-              hasActiveSearch={effectiveHasActiveSearch}
-              matchedPublicIds={effectiveMatchedPublicIds}
-              priorityPublicId={imagePriority.priorityPublicId}
-              eagerPublicId={imagePriority.eagerPublicId}
-              isImageInitiallyLoaded={isImageInitiallyLoaded}
-              onImageLoaded={markImageLoaded}
-            />
-          ))}
+          {catalog.projection.timelineSections.map((section, sectionIndex) => {
+            const excludesLead = Boolean(
+              excludedLeadPublicId && section.commissionPublicIds.includes(excludedLeadPublicId),
+            )
+            return (
+              <CommissionSection
+                key={section.sectionId}
+                section={section}
+                locale={effectiveLocale}
+                commissionsById={commissionsById}
+                listingMessages={localeMessages.listing}
+                lockedPreviewAlt={localeMessages.warning.lockedPreviewAlt}
+                ageConfirmed={effectiveAgeConfirmed}
+                hidden={effectiveHasActiveSearch && !listingResult.visibleSectionIds.has(section.sectionId)}
+                hasActiveSearch={effectiveHasActiveSearch}
+                matchedPublicIds={effectiveMatchedPublicIds}
+                priorityPublicId={excludedLeadPublicId
+                  ? null
+                  : imagePriority.priorityPublicId}
+                eagerPublicId={imagePriority.eagerPublicId}
+                excludePublicId={excludesLead ? excludedLeadPublicId : null}
+                startSide={sectionIndex === 0 && excludedLeadPublicId
+                  ? 'right'
+                  : 'left'}
+                isImageInitiallyLoaded={isImageInitiallyLoaded}
+                onImageLoaded={markImageLoaded}
+              />
+            )
+          })}
+          {isEmptySearch
+            ? (
+                <p
+                  data-empty-search="true"
+                  style={{ padding: '3rem 1.25rem', color: 'var(--mist)' }}
+                >
+                  {localeMessages.listing.emptySearch}
+                </p>
+              )
+            : null}
         </div>
       </UnpublishedInterestContext>
     )
   }
+
+  const hasArchivedSearchMatches = listingResult.visibleArchivedSectionCount > 0
+    || listingResult.hiddenArchivedMatchedCount > 0
+  const showArchivedDisclosure = !effectiveHasActiveSearch || hasArchivedSearchMatches
 
   return (
     <UnpublishedInterestContext value={interestStore}>
@@ -590,39 +663,51 @@ export function CommissionListView({
         data-archived-visibility={effectiveArchivedVisible ? 'visible' : 'hidden'}
       >
         {hiddenHashNotice}
-        {catalog.projection.activeCharacterSections.map(section => (
-          <CommissionSection
-            key={section.sectionId}
-            section={section}
-            commissionsById={commissionsById}
-            listingMessages={localeMessages.listing}
-            lockedPreviewAlt={localeMessages.warning.lockedPreviewAlt}
-            ageConfirmed={effectiveAgeConfirmed}
-            hidden={effectiveHasActiveSearch && !listingResult.visibleSectionIds.has(section.sectionId)}
-            hasActiveSearch={effectiveHasActiveSearch}
-            matchedPublicIds={effectiveMatchedPublicIds}
-            priorityPublicId={imagePriority.priorityPublicId}
-            eagerPublicId={imagePriority.eagerPublicId}
-            isImageInitiallyLoaded={isImageInitiallyLoaded}
-            onImageLoaded={markImageLoaded}
-          />
-        ))}
+        {catalog.projection.activeCharacterSections.map((section, sectionIndex) => {
+          const excludesLead = Boolean(
+            excludedLeadPublicId && section.commissionPublicIds.includes(excludedLeadPublicId),
+          )
+          return (
+            <CommissionSection
+              key={section.sectionId}
+              section={section}
+              locale={effectiveLocale}
+              commissionsById={commissionsById}
+              listingMessages={localeMessages.listing}
+              lockedPreviewAlt={localeMessages.warning.lockedPreviewAlt}
+              ageConfirmed={effectiveAgeConfirmed}
+              hidden={effectiveHasActiveSearch && !listingResult.visibleSectionIds.has(section.sectionId)}
+              hasActiveSearch={effectiveHasActiveSearch}
+              matchedPublicIds={effectiveMatchedPublicIds}
+              priorityPublicId={excludedLeadPublicId
+                ? null
+                : imagePriority.priorityPublicId}
+              eagerPublicId={imagePriority.eagerPublicId}
+              excludePublicId={excludesLead ? excludedLeadPublicId : null}
+              startSide={sectionIndex === 0 && excludedLeadPublicId
+                ? 'right'
+                : 'left'}
+              isImageInitiallyLoaded={isImageInitiallyLoaded}
+              onImageLoaded={markImageLoaded}
+            />
+          )
+        })}
         {catalog.projection.archivedCharacterSections.length > 0
           ? (
               <ArchivedDisclosure
                 archivedVisible={effectiveArchivedVisible}
-                showPlaceholder={listingResult.showArchivedPlaceholder}
-                showDivider={listingResult.showArchivedDivider}
+                showDisclosure={showArchivedDisclosure}
                 archivedCharacterCount={catalog.projection.archivedCharacterCount}
                 archivedCommissionCount={catalog.projection.archivedCommissionCount}
                 controls={localeMessages.controls}
-                onShowArchived={handleShowArchived}
+                onToggleArchived={handleToggleArchived}
               >
                 {shouldMountArchivedSections
                   ? catalog.projection.archivedCharacterSections.map(section => (
                       <CommissionSection
                         key={section.sectionId}
                         section={section}
+                        locale={effectiveLocale}
                         commissionsById={commissionsById}
                         listingMessages={localeMessages.listing}
                         lockedPreviewAlt={localeMessages.warning.lockedPreviewAlt}
@@ -630,14 +715,25 @@ export function CommissionListView({
                         hidden={effectiveHasActiveSearch && !listingResult.matchedSectionIds.has(section.sectionId)}
                         hasActiveSearch={effectiveHasActiveSearch}
                         matchedPublicIds={effectiveMatchedPublicIds}
-                        priorityPublicId={imagePriority.priorityPublicId}
+                        priorityPublicId={null}
                         eagerPublicId={imagePriority.eagerPublicId}
+                        startSide="left"
                         isImageInitiallyLoaded={isImageInitiallyLoaded}
                         onImageLoaded={markImageLoaded}
                       />
                     ))
                   : null}
               </ArchivedDisclosure>
+            )
+          : null}
+        {isEmptySearch
+          ? (
+              <p
+                data-empty-search="true"
+                style={{ padding: '3rem 1.25rem', color: 'var(--mist)' }}
+              >
+                {localeMessages.listing.emptySearch}
+              </p>
             )
           : null}
       </div>

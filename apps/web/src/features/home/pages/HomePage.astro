@@ -1,12 +1,13 @@
 ---
 import type { ListingViewMode } from '@lib/home/listingDisplayModel'
+import { normalizeCreatorName } from '@commission-index/domain'
 import CommissionDescription from '@features/home/blocks/Description.astro'
 import Footer from '@features/home/blocks/Footer.astro'
+import { COMMISSION_LEAD_IMAGE_SIZES } from '@features/home/commission/commissionImageConstants'
 import {
   encodeDeferredImageSrc,
   encodeDeferredImageSrcSet,
 } from '@features/home/commission/commissionImageKey'
-import MobileViewModeTabs from '@features/home/commission/MobileViewModeTabs.astro'
 import HomeClientScript from '@features/home/HomeClientScript.astro'
 import {
   getHomeLocaleMessages,
@@ -14,9 +15,13 @@ import {
   HOME_LOCALE_SWITCH_ITEMS,
   normalizeHomeLocale,
 } from '@features/home/i18n/homeLocale'
-import { renderCommissionListServer } from '@features/home/listing/renderCommissionListServer'
+import {
+  renderCommissionListServer,
+  renderOpeningLeadPlateServer,
+} from '@features/home/listing/renderCommissionListServer'
+import CornerTriggers from '@features/home/mobile/CornerTriggers.astro'
 import DesktopSidebarNav from '@features/home/nav/DesktopSidebarNav.astro'
-import MobileHamburgerMenu from '@features/home/nav/hamburger/MobileHamburgerMenu.astro'
+import ExhibitionDirectory from '@features/home/nav/ExhibitionDirectory.astro'
 import CommissionSearchIsland from '@features/home/search/CommissionSearchIsland.astro'
 import {
   AGE_CONFIRM_DURATION,
@@ -46,6 +51,7 @@ const messages = getHomeLocaleMessages(resolvedLocale)
 const localeOptions = HOME_LOCALE_SWITCH_ITEMS.map(item => ({
   locale: item.locale,
   label: item.label,
+  shortLabel: item.shortLabel,
   href: getHomeRoutePathname(item.locale, resolvedViewMode),
 }))
 
@@ -92,29 +98,74 @@ if (missingSourceImages.length > 0) {
 
 const catalogArtifact = await buildHomeDisplayCatalogArtifact()
 const priorityImage = resolvePriorityImageFromCatalog(catalogArtifact.catalog, resolvedViewMode)
+const openingLeadPublicId = priorityImage?.publicId ?? ''
 const prioritySrcKey = priorityImage
-? encodeDeferredImageSrc(priorityImage.src)
-: ''
+  ? encodeDeferredImageSrc(priorityImage.src)
+  : ''
 const prioritySrcSetKey = priorityImage?.srcSet
-? encodeDeferredImageSrcSet(priorityImage.srcSet)
-: ''
-const prioritySizes = priorityImage?.sizes ?? ''
+  ? encodeDeferredImageSrcSet(priorityImage.srcSet)
+  : ''
+// Must match the exact `sizes` rendered on the lead plate `<img fetchpriority="high">`.
+const prioritySizes = priorityImage
+  ? COMMISSION_LEAD_IMAGE_SIZES
+  : ''
 const searchIndexVersion = buildHomeSearchEntriesArtifact().version
+
+const openingPlateHtml = renderOpeningLeadPlateServer({
+  catalog: catalogArtifact.catalog,
+  locale: resolvedLocale,
+  viewMode: resolvedViewMode,
+  localeMessages: messages,
+})
+
 const commissionListHtml = renderCommissionListServer({
   catalog: catalogArtifact.catalog,
   locale: resolvedLocale,
   viewMode: resolvedViewMode,
   archivedVisible: false,
   localeMessages: messages,
+  excludeLeadPublicId: openingLeadPublicId || null,
 })
 
-const emptySectionIds = [
+const directoryActiveCharacters = catalogArtifact.catalog.projection.activeCharacterSections.map(section => ({
+  displayName: section.displayName,
+  sectionId: section.sectionId,
+  sectionHash: section.sectionHash,
+  count: section.totalCommissions,
+}))
+
+const directoryArchivedCharacters = catalogArtifact.catalog.projection.archivedCharacterSections.map(section => ({
+  displayName: section.displayName,
+  sectionId: section.sectionId,
+  sectionHash: section.sectionHash,
+  count: section.totalCommissions,
+}))
+
+const directoryTimelineYears = catalogArtifact.catalog.projection.timelineSections.map(section => ({
+  year: section.yearKey ?? section.displayName,
+  sectionId: section.sectionId,
+  sectionHash: section.sectionHash,
+  count: section.totalCommissions,
+}))
+
+const characterIndexItems = [
   ...catalogArtifact.catalog.projection.activeCharacterSections,
   ...catalogArtifact.catalog.projection.archivedCharacterSections,
-  ...catalogArtifact.catalog.projection.timelineSections,
-]
-  .filter(section => section.totalCommissions <= 0)
-  .map(section => section.sectionId)
+].map(section => ({
+  name: section.displayName,
+  count: section.totalCommissions,
+}))
+
+const artistCountMap = new Map<string, number>()
+for (const commission of catalogArtifact.catalog.commissions) {
+  const creator = normalizeCreatorName(commission.creatorName)
+  if (!creator)
+    continue
+  artistCountMap.set(creator, (artistCountMap.get(creator) ?? 0) + 1)
+}
+const artistIndexItems = Array.from(artistCountMap.entries())
+  .map(([name, count]) => ({ name, count }))
+  .toSorted((a, b) => b.count - a.count || a.name.localeCompare(b.name))
 
 const knownSectionIds = [
   ...activeCharacterNavItems,
@@ -136,6 +187,7 @@ const timelineRoutePath = getHomeRoutePathname(resolvedLocale, 'timeline')
   description={messages.meta.description}
   lang={messages.lang}
   canonicalPath={resolvedCanonicalPath}
+  bareShell={true}
 >
   <script
     is:inline
@@ -153,7 +205,7 @@ const timelineRoutePath = getHomeRoutePathname(resolvedLocale, 'timeline')
 // Runs ahead of inline CSS in `head-start` (default-locked polarity):
 // confirmed returning visitors & Lighthouse immediately mark `data-age-confirmed="true"`
 // (`display: none` on bar/veils -> 0 CLS) and inject the exact hero `<link rel="preload">`
-// before the 57 KB stylesheet parses, while unconfirmed visitors never fetch full-res art.
+// before the inline stylesheet parses, while unconfirmed visitors never fetch full-res art.
 {
   const decodeKey = (encoded) => {
     if (!encoded)
@@ -206,6 +258,7 @@ const timelineRoutePath = getHomeRoutePathname(resolvedLocale, 'timeline')
     ds.ageConfirmed = 'true'
     ds.ageConfirmedInitial = 'true'
     ds.ageGateOpen = 'false'
+    ds.gate = 'open'
     const href = decodeKey(prioritySrcKey)
     if (href) {
       const link = document.createElement('link')
@@ -224,6 +277,7 @@ const timelineRoutePath = getHomeRoutePathname(resolvedLocale, 'timeline')
   }
   else {
     ds.ageGateOpen = 'true'
+    ds.gate = 'locked'
   }
 }
 </script>
@@ -273,8 +327,7 @@ const timelineRoutePath = getHomeRoutePathname(resolvedLocale, 'timeline')
     html[data-home-scroll-restoring='true'] body {
       opacity: 0;
       pointer-events: none;
-      /* Failsafe: if the client runtime never clears the attribute, the page still shows. Clearing it earlier
-         unmatches this rule and drops the animation, so the normal restore path is unaffected. */
+      /* Failsafe: if the client runtime never clears the attribute, the page still shows. */
       animation: home-scroll-restore-failsafe 0s 1.5s forwards;
     }
 
@@ -313,8 +366,6 @@ try {
       ) {
         const savedX = Number(parsedState.x) || 0
         const savedY = Number(parsedState.y) || 0
-        // Only guard first paint when restoring a non-zero scroll offset; reloading at the top
-        // must paint immediately at opacity 1 with zero blank pause.
         if (savedY > 0 || savedX > 0) {
           shouldGuardFirstPaint = true
         }
@@ -357,7 +408,6 @@ try {
       }
       catch {
         expectLink = null
-        // Fallback CSS rule above handles browsers without rel="expect".
       }
 
       try {
@@ -367,8 +417,6 @@ try {
         // Ignore unsupported browsers.
       }
 
-      // Hard time budget for render-blocking `rel="expect"` so slow networks or discarded-tab
-      // reloads never stall a blank screen waiting for byte 437 KB, and cancel late forced scroll.
       window.__homeScrollRestoreExpectTimer = window.setTimeout(() => {
         window.__homeScrollRestoreExpectTimer = null
         if (document.documentElement.dataset.homeScrollRestoring !== 'true')
@@ -390,68 +438,283 @@ catch {
   // Ignore malformed session state and allow the page to render normally.
 }
 </script>
-  <CommissionDescription
+
+  {/* Early-<body> delegated pre-boot intent capture (runs BEFORE CornerTriggers / DesktopSidebarNav
+      so taps during streaming SSR are never lost and preserve triggerEl + last actual archived state). */}
+  <script is:inline>
+(() => {
+  const queue = window.__homePreBootQueue || (window.__homePreBootQueue = {})
+  const htmlDataset = document.documentElement.dataset
+
+  const isUnmodifiedPrimary = event => !(
+    event.defaultPrevented
+    || event.button !== 0
+    || event.metaKey
+    || event.ctrlKey
+    || event.shiftKey
+    || event.altKey
+  )
+
+  const isSearchHydrated = () => document.getElementById('commission-search')?.dataset.searchHydrated === 'true'
+  const isListHydrated = () => document.getElementById('--------Commissions--------')?.dataset.commissionListHydrated === 'true'
+
+  const recordSearchOpen = (detail) => {
+    if (isSearchHydrated())
+      return
+    const next = {
+      focusInput: Boolean(detail.focusInput),
+      toggle: Boolean(detail.toggle),
+      triggerEl: detail.triggerEl instanceof HTMLElement
+        ? detail.triggerEl
+        : null,
+    }
+    const serialized = {
+      focusInput: next.focusInput,
+      toggle: next.toggle,
+    }
+    if (detail.focusCursor) {
+      next.focusCursor = detail.focusCursor
+      serialized.focusCursor = detail.focusCursor
+    }
+    queue.searchOpen = next
+    htmlDataset.searchPendingOpen = JSON.stringify(serialized)
+  }
+
+  const recordArchivedState = (state, jumpRequested) => {
+    queue.archivedState = state
+    queue.archivedJump = state === 'open'
+      ? Boolean(jumpRequested || queue.archivedJump)
+      : false
+    htmlDataset.archivedPendingState = state
+    htmlDataset.archivedPendingIntent = state
+    const listRoot = document.getElementById('--------Commissions--------')
+    if (listRoot) {
+      if (state === 'open')
+        listRoot.dataset.archivedPendingExpand = 'true'
+      else
+        delete listRoot.dataset.archivedPendingExpand
+    }
+  }
+
+  document.addEventListener('click', (event) => {
+    if (!isUnmodifiedPrimary(event))
+      return
+    const target = event.target instanceof Element
+      ? event.target
+      : null
+    if (!target)
+      return
+
+    if (!isSearchHydrated()) {
+      const findTrigger = target.closest('[data-open-find="true"]')
+      if (findTrigger instanceof HTMLElement) {
+        recordSearchOpen({
+          focusInput: true,
+          focusCursor: 'select',
+          toggle: false,
+          triggerEl: findTrigger,
+        })
+        return
+      }
+      const indexTrigger = target.closest('[data-open-index="true"], [data-mobile-keyword-trigger="true"]')
+      if (indexTrigger instanceof HTMLElement) {
+        recordSearchOpen({ focusInput: false, toggle: false, triggerEl: indexTrigger })
+        return
+      }
+    }
+
+    if (htmlDataset.afterlightChromeReady !== 'true' && htmlDataset.afterlightDirBound !== 'true') {
+      const archivedDirToggle = target.closest('[data-toggle-archived-dir="true"]')
+      if (archivedDirToggle instanceof HTMLButtonElement) {
+        const nextExpanded = archivedDirToggle.getAttribute('aria-expanded') !== 'true'
+        archivedDirToggle.setAttribute('aria-expanded', nextExpanded
+          ? 'true'
+          : 'false')
+        const archivedList = document.getElementById('dir-archived-list')
+        if (archivedList instanceof HTMLElement)
+          archivedList.hidden = !nextExpanded
+        return
+      }
+      const archivedCharLink = target.closest('a[data-archived-directory-char-link="true"]')
+      if (archivedCharLink instanceof HTMLAnchorElement) {
+        htmlDataset.homeCvBypass = 'true'
+        recordArchivedState('open', false)
+        const details = document.getElementById('archived-sec')
+        if (details instanceof HTMLDetailsElement)
+          details.open = true
+        window.dispatchEvent(new Event('home:archived-show-request'))
+        return
+      }
+      const archivedJump = target.closest('a[data-open-archived-jump="true"]')
+      if (archivedJump instanceof HTMLElement) {
+        htmlDataset.homeCvBypass = 'true'
+        recordArchivedState('open', true)
+        const details = document.getElementById('archived-sec')
+        if (details instanceof HTMLDetailsElement)
+          details.open = true
+        window.dispatchEvent(new Event('home:archived-show-request'))
+      }
+    }
+  }, true)
+
+  document.addEventListener('toggle', (event) => {
+    if (isListHydrated())
+      return
+    const target = event.target
+    if (!(target instanceof HTMLDetailsElement) || target.id !== 'archived-sec')
+      return
+    // Programmatic pre-hydration `.open = false` reset before `hydrateRoot` queues a synthetic
+    // toggle event; ignore it without clearing the flag so React's `onToggle` also ignores it.
+    if (target.dataset.resettingPreHydration === 'true')
+      return
+    const nextState = target.open
+      ? 'open'
+      : 'closed'
+    recordArchivedState(nextState, false)
+    const listRoot = document.getElementById('--------Commissions--------')
+    if (target.open) {
+      if (listRoot?.dataset.commissionListHydrated === 'failed')
+        window.dispatchEvent(new Event('home:commission-list-retry'))
+      else
+        window.dispatchEvent(new Event('home:archived-show-request'))
+    }
+    else {
+      window.dispatchEvent(new Event('home:archived-collapse-request'))
+    }
+  }, true)
+
+  document.addEventListener('keydown', (event) => {
+    if (isSearchHydrated())
+      return
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229)
+      return
+    const isModK = (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'k'
+    if (isModK) {
+      event.preventDefault()
+      recordSearchOpen({
+        focusInput: true,
+        focusCursor: 'select',
+        toggle: false,
+        triggerEl: document.activeElement,
+      })
+      return
+    }
+    const target = event.target
+    const isEditable = target instanceof Element && (
+      (target instanceof HTMLElement && target.isContentEditable)
+      || target.closest('input, textarea, select, [contenteditable="true"], [contenteditable=""]') !== null
+    )
+    if (event.key === '/' && !event.metaKey && !event.ctrlKey && !event.altKey && !isEditable) {
+      event.preventDefault()
+      recordSearchOpen({
+        focusInput: true,
+        focusCursor: 'select',
+        toggle: false,
+        triggerEl: document.activeElement,
+      })
+    }
+  })
+
+  window.addEventListener('commission:open-search-panel', (event) => {
+    if (isSearchHydrated())
+      return
+    const detail = event && 'detail' in event && event.detail && typeof event.detail === 'object'
+      ? event.detail
+      : {}
+    event.preventDefault()
+    recordSearchOpen({
+      ...detail,
+      triggerEl: detail.triggerEl instanceof HTMLElement
+        ? detail.triggerEl
+        : document.activeElement,
+    })
+  })
+})()
+</script>
+
+  {/* Bare corner typography (mobile) / quiet right margin (desktop) */}
+  <CornerTriggers
     locale={resolvedLocale}
-    commissionData={payload.commissionData}
-    activeCharacters={payload.activeCharacterNames}
-    updateSummary={homeUpdateSummary}
+    viewMode={resolvedViewMode}
+    localeOptions={localeOptions}
+    localeSwitcherLabel={messages.localeSwitcherLabel}
+    controls={messages.controls}
+    knownSectionIds={knownSectionIds}
   />
-  <div class="relative mx-auto flex justify-center">
-    <div class="w-full max-w-2xl">
-      <CommissionSearchIsland
-        locale={resolvedLocale}
-        viewMode={resolvedViewMode}
-        featuredKeywords={featuredSearchKeywords}
-        suggestionAliasGroups={suggestionAliasGroups}
-        keywordBrowseCharactersLabel={messages.controls.browseCharacters}
-        keywordBrowseSections={keywordBrowseSections}
-        keywordBrowseArtists={keywordBrowseArtists}
-      />
-      <MobileViewModeTabs
-        locale={resolvedLocale}
-        viewMode={resolvedViewMode}
-        byCharacterLabel={messages.controls.byCharacter}
-        byDateLabel={messages.controls.byDate}
-        knownSectionIds={knownSectionIds}
-      />
-      <AgeGateScript locale={resolvedLocale} />
-      {/* Stream desktop sidebars ahead of the listing (~4 KB brotli) so left/right rails paint
-          atomically on Frame 0 with the center column instead of popping in after 400 KB of HTML. */}
-      <DesktopSidebarNav
-        locale={resolvedLocale}
-        viewMode={resolvedViewMode}
-        localeOptions={localeOptions}
-        localeSwitcherLabel={messages.localeSwitcherLabel}
-        controls={messages.controls}
-        activeNavItems={activeCharacterNavItems}
-        archivedNavItems={archivedCharacterNavItems}
-        monthNavItems={payload.monthNavItems}
-        emptySectionIds={emptySectionIds}
-      />
-      {/* Exclude both the listing and sibling Footer from scroll anchoring: disabling it only on the listing
-          lets Chrome anchor to Footer when archived expands or search clears, jumping the viewport to the bottom. */}
-      <div data-home-scroll-restore-shell="true" class="[overflow-anchor:none]">
-        <div
-          id="--------Commissions--------"
-          data-search-index-version={searchIndexVersion}
-          data-catalog-version={catalogArtifact.catalogVersion}
-          data-catalog-schema-version={String(catalogArtifact.schemaVersion)}
-          data-initial-locale={resolvedLocale}
-          data-initial-view-mode={resolvedViewMode}
-          data-title-character={characterTitle}
-          data-title-timeline={timelineTitle}
-        >
-          <Fragment set:html={commissionListHtml} />
-        </div>
-        <Footer locale={resolvedLocale} />
-        <script is:inline define:vars={{ isCharacterView: resolvedViewMode === 'character' }}>
+
+  {/* Stream desktop book spine ahead of the listing for atomic Frame-0 paint. */}
+  <DesktopSidebarNav
+    locale={resolvedLocale}
+    viewMode={resolvedViewMode}
+    totalWorks={catalogArtifact.catalog.projection.totalPublicCommissions}
+    controls={messages.controls}
+    knownSectionIds={knownSectionIds}
+  />
+
+  <main class="gallery-canvas" id="top">
+    <CommissionDescription
+      locale={resolvedLocale}
+      commissionData={payload.commissionData}
+      activeCharacters={payload.activeCharacterNames}
+      updateSummary={homeUpdateSummary}
+    />
+
+    <div
+      id="opening-plate"
+      data-opening-lead-public-id={openingLeadPublicId}
+    >
+      <Fragment set:html={openingPlateHtml} />
+    </div>
+
+    <ExhibitionDirectory
+      locale={resolvedLocale}
+      viewMode={resolvedViewMode}
+      localeOptions={localeOptions}
+      localeSwitcherLabel={messages.localeSwitcherLabel}
+      controls={messages.controls}
+      activeCharacters={directoryActiveCharacters}
+      archivedCharacters={directoryArchivedCharacters}
+      archivedCharacterCount={catalogArtifact.catalog.projection.archivedCharacterCount}
+      timelineYears={directoryTimelineYears}
+      knownSectionIds={knownSectionIds}
+    />
+
+    <CommissionSearchIsland
+      locale={resolvedLocale}
+      viewMode={resolvedViewMode}
+      featuredKeywords={featuredSearchKeywords}
+      suggestionAliasGroups={suggestionAliasGroups}
+      keywordBrowseCharactersLabel={messages.controls.browseCharacters}
+      keywordBrowseSections={keywordBrowseSections}
+      keywordBrowseArtists={keywordBrowseArtists}
+      characterIndexItems={characterIndexItems}
+      artistIndexItems={artistIndexItems}
+    />
+
+    {/* Exclude listing from scroll anchoring so archived expand or search clear never jumps the viewport. */}
+    <div data-home-scroll-restore-shell="true" class="[overflow-anchor:none]">
+      <div
+        id="--------Commissions--------"
+        data-search-index-version={searchIndexVersion}
+        data-catalog-version={catalogArtifact.catalogVersion}
+        data-catalog-schema-version={String(catalogArtifact.schemaVersion)}
+        data-initial-locale={resolvedLocale}
+        data-initial-view-mode={resolvedViewMode}
+        data-opening-lead-public-id={openingLeadPublicId}
+        data-title-character={characterTitle}
+        data-title-timeline={timelineTitle}
+      >
+        <Fragment set:html={commissionListHtml} />
+      </div>
+      <script is:inline define:vars={{ isCharacterView: resolvedViewMode === 'character' }}>
 (() => {
   const root = document.getElementById('--------Commissions--------')
   if (!root)
     return
+  const canvas = document.getElementById('top') ?? document
 
-  // Synchronously promote reader-mode-safe deferred image keys and external links for
-  // already-confirmed visitors (and Lighthouse) before first paint with zero React hydration.
+  // Synchronously promote reader-mode-safe deferred image keys and external links across both
+  // `#opening-plate` and `#--------Commissions--------` for already-confirmed visitors before first paint.
   if (document.documentElement.dataset.ageConfirmed === 'true') {
     const decodeKey = (encoded) => {
       if (!encoded)
@@ -486,7 +749,7 @@ catch {
       }
       return decodeKey(encoded)
     }
-    for (const img of root.querySelectorAll('[data-commission-image="true"] img[data-img-k]')) {
+    for (const img of canvas.querySelectorAll('[data-commission-image="true"] img[data-img-k]')) {
       const src = decodeKey(img.dataset.imgK)
       if (!src)
         continue
@@ -499,7 +762,7 @@ catch {
       if (img.getAttribute('fetchpriority') === 'high')
         img.parentElement?.setAttribute('data-loaded', '')
     }
-    for (const link of root.querySelectorAll('a[data-locked-href]')) {
+    for (const link of canvas.querySelectorAll('a[data-locked-href]')) {
       const href = link.dataset.lockedHref
       if (!href)
         continue
@@ -525,6 +788,10 @@ catch {
     if (!visible) {
       delete root.dataset.archivedPendingExpand
     }
+    const archivedDetails = panel.querySelector('[data-archived-details="true"]')
+    if (archivedDetails instanceof HTMLDetailsElement) {
+      archivedDetails.open = visible
+    }
     archivedContainer.classList.toggle('hidden', !visible)
     panel.querySelector('[data-archived-divider="true"]')?.classList.toggle('hidden', !visible)
     panel.querySelector('[data-archived-sections-placeholder="true"]')?.classList.toggle('hidden', visible)
@@ -545,9 +812,6 @@ catch {
       && snapshot.search === window.location.search,
     )
 
-  // Pre-paint archived reveal for character deep links, archived deep reloads, and Back/Forward
-  // history snapshots so scroll restoration and archived hashes land cleanly before React hydrates
-  // (and even when external scripts are blocked).
   if (isCharacterView) {
     let expandedPrePaint = false
 
@@ -586,33 +850,51 @@ catch {
       }
     }
 
-    // 3. Explicit #hash targeting an archived entry (direct ID, legacy date anchor, or legacy UUID)
-    if (window.location.hash) {
-      let initialHashId = ''
-      try {
-        initialHashId = decodeURIComponent(window.location.hash.slice(1))
+    // 3. Early pre-boot archived state recorded while HTML was still streaming.
+    const preBootArchivedState = window.__homePreBootQueue?.archivedState
+      ?? document.documentElement.dataset.archivedPendingState
+    if (preBootArchivedState === 'open' && !expandedPrePaint) {
+      expandedPrePaint = expandArchivedDom()
+    }
+    else if (preBootArchivedState === 'closed') {
+      setArchivedDomVisibility(false)
+    }
+  }
+
+  // Resolve explicit #hash targets across BOTH `#opening-plate` and `#--------Commissions--------`
+  // (covering direct IDs, legacy UUIDs with renamed-section fallback, and legacy date anchors).
+  if (window.location.hash) {
+    let initialHashId = ''
+    try {
+      initialHashId = decodeURIComponent(window.location.hash.slice(1))
+    }
+    catch {
+      initialHashId = ''
+    }
+    if (initialHashId) {
+      const directTarget = document.getElementById(initialHashId)
+      let legacyTarget = null
+      if (!directTarget) {
+        const match = /^(.+)-commission-([\da-f]{8}-[\da-f]{4}-[1-8][\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12})$/i.exec(initialHashId)
+        if (match) {
+          const publicId = match[2].toLowerCase()
+          const escapedKey = `${match[1]}::${publicId}`.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
+          const escapedId = publicId.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
+          legacyTarget = canvas.querySelector(`[data-commission-search-key="${escapedKey}"]`)
+            ?? canvas.querySelector(`[data-commission-search-key$="::${escapedId}"]`)
+            ?? canvas.querySelector(`[data-commission-public-id="${escapedId}"]`)
+        }
+        else if (/^.+-\d{4}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])$/.test(initialHashId)) {
+          const escapedDate = initialHashId.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
+          legacyTarget = canvas.querySelector(`[data-legacy-date-anchor="${escapedDate}"]`)
+        }
       }
-      catch {
-        initialHashId = ''
+      const resolvedTarget = directTarget ?? legacyTarget
+      if (isCharacterView && resolvedTarget?.closest('[data-archived-sections-container="true"]')) {
+        expandArchivedDom()
       }
-      if (initialHashId) {
-        const directTarget = document.getElementById(initialHashId)
-        let legacyTarget = null
-        if (!directTarget) {
-          const match = /^(.+)-commission-([\da-f]{8}-[\da-f]{4}-[1-8][\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12})$/i.exec(initialHashId)
-          if (match) {
-            const escapedKey = `${match[1]}::${match[2]}`.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
-            legacyTarget = root.querySelector(`[data-commission-search-key="${escapedKey}"]`)
-              ?? root.querySelector(`[data-commission-search-key$="::${match[2]}"]`)
-          }
-        }
-        const resolvedTarget = directTarget ?? legacyTarget
-        if (resolvedTarget?.closest('[data-archived-sections-container="true"]')) {
-          expandArchivedDom()
-        }
-        if (!directTarget && legacyTarget instanceof HTMLElement) {
-          legacyTarget.scrollIntoView()
-        }
+      if (!directTarget && legacyTarget instanceof HTMLElement) {
+        legacyTarget.scrollIntoView()
       }
     }
   }
@@ -625,8 +907,7 @@ catch {
     document.head?.querySelector('link[data-home-scroll-expect="true"]')?.remove()
   }
 
-  // Consume one-shot pre-hydration view-switch scroll intent synchronously before first paint
-  // ONLY when <head> validated it for a normal navigation (never overriding Reload / Back-Forward / #hash).
+  // Consume one-shot pre-hydration view-switch scroll intent synchronously before first paint.
   let handledViewSwitchIntent = false
   const scrollRestoreTimedOut = document.documentElement.dataset.homeScrollRestoreTimedOut === 'true'
   const shouldApplyViewSwitchIntent = document.documentElement.dataset.homeViewSwitchIntent === 'true'
@@ -649,10 +930,17 @@ catch {
           if (!Number.isFinite(targetY) || targetY < 0)
             targetY = 0
           if (parsedIntent.mode === 'list-entry') {
-            const searchEl = document.getElementById('commission-search')
-            const searchRect = searchEl?.getBoundingClientRect()
-            if (searchRect && (searchRect.height > 0 || searchRect.top !== 0 || searchRect.bottom !== 0)) {
-              targetY = Math.max(0, Math.round(window.scrollY + searchRect.top - 24))
+            const entryCandidates = [
+              document.getElementById('commission-search'),
+              document.getElementById('directory'),
+              root,
+            ]
+            for (const candidate of entryCandidates) {
+              const rect = candidate?.getBoundingClientRect()
+              if (rect && (rect.height > 0 || rect.top !== 0 || rect.bottom !== 0)) {
+                targetY = Math.max(0, Math.round(window.scrollY + rect.top - 24))
+                break
+              }
             }
           }
           if (parsedIntent.mode === 'list-entry' || targetY > 0) {
@@ -675,9 +963,7 @@ catch {
     }
   }
 
-  // Synchronously restore reload scroll position right after the SSR listing (and any
-  // pre-paint archived expansion) is in the DOM, then immediately reveal the shell so
-  // Frame 0 paints at the restored position with zero blank pause.
+  // Synchronously restore reload scroll position right after the SSR listing is in the DOM.
   if (
     !handledViewSwitchIntent
     && !scrollRestoreTimedOut
@@ -704,8 +990,8 @@ catch {
 
             if (typeof parsed.anchorPublicId === 'string' && parsed.anchorPublicId) {
               const escapedPublicId = parsed.anchorPublicId.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
-              const anchorEl = root.querySelector(`[data-commission-public-id="${escapedPublicId}"]`)
-                ?? root.querySelector(`[data-commission-search-key$="::${escapedPublicId}"]`)
+              const anchorEl = canvas.querySelector(`[data-commission-public-id="${escapedPublicId}"]`)
+                ?? canvas.querySelector(`[data-commission-search-key$="::${escapedPublicId}"]`)
               if (anchorEl instanceof HTMLElement && !anchorEl.closest('.hidden')) {
                 const anchorOffset = Number(parsed.anchorOffset)
                 const rect = anchorEl.getBoundingClientRect()
@@ -733,8 +1019,7 @@ catch {
     clearScrollRestoreExpectGuard()
   }
 
-  // Answer pre-hydration archived expand/collapse requests synchronously (e.g. from
-  // mountHomeScrollRestore or early nav clicks) until React takes over.
+  // Answer pre-hydration archived expand/collapse requests synchronously until React takes over.
   const onPreHydrationArchivedShow = () => {
     if (root.dataset.commissionListHydrated === 'true') {
       window.removeEventListener('home:archived-show-request', onPreHydrationArchivedShow)
@@ -775,6 +1060,9 @@ catch {
     if (recordedLabel && labelEl) {
       labelEl.textContent = recordedLabel
     }
+    else if (recordedLabel) {
+      button.textContent = recordedLabel
+    }
     button.querySelector('[data-commission-interest-icon="default"]')?.classList.add('hidden')
     button.querySelector('[data-commission-interest-icon="recorded"]')?.classList.remove('hidden')
   }
@@ -782,7 +1070,7 @@ catch {
   // Sync returning voters' recorded interest buttons before paint without waking React.
   try {
     if (window.localStorage.length > 0) {
-      for (const button of root.querySelectorAll('[data-commission-interest-key]')) {
+      for (const button of canvas.querySelectorAll('[data-commission-interest-key]')) {
         if (!(button instanceof HTMLButtonElement) || button.disabled)
           continue
         const publicId = button.dataset.commissionInterestKey?.trim()
@@ -796,8 +1084,18 @@ catch {
     // Ignore restricted or blocked localStorage access.
   }
 
-  // Capture pre-hydration interest votes and archived-expand clicks before React hydrates the list.
-  root.addEventListener('click', (event) => {
+  // Capture pre-hydration interest votes and non-summary archived-expand clicks across canvas.
+  canvas.addEventListener('click', (event) => {
+    if (
+      event.defaultPrevented
+      || event.button !== 0
+      || event.metaKey
+      || event.ctrlKey
+      || event.shiftKey
+      || event.altKey
+    ) {
+      return
+    }
     if (root.dataset.commissionListHydrated === 'true')
       return
     const target = event.target
@@ -806,6 +1104,14 @@ catch {
 
     const archivedButton = target.closest('[data-load-archived-characters="true"]')
     if (archivedButton instanceof HTMLElement) {
+      // Native `<details id="archived-sec"><summary>` toggle is tracked via the capture-phase
+      // `toggle` listener above using the actual post-toggle `details.open` state (never sticky).
+      if (archivedButton.tagName === 'SUMMARY' && archivedButton.closest('#archived-sec'))
+        return
+      const queue = window.__homePreBootQueue || (window.__homePreBootQueue = {})
+      queue.archivedState = 'open'
+      document.documentElement.dataset.archivedPendingState = 'open'
+      document.documentElement.dataset.archivedPendingIntent = 'open'
       if (expandArchivedDom()) {
         window.dispatchEvent(new CustomEvent('home:archived-state-change', {
           detail: { visibility: 'visible' },
@@ -842,15 +1148,13 @@ catch {
 
         markInterestButtonRecordedDom(interestButton)
 
-        // Persist and mark pending analytics ONLY for genuinely NEW votes; prior-session votes
-        // already in localStorage stay silently recorded with zero duplicate analytics.
         if (!alreadyRecorded) {
           pendingSet.add(publicId)
           try {
             window.localStorage.setItem(storageKey, '1')
           }
           catch {
-            // Best-effort persistence when storage is blocked; memory set & data-pending-interest preserve the vote.
+            // Best-effort persistence when storage is blocked.
           }
           interestButton.dataset.pendingInterest = 'true'
         }
@@ -859,22 +1163,11 @@ catch {
   })
 })()
 </script>
-        <span id="home-scroll-restore-ready" hidden></span>
-        <HomeClientScript />
-      </div>
-      {/* Keep the closed mobile floating drawer after the listing so #--------Commissions--------
-          and the first commission cards stay as early as possible in the mobile HTML stream. */}
-      <MobileHamburgerMenu
-        activeNavItems={activeCharacterNavItems}
-        archivedNavItems={archivedCharacterNavItems}
-        monthNavItems={payload.monthNavItems}
-        controls={messages.controls}
-        locale={resolvedLocale}
-        viewMode={resolvedViewMode}
-        localeOptions={localeOptions}
-        localeSwitcherLabel={messages.localeSwitcherLabel}
-        emptySectionIds={emptySectionIds}
-      />
+      <span id="home-scroll-restore-ready" hidden></span>
+      <HomeClientScript />
     </div>
-  </div>
+  </main>
+
+  <Footer locale={resolvedLocale} />
+  <AgeGateScript locale={resolvedLocale} />
 </BaseLayout>

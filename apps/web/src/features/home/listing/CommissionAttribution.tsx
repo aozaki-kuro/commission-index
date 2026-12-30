@@ -1,98 +1,99 @@
+import type { WebLocale } from '@config/locales'
 import type { HomeLocaleMessages } from '@features/home/i18n/homeLocale'
-import type { CommissionDisplayLinks, CommissionPresentation } from './listingContracts'
-import { COMMISSION_LINK_TEXT_CLASS } from '@features/home/commission/linkDisplay'
+import type { CommissionDisplayLinks, CommissionPresentation, ListingViewMode } from './listingContracts'
+import { COMMISSION_LINK_TEXT_CLASS, formatExternalLinkLabel } from '@features/home/commission/linkDisplay'
 import { memo } from 'react'
 import { InterestButton } from './InterestButton'
+import { buildCharacterSectionLinkHref } from './listingContracts'
 
 export interface CommissionAttributionProps {
   readonly publicId: string
+  readonly locale?: WebLocale
+  readonly viewMode?: ListingViewMode
+  readonly characterName?: string
+  readonly characterSectionId?: string
+  readonly showCharacterLink?: boolean
+  readonly description?: string
   readonly partNumber: number | null
   readonly links: CommissionDisplayLinks
   readonly presentation: CommissionPresentation
   readonly listingMessages: HomeLocaleMessages['listing']
   readonly ageConfirmed?: boolean
-  readonly className?: string
 }
-
-const BASE_ROOT_CLASS
-  = 'flex w-full flex-wrap items-center gap-y-2 font-mono text-caption text-gray-800 md:text-sm dark:text-gray-300'
 
 function CommissionAttributionBase({
   publicId,
+  locale = 'en',
+  viewMode = 'character',
+  characterName,
+  characterSectionId,
+  showCharacterLink = false,
+  description,
   partNumber,
   links,
   presentation,
   listingMessages,
   ageConfirmed = true,
-  className = 'mt-6 mb-2 md:mt-8 md:mb-4',
 }: CommissionAttributionProps) {
-  const rootClass = className
-    ? `${BASE_ROOT_CLASS} ${className}`
-    : BASE_ROOT_CLASS
+  const trimmedDescription = description?.trim() ?? ''
+  const characterHref = characterSectionId
+    ? buildCharacterSectionLinkHref(locale, viewMode, characterSectionId)
+    : ''
 
   return (
-    <div className={rootClass}>
-      <div className="flex flex-wrap items-center">
+    <figcaption className="wall-label">
+      <div className="label-left">
+        {showCharacterLink && characterName && characterHref
+          ? (
+              <a className="label-char" href={characterHref}>
+                {characterName}
+              </a>
+            )
+          : null}
+
+        <span className="label-artist">
+          {presentation.creatorLabel}
+        </span>
+
+        {trimmedDescription
+          ? (
+              <span className="label-work">
+                {trimmedDescription}
+              </span>
+            )
+          : null}
+
+        {presentation.partLabel
+          ? (
+              <span
+                className="label-work num"
+                data-commission-part-label=""
+                data-commission-part-number={partNumber ?? undefined}
+              >
+                {presentation.partLabel}
+              </span>
+            )
+          : null}
+      </div>
+
+      <div className="label-right">
         {presentation.formattedDate
           ? (
               <a
                 href={presentation.entryHash}
-                className="mr-6 no-underline select-none md:mr-10"
+                className="label-date num"
               >
                 <time dateTime={presentation.isoDate}>{presentation.formattedDate}</time>
               </a>
             )
           : null}
 
-        <span>
-          {presentation.creatorLabel}
-        </span>
-
-        {presentation.partLabel
-          ? (
-              <>
-                <span className="mx-2 select-none md:mx-4">|</span>
-                <span
-                  data-commission-part-label=""
-                  data-commission-part-number={partNumber ?? undefined}
-                >
-                  {presentation.partLabel}
-                </span>
-              </>
-            )
-          : null}
-
-        {presentation.quotedDescription
-          ? (
-              <>
-                <span className="mx-2 select-none md:mx-4">|</span>
-                <span>{presentation.quotedDescription}</span>
-              </>
-            )
-          : null}
-      </div>
-
-      <div className="ml-auto flex grow justify-end gap-2 md:gap-3">
-        {links.mainLinks.map(link => (
-          <a
-            key={`${link.type}:${link.url}`}
-            href={ageConfirmed ? link.url : undefined}
-            data-locked-href={link.url}
-            aria-disabled={ageConfirmed ? undefined : 'true'}
-            tabIndex={ageConfirmed
-              ? undefined
-              : -1}
-            className={COMMISSION_LINK_TEXT_CLASS}
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            {link.type}
-          </a>
-        ))}
         {links.designLink
           ? (
               <a
-                href={ageConfirmed ? links.designLink : undefined}
+                href={ageConfirmed
+                  ? links.designLink
+                  : undefined}
                 data-locked-href={links.designLink}
                 aria-disabled={ageConfirmed ? undefined : 'true'}
                 tabIndex={ageConfirmed
@@ -102,10 +103,30 @@ function CommissionAttributionBase({
                 target="_blank"
                 rel="noopener noreferrer"
               >
-                {listingMessages.designLink}
+                {formatExternalLinkLabel(listingMessages.designLink)}
               </a>
             )
           : null}
+
+        {links.mainLinks.map(link => (
+          <a
+            key={`${link.type}:${link.url}`}
+            href={ageConfirmed
+              ? link.url
+              : undefined}
+            data-locked-href={link.url}
+            aria-disabled={ageConfirmed ? undefined : 'true'}
+            tabIndex={ageConfirmed
+              ? undefined
+              : -1}
+            className={COMMISSION_LINK_TEXT_CLASS}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            {formatExternalLinkLabel(link.type)}
+          </a>
+        ))}
+
         {!links.hasPublishedLinks
           ? (
               <InterestButton
@@ -118,7 +139,7 @@ function CommissionAttributionBase({
             )
           : null}
       </div>
-    </div>
+    </figcaption>
   )
 }
 

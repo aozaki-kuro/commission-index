@@ -1,0 +1,93 @@
+---
+import type { CommissionViewMode } from '@features/home/commission/viewModeState'
+import type { HomeLocaleMessages, HomeLocaleOption } from '@features/home/i18n/homeLocale'
+import { normalizeWebLocale } from '@config/locales'
+
+interface CornerTriggersProps {
+  locale: string
+  viewMode?: CommissionViewMode
+  localeOptions: HomeLocaleOption[]
+  localeSwitcherLabel: string
+  controls: HomeLocaleMessages['controls']
+  knownSectionIds?: string[]
+}
+
+const {
+  locale,
+  localeOptions,
+  localeSwitcherLabel,
+  controls,
+} = Astro.props as CornerTriggersProps
+
+const normalizedLocale = normalizeWebLocale(locale)
+
+function resolveShortLabel(option: HomeLocaleOption): string {
+  if (option.shortLabel)
+    return option.shortLabel
+  if (option.locale === 'zh-tw')
+    return '繁'
+  if (option.locale === 'ja')
+    return '日'
+  return 'EN'
+}
+---
+
+<div class="corner-left" id="corner-left">
+  <button
+    type="button"
+    class="bare-trigger"
+    id="open-index-btn"
+    data-open-index="true"
+    data-mobile-keyword-trigger="true"
+    data-i18n-control="index"
+  >
+    {controls.index}
+  </button>
+</div>
+<div class="corner-right" id="corner-right">
+  <button
+    type="button"
+    class="bare-trigger"
+    id="corner-find"
+    data-open-find="true"
+    data-mobile-keyword-trigger="true"
+    data-i18n-control="find"
+  >
+    {controls.find}
+  </button>
+  <nav
+    class="desktop-corner-lang"
+    aria-label={localeSwitcherLabel}
+    data-i18n-aria-locale-switcher="true"
+  >
+    {localeOptions.map((option, index) => {
+      const isCurrent = option.locale === normalizedLocale
+      return (
+        <>
+          {index > 0 && <span aria-hidden="true">/</span>}
+          <a
+            href={option.href}
+            class="bare-trigger"
+            data-locale={option.locale}
+            aria-current={isCurrent ? 'page' : undefined}
+            style={isCurrent
+              ? 'color: var(--ink); font-weight: 500;'
+              : 'color: var(--mist); font-weight: 400;'}
+          >
+            {resolveShortLabel(option)}
+          </a>
+        </>
+      )
+    })}
+  </nav>
+  <button
+    type="button"
+    class="bare-trigger"
+    id="theme-corner-btn"
+    data-theme-toggle="true"
+    aria-label={controls.toggleTheme}
+    data-i18n-aria-control="toggleTheme"
+  >
+    ◐
+  </button>
+</div>

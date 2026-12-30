@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import {
+  ARCHIVED_CHARACTERS_COLLAPSED_EVENT,
   ARCHIVED_CHARACTERS_SHOW_REQUEST_EVENT,
 } from '@features/home/commission/archivedCharactersState'
 import { homeUiStore, setSearchProjection } from '@features/home/store/homeUiStoreCore'
@@ -356,5 +357,66 @@ describe('homeHashTarget', () => {
 
     expect(cancelSpy).toHaveBeenCalledWith(42)
     expect(scrollToHashWithoutWrite).not.toHaveBeenCalled()
+  })
+
+  it('clears an archived hash when the user manually collapses archived so it never bounces back open', () => {
+    document.body.innerHTML = `
+      <div id="--------Commissions--------" data-commission-list-hydrated="true">
+        <div data-commission-view-panel="character" data-archived-visibility="visible" data-commission-view-active="true">
+          <details class="archived-sec" id="archived-sec" open>
+            <summary>Archived</summary>
+            <div data-archived-sections-container="true">
+              <section id="orion"><article id="orion-1234567"></article></section>
+            </div>
+          </details>
+        </div>
+      </div>
+    `
+    history.replaceState(null, '', '/#orion')
+    homeUiStore.setArchivedVisible(true)
+
+    const showSpy = vi.fn()
+    window.addEventListener(ARCHIVED_CHARACTERS_SHOW_REQUEST_EVENT, showSpy)
+    const scrollToHashWithoutWrite = vi.fn(() => true)
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      cb(0)
+      return 1
+    })
+
+    const cleanup = mountHomeHashTarget({
+      deps: { scrollToHashWithoutWrite },
+    })
+    showSpy.mockClear()
+
+    // User manually collapses archived `<details>` -> clears `#orion` via replaceState and never re-expands.
+    document.querySelector<HTMLElement>('[data-commission-view-panel="character"]')!.dataset.archivedVisibility = 'hidden'
+    document.querySelector('[data-archived-sections-container]')!.classList.add('hidden')
+    homeUiStore.setArchivedVisible(false)
+    window.dispatchEvent(new Event(ARCHIVED_CHARACTERS_COLLAPSED_EVENT))
+    window.dispatchEvent(new CustomEvent('home:commission-list-committed'))
+
+    expect(window.location.hash).toBe('')
+    expect(homeUiStore.getSnapshot().archivedVisible).toBe(false)
+    expect(showSpy).not.toHaveBeenCalled()
+
+    // Explicitly navigating back to the SAME archived hash (`#orion`) later clears `dismissedArchivedHash`
+    // and re-expands + scrolls cleanly.
+    scrollToHashWithoutWrite.mockClear()
+    history.replaceState(null, '', '/#orion')
+    window.dispatchEvent(new Event('hashchange'))
+
+    expect(showSpy).toHaveBeenCalledOnce()
+    expect(homeUiStore.getSnapshot().archivedVisible).toBe(true)
+    expect(getHashAnchorLifecycle()).toMatchObject({ hash: '#orion', state: 'pending', filteredOut: false })
+
+    document.querySelector<HTMLElement>('[data-commission-view-panel="character"]')!.dataset.archivedVisibility = 'visible'
+    document.querySelector('[data-archived-sections-container]')!.classList.remove('hidden')
+    window.dispatchEvent(new CustomEvent('home:commission-list-committed'))
+
+    expect(scrollToHashWithoutWrite).toHaveBeenCalledWith('#orion', document)
+    expect(getHashAnchorLifecycle()).toMatchObject({ hash: '#orion', state: 'resolved', filteredOut: false })
+
+    window.removeEventListener(ARCHIVED_CHARACTERS_SHOW_REQUEST_EVENT, showSpy)
+    cleanup()
   })
 })

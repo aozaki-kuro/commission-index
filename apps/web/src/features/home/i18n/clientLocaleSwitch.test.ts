@@ -31,6 +31,9 @@ function mountSampleHomeDom() {
     <p data-i18n="footer.rightsLine" data-i18n-index="0">Rights</p>
     <p data-i18n="footer.obscuredNames">Obscured</p>
     <p data-i18n="footer.noIndexing">No index</p>
+    <div data-age-gate-bar-anchor="true" data-age-gate-locked-alt="Age-restricted preview">
+      <div data-age-gate-bar="true" role="region" aria-label="Age confirmation"></div>
+    </div>
     <div id="--------Commissions--------" data-title-character="Commission Index" data-title-timeline="Timeline | Commission Index">
       <img alt="Alice, Anon, 2025/01/02, Part 2" />
     </div>
@@ -98,6 +101,12 @@ describe('in-place locale switching', () => {
     )
     expect(document.getElementById('--------Commissions--------')?.dataset.titleTimeline).toBe(
       getHomePageTitle(ja, 'timeline'),
+    )
+    expect(document.querySelector('[data-age-gate-bar="true"][role="region"]')?.getAttribute('aria-label')).toBe(
+      ja.warning.barAriaLabel,
+    )
+    expect(document.querySelector('[data-age-gate-bar-anchor="true"]')?.getAttribute('data-age-gate-locked-alt')).toBe(
+      ja.warning.lockedPreviewAlt,
     )
 
     // Timeline route updates canonical, og:url, and timeline page title.

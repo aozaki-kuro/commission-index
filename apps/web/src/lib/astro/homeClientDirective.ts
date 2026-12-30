@@ -1,163 +1,22 @@
 import type { ClientDirective } from 'astro'
 
-export type HomeClientDirectiveTarget
-  = | 'desktop-sidebar'
-    | 'mobile-menu'
-    | 'mobile-tabs'
-    | 'search'
+export type HomeClientDirectiveTarget = 'search'
 
-type IdleWindow = Window & {
-  requestIdleCallback?: (callback: () => void, options?: { timeout?: number }) => number
-  cancelIdleCallback?: (handle: number) => void
-}
-
-const DESKTOP_MEDIA_QUERY = '(min-width: 64rem)'
-const MOBILE_MEDIA_QUERY = '(max-width: 63.999rem)'
-const LCP_READY_TIMEOUT_MS = 4500
-const IDLE_SLICE_TIMEOUT_MS = 1200
-const IDLE_FALLBACK_DELAY_MS = 80
-const SCROLL_IDLE_DEBOUNCE_MS = 140
 const OPEN_SEARCH_PANEL_EVENT = 'commission:open-search-panel'
-const ARCHIVED_STATE_CHANGE_EVENT = 'home:archived-state-change'
-const VIEW_MODE_CHANGE_EVENT = 'commission-view-mode-change'
 const LOCALE_SWITCHED_EVENT = 'home:locale-switched'
-const SEARCH_ACTIVE_CHANGE_EVENT = 'home:search-active-change'
-
-let firstScreenReadyPromise: Promise<void> | null = null
-const idleQueue: Array<() => void> = []
-let idleDrainScheduled = false
-
-function scheduleIdleSlice(callback: () => void): void {
-  const win = window as IdleWindow
-  if (typeof win.requestIdleCallback === 'function') {
-    win.requestIdleCallback(callback, { timeout: IDLE_SLICE_TIMEOUT_MS })
-    return
-  }
-  window.setTimeout(callback, IDLE_FALLBACK_DELAY_MS)
-}
-
-function drainIdleQueue(): void {
-  idleDrainScheduled = false
-  const next = idleQueue.shift()
-  if (next) {
-    next()
-  }
-  if (idleQueue.length > 0 && !idleDrainScheduled) {
-    idleDrainScheduled = true
-    scheduleIdleSlice(drainIdleQueue)
-  }
-}
-
-function enqueueStaggeredIdle(task: () => void): void {
-  idleQueue.push(task)
-  if (!idleDrainScheduled) {
-    idleDrainScheduled = true
-    scheduleIdleSlice(drainIdleQueue)
-  }
-}
-
-/**
- * Resolves once the first screen's LCP priority image has finished loading (or `window.load` /
- * safety timeout fires) and one animation frame has painted, so React/Base UI island chunks never
- * contend with initial HTML streaming, fonts, or the hero artwork.
- */
-function waitForFirstScreenReady(): Promise<void> {
-  if (firstScreenReadyPromise)
-    return firstScreenReadyPromise
-
-  firstScreenReadyPromise = new Promise<void>((resolve) => {
-    let settled = false
-    let safetyTimer: number | null = null
-    let watchedImg: HTMLImageElement | null = null
-
-    function finish() {
-      if (settled)
-        return
-      settled = true
-      if (safetyTimer !== null) {
-        window.clearTimeout(safetyTimer)
-        safetyTimer = null
-      }
-      window.removeEventListener('load', finish)
-      watchedImg?.removeEventListener('load', onImgLoaded)
-      watchedImg?.removeEventListener('error', finish)
-      // Let the browser commit the painted LCP frame before starting idle hydration slices.
-      if (typeof window.requestAnimationFrame === 'function') {
-        window.requestAnimationFrame(() => resolve())
-      }
-      else {
-        resolve()
-      }
-    }
-
-    function onImgLoaded() {
-      if (settled)
-        return
-      if (watchedImg && typeof watchedImg.decode === 'function') {
-        void watchedImg.decode().then(finish, finish)
-        return
-      }
-      finish()
-    }
-
-    const bindPriorityImage = () => {
-      if (settled)
-        return
-      const priorityImg = document.querySelector<HTMLImageElement>('img[fetchpriority="high"]')
-      const hasPromotedSrc = Boolean(priorityImg && (priorityImg.currentSrc || priorityImg.getAttribute('src')))
-      if (!priorityImg || !hasPromotedSrc) {
-        if (document.readyState === 'complete') {
-          finish()
-        }
-        return
-      }
-      watchedImg = priorityImg
-      // Once bound to the priority image, let decode() (bounded by safetyTimer) gate completion
-      // so window.load cannot fire hydration ahead of async bitmap decoding.
-      window.removeEventListener('load', finish)
-      if (priorityImg.complete) {
-        onImgLoaded()
-        return
-      }
-      priorityImg.addEventListener('load', onImgLoaded, { once: true })
-      priorityImg.addEventListener('error', finish, { once: true })
-    }
-
-    safetyTimer = window.setTimeout(finish, LCP_READY_TIMEOUT_MS)
-    window.addEventListener('load', finish, { once: true })
-
-    if (document.readyState === 'loading') {
-      document.addEventListener('DOMContentLoaded', bindPriorityImage, { once: true })
-    }
-    else {
-      bindPriorityImage()
-    }
-  })
-
-  return firstScreenReadyPromise
-}
-
-function addMediaChangeListener(mql: MediaQueryList, listener: () => void): () => void {
-  if (typeof mql.addEventListener === 'function') {
-    mql.addEventListener('change', listener)
-    return () => mql.removeEventListener('change', listener)
-  }
-  const legacyAdd = Reflect.get(mql, 'addListener')
-  const legacyRemove = Reflect.get(mql, 'removeListener')
-  if (typeof legacyAdd === 'function') {
-    legacyAdd.call(mql, listener)
-  }
-  return () => {
-    if (typeof legacyRemove === 'function') {
-      legacyRemove.call(mql, listener)
-    }
-  }
-}
+const SEARCH_TRIGGER_SELECTOR = '[data-open-find="true"], [data-open-index="true"], [data-mobile-keyword-trigger="true"]'
 
 function hasInitialSearchIntent(): boolean {
+  const preBoot = (window as Window & {
+    __homePreBootQueue?: { searchOpen?: unknown }
+  }).__homePreBootQueue
+  if (preBoot?.searchOpen)
+    return true
+
   const htmlDataset = document.documentElement.dataset
   if (htmlDataset.searchPendingKeyword || htmlDataset.searchPendingOpen)
     return true
+
   const rawSearch = window.location.search
   if (!rawSearch || !rawSearch.includes('q='))
     return false
@@ -169,14 +28,6 @@ function hasInitialSearchIntent(): boolean {
   }
 }
 
-function hasPendingMobileMenuIntent(): boolean {
-  const inlineToggle = document.querySelector<HTMLElement>('[data-mobile-hamburger-inline-toggle="true"]')
-  if (inlineToggle?.dataset.pendingOpen === 'true')
-    return true
-  const root = document.querySelector<HTMLElement>('[data-mobile-hamburger="true"]')
-  return Boolean(root?.dataset.pendingOpenSource)
-}
-
 function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof Element))
     return false
@@ -186,24 +37,12 @@ function isEditableTarget(target: EventTarget | null): boolean {
   )
 }
 
-function bindMediaGate(query: string, onActive: () => void): void {
-  const mql = window.matchMedia(query)
-  if (mql.matches) {
-    onActive()
-    return
-  }
-  const detach = addMediaChangeListener(mql, () => {
-    if (!mql.matches)
-      return
-    detach()
-    onActive()
-  })
-}
-
-const homeClientDirective: ClientDirective = (load, options, el) => {
-  const target = (typeof options.value === 'string'
-    ? options.value
-    : '') as HomeClientDirectiveTarget
+/**
+ * Custom Astro client directive (`client:home="search"`) that keeps frame-0 React hydration at
+ * strictly zero on `scrollY === 0` and wakes `SearchSpotlightIsland` only on explicit user intent
+ * (`Find`, `Index`, desktop spine count, `Cmd/Ctrl+K`, `/`, `?q=`, or locale switch).
+ */
+const homeClientDirective: ClientDirective = (load, _options, el) => {
   let hydrated = false
   let loadPromise: ReturnType<typeof load> | null = null
   const cleanups: Array<() => void> = []
@@ -235,226 +74,55 @@ const homeClientDirective: ClientDirective = (load, options, el) => {
     cleanups.push(() => eventTarget.removeEventListener(type, listener, listenerOptions))
   }
 
-  const scheduleAfterFirstScreen = (shouldHydrate?: () => boolean) => {
-    void waitForFirstScreenReady().then(() => {
-      if (hydrated)
-        return
-      enqueueStaggeredIdle(() => {
-        if (hydrated)
-          return
-        if (shouldHydrate && !shouldHydrate())
-          return
-        hydrateOnce()
-      })
-    })
-  }
-
-  const bindUserScrollWake = () => {
-    let scrollIdleTimer: number | null = null
-    let waitingForIdleCommit = false
-    let lastScrollAt = 0
-
-    const clearScrollIdleTimer = () => {
-      if (scrollIdleTimer !== null) {
-        window.clearTimeout(scrollIdleTimer)
-        scrollIdleTimer = null
-      }
-    }
-
-    const scheduleScrollIdleCommit = (delayMs: number = SCROLL_IDLE_DEBOUNCE_MS) => {
-      if (hydrated || waitingForIdleCommit)
-        return
-      clearScrollIdleTimer()
-      scrollIdleTimer = window.setTimeout(commitScrollHydration, Math.max(0, delayMs))
-    }
-
-    function commitScrollHydration() {
-      if (hydrated || waitingForIdleCommit)
-        return
-      if (lastScrollAt > 0) {
-        const elapsed = Date.now() - lastScrollAt
-        if (elapsed < SCROLL_IDLE_DEBOUNCE_MS) {
-          scheduleScrollIdleCommit(SCROLL_IDLE_DEBOUNCE_MS - elapsed)
-          return
-        }
-      }
-      waitingForIdleCommit = true
-      clearScrollIdleTimer()
-      // Keep scroll/scrollend listeners attached until hydrateOnce() drains cleanups so resumed
-      // scrolling during the LCP/idle wait updates lastScrollAt and defers hydration cleanly.
-      void waitForFirstScreenReady().then(() => {
-        if (hydrated)
-          return
-        enqueueStaggeredIdle(() => {
-          if (hydrated)
-            return
-          if (lastScrollAt > 0) {
-            const quietMs = Date.now() - lastScrollAt
-            if (quietMs < SCROLL_IDLE_DEBOUNCE_MS) {
-              waitingForIdleCommit = false
-              scheduleScrollIdleCommit(SCROLL_IDLE_DEBOUNCE_MS - quietMs)
-              return
-            }
-          }
-          hydrateOnce()
-        })
-      })
-    }
-
-    function onScroll() {
-      // Ignore programmatic scrollTo() fired by inline pre-paint scripts while HTML is still parsing;
-      // the post-DOMContentLoaded scrollY check below hydrates deep-scroll restores after LCP paints.
-      if (document.readyState === 'loading' || hydrated)
-        return
-      lastScrollAt = Date.now()
-      // Prefetch module bytes immediately during scroll with zero DOM work, then defer hydrateRoot
-      // until scroll goes idle so active wheel/touch scrolling stays jank-free.
-      void preloadOnce()
-      scheduleScrollIdleCommit()
-    }
-
-    function onScrollEnd() {
-      if (document.readyState === 'loading' || hydrated)
-        return
-      lastScrollAt = Date.now()
-      // Chromium fires `scrollend` between discrete programmatic `window.scrollBy` steps, so reset
-      // the quiet timer instead of committing hydration mid-scroll.
-      scheduleScrollIdleCommit()
-    }
-
-    addListener(window, 'scroll', onScroll, { passive: true })
-    addListener(window, 'scrollend', onScrollEnd, { passive: true })
-    cleanups.push(clearScrollIdleTimer)
-
-    const checkDeepScroll = () => {
-      if (hydrated || waitingForIdleCommit)
-        return
-      if (window.scrollY > 0) {
-        commitScrollHydration()
-      }
-    }
-    if (document.readyState === 'loading') {
-      addListener(document, 'DOMContentLoaded', checkDeepScroll, { once: true })
-    }
-    else {
-      checkDeepScroll()
-    }
-  }
-
-  if (target === 'desktop-sidebar') {
-    bindMediaGate(DESKTOP_MEDIA_QUERY, () => {
-      addListener(el, 'pointerover', hydrateOnce, { capture: true, once: true })
-      addListener(el, 'pointerdown', hydrateOnce, { capture: true, once: true })
-      addListener(el, 'focusin', hydrateOnce, { capture: true, once: true })
-      addListener(el, 'click', hydrateOnce, { capture: true, once: true })
-      addListener(window, ARCHIVED_STATE_CHANGE_EVENT, hydrateOnce, { once: true })
-      addListener(window, VIEW_MODE_CHANGE_EVENT, hydrateOnce, { once: true })
-      addListener(window, LOCALE_SWITCHED_EVENT, hydrateOnce, { once: true })
-      addListener(window, SEARCH_ACTIVE_CHANGE_EVENT, hydrateOnce, { once: true })
-      addListener(window, 'popstate', hydrateOnce, { once: true })
-      bindUserScrollWake()
-    })
+  if (hasInitialSearchIntent()) {
+    hydrateOnce()
     return
   }
 
-  if (target === 'mobile-menu') {
-    bindMediaGate(MOBILE_MEDIA_QUERY, () => {
-      if (hasPendingMobileMenuIntent()) {
-        hydrateOnce()
-        return
-      }
-      const onMobileTrigger = (event: Event) => {
-        const eventTarget = event.target
-        if (
-          eventTarget instanceof Element
-          && eventTarget.closest('[data-mobile-hamburger], [data-mobile-hamburger-inline-toggle]')
-        ) {
-          hydrateOnce()
-        }
-      }
-      addListener(document, 'pointerdown', onMobileTrigger, true)
-      addListener(document, 'touchstart', onMobileTrigger, { capture: true, passive: true })
-      addListener(document, 'click', onMobileTrigger, true)
-      addListener(document, 'focusin', onMobileTrigger, true)
-      addListener(window, VIEW_MODE_CHANGE_EVENT, hydrateOnce, { once: true })
-      addListener(window, LOCALE_SWITCHED_EVENT, hydrateOnce, { once: true })
-      addListener(window, SEARCH_ACTIVE_CHANGE_EVENT, hydrateOnce, { once: true })
-      addListener(window, 'popstate', hydrateOnce, { once: true })
-      bindUserScrollWake()
-    })
-    return
-  }
-
-  if (target === 'mobile-tabs') {
-    bindMediaGate(MOBILE_MEDIA_QUERY, () => {
-      if (hasInitialSearchIntent()) {
-        hydrateOnce()
-        return
-      }
-      addListener(el, 'pointerdown', hydrateOnce, { capture: true, once: true })
-      addListener(el, 'touchstart', hydrateOnce, { capture: true, passive: true })
-      addListener(el, 'focusin', hydrateOnce, { capture: true, once: true })
-      addListener(el, 'click', hydrateOnce, { capture: true, once: true })
-      addListener(window, VIEW_MODE_CHANGE_EVENT, hydrateOnce, { once: true })
-      addListener(window, LOCALE_SWITCHED_EVENT, hydrateOnce, { once: true })
-      addListener(window, SEARCH_ACTIVE_CHANGE_EVENT, hydrateOnce, { once: true })
-      addListener(window, 'popstate', hydrateOnce, { once: true })
-    })
-    return
-  }
-
-  if (target === 'search') {
+  addListener(el, 'pointerover', hydrateOnce, { capture: true, once: true })
+  addListener(el, 'pointerdown', hydrateOnce, { capture: true, once: true })
+  addListener(el, 'touchstart', hydrateOnce, { capture: true, passive: true })
+  addListener(el, 'focusin', hydrateOnce, { capture: true, once: true })
+  addListener(el, 'click', hydrateOnce, { capture: true, once: true })
+  addListener(window, OPEN_SEARCH_PANEL_EVENT, hydrateOnce, { once: true })
+  addListener(window, LOCALE_SWITCHED_EVENT, hydrateOnce, { once: true })
+  addListener(window, 'popstate', () => {
     if (hasInitialSearchIntent()) {
+      hydrateOnce()
+    }
+  })
+
+  const onDocTrigger = (event: Event) => {
+    const eventTarget = event.target
+    if (eventTarget instanceof Element && eventTarget.closest(SEARCH_TRIGGER_SELECTOR)) {
+      hydrateOnce()
+    }
+  }
+  addListener(document, 'pointerdown', onDocTrigger, true)
+  addListener(document, 'touchstart', onDocTrigger, { capture: true, passive: true })
+  addListener(document, 'click', onDocTrigger, true)
+  addListener(document, 'keydown', (event) => {
+    const keyEvent = event as KeyboardEvent
+    if (keyEvent.isComposing || keyEvent.keyCode === 229)
+      return
+    const isModK = (keyEvent.metaKey || keyEvent.ctrlKey)
+      && !keyEvent.altKey
+      && !keyEvent.shiftKey
+      && keyEvent.key.toLowerCase() === 'k'
+    if (isModK) {
       hydrateOnce()
       return
     }
-    addListener(el, 'pointerover', hydrateOnce, { capture: true, once: true })
-    addListener(el, 'pointerdown', hydrateOnce, { capture: true, once: true })
-    addListener(el, 'touchstart', hydrateOnce, { capture: true, passive: true })
-    addListener(el, 'focusin', hydrateOnce, { capture: true, once: true })
-    addListener(el, 'click', hydrateOnce, { capture: true, once: true })
-    addListener(window, OPEN_SEARCH_PANEL_EVENT, hydrateOnce, { once: true })
-    addListener(window, LOCALE_SWITCHED_EVENT, hydrateOnce, { once: true })
-    addListener(window, 'popstate', () => {
-      if (hasInitialSearchIntent()) {
-        hydrateOnce()
-      }
-    })
-    const onDocTrigger = (event: Event) => {
-      const eventTarget = event.target
-      if (eventTarget instanceof Element && eventTarget.closest('[data-mobile-keyword-trigger="true"]')) {
-        hydrateOnce()
-      }
+    if (
+      keyEvent.key === '/'
+      && !keyEvent.metaKey
+      && !keyEvent.ctrlKey
+      && !keyEvent.altKey
+      && !isEditableTarget(keyEvent.target)
+    ) {
+      hydrateOnce()
     }
-    addListener(document, 'pointerdown', onDocTrigger, true)
-    addListener(document, 'touchstart', onDocTrigger, { capture: true, passive: true })
-    addListener(document, 'click', onDocTrigger, true)
-    addListener(document, 'keydown', (event) => {
-      const keyEvent = event as KeyboardEvent
-      if (keyEvent.isComposing || keyEvent.keyCode === 229)
-        return
-      const isModK = (keyEvent.metaKey || keyEvent.ctrlKey)
-        && !keyEvent.altKey
-        && !keyEvent.shiftKey
-        && keyEvent.key.toLowerCase() === 'k'
-      if (isModK) {
-        hydrateOnce()
-        return
-      }
-      if (
-        keyEvent.key === '/'
-        && !keyEvent.metaKey
-        && !keyEvent.ctrlKey
-        && !keyEvent.altKey
-        && !isEditableTarget(keyEvent.target)
-      ) {
-        hydrateOnce()
-      }
-    }, true)
-    return
-  }
-
-  scheduleAfterFirstScreen()
+  }, true)
 }
 
 export default homeClientDirective

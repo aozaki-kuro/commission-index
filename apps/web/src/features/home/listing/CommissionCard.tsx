@@ -1,5 +1,7 @@
+import type { WebLocale } from '@config/locales'
 import type { HomeLocaleMessages } from '@features/home/i18n/homeLocale'
-import type { CommissionDisplayModel } from './listingContracts'
+import type { CommissionDisplayModel, ListingViewMode } from './listingContracts'
+import { COMMISSION_LEAD_IMAGE_SIZES } from '@features/home/commission/commissionImageConstants'
 import { memo, useMemo } from 'react'
 import { CommissionAttribution } from './CommissionAttribution'
 import { CommissionImage } from './CommissionImage'
@@ -8,9 +10,14 @@ import { deriveCommissionPresentation } from './listingContracts'
 export interface CommissionCardProps {
   readonly entry: CommissionDisplayModel
   readonly sectionId: string
+  readonly locale?: WebLocale
+  readonly viewMode?: ListingViewMode
   readonly listingMessages: HomeLocaleMessages['listing']
   readonly lockedPreviewAlt: string
   readonly ageConfirmed: boolean
+  readonly side?: 'left' | 'right'
+  readonly showCharacterLink?: boolean
+  readonly isLead?: boolean
   readonly hidden?: boolean
   readonly priority?: boolean
   readonly eager?: boolean
@@ -21,9 +28,14 @@ export interface CommissionCardProps {
 function CommissionCardBase({
   entry,
   sectionId,
+  locale = 'en',
+  viewMode = 'character',
   listingMessages,
   lockedPreviewAlt,
   ageConfirmed,
+  side = 'left',
+  showCharacterLink = false,
+  isLead = false,
   hidden = false,
   priority = false,
   eager = false,
@@ -37,6 +49,7 @@ function CommissionCardBase({
 
   const shouldRenderLegacyAnchor
     = Boolean(entry.legacyDateAnchorId) && entry.legacyDateAnchorId !== entry.elementId
+  const isOffscreenCv = !priority && !eager
 
   return (
     <>
@@ -49,16 +62,16 @@ function CommissionCardBase({
             />
           )
         : null}
-      <div
+      <figure
         id={entry.elementId}
-        className={hidden ? 'pt-6 hidden' : 'pt-6'}
+        className={hidden ? 'exhibit-plate hidden' : 'exhibit-plate'}
         data-commission-entry="true"
         data-commission-public-id={entry.publicId}
         data-character-section-id={sectionId}
         data-commission-search-key={entry.searchKey}
-        data-offscreen-cv={!priority && !eager
-          ? 'true'
-          : undefined}
+        data-side={side}
+        data-cv={isOffscreenCv ? 'true' : undefined}
+        data-offscreen-cv={isOffscreenCv ? 'true' : undefined}
       >
         <CommissionImage
           publicId={entry.publicId}
@@ -68,6 +81,9 @@ function CommissionCardBase({
           lockedPreviewAlt={lockedPreviewAlt}
           ageConfirmed={ageConfirmed}
           sourceImageNotFoundLabel={listingMessages.sourceImageNotFound}
+          sizesOverride={priority || isLead
+            ? COMMISSION_LEAD_IMAGE_SIZES
+            : undefined}
           priority={priority}
           eager={eager}
           initialLoaded={initialLoaded}
@@ -75,13 +91,19 @@ function CommissionCardBase({
         />
         <CommissionAttribution
           publicId={entry.publicId}
+          locale={locale}
+          viewMode={viewMode}
+          characterName={entry.characterName}
+          characterSectionId={entry.characterSectionId}
+          showCharacterLink={showCharacterLink}
+          description={entry.description}
           partNumber={entry.partNumber}
           links={entry.links}
           presentation={presentation}
           listingMessages={listingMessages}
           ageConfirmed={ageConfirmed}
         />
-      </div>
+      </figure>
     </>
   )
 }

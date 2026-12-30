@@ -12,6 +12,7 @@ import {
 import { homeUiStore } from '@features/home/store/homeUiStoreCore'
 import {
   ACTIVE_VIEW_PANEL_SELECTOR,
+  bypassHomeContentVisibility,
   escapeAttributeSelectorValue,
   getHashAnchorLifecycle,
   isEntryVisibleForAnchoring,
@@ -134,6 +135,12 @@ function resolveSnapshotScrollPosition(
   win: Window,
   doc: Document,
 ): { x: number, y: number } {
+  if (snapshot.anchorPublicId || snapshot.y > 0) {
+    // Bypass offscreen `content-visibility: auto` so freshly mounted plates measure at true height
+    // rather than `contain-intrinsic-size` estimates during Back/Forward and reload scroll restore.
+    bypassHomeContentVisibility(doc)
+  }
+
   if (snapshot.anchorPublicId && typeof snapshot.anchorOffset === 'number') {
     const anchorEl = findEntryByPublicId(snapshot.anchorPublicId, doc)
     if (anchorEl) {
@@ -708,6 +715,10 @@ export function restoreHistoryScrollSnapshot(
 
   if (!isNavSeqStillCurrent()) {
     return () => {}
+  }
+
+  if (snapshot.anchorPublicId || snapshot.y > 0) {
+    bypassHomeContentVisibility(doc)
   }
 
   const needsArchivedExpand = snapshot.archivedVisible

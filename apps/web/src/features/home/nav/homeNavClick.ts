@@ -306,6 +306,10 @@ export function handleHomeNavCharacterLinkClick({
       const characterPanel = doc.querySelector<HTMLElement>('[data-commission-view-panel="character"]')
       const archivedContainer = characterPanel?.querySelector<HTMLElement>('[data-archived-sections-container="true"]')
       if (characterPanel && archivedContainer) {
+        const archivedDetails = archivedContainer.closest<HTMLDetailsElement>('details')
+        if (archivedDetails) {
+          archivedDetails.open = true
+        }
         archivedContainer.classList.remove('hidden')
         characterPanel.querySelector('[data-archived-divider="true"]')?.classList.remove('hidden')
         characterPanel.querySelector('[data-archived-sections-placeholder="true"]')?.classList.add('hidden')

@@ -2,11 +2,7 @@
 import type { Props as CommissionData } from '@commission-index/domain'
 import type { HomeUpdateSummary } from '@lib/home/updateSummary'
 import { getHomeLocaleMessages, normalizeHomeLocale } from '@features/home/i18n/homeLocale'
-import {
-  buildHomeUpdateSummary,
-
-  isMilestoneCommissionCount,
-} from '@lib/home/updateSummary'
+import { buildHomeUpdateSummary } from '@lib/home/updateSummary'
 
 interface Props {
   locale?: string
@@ -20,66 +16,62 @@ const messages = getHomeLocaleMessages(normalizeHomeLocale(locale))
 const resolvedSummary = summary ?? buildHomeUpdateSummary(commissionData, activeCharacters)
 ---
 
-{
-  resolvedSummary.entries.length === 0
-? (
-    <div class="
-      mt-8 mb-6 flex flex-col font-mono text-caption
-      sm:text-sm
-      md:mt-10
-    "
-    >
-      <p
-        class="mb-2"
-        data-i18n="update.totalCommissions"
-        data-i18n-count={resolvedSummary.totalCommissions}
-        data-i18n-milestone={isMilestoneCommissionCount(resolvedSummary.totalCommissions)
-? 'true'
-: undefined}
-      >
-        {messages.update.formatTotalCommissions(resolvedSummary.totalCommissions)}
-        {isMilestoneCommissionCount(resolvedSummary.totalCommissions)
-? ' 🎉'
-: ''}
-      </p>
-      <p data-i18n="update.noActiveUpdatesFound">{messages.update.noActiveUpdatesFound}</p>
-    </div>
-  )
-: (
-    <div
-      data-home-update-links="true"
-      class="
-        mt-8 mb-6 flex flex-col font-mono text-caption
-        sm:text-sm
-        md:mt-10
-      "
-    >
-      <p
-        class="mb-2"
-        data-i18n="update.totalCommissions"
-        data-i18n-count={resolvedSummary.totalCommissions}
-        data-i18n-milestone={isMilestoneCommissionCount(resolvedSummary.totalCommissions)
-? 'true'
-: undefined}
-      >
-        {messages.update.formatTotalCommissions(resolvedSummary.totalCommissions)}
-        {isMilestoneCommissionCount(resolvedSummary.totalCommissions)
-? ' 🎉'
-: ''}
-      </p>
+<div id="updates-pop" class="updates-pop" popover="auto" data-home-update-links="true">
+  <h2 id="updates-heading" data-i18n="update.lastUpdate">{messages.update.recentUpdates}</h2>
+  {
+    resolvedSummary.entries.length === 0
+      ? (
+          <p class="updates-pop-empty" data-i18n="update.noActiveUpdatesFound">
+            {messages.update.noActiveUpdatesFound}
+          </p>
+        )
+      : (
+          <ul id="updates-list">
+            {
+              resolvedSummary.entries.map(entry => (
+                <li>
+                  <a href={entry.href} data-home-update-link="true">
+                    <span>{entry.character}</span>
+                    <span class="updates-pop-date num">{entry.dateLabel}</span>
+                  </a>
+                </li>
+              ))
+            }
+          </ul>
+        )
+  }
+</div>
 
-      <div class="flex items-baseline">
-        <p class="mr-2 shrink-0 whitespace-nowrap" data-i18n="update.lastUpdate">{messages.update.lastUpdate}</p>
-        <div class="flex flex-col space-y-2">
-          {
-            resolvedSummary.entries.map(entry => (
-              <p class="mr-2">
-                {entry.dateLabel} [ <a href={entry.href} data-home-update-link="true" class="underline-offset-2">{entry.character}</a> ]
-              </p>
-            ))
-          }
-        </div>
-      </div>
-    </div>
-  )
-}
+<script is:inline>
+(() => {
+  const popover = document.getElementById('updates-pop')
+  if (!(popover instanceof HTMLElement))
+    return
+  popover.addEventListener('click', (event) => {
+    if (
+      event.defaultPrevented
+      || event.button !== 0
+      || event.metaKey
+      || event.ctrlKey
+      || event.shiftKey
+      || event.altKey
+    ) {
+      return
+    }
+    const link = event.target instanceof Element
+      ? event.target.closest('a[data-home-update-link="true"]')
+      : null
+    if (!link)
+      return
+    document.documentElement.dataset.homeCvBypass = 'true'
+    if (typeof popover.hidePopover === 'function') {
+      try {
+        popover.hidePopover()
+      }
+      catch {
+        // Ignore if popover is already closed.
+      }
+    }
+  })
+})()
+</script>

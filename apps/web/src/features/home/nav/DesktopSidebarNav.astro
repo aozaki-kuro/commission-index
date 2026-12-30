@@ -2,62 +2,90 @@
 import type { CommissionViewMode } from '@features/home/commission/viewModeState'
 import type { HomeLocaleMessages, HomeLocaleOption } from '@features/home/i18n/homeLocale'
 import type { CharacterNavItem } from '@lib/characters/nav'
-import { DesktopSidebarNav as DesktopSidebarNavIsland } from './DesktopSidebarNavIsland'
+import { normalizeWebLocale } from '@config/locales'
+import { getHomeRoutePathname } from '@lib/navigation/homeLocation'
 
 interface DesktopSidebarNavProps {
-  activeNavItems: CharacterNavItem[]
-  archivedNavItems: CharacterNavItem[]
-  monthNavItems: CharacterNavItem[]
   locale: string
   viewMode?: CommissionViewMode
-  localeOptions: HomeLocaleOption[]
-  localeSwitcherLabel: string
+  totalWorks?: number
   controls: HomeLocaleMessages['controls']
+  knownSectionIds?: string[]
+  // Legacy optional props kept for compatibility with existing callers
+  activeNavItems?: CharacterNavItem[]
+  archivedNavItems?: CharacterNavItem[]
+  monthNavItems?: CharacterNavItem[]
+  localeOptions?: HomeLocaleOption[]
+  localeSwitcherLabel?: string
   emptySectionIds?: string[]
 }
 
 const {
-  activeNavItems,
-  archivedNavItems,
-  monthNavItems,
   locale,
   viewMode = 'character',
-  localeOptions,
-  localeSwitcherLabel,
+  totalWorks = 0,
   controls,
-  emptySectionIds = [],
+  knownSectionIds = [],
 } = Astro.props as DesktopSidebarNavProps
 
-// Pass only serializable string labels across the Astro -> React island boundary.
-const sidebarControls = {
-  search: controls.search,
-  byCharacter: controls.byCharacter,
-  byDate: controls.byDate,
-  activeCharacters: controls.activeCharacters,
-  archivedCharacters: controls.archivedCharacters,
-  timelineTitle: controls.timelineTitle,
-  backToTop: controls.backToTop,
-}
+const normalizedLocale = normalizeWebLocale(locale)
+const characterHref = getHomeRoutePathname(normalizedLocale, 'character')
+const timelineHref = getHomeRoutePathname(normalizedLocale, 'timeline')
 ---
 
-<DesktopSidebarNavIsland
-  client:home="desktop-sidebar"
-  activeNavItems={activeNavItems}
-  archivedNavItems={archivedNavItems}
-  monthNavItems={monthNavItems}
-  locale={locale}
-  viewMode={viewMode}
-  localeOptions={localeOptions}
-  localeSwitcherLabel={localeSwitcherLabel}
-  controls={sidebarControls}
-  emptySectionIds={emptySectionIds}
-/>
-{/* Preserve `?q=` + scroll intent on pre-hydration view links and record one-shot disclosure
-    intents before hydration. */}
+<aside
+  class="desktop-spine"
+  id="home-controls"
+  aria-label={controls.spineAriaLabel}
+  data-i18n-aria-control="spineAriaLabel"
+  data-known-section-ids={knownSectionIds.join(',')}
+>
+  <a href="#top" class="spine-domain" data-spine-top-link="true">crystallize.cc</a>
+  <nav class="spine-nav" aria-label={controls.orderAriaLabel} data-i18n-aria-control="orderAriaLabel">
+    <a
+      href={characterHref}
+      id="spine-char"
+      data-mode="character"
+      data-view-mode="character"
+      data-sidebar-view-mode-toggle="true"
+      aria-current={viewMode === 'character'
+        ? 'page'
+        : undefined}
+      data-i18n-control="spineCharacters"
+    >
+      {controls.spineCharacters}
+    </a>
+    <a
+      href={timelineHref}
+      id="spine-date"
+      data-mode="timeline"
+      data-view-mode="timeline"
+      data-sidebar-view-mode-toggle="true"
+      aria-current={viewMode === 'timeline'
+        ? 'page'
+        : undefined}
+      data-i18n-control="spineChronology"
+    >
+      {controls.spineChronology}
+    </a>
+  </nav>
+  <button
+    type="button"
+    class="spine-count num"
+    id="spine-count"
+    data-open-index="true"
+    data-mobile-keyword-trigger="true"
+    aria-label={controls.openDirectoryAndSearch}
+    data-i18n-aria-control="openDirectoryAndSearch"
+  >
+    {totalWorks}
+  </button>
+</aside>
+
+{/* Preserve `?q=` + scroll intent on pre-boot spine view links before afterlightChromeClient attaches. */}
 <script is:inline>
 document.getElementById('home-controls')?.addEventListener('click', (event) => {
-  const controlsRoot = event.currentTarget
-  if (!(controlsRoot instanceof HTMLElement) || controlsRoot.dataset.sidebarNavReady === 'true')
+  if (document.documentElement.dataset.afterlightChromeReady === 'true')
     return
   if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
     return
@@ -66,10 +94,6 @@ document.getElementById('home-controls')?.addEventListener('click', (event) => {
     : null
   if (!target)
     return
-  if (target.closest('[data-sidebar-locale-menu] button, [data-sidebar-locale-menu] [data-slot="collapsible-trigger"]')) {
-    document.documentElement.dataset.sidebarPendingLocaleOpen = 'true'
-    return
-  }
   const link = target.closest('a[data-sidebar-view-mode-toggle="true"]')
   if (!(link instanceof HTMLAnchorElement))
     return
@@ -119,7 +143,7 @@ document.getElementById('home-controls')?.addEventListener('click', (event) => {
         }))
       }
       catch {
-        // Storage blocked or quota exceeded: still preserve `?q=` during navigation below.
+        // Storage blocked or quota exceeded: still preserve `?q=` below.
       }
     }
     if (appendedQ) {
@@ -128,50 +152,7 @@ document.getElementById('home-controls')?.addEventListener('click', (event) => {
     }
   }
   catch {
-    // Storage blocked or malformed URL: fall back cleanly to native navigation.
+    // Malformed URL: fall back cleanly to native navigation.
   }
-})
-document.getElementById('character-list')?.addEventListener('click', (event) => {
-  const controlsRoot = document.getElementById('home-controls')
-  if (controlsRoot?.dataset.sidebarNavReady === 'true')
-    return
-  if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
-    return
-  const target = event.target instanceof Element
-    ? event.target
-    : null
-  if (!target)
-    return
-  const characterLink = target.closest('a[data-sidebar-character-link="true"]')
-  if (characterLink instanceof HTMLAnchorElement && characterLink.getAttribute('aria-disabled') !== 'true') {
-    document.documentElement.dataset.homeCvBypass = 'true'
-    return
-  }
-  const trigger = target.closest('[data-sidebar-archived-details="true"] [data-load-archived-characters="true"]')
-  if (!trigger)
-    return
-  document.documentElement.dataset.sidebarPendingArchivedOpen = 'true'
-  window.dispatchEvent(new Event('home:archived-show-request'))
 })
 </script>
-
-<style is:global>
-  /* The shared floating-button recipe only transitions its hover; the show/hide toggled by DesktopSidebarNav needs
-     opacity and `translate` (what Tailwind 4's translate-y-* sets, not `transform`). Unlayered, so it beats the
-     recipe's transition utilities instead of racing them on class order. */
-  [data-sidebar-back-to-top-button] {
-    transition:
-      opacity 220ms ease-out,
-      translate 220ms ease-out,
-      background-color 300ms,
-      box-shadow 300ms;
-  }
-
-  /* Both sidebar disclosures slide open and shut through sidebarDisclosureSlide.ts (transform/opacity, never a height
-     or grid-row transition, which WebKit lays out every frame). A closing CollapsiblePanel stays rendered under
-     `data-closing` until its WAAPI slide settles, overriding Tailwind v4 Preflight `[hidden] { display: none !important }`. */
-  [data-slot='collapsible-panel'][data-closing],
-  [data-sidebar-disclosure-clip][data-closing] {
-    display: block !important;
-  }
-</style>

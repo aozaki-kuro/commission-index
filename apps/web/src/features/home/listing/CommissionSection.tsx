@@ -1,10 +1,12 @@
+import type { WebLocale } from '@config/locales'
 import type { HomeLocaleMessages } from '@features/home/i18n/homeLocale'
 import type { CommissionDisplayModel, ListingSectionProjection } from './listingContracts'
-import { memo } from 'react'
+import { memo, useMemo } from 'react'
 import { CommissionCard } from './CommissionCard'
 
 export interface CommissionSectionProps {
   readonly section: ListingSectionProjection
+  readonly locale?: WebLocale
   readonly commissionsById: ReadonlyMap<string, CommissionDisplayModel>
   readonly listingMessages: HomeLocaleMessages['listing']
   readonly lockedPreviewAlt: string
@@ -14,15 +16,37 @@ export interface CommissionSectionProps {
   readonly matchedPublicIds: ReadonlySet<string> | null
   readonly priorityPublicId: string | null
   readonly eagerPublicId: string | null
+  readonly excludePublicId?: string | null
+  readonly startSide?: 'left' | 'right'
   readonly isImageInitiallyLoaded: (publicId: string) => boolean
   readonly onImageLoaded: (publicId: string) => void
 }
 
-const HASH_LINK_CLASS
-  = 'ml-2 font-bold text-gray-500 no-underline opacity-0 transition-opacity duration-200 group-hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gray-500 dark:text-gray-400 dark:focus-visible:outline-gray-400'
+function computeYearRange(
+  publicIds: readonly string[],
+  commissionsById: ReadonlyMap<string, CommissionDisplayModel>,
+): string | null {
+  let minYear: string | null = null
+  let maxYear: string | null = null
+  for (const publicId of publicIds) {
+    const year = commissionsById.get(publicId)?.yearKey
+    if (!year)
+      continue
+    if (minYear === null || year < minYear)
+      minYear = year
+    if (maxYear === null || year > maxYear)
+      maxYear = year
+  }
+  if (!minYear || !maxYear)
+    return null
+  return minYear === maxYear
+    ? minYear
+    : `${minYear}–${maxYear}`
+}
 
 function CommissionSectionBase({
   section,
+  locale = 'en',
   commissionsById,
   listingMessages,
   lockedPreviewAlt,
@@ -32,24 +56,78 @@ function CommissionSectionBase({
   matchedPublicIds,
   priorityPublicId,
   eagerPublicId,
+  excludePublicId = null,
+  startSide = 'left',
   isImageInitiallyLoaded,
   onImageLoaded,
 }: CommissionSectionProps) {
-  const cards = section.commissionPublicIds.map((publicId) => {
+  const yearRange = useMemo(
+    () => {
+      if (section.kind !== 'character' || hasActiveSearch)
+        return null
+      return computeYearRange(section.commissionPublicIds, commissionsById)
+    },
+    [
+      section.kind,
+      hasActiveSearch,
+      section.commissionPublicIds,
+      commissionsById,
+    ],
+  )
+
+  const displayCount = useMemo(() => {
+    if (!hasActiveSearch || matchedPublicIds === null)
+      return section.totalCommissions
+    let matched = 0
+    for (const publicId of section.commissionPublicIds) {
+      if (matchedPublicIds.has(publicId))
+        matched += 1
+    }
+    return matched
+  }, [
+    hasActiveSearch,
+    matchedPublicIds,
+    section.commissionPublicIds,
+    section.totalCommissions,
+  ])
+
+  const renderedIds = useMemo(() => {
+    if (!excludePublicId || hasActiveSearch)
+      return section.commissionPublicIds
+    return section.commissionPublicIds.filter(id => id !== excludePublicId)
+  }, [excludePublicId, hasActiveSearch, section.commissionPublicIds])
+
+  const showCharacterLink = section.kind === 'timeline'
+  const isCharacterSection = section.kind === 'character'
+  const isTimelineSection = section.kind === 'timeline'
+
+  let visiblePlateIndex = 0
+  const cards = renderedIds.map((publicId) => {
     const entry = commissionsById.get(publicId)
     if (!entry)
       return null
 
     const cardHidden = hasActiveSearch && matchedPublicIds !== null && !matchedPublicIds.has(publicId)
+    const isEven = visiblePlateIndex % 2 === 0
+    const side: 'left' | 'right' = startSide === 'right'
+      ? (isEven ? 'right' : 'left')
+      : (isEven ? 'left' : 'right')
+    if (!cardHidden) {
+      visiblePlateIndex += 1
+    }
 
     return (
       <CommissionCard
         key={publicId}
         entry={entry}
         sectionId={section.sectionId}
+        locale={locale}
+        viewMode={section.kind}
         listingMessages={listingMessages}
         lockedPreviewAlt={lockedPreviewAlt}
         ageConfirmed={ageConfirmed}
+        side={side}
+        showCharacterLink={showCharacterLink}
         hidden={cardHidden}
         priority={priorityPublicId === publicId}
         eager={eagerPublicId === publicId}
@@ -59,57 +137,45 @@ function CommissionSectionBase({
     )
   })
 
-  if (section.kind === 'timeline') {
-    return (
-      <section
-        id={section.sectionId}
-        data-character-section="true"
-        data-total-commissions={section.totalCommissions}
-        className={hidden ? 'pb-6 hidden' : 'pb-6'}
-      >
-        <div
-          id={section.titleId}
-          className="mb-2 pt-6 md:pt-8"
-        >
-          <h2 className="group relative">
-            {section.displayName}
-            <a href={section.sectionHash} className={HASH_LINK_CLASS}>
-              #
-            </a>
-          </h2>
-        </div>
-
-        {cards}
-      </section>
-    )
-  }
-
   return (
-    <div
+    <section
       id={section.sectionId}
       data-character-section="true"
-      data-character-status={section.status}
+      data-character-status={isCharacterSection
+        ? section.status
+        : undefined}
       data-total-commissions={section.totalCommissions}
-      className={hidden ? 'pb-10 hidden' : 'pb-10'}
+      className={hidden ? 'room-section hidden' : 'room-section'}
     >
-      <h2
-        id={section.titleId}
-        className="group relative mb-2 pt-6 md:pt-8"
-      >
-        {section.displayName}
-        <a href={section.sectionHash} className={HASH_LINK_CLASS}>
-          #
-        </a>
-      </h2>
+      <div className="room-header">
+        <h2
+          id={section.titleId}
+          className={isTimelineSection ? 'room-title num' : 'room-title'}
+        >
+          {section.displayName}
+        </h2>
+        <div className="room-meta">
+          <span>{displayCount}</span>
+          {yearRange
+            ? <span>{yearRange}</span>
+            : null}
+        </div>
+      </div>
 
       {section.commissionPublicIds.length === 0
         ? (
-            <p className="my-4">
+            <p className="room-empty" style={{ paddingInline: '1.25rem', color: 'var(--mist)', fontSize: 'var(--text-sm)' }}>
               {listingMessages.toBeAnnounced}
             </p>
           )
-        : cards}
-    </div>
+        : renderedIds.length > 0
+          ? (
+              <div className="plates">
+                {cards}
+              </div>
+            )
+          : null}
+    </section>
   )
 }
 

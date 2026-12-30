@@ -1,4 +1,6 @@
 import {
+  ARCHIVED_CHARACTERS_COLLAPSE_REQUEST_EVENT,
+  ARCHIVED_CHARACTERS_COLLAPSED_EVENT,
   ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT,
   ARCHIVED_CONTAINER_SELECTOR,
   isArchivedCharactersVisible,
@@ -12,6 +14,7 @@ import { homeUiStore } from '@features/home/store/homeUiStoreCore'
 import {
   bypassHomeContentVisibility,
   clearHashIfTargetOffscreen,
+  clearLocationHash,
   getHashAnchorLifecycle,
   getHashTarget,
   isHashTargetHiddenByFilter,
@@ -76,6 +79,7 @@ export function mountHomeHashTarget({
   let scrollRafId: number | null = null
   let awaitingDomCommit = false
   let pendingArchivedHash: string | null = null
+  let dismissedArchivedHash: string | null = null
   let lastViewMode = homeUiStore.getSnapshot().viewMode
   let lastArchivedVisible = homeUiStore.getSnapshot().archivedVisible
   let lastHasActiveSearch = homeUiStore.getSnapshot().hasActiveSearch
@@ -89,11 +93,38 @@ export function mountHomeHashTarget({
     }
   }
 
+  const consumeArchivedHashOnUserCollapse = () => {
+    cancelPendingScroll()
+    awaitingDomCommit = false
+    const currentHash = win.location.hash
+    if (!currentHash) {
+      pendingArchivedHash = null
+      return
+    }
+    const target = getHashTarget(currentHash, doc)
+    const targetsArchived = pendingArchivedHash === currentHash
+      || Boolean(target?.closest<HTMLElement>(ARCHIVED_CONTAINER_SELECTOR))
+      || currentHash === '#archived-sec'
+    pendingArchivedHash = null
+    if (!targetsArchived)
+      return
+
+    // User explicitly collapsed archived `<details>`: clear the archived hash via replaceState
+    // and mark it consumed so subsequent commits/store updates never force archived back open.
+    dismissedArchivedHash = currentHash
+    clearLocationHash(win)
+    resetHashAnchorState()
+  }
+
   const expandArchivedForTarget = (hash: string) => {
     if (!isCommissionListHydrated(doc) && !hasUnmountedArchivedSections(doc)) {
       const panel = doc.querySelector<HTMLElement>('[data-commission-view-panel="character"]')
       const archivedContainer = panel?.querySelector<HTMLElement>(ARCHIVED_CONTAINER_SELECTOR)
       if (panel && archivedContainer) {
+        const archivedDetails = archivedContainer.closest<HTMLDetailsElement>('details')
+        if (archivedDetails) {
+          archivedDetails.open = true
+        }
         archivedContainer.classList.remove('hidden')
         panel.querySelector('[data-archived-divider="true"]')?.classList.remove('hidden')
         panel.querySelector('[data-archived-sections-placeholder="true"]')?.classList.add('hidden')
@@ -113,6 +144,8 @@ export function mountHomeHashTarget({
   }
 
   const scrollToTarget = (hash: string, target: HTMLElement, options?: { sync?: boolean }) => {
+    if (dismissedArchivedHash === hash)
+      return
     cancelPendingScroll()
     setHashAnchorState(hash, 'pending', { filteredOut: false })
 
@@ -173,6 +206,11 @@ export function mountHomeHashTarget({
       awaitingDomCommit = false
       pendingArchivedHash = null
       resetHashAnchorState()
+      return
+    }
+    if (dismissedArchivedHash === hash) {
+      awaitingDomCommit = false
+      pendingArchivedHash = null
       return
     }
 
@@ -275,6 +313,7 @@ export function mountHomeHashTarget({
   const unsubStore = homeUiStore.subscribe(() => {
     const next = homeUiStore.getSnapshot()
     const hydrationFailed = next.listHydrationStatus === 'failed' && lastListHydrationStatus !== 'failed'
+    const collapsedByUser = lastArchivedVisible && !next.archivedVisible && next.viewMode === lastViewMode
     const changed = next.viewMode !== lastViewMode
       || next.archivedVisible !== lastArchivedVisible
       || next.hasActiveSearch !== lastHasActiveSearch
@@ -285,6 +324,11 @@ export function mountHomeHashTarget({
     lastHasActiveSearch = next.hasActiveSearch
     lastMatchedPublicIds = next.matchedPublicIds
     lastListHydrationStatus = next.listHydrationStatus
+
+    if (collapsedByUser) {
+      consumeArchivedHashOnUserCollapse()
+      return
+    }
 
     if (hydrationFailed && win.location.hash && awaitingDomCommit) {
       awaitingDomCommit = false
@@ -307,6 +351,7 @@ export function mountHomeHashTarget({
   })
 
   const onHashChange = () => {
+    dismissedArchivedHash = null
     syncHashTarget()
   }
 
@@ -314,6 +359,8 @@ export function mountHomeHashTarget({
   win.addEventListener('scroll', onWindowScroll, { passive: true })
   win.addEventListener(COMMISSION_LIST_COMMITTED_EVENT, onListDomCommitted)
   win.addEventListener(ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT, onListDomCommitted)
+  win.addEventListener(ARCHIVED_CHARACTERS_COLLAPSED_EVENT, consumeArchivedHashOnUserCollapse)
+  win.addEventListener(ARCHIVED_CHARACTERS_COLLAPSE_REQUEST_EVENT, consumeArchivedHashOnUserCollapse)
   doc.addEventListener('click', onDocumentClick)
   syncHashTarget()
 
@@ -323,6 +370,8 @@ export function mountHomeHashTarget({
     win.removeEventListener('scroll', onWindowScroll)
     win.removeEventListener(COMMISSION_LIST_COMMITTED_EVENT, onListDomCommitted)
     win.removeEventListener(ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT, onListDomCommitted)
+    win.removeEventListener(ARCHIVED_CHARACTERS_COLLAPSED_EVENT, consumeArchivedHashOnUserCollapse)
+    win.removeEventListener(ARCHIVED_CHARACTERS_COLLAPSE_REQUEST_EVENT, consumeArchivedHashOnUserCollapse)
     doc.removeEventListener('click', onDocumentClick)
     cancelPendingScroll()
     if (scrollRafId !== null) {

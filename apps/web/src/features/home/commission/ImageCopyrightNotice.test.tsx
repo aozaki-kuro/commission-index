@@ -87,7 +87,7 @@ describe('imageCopyrightNotice & mountCommissionImageNoticeClient', () => {
     })
   })
 
-  it('mounts a positioned menu-glass status notice, auto-hides after 2200ms + 180ms fade, and dismisses on scroll', async () => {
+  it('mounts a positioned frosted bookmark-slip status notice, auto-hides after 2200ms + 180ms fade, and dismisses on scroll', async () => {
     let cleanup: (() => void) | null = null
 
     await act(async () => {
@@ -101,18 +101,20 @@ describe('imageCopyrightNotice & mountCommissionImageNoticeClient', () => {
     const noticeEl = document.querySelector<HTMLElement>('[data-commission-image-notice="true"]')
     expect(noticeEl).not.toBeNull()
     expect(noticeEl?.getAttribute('role')).toBe('status')
-    expect(noticeEl?.className).toContain('menu-glass')
-    expect(noticeEl?.className).toContain('duration-180')
-    expect(noticeEl?.className).toContain('opacity-100')
+    expect(noticeEl?.className).toBe('copyright-notice is-open')
+    expect(noticeEl?.dataset.state).toBe('open')
     expect(noticeEl?.style.left).toBe('64px')
     expect(noticeEl?.style.top).toBe('92px')
+    expect(noticeEl?.style.background).toBe('')
+    expect(noticeEl?.style.opacity).toBe('')
     expect(noticeEl?.textContent).toBe('© Artist & Crystallize')
 
-    // Auto-hide starts at 2200ms (fades to opacity-0) and unmounts after 180ms fade.
+    // Auto-hide starts at 2200ms (flips to closed state) and unmounts after 180ms fade.
     await act(async () => {
       vi.advanceTimersByTime(2200)
     })
-    expect(noticeEl?.className).toContain('opacity-0')
+    expect(noticeEl?.dataset.state).toBe('closed')
+    expect(noticeEl?.className).toBe('copyright-notice')
 
     await act(async () => {
       vi.advanceTimersByTime(180)

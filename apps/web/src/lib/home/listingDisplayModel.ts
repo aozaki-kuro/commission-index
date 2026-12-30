@@ -323,30 +323,43 @@ export function deriveCommissionPresentation(
 
 /**
  * Resolves the 1st (`priority`) and 2nd (`eager`) visible commission images across an ordered
- * list of sections, crossing group boundaries when an earlier section is empty or has only 1 item.
+ * list of sections. When `getDate` is provided, `priorityPublicId` selects the newest visible work
+ * by ISO date (`YYYY-MM-DD` descending, tie-breaking by first appearance in `sections`, falling back
+ * to undated entries only if no dated entry has an image), and `eagerPublicId` selects the first
+ * remaining visible image in section order.
  */
 export function resolveViewImagePriority(
   sections: readonly ListingSectionProjection[],
   hasImage: (publicId: string) => boolean,
+  getDate?: (publicId: string) => string | null | undefined,
 ): ListingViewImagePriority {
-  let priorityPublicId: string | null = null
-  let eagerPublicId: string | null = null
-
+  const orderedIds: string[] = []
   for (const section of sections) {
     for (const publicId of section.commissionPublicIds) {
-      if (!hasImage(publicId))
-        continue
-
-      if (priorityPublicId === null) {
-        priorityPublicId = publicId
-      }
-      else {
-        eagerPublicId = publicId
-        return { priorityPublicId, eagerPublicId }
+      if (hasImage(publicId)) {
+        orderedIds.push(publicId)
       }
     }
   }
 
+  if (orderedIds.length === 0) {
+    return { priorityPublicId: null, eagerPublicId: null }
+  }
+
+  let priorityPublicId = orderedIds[0]!
+  if (getDate) {
+    let bestDate = getDate(priorityPublicId)?.trim() || ''
+    for (let i = 1; i < orderedIds.length; i += 1) {
+      const candidateId = orderedIds[i]!
+      const candidateDate = getDate(candidateId)?.trim() || ''
+      if (candidateDate && (!bestDate || candidateDate > bestDate)) {
+        priorityPublicId = candidateId
+        bestDate = candidateDate
+      }
+    }
+  }
+
+  const eagerPublicId = orderedIds.find(id => id !== priorityPublicId) ?? null
   return { priorityPublicId, eagerPublicId }
 }
 
@@ -354,9 +367,13 @@ export function buildListingProjection(input: {
   readonly activeCharacterSections: readonly ListingSectionProjection[]
   readonly archivedCharacterSections: readonly ListingSectionProjection[]
   readonly timelineSections: readonly ListingSectionProjection[]
-  readonly commissionsById: ReadonlyMap<string, Pick<CommissionDisplayModel, 'image'>>
+  readonly commissionsById: ReadonlyMap<
+    string,
+    Pick<CommissionDisplayModel, 'image'> & { readonly commissionDate?: string | null }
+  >
 }): ListingProjection {
   const hasImage = (publicId: string) => Boolean(input.commissionsById.get(publicId)?.image)
+  const getDate = (publicId: string) => input.commissionsById.get(publicId)?.commissionDate ?? null
   const archivedCharacterCount = input.archivedCharacterSections.length
   const archivedCommissionCount = input.archivedCharacterSections.reduce(
     (sum, section) => sum + section.totalCommissions,
@@ -381,8 +398,8 @@ export function buildListingProjection(input: {
     totalDatedCommissions,
     imagePriority: {
       // Only active character sections are visible on initial load; archived starts collapsed.
-      character: resolveViewImagePriority(input.activeCharacterSections, hasImage),
-      timeline: resolveViewImagePriority(input.timelineSections, hasImage),
+      character: resolveViewImagePriority(input.activeCharacterSections, hasImage, getDate),
+      timeline: resolveViewImagePriority(input.timelineSections, hasImage, getDate),
     },
   }
 }

@@ -12,6 +12,7 @@ export const INACTIVE_VIEW_PANEL_SELECTOR
   = '[data-commission-view-panel][data-commission-view-active="false"]'
 export const ACTIVE_VIEW_PANEL_SELECTOR
   = '[data-commission-view-panel][data-commission-view-active="true"]'
+export const OPENING_PLATE_SELECTOR = '#opening-plate'
 export const ARCHIVED_COLLAPSED_SELECTOR = '[data-archived-sections-container="true"].hidden'
 const BACKSLASH_PATTERN = /\\/g
 const DOUBLE_QUOTE_PATTERN = /"/g
@@ -72,8 +73,26 @@ function isInsideInactivePanel(element: HTMLElement): boolean {
   return element.closest(INACTIVE_VIEW_PANEL_SELECTOR) !== null
 }
 
-function resolveSearchRoot(doc: Document): ParentNode {
-  return doc.querySelector<HTMLElement>(ACTIVE_VIEW_PANEL_SELECTOR) ?? doc
+function resolveSearchRoots(doc: Document): ParentNode[] {
+  const roots: ParentNode[] = []
+  const openingPlate = doc.querySelector<HTMLElement>(OPENING_PLATE_SELECTOR)
+  if (openingPlate)
+    roots.push(openingPlate)
+  const activePanel = doc.querySelector<HTMLElement>(ACTIVE_VIEW_PANEL_SELECTOR)
+  if (activePanel)
+    roots.push(activePanel)
+  return roots.length > 0
+    ? roots
+    : [doc]
+}
+
+function queryFirstActiveMatch(roots: readonly ParentNode[], selector: string): HTMLElement | null {
+  for (const root of roots) {
+    const match = root.querySelector<HTMLElement>(selector)
+    if (match && !isInsideInactivePanel(match))
+      return match
+  }
+  return null
 }
 
 function findLegacyCommissionHashTarget(id: string, doc: Document): HTMLElement | null {
@@ -83,34 +102,22 @@ function findLegacyCommissionHashTarget(id: string, doc: Document): HTMLElement 
 
   const [, legacySectionId, rawPublicId] = match
   const publicId = rawPublicId.toLowerCase()
-  const root = resolveSearchRoot(doc)
+  const roots = resolveSearchRoots(doc)
   const exactKeySelector
     = `[data-commission-search-key="${escapeAttributeSelectorValue(`${legacySectionId}::${publicId}`)}"]`
-  const target
-    = root.querySelector<HTMLElement>(exactKeySelector)
-      ?? root.querySelector<HTMLElement>(
-        `[data-commission-search-key$="::${escapeAttributeSelectorValue(publicId)}"]`,
-      )
-      ?? root.querySelector<HTMLElement>(
-        `[data-commission-public-id="${escapeAttributeSelectorValue(publicId)}"]`,
-      )
-
-  return target && !isInsideInactivePanel(target)
-    ? target
-    : null
+  return (
+    queryFirstActiveMatch(roots, exactKeySelector)
+    ?? queryFirstActiveMatch(roots, `[data-commission-search-key$="::${escapeAttributeSelectorValue(publicId)}"]`)
+    ?? queryFirstActiveMatch(roots, `[data-commission-public-id="${escapeAttributeSelectorValue(publicId)}"]`)
+  )
 }
 
 function findLegacyDateFallbackTarget(id: string, doc: Document): HTMLElement | null {
   if (!LEGACY_DATE_HASH_ID_PATTERN.test(id))
     return null
 
-  const root = resolveSearchRoot(doc)
-  const target = root.querySelector<HTMLElement>(
-    `[data-legacy-date-anchor="${escapeAttributeSelectorValue(id)}"]`,
-  )
-  return target && !isInsideInactivePanel(target)
-    ? target
-    : null
+  const roots = resolveSearchRoots(doc)
+  return queryFirstActiveMatch(roots, `[data-legacy-date-anchor="${escapeAttributeSelectorValue(id)}"]`)
 }
 
 export function getHashAnchorLifecycle(): HashAnchorLifecycleSnapshot | null {
@@ -172,8 +179,7 @@ export function getHashTarget(hash: string, doc: Document = document): HTMLEleme
       return directMatch
 
     // Backward compatibility while dual panels coexist before PR 2 lands.
-    const activePanel = doc.querySelector<HTMLElement>(ACTIVE_VIEW_PANEL_SELECTOR)
-    return activePanel?.querySelector<HTMLElement>(getExactIdSelector(id)) ?? null
+    return queryFirstActiveMatch(resolveSearchRoots(doc), getExactIdSelector(id))
   }
 
   return findLegacyCommissionHashTarget(id, doc) ?? findLegacyDateFallbackTarget(id, doc)

@@ -324,6 +324,24 @@ describe('listingDisplayModel', () => {
       priorityPublicId: 'only-2027',
       eagerPublicId: 'first-2026',
     })
+
+    // With `getDate`, selects the newest dated visible image across sections as `priorityPublicId`
+    // and the first remaining image in section order as `eagerPublicId`.
+    const dates: Record<string, string | null> = {
+      'only-2027': '2026-10-28',
+      'first-2026': '2026-12-22',
+      'second-2026': '2026-09-01',
+    }
+    expect(
+      resolveViewImagePriority(
+        sections,
+        id => id !== 'missing-img',
+        id => dates[id] ?? null,
+      ),
+    ).toEqual({
+      priorityPublicId: 'first-2026',
+      eagerPublicId: 'only-2027',
+    })
   })
 
   it('resolves all 7 anchor formats including UUID rename fallback and timeline boundaries', () => {

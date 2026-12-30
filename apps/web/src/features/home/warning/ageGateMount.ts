@@ -2,13 +2,14 @@ import {
   demoteLockedCommissionDom,
   promoteLockedCommissionDom,
 } from '@features/home/commission/commissionImageKey'
-import { COMMISSION_LIST_ROOT_ID } from '@features/home/listing/listingConstants'
+import { COMMISSION_LIST_ROOT_ID, OPENING_PLATE_ROOT_ID } from '@features/home/listing/listingConstants'
 import { homeUiStore } from '@features/home/store/homeUiStoreCore'
 import { ANALYTICS_EVENTS } from '@lib/analytics/events'
 import { trackRybbitEvent } from '@lib/analytics/track'
 import {
   AGE_CONFIRMED_ATTR,
   AGE_CONFIRMED_INITIAL_ATTR,
+  AGE_GATE_ATTR,
   AGE_GATE_BOUND_ATTR,
   AGE_GATE_CLOSING_ATTR,
   AGE_GATE_EARLY_CONFIRMED_ATTR,
@@ -46,15 +47,12 @@ function prefersReducedMotion(win: Window): boolean {
 }
 
 /**
- * Pure vanilla TS controller for the fixed bottom AgeGate floating dock & frosted artwork plates.
- * - Out-of-flow `position: fixed` dock guarantees structurally 0 CLS across confirm, cross-tab
+ * Pure vanilla TS controller for the fixed bottom Afterlight AgeGate bar & frosted exhibition plates.
+ * - Out-of-flow `position: fixed` bar guarantees structurally 0 CLS across confirm, cross-tab
  *   sync, and mid-page unlock with zero scroll compensation needed.
- * - Coordinates the asymmetric 0ms -> 150ms -> 350ms handoff with the mobile bottom nav capsule:
- *   at 0ms promotes images and glides the dock out (`data-age-gate-closing="true"`); at 150ms
- *   unmounts the dock and dispatches `AGE_GATE_STATE_EVENT` (`open: false`) so the capsule rises
- *   cleanly with zero stacked `backdrop-filter` glass layers.
- * - Flashes a crisp offset ruby outline ring around the CTA button when a visitor clicks a
- *   blurred plate while locked (keeping the frosted dock stationary and without stealing focus).
+ * - Promotes/demotes both `#opening-plate` and `#--------Commissions--------` before React hydrates.
+ * - Flashes a stationary `--rose` offset outline ring on `[data-age-gate-confirm]::before` when
+ *   a visitor clicks a locked plate (restarted via `getComputedStyle`, never calling `.focus()`).
  */
 export function mountAgeGateController(
   win: Window = window,
@@ -97,6 +95,7 @@ export function mountAgeGateController(
 
   const publishOpenState = (open: boolean) => {
     doc.documentElement.dataset.ageGateOpen = open ? 'true' : 'false'
+    doc.documentElement.dataset[AGE_GATE_ATTR] = open ? 'locked' : 'open'
     homeUiStore.setAgeGateOpen(open)
     syncPreHydrationCapsuleInert(open)
     if (lastPublishedOpen === open)
@@ -114,18 +113,45 @@ export function mountAgeGateController(
     trackRybbitEvent(ANALYTICS_EVENTS.ageGate, { action: 'shown' })
   }
 
+  const promoteUnhydratedPlates = () => {
+    const listRoot = doc.getElementById(COMMISSION_LIST_ROOT_ID)
+    const listHydrated = listRoot?.dataset.commissionListHydrated === 'true'
+    if (listHydrated)
+      return
+    const openingPlate = doc.getElementById(OPENING_PLATE_ROOT_ID)
+    if (openingPlate) {
+      promoteLockedCommissionDom(openingPlate)
+    }
+    if (listRoot) {
+      promoteLockedCommissionDom(listRoot)
+    }
+  }
+
+  const demoteUnhydratedPlates = () => {
+    const listRoot = doc.getElementById(COMMISSION_LIST_ROOT_ID)
+    const listHydrated = listRoot?.dataset.commissionListHydrated === 'true'
+    if (listHydrated)
+      return
+    const lockedAlt = barAnchor.dataset.ageGateLockedAlt || 'Age-restricted preview'
+    const openingPlate = doc.getElementById(OPENING_PLATE_ROOT_ID)
+    if (openingPlate) {
+      demoteLockedCommissionDom(openingPlate, lockedAlt)
+    }
+    if (listRoot) {
+      demoteLockedCommissionDom(listRoot, lockedAlt)
+    }
+  }
+
   const applyConfirmedState = (options: { animateDockExit: boolean }) => {
     clearExitTimer()
     clearNudge()
     const html = doc.documentElement
     html.dataset[AGE_CONFIRMED_ATTR] = 'true'
     html.dataset.ageGateOpen = 'false'
+    html.dataset[AGE_GATE_ATTR] = 'open'
     homeUiStore.setAgeGateOpen(false)
 
-    const listRoot = doc.getElementById(COMMISSION_LIST_ROOT_ID)
-    if (listRoot && listRoot.dataset.commissionListHydrated !== 'true') {
-      promoteLockedCommissionDom(listRoot)
-    }
+    promoteUnhydratedPlates()
 
     if (options.animateDockExit && !prefersReducedMotion(win)) {
       html.dataset[AGE_GATE_CLOSING_ATTR] = 'true'
@@ -148,12 +174,9 @@ export function mountAgeGateController(
     delete html.dataset[AGE_CONFIRMED_ATTR]
     delete html.dataset[AGE_CONFIRMED_INITIAL_ATTR]
     delete html.dataset[AGE_GATE_CLOSING_ATTR]
+    html.dataset[AGE_GATE_ATTR] = 'locked'
 
-    const listRoot = doc.getElementById(COMMISSION_LIST_ROOT_ID)
-    if (listRoot && listRoot.dataset.commissionListHydrated !== 'true') {
-      const lockedAlt = barAnchor.dataset.ageGateLockedAlt || 'Age-restricted preview'
-      demoteLockedCommissionDom(listRoot, lockedAlt)
-    }
+    demoteUnhydratedPlates()
 
     trackShownOnce()
     publishOpenState(true)
@@ -210,8 +233,9 @@ export function mountAgeGateController(
       return
     }
     const target = event.target
-    if (!(target instanceof Element) || !target.closest('[data-commission-veil="true"]'))
+    if (!(target instanceof Element) || !target.closest('[data-commission-veil="true"]')) {
       return
+    }
 
     if (bar.dataset.nudge === 'true') {
       delete bar.dataset.nudge

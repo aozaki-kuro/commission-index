@@ -8,6 +8,7 @@ import { homeUiStore } from '@features/home/store/homeUiStoreCore'
 import { createElement, startTransition } from 'react'
 import { hydrateRoot } from 'react-dom/client'
 import { CommissionListView } from './CommissionListView'
+import { createUnpublishedInterestStore } from './interestStore'
 import {
   COMMISSION_LIST_COMMITTED_EVENT,
   COMMISSION_LIST_HYDRATED_ATTR,
@@ -17,9 +18,11 @@ import {
   HOME_DISPLAY_CATALOG_SCHEMA_VERSION,
   HOME_PENDING_INTEREST_MEMORY_KEY,
   isValidHomeDisplayCatalog,
+  OPENING_PLATE_ROOT_SELECTOR,
   syncStoreListHydrationStatus,
   toStoreViewMode,
 } from './listingContracts'
+import { OpeningLeadPlate } from './OpeningLeadPlate'
 
 export {
   COMMISSION_LIST_COMMITTED_EVENT,
@@ -27,6 +30,7 @@ export {
   COMMISSION_LIST_RETRY_EVENT,
   COMMISSION_LIST_ROOT_SELECTOR,
   HOME_PENDING_INTEREST_MEMORY_KEY,
+  OPENING_PLATE_ROOT_SELECTOR,
 }
 
 export interface PreHydrationDomSnapshot {
@@ -34,6 +38,7 @@ export interface PreHydrationDomSnapshot {
   readonly initialViewMode: ListingViewMode
   readonly initialArchivedVisible: boolean
   readonly pendingArchivedExpand: boolean
+  readonly pendingArchivedCollapse: boolean
   readonly initialAgeConfirmed: boolean
   readonly initialLoadedPublicIds: ReadonlySet<string>
   readonly initialDomRecordedInterestKeys: ReadonlySet<string>
@@ -44,6 +49,7 @@ export interface PreHydrationDomSnapshot {
 
 export interface MountCommissionListHydrationOptions {
   readonly container?: HTMLElement | null
+  readonly openingPlateContainer?: HTMLElement | null
   readonly win?: Window
   readonly doc?: Document
   readonly store?: HomeUiStore
@@ -105,15 +111,26 @@ function resolvePublicIdFromEntry(entry: HTMLElement): string | null {
   return entry.dataset.commissionPublicId?.trim() || resolvePublicIdFromSearchKey(entry)
 }
 
+function doesDomEntryMatchCommission(domEntry: HTMLElement, commission: CommissionDisplayModel): boolean {
+  const searchKeyPublicId = resolvePublicIdFromSearchKey(domEntry)
+  const entryPublicId = resolvePublicIdFromEntry(domEntry)
+  return (
+    domEntry.id === commission.elementId
+    && entryPublicId === commission.publicId
+    && (searchKeyPublicId === null || searchKeyPublicId === commission.publicId)
+  )
+}
+
 /**
  * Verifies the validated catalog matches the live SSR DOM 1:1 (sections and entry `elementId` +
- * `publicId` in exact DOM order) for the active `initialViewMode` BEFORE calling `hydrateRoot`.
- * Prevents a self-consistent mismatched/empty catalog from triggering React #418 and wiping SSR DOM.
+ * `publicId` in exact DOM order, including `#opening-plate` when present) for the active
+ * `initialViewMode` BEFORE calling `hydrateRoot`.
  */
 function doesCatalogMatchSsrDom(
   catalog: HomeDisplayCatalog,
   initialViewMode: ListingViewMode,
   container: HTMLElement,
+  openingPlateContainer: HTMLElement | null,
 ): boolean {
   const archivedContainer = container.querySelector<HTMLElement>('[data-archived-sections-container="true"]')
   const hasSsrArchivedSections = Boolean(
@@ -125,6 +142,28 @@ function doesCatalogMatchSsrDom(
     && !archivedContainer
   ) {
     return false
+  }
+
+  const commissionsById = new Map<string, CommissionDisplayModel>()
+  for (const commission of catalog.commissions) {
+    commissionsById.set(commission.publicId, commission)
+  }
+
+  let excludedLeadPublicId: string | null = null
+  const openingEntries = openingPlateContainer
+    ? openingPlateContainer.querySelectorAll<HTMLElement>('[data-commission-entry="true"]')
+    : null
+  if (openingEntries && openingEntries.length > 0) {
+    if (openingEntries.length !== 1)
+      return false
+    const expectedLeadId = catalog.projection.imagePriority[initialViewMode].priorityPublicId
+    const expectedLead = expectedLeadId
+      ? commissionsById.get(expectedLeadId)
+      : null
+    if (!expectedLead || !doesDomEntryMatchCommission(openingEntries[0], expectedLead)) {
+      return false
+    }
+    excludedLeadPublicId = expectedLead.publicId
   }
 
   const sections = initialViewMode === 'timeline'
@@ -140,11 +179,6 @@ function doesCatalogMatchSsrDom(
   if (domSections.length !== sections.length)
     return false
 
-  const commissionsById = new Map<string, CommissionDisplayModel>()
-  for (const commission of catalog.commissions) {
-    commissionsById.set(commission.publicId, commission)
-  }
-
   let totalExpectedEntries = 0
   for (let i = 0; i < sections.length; i += 1) {
     const section = sections[i]
@@ -152,29 +186,26 @@ function doesCatalogMatchSsrDom(
     if (domSection.id !== section.sectionId)
       return false
 
+    const expectedSectionIds = excludedLeadPublicId
+      ? section.commissionPublicIds.filter(id => id !== excludedLeadPublicId)
+      : section.commissionPublicIds
+
     const sectionDomEntries = domSection.querySelectorAll<HTMLElement>('[data-commission-entry="true"]')
-    if (sectionDomEntries.length !== section.commissionPublicIds.length)
+    if (sectionDomEntries.length !== expectedSectionIds.length)
       return false
 
-    for (let j = 0; j < section.commissionPublicIds.length; j += 1) {
-      const publicId = section.commissionPublicIds[j]
+    for (let j = 0; j < expectedSectionIds.length; j += 1) {
+      const publicId = expectedSectionIds[j]
       const commission = commissionsById.get(publicId)
       if (!commission)
         return false
 
-      const domEntry = sectionDomEntries[j]
-      const searchKeyPublicId = resolvePublicIdFromSearchKey(domEntry)
-      const entryPublicId = resolvePublicIdFromEntry(domEntry)
-      if (
-        domEntry.id !== commission.elementId
-        || entryPublicId !== commission.publicId
-        || (searchKeyPublicId !== null && searchKeyPublicId !== commission.publicId)
-      ) {
+      if (!doesDomEntryMatchCommission(sectionDomEntries[j], commission)) {
         return false
       }
     }
 
-    totalExpectedEntries += section.commissionPublicIds.length
+    totalExpectedEntries += expectedSectionIds.length
   }
 
   // Ensure no orphan `[data-commission-entry="true"]` nodes exist outside the matched sections.
@@ -210,6 +241,43 @@ function resolveInitialViewModeFromContainer(container: HTMLElement): ListingVie
     : 'character'
 }
 
+function readPreBootArchivedIntent(
+  doc: Document,
+  win: Window | null,
+): 'open' | 'closed' | null {
+  const winRecord = win as unknown as Record<string, unknown> | null
+  const afterlightQueue = winRecord?.__afterlightPreBoot as { archivedIntent?: unknown } | undefined
+  if (afterlightQueue?.archivedIntent === 'open' || afterlightQueue?.archivedIntent === 'closed') {
+    return afterlightQueue.archivedIntent
+  }
+  const homeQueue = winRecord?.__homePreBootQueue as { archivedState?: unknown } | undefined
+  if (homeQueue?.archivedState === 'open' || homeQueue?.archivedState === 'closed') {
+    return homeQueue.archivedState
+  }
+  const ds = doc.documentElement.dataset
+  if (ds.archivedPendingIntent === 'open' || ds.archivedPendingIntent === 'closed') {
+    return ds.archivedPendingIntent
+  }
+  if (ds.archivedPendingState === 'open' || ds.archivedPendingState === 'closed') {
+    return ds.archivedPendingState
+  }
+  return null
+}
+
+function clearPreBootArchivedIntent(doc: Document, win: Window | null): void {
+  const winRecord = win as unknown as Record<string, unknown> | null
+  const afterlightQueue = winRecord?.__afterlightPreBoot as { archivedIntent?: unknown } | undefined
+  if (afterlightQueue && 'archivedIntent' in afterlightQueue) {
+    afterlightQueue.archivedIntent = null
+  }
+  const homeQueue = winRecord?.__homePreBootQueue as { archivedState?: unknown } | undefined
+  if (homeQueue && 'archivedState' in homeQueue) {
+    homeQueue.archivedState = null
+  }
+  delete doc.documentElement.dataset.archivedPendingIntent
+  delete doc.documentElement.dataset.archivedPendingState
+}
+
 /**
  * Snapshots live DOM mutations applied by pre-paint scripts and vanilla listeners right before
  * `hydrateRoot` so the initial React hydration pass matches the live DOM with zero mismatches.
@@ -220,56 +288,96 @@ export function snapshotPreHydrationDomState(
   win: Window | null = doc.defaultView ?? (typeof window !== 'undefined'
     ? window
     : null),
+  openingPlateContainer: HTMLElement | null = doc.querySelector<HTMLElement>(OPENING_PLATE_ROOT_SELECTOR),
 ): PreHydrationDomSnapshot {
   const rawLocale = container.dataset.initialLocale ?? doc.documentElement.lang
   const initialLocale = normalizeHomeLocale(rawLocale)
   const initialViewMode = resolveInitialViewModeFromContainer(container)
 
   const characterPanel = container.querySelector<HTMLElement>('[data-commission-view-panel="character"]')
+  const archivedDetails = characterPanel?.querySelector<HTMLDetailsElement>('[data-archived-details="true"]')
   const archivedContainer = characterPanel?.querySelector<HTMLElement>('[data-archived-sections-container="true"]')
   const hasSsrArchivedSections = Boolean(
     archivedContainer?.querySelector('[data-character-section="true"]'),
   )
+  const detailsOpenedPreHydration = Boolean(archivedDetails?.open)
   const panelShowsArchived = characterPanel?.dataset.archivedVisibility === 'visible'
   const initialArchivedVisible = hasSsrArchivedSections && panelShowsArchived
-  const pendingArchivedExpand
-    = container.dataset.archivedPendingExpand === 'true'
-      || panelShowsArchived
-  const initialAgeConfirmed = doc.documentElement.dataset.ageConfirmed === 'true'
+  const preBootArchivedIntent = readPreBootArchivedIntent(doc, win)
+  const pendingArchivedCollapse = preBootArchivedIntent === 'closed'
+  const pendingArchivedExpand = pendingArchivedCollapse
+    ? false
+    : (
+        preBootArchivedIntent === 'open'
+        || container.dataset.archivedPendingExpand === 'true'
+        || panelShowsArchived
+        || (detailsOpenedPreHydration && !hasSsrArchivedSections)
+      )
 
-  const initialLoadedPublicIds = new Set<string>()
-  for (const wrapper of container.querySelectorAll<HTMLElement>('[data-commission-image][data-loaded]')) {
-    const entry = wrapper.closest<HTMLElement>('[data-commission-entry="true"]')
-    const publicId = entry
-      ? resolvePublicIdFromEntry(entry)
-      : null
-    if (publicId) {
-      initialLoadedPublicIds.add(publicId)
+  if (pendingArchivedCollapse) {
+    delete container.dataset.archivedPendingExpand
+    container.dataset.archivedPendingCollapse = 'true'
+  }
+  clearPreBootArchivedIntent(doc, win)
+
+  // If native `<details>` toggled open before lazy archived sections mounted, reset `open` right
+  // before `hydrateRoot` so SSR matches initial React render and `useLayoutEffect` expands cleanly.
+  // Mark `data-resetting-pre-hydration="true"` across the queued native `toggle` task so neither
+  // `HomePage.astro`'s capture listener nor React's `onToggle` mistakes this reset for a user collapse.
+  if (detailsOpenedPreHydration && !initialArchivedVisible && archivedDetails) {
+    archivedDetails.dataset.resettingPreHydration = 'true'
+    const clearResetFlag = () => {
+      delete archivedDetails.dataset.resettingPreHydration
     }
+    archivedDetails.addEventListener('toggle', () => {
+      queueMicrotask(clearResetFlag)
+    }, { once: true })
+    ;(win ?? globalThis).setTimeout(clearResetFlag, 50)
+    archivedDetails.open = false
   }
 
+  const initialAgeConfirmed = doc.documentElement.dataset.ageConfirmed === 'true'
+
+  const roots: HTMLElement[] = [container]
+  if (openingPlateContainer && openingPlateContainer !== container) {
+    roots.push(openingPlateContainer)
+  }
+
+  const initialLoadedPublicIds = new Set<string>()
   const initialDomRecordedInterestKeys = new Set<string>()
   const initialPendingInterestKeys = new Set<string>()
   const initialTrackedInterestKeys = new Set<string>()
   const initialMemoryPendingInterestKeys = consumeWindowPendingInterestMemory(win)
 
-  for (const button of container.querySelectorAll<HTMLButtonElement>('[data-commission-interest-key]')) {
-    const key = button.dataset.commissionInterestKey?.trim()
-    if (!key)
-      continue
-
-    if (button.disabled || button.getAttribute('aria-pressed') === 'true') {
-      initialDomRecordedInterestKeys.add(key)
+  for (const root of roots) {
+    for (const wrapper of root.querySelectorAll<HTMLElement>('[data-commission-image][data-loaded]')) {
+      const entry = wrapper.closest<HTMLElement>('[data-commission-entry="true"]')
+      const publicId = entry
+        ? resolvePublicIdFromEntry(entry)
+        : null
+      if (publicId) {
+        initialLoadedPublicIds.add(publicId)
+      }
     }
 
-    if (button.dataset.pendingInterest === 'true') {
-      initialPendingInterestKeys.add(key)
-      delete button.dataset.pendingInterest
-    }
+    for (const button of root.querySelectorAll<HTMLButtonElement>('[data-commission-interest-key]')) {
+      const key = button.dataset.commissionInterestKey?.trim()
+      if (!key)
+        continue
 
-    if (button.dataset.commissionInterestTracked === 'true') {
-      initialTrackedInterestKeys.add(key)
-      delete button.dataset.commissionInterestTracked
+      if (button.disabled || button.getAttribute('aria-pressed') === 'true') {
+        initialDomRecordedInterestKeys.add(key)
+      }
+
+      if (button.dataset.pendingInterest === 'true') {
+        initialPendingInterestKeys.add(key)
+        delete button.dataset.pendingInterest
+      }
+
+      if (button.dataset.commissionInterestTracked === 'true') {
+        initialTrackedInterestKeys.add(key)
+        delete button.dataset.commissionInterestTracked
+      }
     }
   }
 
@@ -278,6 +386,7 @@ export function snapshotPreHydrationDomState(
     initialViewMode,
     initialArchivedVisible,
     pendingArchivedExpand,
+    pendingArchivedCollapse,
     initialAgeConfirmed,
     initialLoadedPublicIds,
     initialDomRecordedInterestKeys,
@@ -321,6 +430,7 @@ export async function mountCommissionListHydration(
 ): Promise<CommissionListHydrationHandle> {
   const {
     container: explicitContainer,
+    openingPlateContainer: explicitOpeningContainer,
     win = window,
     doc = document,
     store = homeUiStore,
@@ -344,6 +454,10 @@ export async function mountCommissionListHydration(
     }
   }
 
+  const openingPlateContainer = explicitOpeningContainer !== undefined
+    ? explicitOpeningContainer
+    : doc.querySelector<HTMLElement>(OPENING_PLATE_ROOT_SELECTOR)
+
   const catalogVersion = container.dataset.catalogVersion?.trim() ?? ''
 
   // Save retryable mount options (excluding one-shot external AbortSignal).
@@ -351,6 +465,7 @@ export async function mountCommissionListHydration(
   lastMountOptionsByContainer.set(container, {
     ...retryableOptions,
     container,
+    openingPlateContainer,
     win,
     doc,
     store,
@@ -389,7 +504,10 @@ export async function mountCommissionListHydration(
   const abortController = new AbortController()
   let disposed = false
   let imageFadeInDisposed = false
-  let root: Root | null = null
+  const mountedRoots: { root: Root | null, openingRoot: Root | null } = {
+    root: null,
+    openingRoot: null,
+  }
 
   const onExternalAbort = () => {
     abortController.abort()
@@ -422,9 +540,13 @@ export async function mountCommissionListHydration(
     if (isCurrentAttempt()) {
       activeAttemptByContainer.delete(container)
     }
-    if (root) {
-      root.unmount()
-      root = null
+    if (mountedRoots.openingRoot) {
+      mountedRoots.openingRoot.unmount()
+      mountedRoots.openingRoot = null
+    }
+    if (mountedRoots.root) {
+      mountedRoots.root.unmount()
+      mountedRoots.root = null
       if (container.getAttribute(COMMISSION_LIST_HYDRATED_ATTR) === 'true') {
         container.removeAttribute(COMMISSION_LIST_HYDRATED_ATTR)
       }
@@ -507,11 +629,19 @@ export async function mountCommissionListHydration(
     }
   }
 
-  // Verify the fetched catalog matches the live SSR DOM 1:1 (exact ordered sections + entry IDs/publicIds)
-  // BEFORE consuming pre-hydration DOM/memory markers or calling hydrateRoot, so a self-consistent empty
-  // or drifted catalog can never wipe SSR content or consume pending interest clicks.
+  // Verify the fetched catalog matches the live SSR DOM 1:1 (exact ordered sections + entry IDs/publicIds,
+  // including `#opening-plate` when present) BEFORE consuming pre-hydration markers or calling hydrateRoot.
   const initialViewMode = resolveInitialViewModeFromContainer(container)
-  if (!doesCatalogMatchSsrDom(rawCatalog, initialViewMode, container)) {
+  const hasExternalOpeningPlate = Boolean(
+    openingPlateContainer?.isConnected
+    && openingPlateContainer.querySelector('[data-commission-entry="true"]'),
+  )
+  if (!doesCatalogMatchSsrDom(
+    rawCatalog,
+    initialViewMode,
+    container,
+    hasExternalOpeningPlate ? openingPlateContainer : null,
+  )) {
     detachExternalAbort()
     if (isCurrentAttempt()) {
       activeAttemptByContainer.delete(container)
@@ -529,11 +659,24 @@ export async function mountCommissionListHydration(
 
   // Snapshot live DOM state synchronously right before hydrateRoot so any images marked `data-loaded`
   // or archived visibility expanded while the catalog was in flight match React's initial render.
-  const snapshot = snapshotPreHydrationDomState(container, doc, win)
+  const snapshot = snapshotPreHydrationDomState(
+    container,
+    doc,
+    win,
+    hasExternalOpeningPlate ? openingPlateContainer : null,
+  )
 
   // Synchronize store defaults for the route without overwriting post-load interactions that already landed.
   const currentStore = store.getSnapshot()
   const initialLocaleMessages = getHomeLocaleMessages(snapshot.initialLocale)
+  let archivedPatch: { archivedVisible: boolean } | null = null
+  if (snapshot.pendingArchivedCollapse) {
+    archivedPatch = { archivedVisible: false }
+  }
+  else if (snapshot.pendingArchivedExpand && !currentStore.archivedVisible) {
+    archivedPatch = { archivedVisible: true }
+  }
+
   const storePatch: Partial<ReturnType<HomeUiStore['getSnapshot']>> = {
     ...(currentStore.localeMessages === null
       ? {
@@ -542,9 +685,7 @@ export async function mountCommissionListHydration(
           viewMode: toStoreViewMode(snapshot.initialViewMode),
         }
       : {}),
-    ...(snapshot.pendingArchivedExpand && !currentStore.archivedVisible
-      ? { archivedVisible: true }
-      : {}),
+    ...(archivedPatch ?? {}),
     ...(currentStore.ageGateOpen !== !snapshot.initialAgeConfirmed
       ? { ageGateOpen: !snapshot.initialAgeConfirmed }
       : {}),
@@ -559,6 +700,15 @@ export async function mountCommissionListHydration(
   }
 
   const publicIds = new Set(rawCatalog.commissions.map(commission => commission.publicId))
+  const sharedLoadedPublicIds = new Set(snapshot.initialLoadedPublicIds)
+  const sharedInterestStore = createUnpublishedInterestStore({
+    initialDomRecordedKeys: snapshot.initialDomRecordedInterestKeys,
+    initialPendingClickKeys: snapshot.initialPendingInterestKeys,
+    initialMemoryPendingKeys: snapshot.initialMemoryPendingInterestKeys,
+    initialTrackedKeys: snapshot.initialTrackedInterestKeys,
+    win,
+    trackEvent: trackInterestEvent,
+  })
 
   const handle: CommissionListHydrationHandle = {
     hydrated: true,
@@ -589,7 +739,26 @@ export async function mountCommissionListHydration(
     let hasSyncHydrateError = false
     startTransition(() => {
       try {
-        root = hydrateRoot(
+        if (hasExternalOpeningPlate && openingPlateContainer) {
+          mountedRoots.openingRoot = hydrateRoot(
+            openingPlateContainer,
+            createElement(OpeningLeadPlate, {
+              catalog: rawCatalog,
+              initialLocale: snapshot.initialLocale,
+              initialViewMode: snapshot.initialViewMode,
+              initialAgeConfirmed: snapshot.initialAgeConfirmed,
+              initialLocaleMessages,
+              sharedLoadedPublicIds,
+              sharedInterestStore,
+              store,
+              win,
+            }),
+            {
+              onRecoverableError: handleRecoverableError,
+            },
+          )
+        }
+        mountedRoots.root = hydrateRoot(
           container,
           createElement(CommissionListView, {
             catalog: rawCatalog,
@@ -597,12 +766,10 @@ export async function mountCommissionListHydration(
             initialViewMode: snapshot.initialViewMode,
             initialArchivedVisible: snapshot.initialArchivedVisible,
             initialAgeConfirmed: snapshot.initialAgeConfirmed,
+            hasExternalOpeningPlate,
             initialLocaleMessages,
-            initialLoadedPublicIds: snapshot.initialLoadedPublicIds,
-            initialDomRecordedInterestKeys: snapshot.initialDomRecordedInterestKeys,
-            initialPendingInterestKeys: snapshot.initialPendingInterestKeys,
-            initialMemoryPendingInterestKeys: snapshot.initialMemoryPendingInterestKeys,
-            initialTrackedInterestKeys: snapshot.initialTrackedInterestKeys,
+            sharedLoadedPublicIds,
+            sharedInterestStore,
             store,
             win,
             trackInterestEvent,
@@ -623,12 +790,16 @@ export async function mountCommissionListHydration(
     if (hasSyncHydrateError) {
       throw syncHydrateError
     }
-    if (!root) {
+    if (!mountedRoots.root) {
       throw new Error('hydrateRoot did not return a React root')
     }
   }
   catch (error) {
     detachExternalAbort()
+    if (mountedRoots.openingRoot) {
+      mountedRoots.openingRoot.unmount()
+      mountedRoots.openingRoot = null
+    }
     if (isCurrentAttempt()) {
       activeAttemptByContainer.delete(container)
     }

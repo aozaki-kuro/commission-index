@@ -1,88 +1,80 @@
 import type { HomeLocaleMessages } from '@features/home/i18n/homeLocale'
-import type { ReactNode } from 'react'
-import { Button } from '@commission-index/ui/button'
+import type { MouseEvent, ReactNode, SyntheticEvent } from 'react'
 import { memo } from 'react'
 
 export interface ArchivedDisclosureProps {
   readonly archivedVisible: boolean
-  readonly showPlaceholder: boolean
-  readonly showDivider: boolean
+  readonly showDisclosure: boolean
   readonly archivedCharacterCount: number
   readonly archivedCommissionCount: number
   readonly controls: HomeLocaleMessages['controls']
-  readonly onShowArchived: () => void
+  readonly onToggleArchived: (nextVisible: boolean) => void
   readonly children: ReactNode
 }
 
 function ArchivedDisclosureBase({
   archivedVisible,
-  showPlaceholder,
-  showDivider,
+  showDisclosure,
   archivedCharacterCount,
   archivedCommissionCount,
   controls,
-  onShowArchived,
+  onToggleArchived,
   children,
 }: ArchivedDisclosureProps) {
-  return (
-    <>
-      <div
-        data-archived-sections-placeholder="true"
-        className={showPlaceholder ? 'pb-8' : 'pb-8 hidden'}
-      >
-        <div className="mx-auto max-w-lg pt-12 text-center">
-          <p className="text-base/7 font-semibold text-gray-700 dark:text-gray-200">
-            {controls.archivedCharactersCollapsedTitle}
-          </p>
-          <p className="mx-auto mt-2 max-w-md text-sm/6 text-gray-500 dark:text-gray-400">
-            {controls.formatCollapsedArchivedSummary(
-              archivedCharacterCount,
-              archivedCommissionCount,
-            )}
-          </p>
-          <p className="mx-auto mt-1 max-w-md text-sm/6 text-gray-500 dark:text-gray-400">
-            {controls.archivedCharactersCollapsedHint}
-          </p>
+  const handleSummaryClick = (event: MouseEvent<HTMLElement>) => {
+    event.preventDefault()
+    onToggleArchived(!archivedVisible)
+  }
 
-          <Button
-            type="button"
-            variant="unstyled"
-            size="none"
-            data-load-archived-characters="true"
-            onClick={onShowArchived}
-            className="group mt-5 inline-flex items-center gap-1.5 rounded-sm border-0 bg-transparent p-0 text-sm text-gray-600 transition-opacity hover:opacity-70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gray-500 dark:text-gray-300 dark:focus-visible:outline-gray-400"
-          >
-            <svg
-              viewBox="0 0 24 24"
-              className="size-4 text-gray-400 transition-transform duration-200 group-hover:translate-y-0.5 dark:text-gray-500"
-              fill="none"
-              stroke="currentColor"
-              aria-hidden="true"
-            >
-              <path
-                d="m6 9 6 6 6-6"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
-            <span>
-              {controls.loadArchivedCharacters}
-            </span>
-          </Button>
-        </div>
-      </div>
-      <div
-        data-archived-divider="true"
-        className={showDivider ? 'pb-12' : 'hidden pb-12'}
-      />
+  const handleToggle = (event: SyntheticEvent<HTMLDetailsElement>) => {
+    if (event.currentTarget.dataset.resettingPreHydration === 'true')
+      return
+    const nextOpen = event.currentTarget.open
+    if (nextOpen !== archivedVisible) {
+      onToggleArchived(nextOpen)
+    }
+  }
+
+  return (
+    <details
+      id="archived-sec"
+      data-archived-details="true"
+      className={showDisclosure ? 'archived-sec' : 'archived-sec hidden'}
+      open={archivedVisible}
+      onToggle={handleToggle}
+    >
+      <summary
+        data-load-archived-characters="true"
+        onClick={handleSummaryClick}
+      >
+        <span>
+          {controls.archivedCharacters}
+          {' '}
+          (
+          {archivedCharacterCount}
+          )
+        </span>
+        <span
+          className="num"
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '0.5rem',
+            fontFamily: 'var(--font-sans)',
+            fontSize: 'var(--text-sm)',
+          }}
+        >
+          <span>{archivedCommissionCount}</span>
+          <span className="disclosure-cue" aria-hidden="true" />
+        </span>
+      </summary>
       <div
         data-archived-sections-container="true"
         className={archivedVisible ? '' : 'hidden'}
       >
         {children}
       </div>
-    </>
+    </details>
   )
 }
 

@@ -1,3 +1,5 @@
+import { Buffer } from 'node:buffer'
+import http from 'node:http'
 import { expect, test } from '@playwright/test'
 import { expectFixtureData } from './fixtureGuard'
 
@@ -7,257 +9,160 @@ test.beforeEach(async ({ page }) => {
   })
 })
 
-test('desktop Cmd+K toggles unified Search & Tags panel, switches to suggestions on typing, and swaps to active filter bar', async ({ page }) => {
-  await page.goto('/')
-  await expectFixtureData(page)
-
-  const panel = page.locator('#search-browse-popover')
-  const input = page.locator('#commission-search-input')
-  const sections = panel.locator('[data-browse-sections="true"]')
-  const suggestions = page.locator('#search-suggestion-list')
-  const activeBar = page.locator('#search-active-bar')
-  const popularRow = page.locator('#search-popular-keywords')
-
-  // Keyboard open via trigger + Escape restores focus cleanly to the trigger (never drops to body).
-  await page.locator('#search-browse-trigger').focus()
-  await page.keyboard.press('Enter')
-  await expect(panel).toBeVisible()
-  await expect(input).toBeFocused()
-  await page.keyboard.press('Escape')
-  await expect(panel).toBeHidden()
-  await expect(page.locator('#search-browse-trigger')).toBeFocused()
-
-  // Open via Cmd+K at the top of the page -> centered Spotlight panel, input focused, chip wall visible.
-  await page.keyboard.press('Meta+k')
-  await expect(panel).toBeVisible()
-  await expect(input).toBeFocused()
-  await expect(sections).toBeVisible()
-  await expect(suggestions).toBeHidden()
-
-  // Column headings are plain non-interactive typography (never capsule pills); every [data-browse-name] is clickable,
-  // and groups with sub-terms use desktop hanging indent so wrapped tags align beside their character chip.
-  const browseLayout = await sections.evaluate((el) => {
-    const headings = Array.from(el.querySelectorAll<HTMLElement>('[data-browse-heading="true"]')).map(h => ({
-      tag: h.tagName,
-      text: h.textContent?.trim(),
-      hasTerm: h.hasAttribute('data-browse-term'),
-      bg: getComputedStyle(h).backgroundColor,
-      borderWidth: getComputedStyle(h).borderTopWidth,
-      cursor: getComputedStyle(h).cursor,
-    }))
-    const nonButtonNames = Array.from(el.querySelectorAll('[data-browse-name="true"]')).filter(
-      n => n.tagName !== 'BUTTON' || !n.hasAttribute('data-browse-term'),
-    ).length
-    const termGroup = el.querySelector<HTMLElement>('[data-browse-group="true"]:not([data-browse-name-only])')
-    const termGroupDisplay = termGroup
-      ? getComputedStyle(termGroup).display
-      : null
-    const btnRect = termGroup?.querySelector<HTMLElement>('[data-browse-name="true"]')?.getBoundingClientRect()
-    const subListRect = termGroup?.querySelector<HTMLElement>('ul')?.getBoundingClientRect()
-    return {
-      headings,
-      nonButtonNames,
-      termGroupDisplay,
-      subListToRight: Boolean(btnRect && subListRect && subListRect.left >= btnRect.right),
-    }
-  })
-  expect(browseLayout.headings).toEqual([
-    {
-      tag: 'H2',
-      text: 'Characters',
-      hasTerm: false,
-      bg: 'rgba(0, 0, 0, 0)',
-      borderWidth: '0px',
-      cursor: 'default',
-    },
-    {
-      tag: 'H2',
-      text: 'Artists',
-      hasTerm: false,
-      bg: 'rgba(0, 0, 0, 0)',
-      borderWidth: '0px',
-      cursor: 'default',
-    },
-  ])
-  expect(browseLayout.nonButtonNames).toBe(0)
-  expect(browseLayout.termGroupDisplay).toBe('grid')
-  expect(browseLayout.subListToRight).toBe(true)
-
-  // Typing switches the body from the chip wall to live suggestions.
-  await input.fill('Lumi')
-  await expect(sections).toBeHidden()
-  await expect(suggestions).toBeVisible()
-  await expect(suggestions.locator('[role="option"]').first()).toBeVisible()
-
-  // Pressing Enter selects the active suggestion, closes the panel smoothly (without flashing chip wall),
-  // reveals the active filter bar, and collapses the listing back to natural height (no 100dvh trailing void).
-  await page.keyboard.press('Enter')
-  await expect(panel).toBeHidden()
-  await expect(activeBar).toBeVisible()
-  await expect(popularRow).toBeHidden()
-  await expect(page.locator('#search-active-edit')).toBeFocused()
-  await expect(page.locator('#search-active-query-text')).toContainText('Lumi')
-  await expect(page.locator('#search-active-count')).not.toBeEmpty()
-  await expect(page.locator('#search-add-filter')).toHaveCount(0)
-  await expect(page.locator('#search-copy-url')).toHaveCount(0)
-
-  // Active search bar spans the full column width matching the idle row (no cramped pill + trailing void).
-  const [sectionBox, pillBox] = await Promise.all([
-    page.locator('#commission-search').boundingBox(),
-    page.locator('[data-search-active-pill="true"]').boundingBox(),
-  ])
-  expect(sectionBox).not.toBeNull()
-  expect(pillBox).not.toBeNull()
-  expect(Math.abs(pillBox!.width - sectionBox!.width)).toBeLessThan(2)
-
-  // Reopening from the full-width active bar opens the same centered Spotlight panel over the frosted backdrop,
-  // while keeping the underlying bar visible in place (not hidden at opacity 0).
-  await page.locator('#search-active-edit').click()
-  await expect(panel).toBeVisible()
-  await expect.poll(async () => {
-    const [reopenedPanelBox, viewportWidth] = await Promise.all([
-      panel.boundingBox(),
-      page.evaluate(() => window.innerWidth),
-    ])
-    return Math.abs((reopenedPanelBox!.x + reopenedPanelBox!.width / 2) - viewportWidth / 2)
-  }).toBeLessThan(2)
-  await expect(page.locator('#search-panel-count')).toBeVisible()
-  await expect.poll(() =>
-    activeBar.evaluate(el => getComputedStyle(el).opacity),
-  ).toBe('1')
-
-  // Clicking outside the Spotlight card dismisses cleanly via unified pointerdown light-dismiss.
-  await page.mouse.click(20, 20)
-  await expect(panel).toBeHidden()
-
-  const commissionsMinHeight = await page.locator('#--------Commissions--------').evaluate(
-    el => getComputedStyle(el).minHeight,
-  )
-  expect(commissionsMinHeight).toBe('0px')
-
-  // Clearing from the active pill restores the idle discovery strip.
-  await page.locator('#search-clear').click()
-  await expect(activeBar).toBeHidden()
-  await expect(popularRow).toBeVisible()
-})
-
-test('fuzzy suggestions match misspelled prefixes and anchored subsequences', async ({ page }) => {
-  await page.goto('/')
-  await expectFixtureData(page)
-
-  const panel = page.locator('#search-browse-popover')
-  const input = page.locator('#commission-search-input')
-  const suggestions = page.locator('#search-suggestion-list')
-
-  await page.keyboard.press('Meta+k')
-  await expect(panel).toBeVisible()
-
-  // "tobas" -> "Tobias Lindqvist" (fuzzy prefix typo), "rotop" -> "rooftop" (anchored subsequence)
-  await input.fill('tobas')
-  await expect(suggestions.locator('[role="option"]', { hasText: 'Tobias Lindqvist' })).toBeVisible()
-
-  await input.fill('rotop')
-  await expect(suggestions.locator('[role="option"]', { hasText: 'rooftop' })).toBeVisible()
-})
-
-test('desktop Cmd+K while scrolled mid-page opens centered Spotlight mode without scrolling back to top', async ({ page }) => {
+test('desktop Find, Index (spine count), and Cmd+K split focus cleanly, render counts & syntax <details>, and filter works', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 })
   await page.goto('/')
   await expectFixtureData(page)
 
-  // Wait until the page has enough height to scroll `#commission-search` out of the top viewport (deferred active
-  // sections may still be mounting right after goto).
-  await expect.poll(async () => {
-    await page.evaluate(() => window.scrollTo(0, 900))
-    return page.evaluate(() => {
-      const rect = document.getElementById('commission-search')?.getBoundingClientRect()
-      return Boolean(rect && rect.top < 0 && window.scrollY > 200)
-    })
-  }).toBe(true)
-  const scrollBefore = await page.evaluate(() => window.scrollY)
+  const dialog = page.locator('#find-dialog')
+  const title = page.locator('#find-title')
+  const input = page.locator('#commission-search-input')
+  const clearInDialog = page.locator('#search-clear-btn')
+  const liveHint = page.locator('#live-match-hint')
+  const filterBand = page.locator('#commission-search')
 
-  const panel = page.locator('#search-browse-popover')
+  // 1. Desktop spine work count opens full-paper Index WITHOUT focusing the search input.
+  await page.locator('#spine-count').click()
+  await expect(dialog).toBeVisible()
+  await expect(title).toHaveText('Index')
+  await expect(dialog).toBeFocused()
+  await expect(input).not.toBeFocused()
+  await expect(page.locator('#find-dialog h1')).toHaveCount(0)
+
+  // Popular, Characters (with tabular counts), Artists (with tabular counts), and Search syntax <details> are present.
+  await expect(page.locator('#s-featured .paper-word').first()).toBeVisible()
+  await expect(page.locator('#s-chars .paper-word .num').first()).toBeVisible()
+  await expect(page.locator('#s-artists .paper-word .num').first()).toBeVisible()
+  const syntaxDetails = dialog.locator('details')
+  await expect(syntaxDetails).toBeVisible()
+  await syntaxDetails.locator('> summary').click()
+  await expect(page.locator('#s-syntax .paper-word')).toHaveCount(3)
+
+  // Close restores focus cleanly to the opener without leaving overflow: hidden on html/body.
+  await page.locator('#close-find-btn').click()
+  await expect(dialog).toBeHidden()
+  await expect(page.locator('#spine-count')).toBeFocused()
+
+  // 2. Desktop Find trigger & Cmd+K focus the underline <input type="search">.
+  await page.locator('#corner-find').click()
+  await expect(dialog).toBeVisible()
+  await expect(title).toHaveText('Find')
+  await expect(input).toBeFocused()
+
+  const htmlOverflow = await page.evaluate(() => ({
+    htmlOverflow: getComputedStyle(document.documentElement).overflow,
+    bodyOverflow: getComputedStyle(document.body).overflow,
+  }))
+  expect(htmlOverflow.htmlOverflow).not.toBe('hidden')
+  expect(htmlOverflow.bodyOverflow).not.toBe('hidden')
+
+  // Typing updates live match count, reveals quiet text Clear button, and shows live suggestions.
+  await input.fill('Lumi')
+  await expect(clearInDialog).toBeVisible()
+  await expect(liveHint).not.toBeEmpty()
+  await expect(page.locator('#search-suggestion-list .paper-word').first()).toBeVisible()
+
+  // Submitting closes the dialog and reveals the in-flow filter band.
+  await page.keyboard.press('Enter')
+  await expect(dialog).toBeHidden()
+  await expect(filterBand).toHaveAttribute('data-active', 'true')
+  await expect(page.locator('#filter-q')).toHaveText('Lumi')
+  await expect(page.locator('#filter-count')).not.toBeEmpty()
+  await expect(page).toHaveURL(/[?&]q=Lumi/)
+
+  // Reopening from filter-band query text focuses input; clearing resets filter cleanly.
+  await page.locator('#filter-q').click()
+  await expect(dialog).toBeVisible()
+  await expect(input).toBeFocused()
+  await clearInDialog.click()
+  await expect(input).toHaveValue('')
+  await expect(clearInDialog).toBeHidden()
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
+  await expect(filterBand).toHaveAttribute('data-active', 'false')
+})
+
+test('fuzzy suggestions match misspelled prefixes and anchored subsequences', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.goto('/')
+  await expectFixtureData(page)
+
+  const dialog = page.locator('#find-dialog')
+  const input = page.locator('#commission-search-input')
+  const suggestions = page.locator('#search-suggestion-list')
+
   await page.keyboard.press('Meta+k')
-  await expect(panel).toBeVisible()
+  await expect(dialog).toBeVisible()
+  await expect(input).toBeFocused()
+
+  // "tobas" -> "Tobias Lindqvist" (fuzzy prefix typo), "rotop" -> "rooftop" (anchored subsequence)
+  await input.fill('tobas')
+  await expect(suggestions.locator('.paper-word', { hasText: 'Tobias Lindqvist' })).toBeVisible()
+
+  await input.fill('rotop')
+  await expect(suggestions.locator('.paper-word', { hasText: 'rooftop' })).toBeVisible()
+})
+
+test('desktop Cmd+K mid-page opens full-paper Find dialog without scrolling page underneath', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.goto('/')
+  await expectFixtureData(page)
+
+  await page.evaluate(() => window.scrollTo(0, 700))
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve(undefined))))
+  const scrollBefore = await page.evaluate(() => window.scrollY)
+  expect(scrollBefore).toBeGreaterThan(200)
+
+  const dialog = page.locator('#find-dialog')
+  await page.keyboard.press('Meta+k')
+  await expect(dialog).toBeVisible()
   await expect(page.locator('#commission-search-input')).toBeFocused()
-  const panelBox = await panel.boundingBox()
-  expect(panelBox).not.toBeNull()
-  expect(Math.abs((panelBox!.x + panelBox!.width / 2) - 640)).toBeLessThan(2)
 
   const scrollAfter = await page.evaluate(() => window.scrollY)
   expect(Math.abs(scrollAfter - scrollBefore)).toBeLessThan(5)
 
-  // Pressing Escape closes Spotlight cleanly and clears spotlight mode.
   await page.keyboard.press('Escape')
-  await expect(panel).toBeHidden()
+  await expect(dialog).toBeHidden()
 })
 
-test('mobile Tags trigger opens full-screen Search & Tags panel without auto-focusing the input', async ({ page }) => {
+test('mobile splits Index (no keyboard focus) vs Find (focuses input) and applies popular term clicks', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/')
   await expectFixtureData(page)
 
-  const trigger = page.locator('#search-browse-trigger')
-  const panel = page.locator('#search-browse-popover')
+  const dialog = page.locator('#find-dialog')
+  const title = page.locator('#find-title')
   const input = page.locator('#commission-search-input')
+  const filterBand = page.locator('#commission-search')
 
-  await trigger.click()
-  await expect(panel).toBeVisible()
+  // Tapping mobile top-left Index opens dialog focusing container (never popping virtual keyboard).
+  await page.locator('#open-index-btn').click()
+  await expect(dialog).toBeVisible()
+  await expect(title).toHaveText('Index')
+  await expect(dialog).toBeFocused()
   await expect(input).not.toBeFocused()
-  await expect(panel.locator('[data-browse-sections="true"]')).toBeVisible()
 
-  // Mobile stacks the Characters and Artists columns vertically without desktop hanging indent,
-  // fades scrolling chips at the bottom ahead of the close button, shields masked bottom taps,
-  // and settles on the soft-gray solid close surface.
-  const mobileHeadingStack = await panel.evaluate((el) => {
-    const sectionsEl = el.querySelector<HTMLElement>('[data-browse-sections="true"]')!
-    const bodyEl = el.querySelector<HTMLElement>('[data-search-panel-body="true"]')!
-    const [chars, artists] = Array.from(sectionsEl.querySelectorAll<HTMLElement>('[data-browse-heading="true"]'))
-    const termGroup = sectionsEl.querySelector<HTMLElement>('[data-browse-group="true"]:not([data-browse-name-only])')
-    const bodyStyle = getComputedStyle(bodyEl)
-    const maskImage = bodyStyle.maskImage !== 'none'
-      ? bodyStyle.maskImage
-      : bodyStyle.getPropertyValue('-webkit-mask-image')
-    return {
-      stacked: Boolean(chars && artists && artists.getBoundingClientRect().top > chars.getBoundingClientRect().bottom),
-      termGroupDisplay: termGroup
-        ? getComputedStyle(termGroup).display
-        : null,
-      hasBottomFadeMask: maskImage.includes('linear-gradient'),
-    }
-  })
-  expect(mobileHeadingStack).toEqual({
-    stacked: true,
-    termGroupDisplay: 'flex',
-    hasBottomFadeMask: true,
-  })
-  await expect(panel.locator('[data-browse-bottom-shield="true"]')).toBeVisible()
+  // Tapping a popular keyword closes the dialog and activates the filter band.
+  const firstPopular = page.locator('#s-featured .paper-word').first()
+  const keyword = await firstPopular.getAttribute('data-q')
+  await firstPopular.click()
+  await expect(dialog).toBeHidden()
+  await expect(filterBand).toHaveAttribute('data-active', 'true')
+  await expect(page.locator('#filter-q')).toHaveText(keyword!)
 
-  // Tapping a tag closes the full-screen panel and activates the filter bar.
-  const firstTerm = panel.locator('[data-browse-term]').first()
-  const termText = await firstTerm.getAttribute('data-browse-term')
-  await firstTerm.click()
-  await expect(panel).toBeHidden()
-  await expect(page.locator('#search-active-bar')).toBeVisible()
-  await expect(page.locator('#search-active-query-text')).toContainText(termText!)
+  // Tapping mobile top-right Find opens dialog and focuses the underline search input.
+  await page.locator('#corner-find').click()
+  await expect(dialog).toBeVisible()
+  await expect(title).toHaveText('Find')
+  await expect(input).toBeFocused()
 
-  // Tapping the active bar on mobile opens the full-screen panel without popping the virtual keyboard.
-  await page.locator('#search-active-edit').click()
-  await expect(panel).toBeVisible()
-  await expect(input).not.toBeFocused()
-  await page.locator('[data-browse-close="true"]').click()
-  await expect(panel).toBeHidden()
-
-  // Opening Search from the mobile hamburger menu also keeps the keyboard down on touch viewports.
-  await page.locator('#search-clear').click()
-  await page.locator('[data-mobile-hamburger-inline-toggle="true"]').click()
-  await expect(page.locator('[data-mobile-hamburger-panel="true"]')).toBeVisible()
-  await page.locator('[data-mobile-hamburger-search-action="true"]').click()
-  await expect(panel).toBeVisible()
-  await expect(input).not.toBeFocused()
+  await page.locator('#close-find-btn').click()
+  await expect(dialog).toBeHidden()
+  await page.locator('#clear-q-btn').click()
+  await expect(filterBand).toHaveAttribute('data-active', 'false')
 })
 
-test('featured chips render before the search island hydrates and run on early tap', async ({ page }) => {
+test('early pre-hydration Find tap queues open and replays once SearchSpotlightIsland hydrates', async ({ page }) => {
   let heldController = false
   let releaseController = () => {}
   const controllerHeld = new Promise<void>((resolve) => {
@@ -268,20 +173,94 @@ test('featured chips render before the search island hydrates and run on early t
     await controllerHeld
     await route.continue()
   })
+
+  await page.setViewportSize({ width: 1280, height: 800 })
   await page.goto('/')
   await expectFixtureData(page)
 
-  await expect(page.locator('#search-popular-keywords')).not.toHaveClass(/invisible/)
-  await expect(page.locator('#search-keyword-list [data-keyword]')).toHaveCount(5)
+  // Zero frame-0 SearchSpotlightIsland fetch on cold start.
   expect(heldController).toBe(false)
 
-  const chip = page.locator('#search-keyword-list [data-keyword]').first()
-  const keyword = await chip.getAttribute('data-keyword')
-  await chip.click()
+  await page.locator('#corner-find').click()
   await expect.poll(() => heldController).toBe(true)
   releaseController()
 
-  await expect(page).toHaveURL(/[?&]q=/)
-  await expect(page.locator('#commission-search-input')).toHaveValue(new RegExp(keyword!.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
-  await expect(page.locator('#search-active-bar')).toBeVisible()
+  await expect(page.locator('#find-dialog')).toBeVisible()
+  await expect(page.locator('#commission-search-input')).toBeFocused()
+})
+
+test('streaming-HTML pre-boot Find tap (before <main> arrives) opens Find dialog once document completes and restores focus', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+
+  // Fetch the rendered fixture HTML, then stream it in two chunks split right before `<main`
+  // so Playwright clicks `#corner-find` while the document is genuinely mid-stream.
+  const originRes = await page.request.get('http://127.0.0.1:4173/')
+  const fullHtml = await originRes.text()
+  const splitIndex = fullHtml.indexOf('<main')
+  expect(splitIndex).toBeGreaterThan(0)
+  const headAndCornersChunk = fullHtml.slice(0, splitIndex)
+  const restChunk = fullHtml.slice(splitIndex)
+
+  let releaseStream!: () => void
+  const streamGate = new Promise<void>((resolve) => {
+    releaseStream = resolve
+  })
+
+  const proxyServer = http.createServer(async (req, res) => {
+    try {
+      if (req.url === '/') {
+        res.writeHead(200, {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Transfer-Encoding': 'chunked',
+        })
+        res.write(headAndCornersChunk)
+        await streamGate
+        res.end(restChunk)
+        return
+      }
+      const upstream = await fetch(`http://127.0.0.1:4173${req.url ?? '/'}`)
+      const body = Buffer.from(await upstream.arrayBuffer())
+      const headers: Record<string, string> = {}
+      upstream.headers.forEach((value, key) => {
+        if (key.toLowerCase() !== 'content-encoding' && key.toLowerCase() !== 'content-length') {
+          headers[key] = value
+        }
+      })
+      res.writeHead(upstream.status, headers)
+      res.end(body)
+    }
+    catch {
+      if (!res.writableEnded)
+        res.end()
+    }
+  })
+
+  await new Promise<void>(resolve => proxyServer.listen(0, '127.0.0.1', () => resolve()))
+  const address = proxyServer.address()
+  const port = typeof address === 'object' && address
+    ? address.port
+    : 0
+  expect(port).toBeGreaterThan(0)
+
+  try {
+    const gotoPromise = page.goto(`http://127.0.0.1:${port}/`, { waitUntil: 'load' })
+    const findBtn = page.locator('#corner-find')
+    await findBtn.waitFor({ state: 'visible' })
+    // Confirm `<main>` has NOT been parsed yet while clicking `#corner-find`.
+    expect(await page.locator('#--------Commissions--------').count()).toBe(0)
+    await findBtn.click()
+
+    releaseStream()
+    await gotoPromise
+
+    await expect(page.locator('#find-dialog')).toBeVisible()
+    await expect(page.locator('#commission-search-input')).toBeFocused()
+    await page.locator('#close-find-btn').click()
+    await expect(page.locator('#find-dialog')).toBeHidden()
+    await expect(findBtn).toBeFocused()
+  }
+  finally {
+    releaseStream()
+    await new Promise<void>(resolve => proxyServer.close(() => resolve()))
+  }
 })
