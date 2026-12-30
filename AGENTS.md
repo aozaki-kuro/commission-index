@@ -31,9 +31,8 @@ pnpm run test:visual                 # cross-workspace Playwright visual regress
 
 ## Knowledge Base (`docs/`) — Read Before Editing
 
-- **Public Web (islands, CSS budget, motion, search, analytics):** `apps/web/AGENTS.md`, `docs/web-architecture.md`, `docs/web-listing-architecture-plan.md`
-- **Cold-start audit, AgeGate redesign & reusable UI guardrails:** `docs/web-cold-start-agegate-audit.md`, `docs/web-agegate-redesign-postmortem.md`
-- **Shared `@commission-index/ui` tokens & signature motion specs:** `docs/ui-system-plan.md`
+- **Public Web (Afterlight design language, runtime architecture, pitfalls & postmortems):** `apps/web/AGENTS.md`, `docs/web-design-system.md`, `docs/web-architecture.md`, `docs/web-pitfalls-and-postmortems.md`
+- **Shared `@commission-index/ui` (`packages/ui` + Admin tokens & primitives):** `docs/ui-system-plan.md`
 - **Admin SPA (cropper, forms, `/edit`, Overview, Playwright):** `apps/admin/AGENTS.md`, `docs/admin-architecture.md`, `apps/admin/.impeccable.md`
 - **Admin Worker (`/api/admin/*`, D1 migrations, R2 export/sync scripts):** `apps/admin-worker/AGENTS.md`, `docs/admin-worker-reference.md`, `docs/api-reference.md`, `docs/ai-agent-guide.md`
 - **GitHub Actions CI, `protect-master` ruleset & deploy caches:** `.github/AGENTS.md`, `docs/ci-deploy-reference.md`
