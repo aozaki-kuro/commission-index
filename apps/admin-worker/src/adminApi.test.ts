@@ -1350,4 +1350,33 @@ describe('admin worker reads, source-image serving, writes, and proxies', () => 
       items: ['Sekai'],
     }), { DB: db, ALIAS_LLM_API_KEY: 'k' })).status).toBe(502)
   })
+
+  it('self-heals /api/admin/bootstrap and /api/admin/home-opening-plate when home_opening_plate table does not exist yet', async () => {
+    const bootCase = createSQLiteD1()
+    seedAdminReadFixture(bootCase.database)
+    bootCase.database.exec('DROP TABLE home_opening_plate')
+
+    const bootRes = await handleAdminReadRequest(new Request(`${baseUrl}/api/admin/bootstrap`), { DB: bootCase.db })
+    expect(bootRes?.status).toBe(200)
+    const bootPayload = await bootRes!.json() as {
+      characters: unknown[]
+      homeOpeningPlate: { commissionId: number | null, updatedAt: string | null }
+    }
+    expect(bootPayload.characters).toHaveLength(2)
+    expect(bootPayload.homeOpeningPlate).toEqual({
+      commissionId: null,
+      updatedAt: null,
+    })
+
+    const plateCase = createSQLiteD1()
+    seedAdminReadFixture(plateCase.database)
+    plateCase.database.exec('DROP TABLE home_opening_plate')
+
+    const plateRes = await handleAdminReadRequest(new Request(`${baseUrl}/api/admin/home-opening-plate`), { DB: plateCase.db })
+    expect(plateRes?.status).toBe(200)
+    expect(await plateRes!.json()).toEqual({
+      commissionId: null,
+      updatedAt: null,
+    })
+  })
 })
