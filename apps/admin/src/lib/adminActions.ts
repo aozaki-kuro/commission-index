@@ -1,6 +1,11 @@
 import type { CharacterStatus, HomeOpeningPlateAdminData } from '@commission-index/domain'
 import type { FormState } from './formState'
 import { getAdminApiUrl } from './adminApi'
+import {
+  buildHomeOpeningPlateAdminData,
+  extractOpeningPlateCommissionIds,
+  normalizeOpeningPlateCommissionIds,
+} from './openingPlate'
 
 interface AdminApiResponse {
   status: 'success' | 'error'
@@ -8,7 +13,12 @@ interface AdminApiResponse {
 }
 
 export interface SaveHomeOpeningPlateResult extends FormState {
+  conflict?: boolean
   homeOpeningPlate?: HomeOpeningPlateAdminData
+}
+
+export interface SaveHomeOpeningPlateOptions {
+  expectedCommissionIds?: readonly number[]
 }
 
 function toErrorState(error: unknown, fallback: string): FormState {
@@ -313,22 +323,40 @@ export async function saveHomeFeaturedKeywordsAction(
 }
 
 export async function saveHomeOpeningPlate(
-  commissionId: number | null,
+  commissionIds: readonly number[],
+  options?: SaveHomeOpeningPlateOptions,
 ): Promise<SaveHomeOpeningPlateResult> {
+  const normalizedIds = normalizeOpeningPlateCommissionIds(commissionIds)
+  const requestBody = options?.expectedCommissionIds !== undefined
+    ? {
+        commissionIds: normalizedIds,
+        expectedCommissionIds: normalizeOpeningPlateCommissionIds(options.expectedCommissionIds),
+      }
+    : {
+        commissionIds: normalizedIds,
+      }
   try {
     const response = await fetch(getAdminApiUrl('/api/admin/home-opening-plate'), {
       method: 'PUT',
-      body: JSON.stringify({ commissionId }),
+      body: JSON.stringify(requestBody),
       headers: {
         'Content-Type': 'application/json',
       },
     })
 
     const payload = await response.json().catch(() => null) as (
-      Partial<AdminApiResponse> & { homeOpeningPlate?: HomeOpeningPlateAdminData }
+      Partial<AdminApiResponse>
+      & {
+        status?: 'success' | 'updated' | 'error'
+        error?: string
+        homeOpeningPlate?: HomeOpeningPlateAdminData & { commissionIds?: number[] }
+        commissionId?: number | null
+        commissionIds?: number[]
+        updatedAt?: string | null
+      }
     ) | null
 
-    if (!payload || (payload.status !== 'success' && payload.status !== 'error')) {
+    if (!payload) {
       return {
         status: 'error',
         message: response.ok
@@ -337,12 +365,60 @@ export async function saveHomeOpeningPlate(
       }
     }
 
+    const rawPlate = payload.homeOpeningPlate ?? (
+      'commissionIds' in payload || 'commissionId' in payload
+        ? {
+            commissionId: payload.commissionId ?? null,
+            commissionIds: payload.commissionIds,
+            updatedAt: payload.updatedAt ?? null,
+          }
+        : undefined
+    )
+
+    const resolvedPlate = rawPlate
+      ? buildHomeOpeningPlateAdminData(
+          extractOpeningPlateCommissionIds(rawPlate),
+          typeof rawPlate.updatedAt === 'string'
+            ? rawPlate.updatedAt
+            : null,
+        )
+      : undefined
+
+    if (response.status === 409) {
+      return {
+        status: 'error',
+        conflict: true,
+        message: payload.message ?? payload.error ?? 'Opening plate pool was updated elsewhere. Loaded the latest pool.',
+        homeOpeningPlate: resolvedPlate,
+      }
+    }
+
+    if (payload.status === 'error' || !response.ok) {
+      return {
+        status: 'error',
+        message: payload.message ?? payload.error ?? `Request failed (${response.status}).`,
+      }
+    }
+
+    if (payload.status !== 'success' && payload.status !== 'updated') {
+      return {
+        status: 'error',
+        message: 'Unexpected response payload.',
+      }
+    }
+
+    const resolvedCount = resolvedPlate
+      ? extractOpeningPlateCommissionIds(resolvedPlate).length
+      : normalizedIds.length
+
     return {
-      status: payload.status,
-      message: payload.message ?? (payload.status === 'success'
-        ? 'Home opening plate saved.'
-        : 'Failed to save home opening plate.'),
-      homeOpeningPlate: payload.homeOpeningPlate,
+      status: 'success',
+      message: payload.message ?? (resolvedCount === 0
+        ? 'Home opening plate reset to automatic.'
+        : resolvedCount === 1
+          ? 'Home opening plate saved.'
+          : `Opening plate pool saved (${resolvedCount} works).`),
+      homeOpeningPlate: resolvedPlate,
     }
   }
   catch (error) {

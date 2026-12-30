@@ -1,4 +1,5 @@
 import type { Locator, Page } from '@playwright/test'
+import { Buffer } from 'node:buffer'
 import { expect, test } from '@playwright/test'
 import { expectFixtureData } from './fixtureGuard'
 
@@ -823,6 +824,297 @@ test.describe('default-locked Afterlight 18+ age gate', () => {
     }
     finally {
       await context.close()
+    }
+  })
+})
+
+test.describe('multi-slot opening plate rotation pool', () => {
+  // Minimal 1x1 lossless WebP payload for intercepted synthetic pool slot images.
+  const DUMMY_WEBP = Buffer.from(
+    'UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=',
+    'base64',
+  )
+
+  function buildMultiSlotHtml(baseHtml: string): {
+    html: string
+    poolSlots: Array<{ id: string, k: string, s: string }>
+  } {
+    // Pick 3 real gallery commission publicIds so the 3-slot pool overlaps canonical gallery
+    // cards below (verifying Option 2A full gallery retention + zero inactive-slot downloads).
+    const galleryIds: string[] = []
+    const idMatches = baseHtml.matchAll(/data-commission-public-id="([^"]+)"/g)
+    for (const match of idMatches) {
+      const id = match[1]
+      if (id && !galleryIds.includes(id)) {
+        galleryIds.push(id)
+        if (galleryIds.length === 3)
+          break
+      }
+    }
+    expect(galleryIds).toHaveLength(3)
+
+    const poolSlots = galleryIds.map((id, index) => ({
+      id,
+      k: `a:pool-slot-${index}`,
+      s: `a:pool-slot-${index}_768@768|pool-slot-${index}@1280`,
+    }))
+
+    const slotsMarkup = poolSlots.map((slot, index) => {
+      const loading = index === 0
+        ? 'eager'
+        : 'lazy'
+      const fetchPriority = index === 0
+        ? 'high'
+        : 'low'
+      return `
+      <div class="opening-plate-slot" data-lead-slot="${index}">
+        <figure class="exhibit-plate" data-opening-lead-plate="true" data-opening-lead-public-id="${slot.id}" data-side="left">
+          <div class="art-stage">
+            <div data-commission-image="true" data-commission-alt="Slot ${index}" style="aspect-ratio:1280 / 525" class="art-surface">
+              <img data-img-k="${slot.k}" data-img-s="${slot.s}" data-img-a="Pool slot ${index}" width="1280" height="525" sizes="(min-width: 64rem) 640px, (min-width: 48rem) 768px, 100vw" alt="Age-restricted preview" loading="${loading}" decoding="async" fetchpriority="${fetchPriority}">
+              <div data-commission-veil="true" aria-hidden="true" class="veil"></div>
+            </div>
+          </div>
+        </figure>
+      </div>
+    `
+    }).join('')
+
+    let html = baseHtml.replace(
+      /openingPlatePreloads\s*=\s*\[[\s\S]*?\](?=[;,\n])/,
+      `openingPlatePreloads = ${JSON.stringify(poolSlots)}`,
+    )
+    html = html.replace(
+      /prioritySizes\s*=\s*"[^"]*"/,
+      'prioritySizes = "(min-width: 64rem) 640px, (min-width: 48rem) 768px, 100vw"',
+    )
+    html = html.replace(
+      /<div\s+id="opening-plate"[\s\S]*?<\/div>\s*(?=<section\s+class="directory-band")/,
+      `<div id="opening-plate" data-opening-lead-public-id="${poolSlots[0]!.id}">${slotsMarkup}</div>\n`,
+    )
+    return { html, poolSlots }
+  }
+
+  test('draws without consecutive repeats across reloads, retains overlapping Option 2A gallery cards, promotes only the active slot src/srcset, and honors Lighthouse + AgeGate invariants', async ({ browser }) => {
+    const context = await browser.newContext({
+      viewport: { width: 1280, height: 800 },
+    })
+    const page = await context.newPage()
+    const requestedSlotImages: string[] = []
+    let activePoolSlots: Array<{ id: string, k: string, s: string }> = []
+
+    await page.addInitScript(() => {
+      if (location.origin === 'null')
+        return
+      localStorage.setItem('hasConfirmedAge', String(Date.now()))
+    })
+
+    await page.route('**/_astro/pool-slot-*.webp', async (route) => {
+      requestedSlotImages.push(new URL(route.request().url()).pathname)
+      await route.fulfill({
+        status: 200,
+        contentType: 'image/webp',
+        body: DUMMY_WEBP,
+      })
+    })
+
+    await page.route(url => url.pathname === '/' || url.pathname === '/ja/', async (route) => {
+      const response = await route.fetch()
+      const baseHtml = await response.text()
+      const { html: patchedHtml, poolSlots } = buildMultiSlotHtml(baseHtml)
+      activePoolSlots = poolSlots
+      expect(patchedHtml).toContain('a:pool-slot-2')
+      expect(patchedHtml).toContain('data-lead-slot="2"')
+      await route.fulfill({
+        response,
+        body: patchedHtml,
+      })
+    })
+
+    try {
+      let prevSlot: string | null = null
+      for (let run = 0; run < 6; run += 1) {
+        requestedSlotImages.length = 0
+        if (run === 0) {
+          await page.goto('/')
+        }
+        else {
+          // Exercise actual browser reloads through the inline `head-start` draw script.
+          await page.reload()
+        }
+        await expectFixtureData(page)
+
+        const state = await page.evaluate((candidateIds) => {
+          const leadSlot = document.documentElement.dataset.leadSlot ?? null
+          const lastSlotStored = sessionStorage.getItem('home:opening-plate-last-slot')
+          const openingPlate = document.getElementById('opening-plate')
+          const slots = Array.from(document.querySelectorAll<HTMLElement>('#opening-plate .opening-plate-slot'))
+          const slotStates = slots.map((slot) => {
+            const img = slot.querySelector<HTMLImageElement>('img')!
+            return {
+              slot: slot.dataset.leadSlot ?? null,
+              display: getComputedStyle(slot).display,
+              src: img.getAttribute('src'),
+              srcSet: img.getAttribute('srcset'),
+              fetchPriority: img.getAttribute('fetchpriority'),
+              loading: img.getAttribute('loading'),
+            }
+          })
+          const preloads = Array.from(document.querySelectorAll<HTMLLinkElement>('link[rel="preload"][as="image"]'))
+            .map(link => ({
+              href: link.getAttribute('href'),
+              imageSrcSet: link.getAttribute('imagesrcset'),
+              fetchPriority: link.getAttribute('fetchpriority'),
+            }))
+          // Option 2A invariant: all 3 overlapping pool candidates remain canonically mounted in gallery rooms.
+          const galleryRetainedCount = candidateIds.filter(id =>
+            Boolean(document.querySelector(`#--------Commissions-------- [data-commission-entry="true"][data-commission-public-id="${id}"]`)),
+          ).length
+          return {
+            leadSlot,
+            lastSlotStored,
+            openingLeadPublicId: openingPlate?.dataset.openingLeadPublicId ?? null,
+            slotStates,
+            preloads,
+            galleryRetainedCount,
+          }
+        }, activePoolSlots.map(s => s.id))
+
+        expect(['0', '1', '2']).toContain(state.leadSlot)
+        expect(state.lastSlotStored).toBe(state.leadSlot)
+        if (prevSlot !== null) {
+          expect(state.leadSlot).not.toBe(prevSlot)
+        }
+        prevSlot = state.leadSlot
+
+        const activeIndex = Number(state.leadSlot)
+        const expectedSrc = `/_astro/pool-slot-${activeIndex}.webp`
+        const expectedSrcSet = `/_astro/pool-slot-${activeIndex}_768.webp 768w, /_astro/pool-slot-${activeIndex}.webp 1280w`
+        expect(state.galleryRetainedCount).toBe(3)
+        expect(state.openingLeadPublicId).toBe(activePoolSlots[activeIndex]!.id)
+        expect(state.preloads).toEqual([
+          {
+            href: expectedSrc,
+            imageSrcSet: expectedSrcSet,
+            fetchPriority: 'high',
+          },
+        ])
+
+        // Exactly 1 visible slot; ONLY the active `.opening-plate-slot` img has `src`/`srcset` and
+        // `fetchpriority="high"`, while ALL inactive `.opening-plate-slot` imgs have null `src`/`srcset`.
+        const visibleSlots = state.slotStates.filter(s => s.display !== 'none')
+        expect(visibleSlots).toHaveLength(1)
+        expect(visibleSlots[0]!.slot).toBe(state.leadSlot)
+        for (const s of state.slotStates) {
+          if (s.slot === state.leadSlot) {
+            expect(s.src).toBe(expectedSrc)
+            expect(s.srcSet).toBe(expectedSrcSet)
+            expect(s.fetchPriority).toBe('high')
+            expect(s.loading).toBe('eager')
+          }
+          else {
+            expect(s.display).toBe('none')
+            expect(s.src).toBeNull()
+            expect(s.srcSet).toBeNull()
+            expect(s.fetchPriority).toBe('low')
+            expect(s.loading).toBe('lazy')
+          }
+        }
+        expect(requestedSlotImages.length).toBeGreaterThanOrEqual(1)
+        const activeImagePattern = new RegExp(`^/_astro/pool-slot-${activeIndex}(?:_768)?\\.webp$`)
+        for (const requestedPath of requestedSlotImages) {
+          expect(requestedPath).toMatch(activeImagePattern)
+        }
+      }
+
+      // Clicking a real locale link before list hydration degrades to MPA navigation and preserves
+      // the active slot across the route transition via `home:opening-plate-preserve-slot`.
+      const slotBeforeLocaleNav = prevSlot!
+      await Promise.all([
+        page.waitForURL(url => url.pathname === '/ja/'),
+        page.locator('.desktop-corner-lang a[data-locale="ja"]').click(),
+      ])
+      expect(await page.evaluate(() => ({
+        leadSlot: document.documentElement.dataset.leadSlot ?? null,
+        preservedRemaining: sessionStorage.getItem('home:opening-plate-preserve-slot'),
+      }))).toEqual({
+        leadSlot: slotBeforeLocaleNav,
+        preservedRemaining: null,
+      })
+    }
+    finally {
+      await context.close()
+    }
+
+    // Lighthouse UA always picks deterministic slot 0.
+    const lhContext = await browser.newContext({
+      viewport: { width: 1280, height: 800 },
+      userAgent: 'Mozilla/5.0 Chrome-Lighthouse',
+    })
+    const lhPage = await lhContext.newPage()
+    await lhPage.route('**/_astro/pool-slot-*.webp', route => route.fulfill({
+      status: 200,
+      contentType: 'image/webp',
+      body: DUMMY_WEBP,
+    }))
+    await lhPage.route(url => url.pathname === '/', async (route) => {
+      const response = await route.fetch()
+      await route.fulfill({
+        response,
+        body: buildMultiSlotHtml(await response.text()).html,
+      })
+    })
+    try {
+      await lhPage.goto('/')
+      expect(await lhPage.evaluate(() => ({
+        leadSlot: document.documentElement.dataset.leadSlot ?? null,
+        preloads: Array.from(document.querySelectorAll('link[rel="preload"][as="image"]')).map(l => l.getAttribute('href')),
+      }))).toEqual({
+        leadSlot: '0',
+        preloads: ['/_astro/pool-slot-0.webp'],
+      })
+    }
+    finally {
+      await lhContext.close()
+    }
+
+    // Default-locked visitor: 0 preloads, 0 image requests, 0 src/srcset attributes across all 3 slots.
+    const lockedContext = await browser.newContext({
+      viewport: { width: 1280, height: 800 },
+    })
+    const lockedPage = await lockedContext.newPage()
+    const lockedSlotRequests: string[] = []
+    await lockedPage.route('**/_astro/pool-slot-*.webp', async (route) => {
+      lockedSlotRequests.push(route.request().url())
+      await route.fulfill({
+        status: 200,
+        contentType: 'image/webp',
+        body: DUMMY_WEBP,
+      })
+    })
+    await lockedPage.route(url => url.pathname === '/', async (route) => {
+      const response = await route.fetch()
+      await route.fulfill({
+        response,
+        body: buildMultiSlotHtml(await response.text()).html,
+      })
+    })
+    try {
+      await lockedPage.goto('/')
+      const lockedState = await lockedPage.evaluate(() => ({
+        leadSlot: document.documentElement.dataset.leadSlot ?? null,
+        preloads: document.querySelectorAll('link[rel="preload"][as="image"]').length,
+        imgsWithSrc: Array.from(document.querySelectorAll('#opening-plate img')).filter(i => i.hasAttribute('src') || i.hasAttribute('srcset')).length,
+        visibleSlots: Array.from(document.querySelectorAll<HTMLElement>('#opening-plate .opening-plate-slot')).filter(s => getComputedStyle(s).display !== 'none').length,
+      }))
+      expect(['0', '1', '2']).toContain(lockedState.leadSlot)
+      expect(lockedState.preloads).toBe(0)
+      expect(lockedState.imgsWithSrc).toBe(0)
+      expect(lockedState.visibleSlots).toBe(1)
+      expect(lockedSlotRequests).toEqual([])
+    }
+    finally {
+      await lockedContext.close()
     }
   })
 })

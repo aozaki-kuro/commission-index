@@ -23,11 +23,13 @@ interface CommissionEditDrawerProps {
   onClose: () => void
   onCloseAutoFocus?: (event: Event) => void
   onDelete: () => void
-  onOpeningPlateChange?: (commissionId: number | null) => void
+  onOpeningPlateChange?: (commissionIds: number[]) => void
   onSaveSuccess: (updated: CommissionRow) => void
   open: boolean
-  openingPlateCommissionId?: number | null
+  openingPlateCommissionIds?: readonly number[]
 }
+
+const emptyOpeningPlateIds: readonly number[] = []
 
 export function CommissionEditDrawer({
   characters,
@@ -40,7 +42,7 @@ export function CommissionEditDrawer({
   onOpeningPlateChange,
   onSaveSuccess,
   open,
-  openingPlateCommissionId = null,
+  openingPlateCommissionIds = emptyOpeningPlateIds,
 }: CommissionEditDrawerProps) {
   // 关闭动画期间保留上一次的 commission 数据，防止内容塌缩；每次重新打开递增 openSession 避免 150ms 内重开复用已丢弃草稿
   const [openSession, setOpenSession] = useState(() => (open ? 1 : 0))
@@ -104,7 +106,7 @@ export function CommissionEditDrawer({
           onDirtyChange={onDirtyChange}
           onOpeningPlateChange={onOpeningPlateChange}
           onSaveSuccess={onSaveSuccess}
-          openingPlateCommissionId={openingPlateCommissionId}
+          openingPlateCommissionIds={openingPlateCommissionIds}
         />
       )}
     </CommissionSheetDrawer>

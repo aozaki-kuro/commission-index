@@ -8,7 +8,9 @@ import {
   createCommission,
   deleteCharacter,
   deleteCommission,
+  ensureHomeOpeningPlateTable,
   getCommissionSourceImageTarget,
+  HomeOpeningPlateConflictError,
   queryBatch,
   saveCharacterAliasesBatch,
   saveCreatorAliasesBatch,
@@ -491,13 +493,21 @@ describe('admin persistence and D1 transactions', () => {
     expect(upgradeDb.prepare('SELECT COUNT(*) AS count FROM commission_groups').get()).toEqual({ count: 6 })
     expect(upgradedRows.filter(r => r.work_group_id !== null && ['Q', 'Gisyu'].includes(r.creator_name))).toHaveLength(12)
 
-    // Migration 0006 is purely additive on top of a populated database.
+    // Migrations 0006 + 0007 are additive on top of a populated database, and 0007 seeds slot 0 from 0006.
     upgradeDb.exec(readFileSync(path.join(migrationsDir, '0006_home_opening_plate.sql'), 'utf8'))
+    const firstUpgradedCommission = upgradeDb.prepare('SELECT id FROM commissions ORDER BY id ASC LIMIT 1').get() as { id: number }
+    upgradeDb.prepare('INSERT INTO home_opening_plate (singleton_id, commission_id, updated_at) VALUES (1, ?, ?)').run(
+      firstUpgradedCommission.id,
+      '2026-08-01T00:00:00.000Z',
+    )
+    upgradeDb.exec(readFileSync(path.join(migrationsDir, '0007_home_opening_plate_pool.sql'), 'utf8'))
     expect(upgradeDb.prepare('PRAGMA foreign_key_check').all()).toEqual([])
-    expect(upgradeDb.prepare('SELECT COUNT(*) AS count FROM home_opening_plate').get()).toEqual({ count: 0 })
+    expect(upgradeDb.prepare('SELECT sort_order, commission_id, updated_at FROM home_opening_plate_pool').all()).toEqual([
+      { sort_order: 0, commission_id: firstUpgradedCommission.id, updated_at: '2026-08-01T00:00:00.000Z' },
+    ])
   })
 
-  it('persists home_opening_plate, enforces visibility/image/hidden-reset/cascade invariants, and matches 0006 DDL', async () => {
+  it('persists home_opening_plate_pool (0-5) with legacy mirror, enforces visibility/image/hidden/delete/cascade invariants, and matches 0007 DDL', async () => {
     const migrated = createSQLiteD1()
     const { database, db } = createSQLiteD1()
     database.exec(`
@@ -508,47 +518,71 @@ describe('admin persistence and D1 transactions', () => {
         (10, 1, 'visible-with-img', '2025-03-01', 'A', '[]', 0),
         (11, 2, 'archived-with-legacy-img', '2024-02-01', 'B', '[]', 0),
         (12, 1, 'hidden-with-img', '2025-01-01', 'C', '[]', 1),
-        (13, 1, 'visible-no-img', '2025-01-02', 'D', '[]', 0);
+        (13, 1, 'visible-no-img', '2025-01-02', 'D', '[]', 0),
+        (14, 1, 'visible-third', '2025-01-03', 'E', '[]', 0);
       INSERT INTO source_images (commission_file_name, commission_id, object_key, mime_type, byte_size, sha256) VALUES
         ('visible-with-img', 10, 'source-images/10.jpg', 'image/jpeg', 10, 'h10'),
         ('archived-with-legacy-img', NULL, 'source-images/11.jpg', 'image/jpeg', 10, 'h11'),
-        ('hidden-with-img', 12, 'source-images/12.jpg', 'image/jpeg', 10, 'h12');
+        ('hidden-with-img', 12, 'source-images/12.jpg', 'image/jpeg', 10, 'h12'),
+        ('visible-third', 14, 'source-images/14.jpg', 'image/jpeg', 10, 'h14');
     `)
 
-    // Set curated (visible with source_images), then replace with archived legacy-image commission (singleton).
+    // Set single curated commission (legacy signature), then ordered multi-item pool (incl. archived legacy-image commission).
     const first = await saveHomeOpeningPlate(db, 10)
     expect(first).toEqual({
       commissionId: 10,
+      commissionIds: [10],
       updatedAt: expect.any(String),
     })
+    expect(database.prepare('SELECT sort_order, commission_id FROM home_opening_plate_pool ORDER BY sort_order').all()).toEqual([
+      { sort_order: 0, commission_id: 10 },
+    ])
     expect(database.prepare('SELECT singleton_id, commission_id FROM home_opening_plate').all()).toEqual([
       { singleton_id: 1, commission_id: 10 },
     ])
 
-    const replaced = await saveHomeOpeningPlate(db, 11)
-    expect(replaced.commissionId).toBe(11)
+    const pool = await saveHomeOpeningPlate(db, [11, 10, 14])
+    expect(pool).toEqual({
+      commissionId: 11,
+      commissionIds: [11, 10, 14],
+      updatedAt: expect.any(String),
+    })
+    expect(database.prepare('SELECT sort_order, commission_id FROM home_opening_plate_pool ORDER BY sort_order').all()).toEqual([
+      { sort_order: 0, commission_id: 11 },
+      { sort_order: 1, commission_id: 10 },
+      { sort_order: 2, commission_id: 14 },
+    ])
     expect(database.prepare('SELECT singleton_id, commission_id FROM home_opening_plate').all()).toEqual([
       { singleton_id: 1, commission_id: 11 },
     ])
 
-    // Reject missing, hidden, and image-less commissions without modifying the stored selection.
-    await expect(saveHomeOpeningPlate(db, 999)).rejects.toThrow('Commission not found.')
-    await expect(saveHomeOpeningPlate(db, 12)).rejects.toThrow('Hidden commissions cannot be set as the opening plate.')
-    await expect(saveHomeOpeningPlate(db, 13)).rejects.toThrow('Opening plate commission must have a source image.')
+    // Reject missing, hidden, image-less, duplicate, and >5 pools atomically without modifying the stored pool.
+    await expect(saveHomeOpeningPlate(db, [10, 999])).rejects.toThrow('Commission not found.')
+    await expect(saveHomeOpeningPlate(db, [10, 12])).rejects.toThrow('Hidden commissions cannot be set as the opening plate.')
+    await expect(saveHomeOpeningPlate(db, [10, 13])).rejects.toThrow('Opening plate commission must have a source image.')
+    await expect(saveHomeOpeningPlate(db, [10, 10])).rejects.toThrow('Opening plate commissionIds must not contain duplicates.')
+    await expect(saveHomeOpeningPlate(db, [1, 2, 3, 4, 5, 6])).rejects.toThrow('At most 5 commissions can be set in the opening plate pool.')
+    expect(database.prepare('SELECT commission_id FROM home_opening_plate_pool ORDER BY sort_order').all()).toEqual([
+      { commission_id: 11 },
+      { commission_id: 10 },
+      { commission_id: 14 },
+    ])
     expect(database.prepare('SELECT commission_id FROM home_opening_plate').all()).toEqual([
       { commission_id: 11 },
     ])
 
-    // Reset to Auto clears the singleton row.
-    expect(await saveHomeOpeningPlate(db, null)).toEqual({
+    // Reset to Auto clears both pool and legacy singleton row.
+    expect(await saveHomeOpeningPlate(db, [])).toEqual({
       commissionId: null,
+      commissionIds: [],
       updatedAt: null,
     })
+    expect(database.prepare('SELECT * FROM home_opening_plate_pool').all()).toEqual([])
     expect(database.prepare('SELECT * FROM home_opening_plate').all()).toEqual([])
 
-    // Atomic Hidden invariant: hiding the curated commission clears home_opening_plate in the same batch,
-    // and un-hiding afterwards does not resurrect it.
-    await saveHomeOpeningPlate(db, 10)
+    // Atomic Hidden invariant: hiding slot 0 removes it from the pool and mirrors the next slot into legacy home_opening_plate;
+    // un-hiding afterwards does not resurrect it.
+    await saveHomeOpeningPlate(db, [10, 14])
     await updateCommission(db, {
       id: 10,
       characterId: 1,
@@ -560,7 +594,12 @@ describe('admin persistence and D1 transactions', () => {
       hidden: true,
     })
     expect(database.prepare('SELECT hidden FROM commissions WHERE id = 10').get()).toEqual({ hidden: 1 })
-    expect(database.prepare('SELECT * FROM home_opening_plate').all()).toEqual([])
+    expect(database.prepare('SELECT commission_id FROM home_opening_plate_pool ORDER BY sort_order').all()).toEqual([
+      { commission_id: 14 },
+    ])
+    expect(database.prepare('SELECT commission_id FROM home_opening_plate').all()).toEqual([
+      { commission_id: 14 },
+    ])
 
     await updateCommission(db, {
       id: 10,
@@ -573,18 +612,24 @@ describe('admin persistence and D1 transactions', () => {
       hidden: false,
     })
     expect(database.prepare('SELECT hidden FROM commissions WHERE id = 10').get()).toEqual({ hidden: 0 })
-    expect(database.prepare('SELECT * FROM home_opening_plate').all()).toEqual([])
+    expect(database.prepare('SELECT commission_id FROM home_opening_plate_pool ORDER BY sort_order').all()).toEqual([
+      { commission_id: 14 },
+    ])
 
-    // Rollback atomicity: if the opening-plate delete fails inside the hidden update batch, commissions.hidden rolls back too.
-    const rollbackCase = createSQLiteD1({ failAtBatchStatement: 2 })
+    // Rollback atomicity: fail on the WRITE batch (batch 3, after read batch 1 and ensure batch 2)
+    // so statement 1 (UPDATE commissions SET hidden = 1) actually executes and rolls back with statement 2.
+    const rollbackCase = createSQLiteD1({ failAtBatchCall: 3, failAtBatchStatement: 2 })
     rollbackCase.database.exec(`
       INSERT INTO characters (id, name, status, sort_order) VALUES (1, 'Alice', 'active', 1);
       INSERT INTO commissions (id, character_id, file_name, commission_date, creator_name, links, hidden)
         VALUES (10, 1, 'visible', '2025-03-01', 'A', '[]', 0);
       INSERT INTO source_images (commission_file_name, commission_id, object_key, mime_type, byte_size, sha256)
         VALUES ('visible', 10, 'source-images/10.jpg', 'image/jpeg', 10, 'h10');
+      INSERT INTO home_opening_plate_pool (sort_order, commission_id, updated_at)
+        VALUES (0, 10, '2026-08-01T00:00:00.000Z');
+      INSERT INTO home_opening_plate (singleton_id, commission_id, updated_at)
+        VALUES (1, 10, '2026-08-01T00:00:00.000Z');
     `)
-    await saveHomeOpeningPlate(rollbackCase.db, 10)
     await expect(updateCommission(rollbackCase.db, {
       id: 10,
       characterId: 1,
@@ -595,32 +640,99 @@ describe('admin persistence and D1 transactions', () => {
       links: [],
       hidden: true,
     })).rejects.toThrow('Injected batch')
+    expect(rollbackCase.batchCallCount()).toBe(3)
     expect(rollbackCase.database.prepare('SELECT hidden FROM commissions WHERE id = 10').get()).toEqual({ hidden: 0 })
+    expect(rollbackCase.database.prepare('SELECT commission_id FROM home_opening_plate_pool').all()).toEqual([
+      { commission_id: 10 },
+    ])
     expect(rollbackCase.database.prepare('SELECT commission_id FROM home_opening_plate').all()).toEqual([
       { commission_id: 10 },
     ])
 
-    // ON DELETE CASCADE clears home_opening_plate when deleting the commission or its character.
-    await saveHomeOpeningPlate(db, 10)
+    // Atomic lazy ensure: if the seed statement fails, CREATE TABLE home_opening_plate_pool rolls back too.
+    const atomicEnsureCase = createSQLiteD1({ failAtBatchCall: 1, failAtBatchStatement: 3 })
+    atomicEnsureCase.database.exec(`
+      DROP TABLE home_opening_plate_pool;
+      INSERT INTO characters (id, name, status, sort_order) VALUES (1, 'Alice', 'active', 1);
+      INSERT INTO commissions (id, character_id, file_name, commission_date, creator_name, links, hidden)
+        VALUES (10, 1, 'visible', '2025-03-01', 'A', '[]', 0);
+      INSERT INTO home_opening_plate (singleton_id, commission_id, updated_at)
+        VALUES (1, 10, '2026-08-01T00:00:00.000Z');
+    `)
+    await expect(ensureHomeOpeningPlateTable(atomicEnsureCase.db)).rejects.toThrow('Injected batch')
+    expect(atomicEnsureCase.batchCallCount()).toBe(1)
+    expect(atomicEnsureCase.database.prepare(
+      'SELECT name FROM sqlite_master WHERE type = \'table\' AND name = \'home_opening_plate_pool\'',
+    ).get()).toBeUndefined()
+
+    // Optimistic concurrency guard: matching expectedCommissionIds commits, stale expectedCommissionIds aborts without writes.
+    await saveHomeOpeningPlate(db, [10, 14])
+    const matchedUpdate = await saveHomeOpeningPlate(db, [14, 10], {
+      expectedCommissionIds: [10, 14],
+    })
+    expect(matchedUpdate.commissionIds).toEqual([14, 10])
+
+    let conflictError: unknown = null
+    try {
+      await saveHomeOpeningPlate(db, [10], {
+        expectedCommissionIds: [10, 14],
+      })
+    }
+    catch (error) {
+      conflictError = error
+    }
+    expect(conflictError).toBeInstanceOf(HomeOpeningPlateConflictError)
+    expect((conflictError as HomeOpeningPlateConflictError).homeOpeningPlate).toEqual({
+      commissionId: 14,
+      commissionIds: [14, 10],
+      updatedAt: matchedUpdate.updatedAt,
+    })
+    expect(database.prepare('SELECT commission_id FROM home_opening_plate_pool ORDER BY sort_order').all()).toEqual([
+      { commission_id: 14 },
+      { commission_id: 10 },
+    ])
+
+    // Deleting slot 0 commission or character promotes the remaining slot in legacy home_opening_plate.
+    await saveHomeOpeningPlate(db, [10, 11])
     await deleteCommission(db, 10)
-    expect(database.prepare('SELECT * FROM home_opening_plate').all()).toEqual([])
+    expect(database.prepare('SELECT commission_id FROM home_opening_plate_pool ORDER BY sort_order').all()).toEqual([
+      { commission_id: 11 },
+    ])
+    expect(database.prepare('SELECT commission_id FROM home_opening_plate').all()).toEqual([
+      { commission_id: 11 },
+    ])
 
-    await saveHomeOpeningPlate(db, 11)
+    await saveHomeOpeningPlate(db, [11, 14])
     await deleteCharacter(db, 2)
-    expect(database.prepare('SELECT * FROM home_opening_plate').all()).toEqual([])
+    expect(database.prepare('SELECT commission_id FROM home_opening_plate_pool ORDER BY sort_order').all()).toEqual([
+      { commission_id: 14 },
+    ])
+    expect(database.prepare('SELECT commission_id FROM home_opening_plate').all()).toEqual([
+      { commission_id: 14 },
+    ])
 
-    // Runtime ensureHomeOpeningPlateTable DDL matches migration 0006 and enforces singleton_id = 1.
-    database.exec('DROP TABLE home_opening_plate')
-    await saveHomeOpeningPlate(db, null)
+    // Runtime ensureHomeOpeningPlateTable DDL matches migrations 0006 & 0007 and enforces constraints.
+    database.exec('DROP TABLE home_opening_plate_pool; DROP TABLE home_opening_plate;')
+    await saveHomeOpeningPlate(db, [])
     expect({
-      columns: database.prepare('PRAGMA table_info(home_opening_plate)').all(),
-      foreignKeys: database.prepare('PRAGMA foreign_key_list(home_opening_plate)').all(),
+      legacyColumns: database.prepare('PRAGMA table_info(home_opening_plate)').all(),
+      legacyForeignKeys: database.prepare('PRAGMA foreign_key_list(home_opening_plate)').all(),
+      poolColumns: database.prepare('PRAGMA table_info(home_opening_plate_pool)').all(),
+      poolForeignKeys: database.prepare('PRAGMA foreign_key_list(home_opening_plate_pool)').all(),
     }).toEqual({
-      columns: migrated.database.prepare('PRAGMA table_info(home_opening_plate)').all(),
-      foreignKeys: migrated.database.prepare('PRAGMA foreign_key_list(home_opening_plate)').all(),
+      legacyColumns: migrated.database.prepare('PRAGMA table_info(home_opening_plate)').all(),
+      legacyForeignKeys: migrated.database.prepare('PRAGMA foreign_key_list(home_opening_plate)').all(),
+      poolColumns: migrated.database.prepare('PRAGMA table_info(home_opening_plate_pool)').all(),
+      poolForeignKeys: migrated.database.prepare('PRAGMA foreign_key_list(home_opening_plate_pool)').all(),
     })
     expect(() => database.prepare(
       'INSERT INTO home_opening_plate (singleton_id, commission_id, updated_at) VALUES (2, 13, \'2025-03-01T00:00:00.000Z\')',
+    ).run()).toThrow(/CHECK constraint failed/)
+    expect(() => database.prepare(
+      'INSERT INTO home_opening_plate_pool (sort_order, commission_id, updated_at) VALUES (5, 13, \'2025-03-01T00:00:00.000Z\')',
+    ).run()).toThrow(/CHECK constraint failed/)
+    expect(() => database.prepare(
+      'INSERT INTO home_opening_plate_pool (sort_order, commission_id, updated_at) VALUES (-1, 13, \'2025-03-01T00:00:00.000Z\')',
     ).run()).toThrow(/CHECK constraint failed/)
   })
 })

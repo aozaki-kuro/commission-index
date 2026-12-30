@@ -1,7 +1,10 @@
 import type { CommissionDisplayModel, HomeDisplayCatalog } from '@lib/home/listingDisplayModel'
 import { buildListingProjection, HOME_DISPLAY_CATALOG_SCHEMA_VERSION } from '@lib/home/listingDisplayModel'
 import { describe, expect, it } from 'vitest'
-import { resolvePriorityImageFromCatalog } from './homePriorityImage'
+import {
+  resolveOpeningPlatePreloadImagesFromCatalog,
+  resolvePriorityImageFromCatalog,
+} from './homePriorityImage'
 
 function makeCommission(publicId: string, withImage: boolean): CommissionDisplayModel {
   return {
@@ -31,7 +34,7 @@ function makeCommission(publicId: string, withImage: boolean): CommissionDisplay
 }
 
 describe('resolvePriorityImageFromCatalog', () => {
-  it('returns the shared opening plate priority image across both views (auto and curated) and undefined when absent', () => {
+  it('returns the shared opening plate priority image and multi-slot preload list across both views', () => {
     const c1 = makeCommission('11111111-1111-4111-8111-111111111111', true)
     const c2 = makeCommission('22222222-2222-4222-8222-222222222222', true)
     const commissions = [c1, c2]
@@ -67,6 +70,8 @@ describe('resolvePriorityImageFromCatalog', () => {
     const autoCatalog: HomeDisplayCatalog = {
       schemaVersion: HOME_DISPLAY_CATALOG_SCHEMA_VERSION,
       catalogVersion: 'v1',
+      openingPlatePublicIds: [],
+      openingPlatePublicId: null,
       commissions,
       projection: buildListingProjection({
         activeCharacterSections,
@@ -84,29 +89,40 @@ describe('resolvePriorityImageFromCatalog', () => {
       publicId: c2.publicId,
       ...c2.image,
     })
+    expect(resolveOpeningPlatePreloadImagesFromCatalog(autoCatalog, 'character')).toEqual([
+      { publicId: c2.publicId, ...c2.image },
+    ])
 
-    // Curated openingPlatePublicId overrides both views identically.
-    const curatedCatalog: HomeDisplayCatalog = {
+    // Multi-slot curated openingPlatePublicIds preserves exact order across both views.
+    const curatedPoolCatalog: HomeDisplayCatalog = {
       ...autoCatalog,
+      openingPlatePublicIds: [c1.publicId, c2.publicId],
+      openingPlatePublicId: c1.publicId,
       projection: buildListingProjection({
         activeCharacterSections,
         archivedCharacterSections: [],
         timelineSections,
         commissionsById,
-        openingPlatePublicId: c1.publicId,
+        openingPlatePublicIds: [c1.publicId, c2.publicId],
       }),
     }
-    expect(resolvePriorityImageFromCatalog(curatedCatalog, 'character')).toEqual({
+    expect(resolvePriorityImageFromCatalog(curatedPoolCatalog, 'character')).toEqual({
       publicId: c1.publicId,
       ...c1.image,
     })
-    expect(resolvePriorityImageFromCatalog(curatedCatalog, 'timeline')).toEqual({
+    expect(resolvePriorityImageFromCatalog(curatedPoolCatalog, 'timeline')).toEqual({
       publicId: c1.publicId,
       ...c1.image,
     })
+    expect(resolveOpeningPlatePreloadImagesFromCatalog(curatedPoolCatalog, 'character')).toEqual([
+      { publicId: c1.publicId, ...c1.image },
+      { publicId: c2.publicId, ...c2.image },
+    ])
 
     const emptyCatalog: HomeDisplayCatalog = {
       ...autoCatalog,
+      openingPlatePublicIds: [],
+      openingPlatePublicId: null,
       commissions: [],
       projection: buildListingProjection({
         activeCharacterSections: [],
@@ -117,5 +133,6 @@ describe('resolvePriorityImageFromCatalog', () => {
     }
     expect(resolvePriorityImageFromCatalog(emptyCatalog, 'character')).toBeUndefined()
     expect(resolvePriorityImageFromCatalog(emptyCatalog, 'timeline')).toBeUndefined()
+    expect(resolveOpeningPlatePreloadImagesFromCatalog(emptyCatalog, 'character')).toEqual([])
   })
 })

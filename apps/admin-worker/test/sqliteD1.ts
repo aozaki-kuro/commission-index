@@ -6,7 +6,13 @@ import { onTestFinished } from 'vitest'
 
 const D1_MAX_BOUND_PARAMETERS = 100
 
-export function createSQLiteD1({ failAtBatchStatement }: { failAtBatchStatement?: number } = {}) {
+export function createSQLiteD1({
+  failAtBatchCall,
+  failAtBatchStatement,
+}: {
+  failAtBatchCall?: number
+  failAtBatchStatement?: number
+} = {}) {
   const database = new DatabaseSync(':memory:')
   database.exec('PRAGMA foreign_keys = ON')
   onTestFinished(() => database.close())
@@ -58,8 +64,9 @@ export function createSQLiteD1({ failAtBatchStatement }: { failAtBatchStatement?
       database.exec('BEGIN')
       try {
         const results = []
+        const shouldFailThisBatch = failAtBatchCall === undefined || batchCalls === failAtBatchCall
         for (const [index, statement] of statements.entries()) {
-          if (index + 1 === failAtBatchStatement)
+          if (shouldFailThisBatch && index + 1 === failAtBatchStatement)
             throw new Error('Injected batch statement failure.')
           const sqliteStatement = statement as Partial<SqlitePreparedStatement>
           results.push(sqliteStatement._executeInBatch

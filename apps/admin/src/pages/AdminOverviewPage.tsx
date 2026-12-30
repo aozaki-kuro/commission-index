@@ -24,6 +24,7 @@ import { AdminAnalyticsNotConfiguredError, fetchAdminInterest, fetchAdminLinkCli
 import { cn, focusOutlineClass } from '../lib/cn'
 import { compareCommissionsByDate, formatCommissionPublicId, getCommissionAccessibleLabel, getCommissionTitle, toCommissionRow } from '../lib/commissionPresentation'
 import { subscribeToDataUpdates } from '../lib/dataUpdateSignal'
+import { extractOpeningPlateCommissionIds } from '../lib/openingPlate'
 import { rankPopularCommissions } from '../lib/popularCommissions'
 import { getCommissionSourceImageUrl, readPreviewImageVersion, subscribePreviewImageVersion } from '../lib/sourceImagePreview'
 import { rankUnpublishedInterest } from '../lib/unpublishedInterest'
@@ -790,7 +791,7 @@ export function AdminOverviewPage() {
           onDelete={handleDrawerDelete}
           onOpeningPlateChange={() => reloadOverview()}
           onSaveSuccess={handleDrawerSaveSuccess}
-          openingPlateCommissionId={resolvedBootstrap?.homeOpeningPlate?.commissionId ?? null}
+          openingPlateCommissionIds={extractOpeningPlateCommissionIds(resolvedBootstrap?.homeOpeningPlate)}
         />
       )}
     </div>

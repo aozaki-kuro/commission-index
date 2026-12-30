@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { FloatingNoticeProvider } from '../components/FloatingNotice'
 import { saveHomeOpeningPlate } from '../lib/adminActions'
 import { fetchAdminJsonWithRetry, readCachedAdminJson } from '../lib/adminApi'
+import { buildHomeOpeningPlateAdminData } from '../lib/openingPlate'
 import { createDomHarness } from '../test/domHarness'
 import { AdminFeaturedPage } from './AdminFeaturedPage'
 
@@ -70,7 +71,7 @@ const bootstrapPayload: AdminBootstrapData = {
     },
   ],
   creatorAliases: [],
-  homeOpeningPlate: { commissionId: null, updatedAt: null },
+  homeOpeningPlate: buildHomeOpeningPlateAdminData([], null),
 }
 
 const suggestionPayload: HomeSuggestionAdminData = {
@@ -108,7 +109,7 @@ describe('admin featured page resource and save synchronization', () => {
     vi.mocked(saveHomeOpeningPlate).mockResolvedValueOnce({
       status: 'success',
       message: 'Home opening plate saved.',
-      homeOpeningPlate: { commissionId: 2, updatedAt: '2026-10-02T00:00:00.000Z' },
+      homeOpeningPlate: buildHomeOpeningPlateAdminData([2, 1], '2026-10-02T00:00:00.000Z'),
     })
 
     await dom.render(
@@ -123,6 +124,9 @@ describe('admin featured page resource and save synchronization', () => {
     await act(async () => {
       dom.container.querySelector<HTMLButtonElement>('[data-opening-plate-candidate="2"]')!.click()
     })
+    await act(async () => {
+      dom.container.querySelector<HTMLButtonElement>('[data-opening-plate-candidate="1"]')!.click()
+    })
     const saveButton = [
       ...dom.container.querySelectorAll<HTMLButtonElement>('button'),
     ].find(button => button.textContent === 'Save')!
@@ -130,16 +134,16 @@ describe('admin featured page resource and save synchronization', () => {
 
     // Authoritative PUT payload applies immediately while bootstrap refresh is still pending.
     await vi.waitFor(() => {
-      expect(dom.container.querySelector('[data-opening-plate-status]')?.textContent).toBe('Curated')
+      expect(dom.container.querySelector('[data-opening-plate-status]')?.textContent).toBe('Pool (2 / 5)')
     })
-    expect(dom.container.textContent).toContain('Curated: 2026-08-15 · Kumo · Aster')
+    expect(dom.container.textContent).toContain('Random pool (2 works) · Default slot 1: 2026-08-15 · Kumo · Aster')
 
-    // Even when the background bootstrap refresh rejects, Curated state stays intact.
+    // Even when the background bootstrap refresh rejects, Pool state stays intact.
     await act(async () => {
       rejectRefresh(new Error('Refresh offline'))
       await Promise.resolve()
     })
-    expect(dom.container.querySelector('[data-opening-plate-status]')?.textContent).toBe('Curated')
+    expect(dom.container.querySelector('[data-opening-plate-status]')?.textContent).toBe('Pool (2 / 5)')
     expect(dom.container.textContent).toContain('Refresh failed. Showing saved data.')
   })
 

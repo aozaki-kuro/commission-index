@@ -29,6 +29,8 @@ function createMinimalCatalog(): HomeDisplayCatalog {
   return {
     schemaVersion: HOME_DISPLAY_CATALOG_SCHEMA_VERSION,
     catalogVersion: CATALOG_VERSION,
+    openingPlatePublicIds: [],
+    openingPlatePublicId: null,
     commissions: [
       {
         publicId: '11111111-1111-4111-8111-111111111111',
@@ -83,6 +85,7 @@ function createMinimalCatalog(): HomeDisplayCatalog {
       archivedCommissionCount: 0,
       totalPublicCommissions: 1,
       totalDatedCommissions: 1,
+      openingPlateCandidates: ['11111111-1111-4111-8111-111111111111'],
       imagePriority: {
         character: {
           priorityPublicId: '11111111-1111-4111-8111-111111111111',

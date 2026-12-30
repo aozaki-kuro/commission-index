@@ -7,6 +7,7 @@ import type { CharacterRecord } from './content'
 
 export const GENERATED_FACT_SOURCE_SCHEMA_VERSION = 3 as const
 export const GENERATED_FACT_SOURCE_SOURCE = 'remote-admin-fact-source' as const
+export const MAX_OPENING_PLATE_POOL_SIZE = 5 as const
 
 export interface GeneratedFactSourceMeta {
   schemaVersion: typeof GENERATED_FACT_SOURCE_SCHEMA_VERSION
@@ -25,6 +26,7 @@ export interface GeneratedFactSourceContent {
   keywordAliases: KeywordAliasEntry[]
   featuredSearchKeywords: string[]
   openingPlatePublicId: string | null
+  openingPlatePublicIds: string[]
 }
 
 export interface GeneratedSourceImageManifestFile {

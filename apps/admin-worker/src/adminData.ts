@@ -6,16 +6,16 @@ import type {
   CharacterStatus,
   CommissionRow,
   CreatorAliasRow,
-  HomeOpeningPlateAdminData,
   HomeSuggestionAdminData,
   KeywordAliasRow,
 } from '@commission-index/domain'
-import type { D1DatabaseLike } from './adminPersistence'
+import type { D1DatabaseLike, ResolvedHomeOpeningPlateAdminData } from './adminPersistence'
 import {
   buildCommissionSearchMetadata,
   buildPopularKeywordPoolFromSuggestTexts,
   dedupeKeywords,
   MAX_FEATURED_KEYWORDS,
+  MAX_OPENING_PLATE_POOL_SIZE,
   mergeCharacterAliasRows,
   mergeCreatorAliasRows,
   mergeKeywordAliasRows,
@@ -121,18 +121,18 @@ interface R2BucketLike {
 const CHARACTER_COMMISSIONS_ID_PATTERN = /^\/api\/admin\/characters\/(\d+)\/commissions$/
 const COMMISSION_SOURCE_IMAGE_ID_PATTERN = /^\/api\/admin\/commissions\/(\d+)\/source-image$/
 const MAX_POPULAR_KEYWORDS = 240
-const HOME_OPENING_PLATE_QUERY = `
+const HOME_OPENING_PLATE_POOL_QUERY = `
   SELECT
-    home_opening_plate.commission_id as commissionId,
-    home_opening_plate.updated_at as updatedAt
-  FROM home_opening_plate
-  JOIN commissions ON commissions.id = home_opening_plate.commission_id
+    home_opening_plate_pool.commission_id as commissionId,
+    home_opening_plate_pool.updated_at as updatedAt
+  FROM home_opening_plate_pool
+  JOIN commissions ON commissions.id = home_opening_plate_pool.commission_id
   LEFT JOIN source_images si_id ON si_id.commission_id = commissions.id
   LEFT JOIN source_images si_fn ON si_id.commission_id IS NULL AND si_fn.commission_id IS NULL AND si_fn.commission_file_name = commissions.file_name
-  WHERE home_opening_plate.singleton_id = 1
-    AND commissions.hidden = 0
+  WHERE commissions.hidden = 0
     AND COALESCE(si_id.object_key, si_fn.object_key) IS NOT NULL
-  LIMIT 1
+  ORDER BY home_opening_plate_pool.sort_order ASC
+  LIMIT ${MAX_OPENING_PLATE_POOL_SIZE}
 `
 
 export function json(payload: unknown, status = 200, cacheControl = 'no-store') {
@@ -245,17 +245,31 @@ function mapCommissionRow(row: BootstrapCommissionRow) {
   }
 }
 
-function mapHomeOpeningPlateRow(row?: HomeOpeningPlateRow): HomeOpeningPlateAdminData {
-  if (!row) {
-    return {
-      commissionId: null,
-      updatedAt: null,
+function mapHomeOpeningPlateRows(rows: HomeOpeningPlateRow[]): ResolvedHomeOpeningPlateAdminData {
+  const commissionIds: number[] = []
+  let updatedAt: string | null = null
+
+  for (const row of rows) {
+    const id = Number(row.commissionId)
+    if (!Number.isSafeInteger(id) || id <= 0 || commissionIds.includes(id)) {
+      continue
+    }
+    commissionIds.push(id)
+    const rowUpdatedAt = String(row.updatedAt)
+    if (updatedAt === null || rowUpdatedAt > updatedAt) {
+      updatedAt = rowUpdatedAt
+    }
+    if (commissionIds.length >= MAX_OPENING_PLATE_POOL_SIZE) {
+      break
     }
   }
 
   return {
-    commissionId: Number(row.commissionId),
-    updatedAt: String(row.updatedAt),
+    commissionId: commissionIds[0] ?? null,
+    commissionIds,
+    updatedAt: commissionIds.length > 0
+      ? updatedAt
+      : null,
   }
 }
 
@@ -266,7 +280,7 @@ function isMissingHomeOpeningPlateTableError(error: unknown) {
   const text = error instanceof Error
     ? `${error.message} ${causeMessage}`
     : String(error)
-  return /no such table:\s*home_opening_plate/i.test(text)
+  return /no such table:\s*home_opening_plate(?:_pool)?\b/i.test(text)
 }
 
 async function withHomeOpeningPlateTable<T>(
@@ -333,7 +347,7 @@ async function loadAdminBootstrapData(db: D1DatabaseLike): Promise<AdminBootstra
       `,
     },
     {
-      query: HOME_OPENING_PLATE_QUERY,
+      query: HOME_OPENING_PLATE_POOL_QUERY,
     },
   ])) as [
     Array<Omit<CharacterCountRow, 'commissionCount'>>,
@@ -372,13 +386,13 @@ async function loadAdminBootstrapData(db: D1DatabaseLike): Promise<AdminBootstra
     characters,
     creatorAliases: buildCreatorAliasesAdminDataFromCounts(creatorCounts, creatorAliasRows),
     commissionSearchRows: rawRows.map(mapCommissionRow),
-    homeOpeningPlate: mapHomeOpeningPlateRow(openingPlateRows[0]),
+    homeOpeningPlate: mapHomeOpeningPlateRows(openingPlateRows),
   }
 }
 
-async function loadHomeOpeningPlateAdminData(db: D1DatabaseLike): Promise<HomeOpeningPlateAdminData> {
-  const rows = await withHomeOpeningPlateTable(db, () => queryRows<HomeOpeningPlateRow>(db, HOME_OPENING_PLATE_QUERY))
-  return mapHomeOpeningPlateRow(rows[0])
+async function loadHomeOpeningPlateAdminData(db: D1DatabaseLike): Promise<ResolvedHomeOpeningPlateAdminData> {
+  const rows = await withHomeOpeningPlateTable(db, () => queryRows<HomeOpeningPlateRow>(db, HOME_OPENING_PLATE_POOL_QUERY))
+  return mapHomeOpeningPlateRows(rows)
 }
 
 async function loadAdminAliasesData(db: D1DatabaseLike): Promise<AdminAliasesData> {

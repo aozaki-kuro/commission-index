@@ -83,6 +83,18 @@ describe('generatedFactSource', () => {
       ...content,
       openingPlatePublicId: COMMISSION_PUBLIC_ID,
     }, manifest)).not.toThrow()
+
+    expect(() => validateGeneratedFactSourceSnapshot({
+      ...content,
+      openingPlatePublicIds: [],
+      openingPlatePublicId: null,
+    }, manifest)).not.toThrow()
+
+    expect(() => validateGeneratedFactSourceSnapshot({
+      ...content,
+      openingPlatePublicIds: [COMMISSION_PUBLIC_ID],
+      openingPlatePublicId: COMMISSION_PUBLIC_ID,
+    }, manifest)).not.toThrow()
   })
 
   it.each([
@@ -108,6 +120,40 @@ describe('generatedFactSource', () => {
       'invalid openingPlatePublicId',
       (c: ReturnType<typeof createValidSnapshot>['content']) => {
         ;(c as Record<string, unknown>).openingPlatePublicId = 'not-a-uuid'
+      },
+    ],
+    [
+      'non-array openingPlatePublicIds',
+      (c: ReturnType<typeof createValidSnapshot>['content']) => {
+        ;(c as Record<string, unknown>).openingPlatePublicIds = COMMISSION_PUBLIC_ID
+      },
+    ],
+    [
+      'openingPlatePublicIds exceeding max length 5',
+      (c: ReturnType<typeof createValidSnapshot>['content']) => {
+        ;(c as Record<string, unknown>).openingPlatePublicIds = [
+          '11111111-1111-4111-8111-111111111111',
+          '22222222-2222-4222-8222-222222222222',
+          '33333333-3333-4333-8333-333333333333',
+          '44444444-4444-4444-8444-444444444444',
+          '55555555-5555-4555-8555-555555555555',
+          '66666666-6666-4666-8666-666666666666',
+        ]
+      },
+    ],
+    [
+      'duplicate openingPlatePublicIds',
+      (c: ReturnType<typeof createValidSnapshot>['content']) => {
+        ;(c as Record<string, unknown>).openingPlatePublicIds = [
+          COMMISSION_PUBLIC_ID,
+          COMMISSION_PUBLIC_ID,
+        ]
+      },
+    ],
+    [
+      'invalid UUID in openingPlatePublicIds',
+      (c: ReturnType<typeof createValidSnapshot>['content']) => {
+        ;(c as Record<string, unknown>).openingPlatePublicIds = ['not-a-uuid']
       },
     ],
     [

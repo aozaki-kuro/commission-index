@@ -173,3 +173,4 @@ export const webVisualFeaturedSearchKeywords: string[] = [
 ]
 
 export const webVisualOpeningPlatePublicId: string | null = null
+export const webVisualOpeningPlatePublicIds: string[] = []
