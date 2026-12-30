@@ -3,9 +3,13 @@ import { COMMISSION_LIST_COMMITTED_EVENT, COMMISSION_LIST_ROOT_ID } from '@featu
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   animateCommissionPanelEnter,
+  animateSearchPanelTransition,
   animateThemeGlyphFlip,
+  consumeOpeningPlateFlipSuppression,
   createArchivedDirectoryFlipController,
+  createOpeningPlateFlipController,
   runAfterlightViewTransition,
+  suppressNextOpeningPlateFlip,
   waitForCommissionListCommit,
 } from './afterlightMotion'
 
@@ -315,7 +319,175 @@ describe('afterlightMotion', () => {
     mockReducedMotion(true)
     animateThemeGlyphFlip(false)
     animateCommissionPanelEnter('timeline')
+    animateSearchPanelTransition('timeline')
     expect(glyphAnimateSpy).toHaveBeenCalledOnce()
     expect(panelAnimateSpy).toHaveBeenCalledOnce()
+  })
+
+  it('runs GPU-only WAAPI FLIP for #opening-plate search collapse/restore, reverses mid-flight, and skips FLIP when off-screen', async () => {
+    document.body.innerHTML = `
+      <div id="opening-plate"><figure class="exhibit-plate"></figure></div>
+      <section id="directory"></section>
+      <div id="commission-search" class="filter-band" data-active="true"></div>
+      <div data-home-scroll-restore-shell="true"></div>
+      <footer class="colophon-footer"></footer>
+    `
+    const plate = document.getElementById('opening-plate')!
+    const directory = document.getElementById('directory')!
+    const filterBand = document.getElementById('commission-search')!
+    const shell = document.querySelector<HTMLElement>('[data-home-scroll-restore-shell="true"]')!
+    const footer = document.querySelector<HTMLElement>('.colophon-footer')!
+
+    const created: ReturnType<typeof createFakeAnimation>[] = []
+    const attachMockAnimate = (el: HTMLElement) => {
+      el.animate = vi.fn((keyframes) => {
+        for (const frame of keyframes as Array<Record<string, unknown>>) {
+          expect(frame).not.toHaveProperty('height')
+          expect(frame).not.toHaveProperty('blockSize')
+        }
+        const fake = createFakeAnimation()
+        created.push(fake)
+        return fake.anim
+      })
+    }
+    attachMockAnimate(plate)
+    attachMockAnimate(directory)
+    attachMockAnimate(filterBand)
+    attachMockAnimate(shell)
+    attachMockAnimate(footer)
+
+    let plateTop = 140
+    let dirVisualTopOverride: number | null = null
+    vi.spyOn(plate, 'getBoundingClientRect').mockImplementation(() => ({
+      top: plateTop,
+      bottom: plateTop + 260,
+      left: 0,
+      right: 640,
+      width: 640,
+      height: plate.hidden ? 0 : 260,
+      x: 0,
+      y: plateTop,
+      toJSON: () => ({}),
+    }))
+    vi.spyOn(directory, 'getBoundingClientRect').mockImplementation(() => {
+      const top = dirVisualTopOverride ?? (plate.hidden ? 140 : 400)
+      return {
+        top,
+        bottom: top + 80,
+        left: 0,
+        right: 640,
+        width: 640,
+        height: 80,
+        x: 0,
+        y: top,
+        toJSON: () => ({}),
+      }
+    })
+
+    const controller = createOpeningPlateFlipController()
+
+    // 1. Entering search collapses `#opening-plate` via GPU FLIP (`-260px`) and hides after finish.
+    controller.setHidden(true)
+    expect(plate.hidden).toBe(false)
+    expect(plate.animate).toHaveBeenCalledOnce()
+    expect(directory.animate).toHaveBeenCalledOnce()
+    expect(filterBand.animate).toHaveBeenCalledOnce()
+    expect(shell.animate).toHaveBeenCalledOnce()
+    expect(footer.animate).toHaveBeenCalledOnce()
+    for (const item of created) {
+      item.finish()
+    }
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(plate.hidden).toBe(true)
+
+    // 2. Clearing search restores `#opening-plate` smoothly and glides followers down `+260px`.
+    const expandStartIdx = created.length
+    controller.setHidden(false)
+    expect(plate.hidden).toBe(false)
+    const dirExpandFrames = (directory.animate as ReturnType<typeof vi.fn>).mock.calls[1]?.[0] as Array<Record<string, string>>
+    expect(dirExpandFrames?.[0]?.transform).toBe('translateY(-260px)')
+    expect(dirExpandFrames?.[1]?.transform).toBe('translateY(0)')
+    for (const item of created.slice(expandStartIdx)) {
+      item.finish()
+    }
+    await Promise.resolve()
+    await Promise.resolve()
+
+    // 3. Interrupting collapse halfway (`dirVisualTop = 270`) reverses smoothly from `-130px` -> `0`.
+    const midStartIdx = created.length
+    controller.setHidden(true)
+    const midAnims = created.slice(midStartIdx)
+    dirVisualTopOverride = 270
+    const dirCallsBeforeReverse = (directory.animate as ReturnType<typeof vi.fn>).mock.calls.length
+    midAnims[0]!.cancel.mockImplementation(() => {
+      dirVisualTopOverride = null
+    })
+    const reverseStartIdx = created.length
+    controller.setHidden(false)
+    expect(midAnims[0]!.cancel).toHaveBeenCalled()
+    const reverseFrames = (directory.animate as ReturnType<typeof vi.fn>).mock.calls[dirCallsBeforeReverse]?.[0] as Array<Record<string, string>>
+    expect(reverseFrames?.[0]?.transform).toBe('translateY(-130px)')
+    expect(reverseFrames?.[1]?.transform).toBe('translateY(0)')
+
+    for (const item of created.slice(reverseStartIdx)) {
+      item.finish()
+    }
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(plate.hidden).toBe(false)
+
+    // 4. Off-screen viewport guard: when scrolled deep below (`plate.bottom <= 0` / `anchor.top < -240`),
+    // skips FLIP AND compensates `window.scrollBy` so `[overflow-anchor:none]` never jumps the viewport.
+    const scrollBySpy = vi.spyOn(window, 'scrollBy').mockImplementation(() => {})
+    const animateCallsBeforeOffscreen = (plate.animate as ReturnType<typeof vi.fn>).mock.calls.length
+    plateTop = -400
+    dirVisualTopOverride = null
+    controller.setHidden(true)
+    expect(plate.hidden).toBe(true)
+    expect((plate.animate as ReturnType<typeof vi.fn>).mock.calls.length).toBe(animateCallsBeforeOffscreen)
+    expect(scrollBySpy).toHaveBeenCalledWith(0, -260)
+
+    // Restore off-screen above viewport compensates scrollBy(+260) without running FLIP.
+    scrollBySpy.mockClear()
+    vi.spyOn(directory, 'getBoundingClientRect').mockImplementation(() => {
+      const top = plate.hidden
+        ? -300
+        : -40
+      return {
+        top,
+        bottom: top + 80,
+        left: 0,
+        right: 640,
+        width: 640,
+        height: 80,
+        x: 0,
+        y: top,
+        toJSON: () => ({}),
+      }
+    })
+    controller.setHidden(false)
+    expect(plate.hidden).toBe(false)
+    expect((plate.animate as ReturnType<typeof vi.fn>).mock.calls.length).toBe(animateCallsBeforeOffscreen)
+    expect(scrollBySpy).toHaveBeenCalledWith(0, 260)
+
+    // Reduced motion still compensates scrollBy when toggling an off-screen plate above the viewport.
+    mockReducedMotion(true)
+    scrollBySpy.mockClear()
+    controller.setHidden(true)
+    expect(plate.hidden).toBe(true)
+    expect(scrollBySpy).toHaveBeenCalledWith(0, -260)
+    scrollBySpy.mockClear()
+    controller.setHidden(false)
+    expect(plate.hidden).toBe(false)
+    expect(scrollBySpy).toHaveBeenCalledWith(0, 260)
+    mockReducedMotion(false)
+    scrollBySpy.mockRestore()
+
+    // 5. One-shot FLIP suppression flag is consumed cleanly once.
+    expect(consumeOpeningPlateFlipSuppression(document)).toBe(false)
+    suppressNextOpeningPlateFlip(document)
+    expect(consumeOpeningPlateFlipSuppression(document)).toBe(true)
+    expect(consumeOpeningPlateFlipSuppression(document)).toBe(false)
   })
 })

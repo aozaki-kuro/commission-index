@@ -382,4 +382,83 @@ describe('searchSpotlightIsland (Afterlight full-paper Find workbench)', () => {
     })
     expect(dialog.open).toBe(false)
   })
+
+  it('supports active term highlight, Shift-click multi-term stacking, sole-term clear, Tab completion, and Clear focus restore', async () => {
+    const cornerFind = document.createElement('button')
+    cornerFind.id = 'corner-find'
+    cornerFind.textContent = 'Find'
+    document.body.appendChild(cornerFind)
+
+    await dom.render(<SearchSpotlightIsland {...DEFAULT_PROPS} />)
+
+    const dialog = document.getElementById('find-dialog') as HTMLDialogElement
+    const input = document.getElementById('commission-search-input') as HTMLInputElement
+
+    await act(async () => {
+      openCommissionSearchPanel({ focusInput: true, triggerEl: cornerFind })
+    })
+
+    // 1. Shift-click stacks AND terms while keeping Find open and marking both terms active.
+    const summerBtn = document.querySelector<HTMLButtonElement>('#s-tags button[data-q="Summer"]')!
+    const rainBtn = document.querySelector<HTMLButtonElement>('#s-tags button[data-q="Rain"]')!
+    await act(async () => {
+      summerBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }))
+    })
+    expect(dialog.open).toBe(true)
+    expect(getHomeUiState().searchQuery).toBe('Summer ')
+    expect(summerBtn.getAttribute('aria-pressed')).toBe('true')
+    expect(summerBtn.dataset.browseActive).toBe('true')
+
+    await act(async () => {
+      rainBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }))
+    })
+    expect(dialog.open).toBe(true)
+    expect(getHomeUiState().searchQuery).toBe('Summer Rain ')
+    expect(rainBtn.getAttribute('aria-pressed')).toBe('true')
+
+    // Shift-click again removes Rain while keeping Summer.
+    await act(async () => {
+      rainBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }))
+    })
+    expect(getHomeUiState().searchQuery).toBe('Summer ')
+
+    // Normal click on sole active term (Summer) clears and closes Find.
+    await act(async () => {
+      summerBtn.click()
+    })
+    expect(dialog.open).toBe(false)
+    expect(getHomeUiState().searchQuery).toBe('')
+
+    // 2. Typing shows live suggestions; Tab completes in place with trailing space & keeps Find open.
+    await act(async () => {
+      openCommissionSearchPanel({ focusInput: true, triggerEl: cornerFind })
+    })
+    const nativeValueSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+    await act(async () => {
+      nativeValueSetter.call(input, 'sum')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await vi.waitFor(() => {
+      expect(document.querySelector('#search-suggestion-list [data-suggestion-term]')).not.toBeNull()
+    })
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }))
+    })
+    expect(dialog.open).toBe(true)
+    expect(input.value).toBe('Summer ')
+
+    // Submit closes Find; keyboard Clear on `#clear-q-btn` restores focus to `#corner-find`.
+    await act(async () => {
+      document.getElementById('find-form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    })
+    expect(dialog.open).toBe(false)
+    const clearBtn = document.getElementById('clear-q-btn')!
+    clearBtn.focus()
+    expect(document.activeElement).toBe(clearBtn)
+    await act(async () => {
+      clearBtn.click()
+    })
+    expect(getHomeUiState().searchQuery).toBe('')
+    expect(document.activeElement).toBe(cornerFind)
+  })
 })

@@ -1696,7 +1696,11 @@ describe('commissionListView SSR & zero-mismatch hydration', () => {
       'https://x.com/artist1/status/1',
     ])
 
-    // Active search hides #opening-plate while keeping the canonical lead card visible inside its room.
+    const leadImgBeforeSearch = openingEl.querySelector('img')
+    expect(leadImgBeforeSearch).not.toBeNull()
+
+    // Active search hides `#opening-plate` via `hidden` while keeping the mounted DOM + decoded
+    // `<img>` intact (zero unmount/remount flash) and keeping the canonical card visible inside its room.
     await act(async () => {
       store.patch({
         searchQuery: 'spring',
@@ -1706,11 +1710,13 @@ describe('commissionListView SSR & zero-mismatch hydration', () => {
         hiddenArchivedMatchedCount: 0,
       } as Partial<HomeUiState>)
     })
-    expect(openingEl.querySelector('[data-opening-lead-plate="true"]')).toBeNull()
+    expect(openingEl.hidden).toBe(true)
+    expect(openingEl.querySelector('[data-opening-lead-plate="true"]')).not.toBeNull()
+    expect(openingEl.querySelector('img')).toBe(leadImgBeforeSearch)
     expect(container.querySelector('#alice-1111111')).not.toBeNull()
     expect(container.querySelector('#alice-1111111')?.classList.contains('hidden')).toBe(false)
 
-    // Clearing search restores #opening-plate while keeping the canonical gallery card intact with zero duplicate IDs.
+    // Clearing search restores `#opening-plate` with the exact same mounted `<img>` and zero duplicate IDs.
     await act(async () => {
       store.patch({
         searchQuery: '',
@@ -1720,7 +1726,9 @@ describe('commissionListView SSR & zero-mismatch hydration', () => {
         hiddenArchivedMatchedCount: 0,
       } as Partial<HomeUiState>)
     })
+    expect(openingEl.hidden).toBe(false)
     expect(openingEl.querySelector('[data-opening-lead-plate="true"]')).not.toBeNull()
+    expect(openingEl.querySelector('img')).toBe(leadImgBeforeSearch)
     expect(openingEl.querySelectorAll('[id]')).toHaveLength(0)
     expect(container.querySelector('#alice-1111111')).not.toBeNull()
 
