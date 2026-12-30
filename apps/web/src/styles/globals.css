@@ -886,9 +886,6 @@ html[data-theme='dark'],
   }
 
   .dir-archived-toggle {
-    font-family: var(--font-sans);
-    font-size: var(--text-sm);
-    font-weight: 400;
     min-inline-size: var(--target);
     min-block-size: var(--target);
     display: inline-flex;
