@@ -29,15 +29,15 @@
 
 Implemented via `<meta name="color-scheme" content="light dark">`, `:root { color-scheme: light dark; }`, and `light-dark()` (with `@media (prefers-color-scheme: dark)` fallback and optional manual theme override).
 
-| Token     | Light (`昼の展示室`)   | Dark (`閉館後`)           | Role                                                                                                                                    |
-| :-------- | :--------------------- | :------------------------ | :-------------------------------------------------------------------------------------------------------------------------------------- |
-| `--paper` | `#F7F8FB`              | `#141720`                 | Primary gallery wall / page background (luminous cool porcelain / deep indigo-slate night)                                              |
-| `--wall`  | `#EEF0F5`              | `#1C202C`                 | Recessed plate placeholder surface before image load                                                                                    |
-| `--ink`   | `#262C3A`              | `#E9ECF4`                 | Primary text, exhibition titles, artist signatures (WCAG AAA contrast)                                                                  |
-| `--mist`  | `#646D80`              | `#939CB1`                 | Secondary metadata, dates, counts, colophon copy (`>= 4.8:1` WCAG AA)                                                                   |
-| `--water` | `#1E5B94`              | `#8ABCF0`                 | Interactive exhibition links (`Pixiv >`, `Twitter >`, `Fantia >`, `Design >`, recent updates) with translucent hairline underline       |
-| `--rose`  | `#9D3757`              | `#D46689`                 | Brand thread (`SiteMeta.themeColor`): active view dot, active language underline, `Want this` action, AgeGate confirm rule & nudge ring |
-| `--rule`  | `rgb(38 44 58 / 0.10)` | `rgb(233 236 244 / 0.11)` | Whisper-thin structural dividers (left spine, directory floor, colophon)                                                                |
+| Token     | Light (`昼の展示室`)   | Dark (`閉館後`)           | Role                                                                                                                                              |
+| :-------- | :--------------------- | :------------------------ | :------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `--paper` | `#F7F8FB`              | `#141720`                 | Primary gallery wall / page background (luminous cool porcelain / deep indigo-slate night)                                                        |
+| `--wall`  | `#EEF0F5`              | `#1C202C`                 | Recessed plate placeholder surface before image load                                                                                              |
+| `--ink`   | `#262C3A`              | `#E9ECF4`                 | Primary text, exhibition titles, artist signatures (WCAG AAA contrast)                                                                            |
+| `--mist`  | `#646D80`              | `#939CB1`                 | Secondary metadata, dates, counts, colophon copy (`>= 4.8:1` WCAG AA)                                                                             |
+| `--water` | `#1E5B94`              | `#8ABCF0`                 | Interactive exhibition links (`Pixiv >`, `Twitter >`, `Fantia >`, `Design >`, recent updates) — crisp indigo-cerulean with zero default underline |
+| `--rose`  | `#9D3757`              | `#D46689`                 | Brand thread (`SiteMeta.themeColor`): active view dot, active language underline, `Want this` action, AgeGate confirm rule & nudge ring           |
+| `--rule`  | `rgb(38 44 58 / 0.10)` | `rgb(233 236 244 / 0.11)` | Whisper-thin structural dividers (left spine, directory floor, colophon)                                                                          |
 
 ### 2.2 Typography (Strictly 2 Families, 3 Body Scale Steps)
 
@@ -64,7 +64,7 @@ Implemented via `<meta name="color-scheme" content="light dark">`, `:root { colo
    - Directly below (well within Screen 1): the **Opening Lead Plate** (`#opening-plate`), curated via Admin (`openingPlatePublicId`, supporting both active and archived public works with an image, shared identically across Character and Timeline views) with a deterministic automatic fallback to the newest visible dated work with an image. Rendered full-bleed edge-to-edge on mobile (`390px` @ 3x = `1170px < 1280px` → crisp 3x Retina and strong gallery presence), carrying the sole `fetchpriority="high"` LCP image and its quiet wall label (interactive character link + artist + date linking to the canonical `#<sectionId>-<shortHash>` card in the gallery below + external links, with zero `Featured`/`Selected` badge and zero duplicate DOM IDs). Hidden during active search.
    - **Full Gallery Retention (Zero Deduplication):** Every character room and timeline year inside `#--------Commissions--------` renders all of its public works completely (accurate counts, intact multi-Part sequences, zero empty single-work rooms, canonical `#hash` anchors uniquely on gallery cards, and alternating `startSide` rhythm starting `'left'` on Room 1).
 3. **Borderless Exhibition Directory (Between Plate 1 and Chapter Flow):**
-   - Mode switch links (`<a href="..." aria-current="page">`): `By character` / `By date` (active item underlined in `--rose`, `text-underline-offset: 4px`, matching the active locale link grammar with zero capsules, tabs, or floating dots).
+   - Mode switch links (`<a href="..." aria-current="page">`): `By character` / `By date` (active item marked with a `5px` `--rose` leading dot to the left of the label via fixed-slot `.mode-dot`, zero label drift and zero capsules/tabs).
    - Open borderless character index: 5 active characters (`Lucia 24`, `Kanaut Nishe 27`, `Studio K 41`, `Ak*shi Myu 3`, `MUS1CA 2`) + `Archived 8` inline disclosure button with a centered origami-fold `.disclosure-cue` (`∨ → — → ∧`), expanding the 8 archived characters directly in place (2-column grid on mobile, left-aligned wrapping row on desktop, pure GPU FLIP with zero height animation) so visitors can jump directly to any archived character without scrolling to the bottom first. In Timeline view, displays years (`2026` through `2020`) with counts.
    - Utility line: `<a aria-current="page">` locale links `EN  繁體中文  日本語` (active item underlined in `--rose`) on left; quiet `RSS` and `About` links on right.
 4. **Gallery Plates & Alternating Bleed Rhythm:**

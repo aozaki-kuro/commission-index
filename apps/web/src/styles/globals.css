@@ -489,19 +489,13 @@ html[data-theme='dark'],
     min-block-size: var(--target);
     display: inline-flex;
     align-items: center;
-    text-decoration: underline;
-    text-decoration-thickness: 1px;
-    text-underline-offset: 4px;
-    text-decoration-color: color-mix(in oklab, currentColor 38%, transparent);
     transition:
       opacity var(--dur-micro) var(--ease-tactile),
-      text-decoration-color var(--dur-micro) var(--ease-tactile),
       transform 140ms var(--ease-tactile);
   }
 
   .updates-trigger:hover {
-    opacity: 0.78;
-    text-decoration-color: currentColor;
+    opacity: 0.74;
   }
 
   @media (prefers-reduced-motion: no-preference) {
@@ -676,7 +670,7 @@ html[data-theme='dark'],
   .dir-modes {
     display: flex;
     align-items: center;
-    gap: 1.5rem;
+    gap: 1rem;
     font-size: var(--text-sm);
   }
 
@@ -686,6 +680,7 @@ html[data-theme='dark'],
     min-block-size: max(var(--target), 2.5rem);
     display: inline-flex;
     align-items: center;
+    gap: 0.45rem;
     font-weight: 400;
     color: var(--mist);
     transition: color var(--dur-micro) var(--ease-tactile);
@@ -697,13 +692,43 @@ html[data-theme='dark'],
 
   .dir-mode-btn[aria-current='page'] {
     color: var(--ink);
-    text-decoration: underline;
-    text-underline-offset: 4px;
-    text-decoration-color: var(--rose);
+  }
+
+  .dir-mode-btn .mode-dot {
+    flex: 0 0 auto;
+    width: 5px;
+    height: 5px;
+    border-radius: 999px;
+    background: var(--rose);
+    opacity: 0;
+    pointer-events: none;
+    transition:
+      opacity var(--dur-micro) var(--ease-tactile),
+      transform var(--dur-micro) var(--ease-tactile);
+  }
+
+  .dir-mode-btn[aria-current='page'] .mode-dot {
+    opacity: 1;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .dir-mode-btn .mode-dot {
+      transform: scale(0.6);
+    }
+
+    .dir-mode-btn[aria-current='page'] .mode-dot {
+      transform: scale(1);
+    }
   }
 
   html[data-vt-kind='view-switch'] .mode-dot {
     transition: none;
+  }
+
+  @media (max-width: 63.99rem) {
+    html[data-vt-kind='view-switch'] .directory-band .dir-mode-btn[aria-current='page'] .mode-dot {
+      view-transition-name: afterlight-mode-dot;
+    }
   }
 
   .dir-names {
@@ -973,18 +998,11 @@ html[data-theme='dark'],
     min-block-size: var(--target);
     display: inline-flex;
     align-items: center;
-    text-decoration: underline;
-    text-decoration-thickness: 1px;
-    text-underline-offset: 4px;
-    text-decoration-color: color-mix(in oklab, currentColor 32%, transparent);
-    transition:
-      opacity 160ms var(--ease),
-      text-decoration-color 160ms var(--ease);
+    transition: opacity var(--dur-micro) var(--ease-tactile);
   }
 
   .label-char:hover {
-    opacity: 0.78;
-    text-decoration-color: currentColor;
+    opacity: 0.74;
   }
 
   .label-artist {
@@ -1034,18 +1052,11 @@ html[data-theme='dark'],
     min-block-size: var(--target);
     display: inline-flex;
     align-items: center;
-    text-decoration: underline;
-    text-decoration-thickness: 1px;
-    text-underline-offset: 4px;
-    text-decoration-color: color-mix(in oklab, currentColor 38%, transparent);
-    transition:
-      opacity var(--dur-micro) var(--ease-tactile),
-      text-decoration-color var(--dur-micro) var(--ease-tactile);
+    transition: opacity var(--dur-micro) var(--ease-tactile);
   }
 
   .label-link:hover {
-    opacity: 0.78;
-    text-decoration-color: currentColor;
+    opacity: 0.74;
   }
 
   .label-link-arrow {
@@ -1286,18 +1297,11 @@ html[data-theme='dark'],
 
   .colophon-footer a {
     color: var(--water);
-    text-decoration: underline;
-    text-decoration-thickness: 1px;
-    text-underline-offset: 4px;
-    text-decoration-color: color-mix(in oklab, currentColor 38%, transparent);
-    transition:
-      opacity 160ms var(--ease),
-      text-decoration-color 160ms var(--ease);
+    transition: opacity var(--dur-micro) var(--ease-tactile);
   }
 
   .colophon-footer a:hover {
-    opacity: 0.78;
-    text-decoration-color: currentColor;
+    opacity: 0.74;
   }
 
   .colophon-meta-row {
@@ -2259,6 +2263,7 @@ html[data-theme='dark'],
       background: Highlight;
     }
 
+    .dir-mode-btn[aria-current='page'] .mode-dot,
     .spine-nav a[aria-current='page'] .mode-dot {
       background: Highlight;
     }
