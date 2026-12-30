@@ -60,105 +60,7 @@ const resolvedArchivedCount = archivedCharacters.length > 0
   aria-label={controls.directoryAriaLabel}
   data-i18n-aria-control="directoryAriaLabel"
 >
-  <nav class="dir-modes" aria-label={controls.orderAriaLabel} data-i18n-aria-control="orderAriaLabel">
-    <a
-      href={characterHref}
-      class="dir-mode-btn"
-      data-mode="character"
-      data-view-mode="character"
-      data-mobile-view-mode-toggle="true"
-      aria-current={viewMode === 'character'
-        ? 'page'
-        : undefined}
-    >
-      <span class="mode-dot" aria-hidden="true"></span>
-      <span data-i18n-control="byCharacter">{controls.byCharacter}</span>
-    </a>
-    <a
-      href={timelineHref}
-      class="dir-mode-btn"
-      data-mode="timeline"
-      data-view-mode="timeline"
-      data-mobile-view-mode-toggle="true"
-      aria-current={viewMode === 'timeline'
-        ? 'page'
-        : undefined}
-    >
-      <span class="mode-dot" aria-hidden="true"></span>
-      <span data-i18n-control="byDate">{controls.byDate}</span>
-    </a>
-  </nav>
-
-  <div
-    class="dir-names"
-    id="dir-names-character"
-    data-directory-names="character"
-    hidden={viewMode !== 'character'}
-  >
-    {activeCharacters.map(item => (
-      <a
-        class="dir-name-link"
-        href={item.sectionHash}
-        data-dir-section-id={item.sectionId}
-      >
-        <span>{item.displayName}</span>
-        <span class="num">{item.count}</span>
-      </a>
-    ))}
-    {resolvedArchivedCount > 0 && (
-      <button
-        type="button"
-        class="dir-name-link dir-archived-toggle"
-        data-toggle-archived-dir="true"
-        aria-expanded="false"
-        aria-controls="dir-archived-list"
-      >
-        <span data-i18n-control="archivedCharacters">{controls.archivedCharacters}</span>
-        <span class="num">{resolvedArchivedCount}</span>
-        <span class="disclosure-cue" aria-hidden="true"></span>
-      </button>
-    )}
-  </div>
-
-  {archivedCharacters.length > 0 && (
-    <div
-      class="dir-archived-names"
-      id="dir-archived-list"
-      hidden
-    >
-      {archivedCharacters.map(item => (
-        <a
-          class="dir-name-link dir-archived-char"
-          href={item.sectionHash}
-          data-archived-directory-char-link="true"
-          data-section-id={item.sectionId}
-        >
-          <span>{item.displayName}</span>
-          <span class="num">{item.count}</span>
-        </a>
-      ))}
-    </div>
-  )}
-
-  <div
-    class="dir-names"
-    id="dir-names-timeline"
-    data-directory-names="timeline"
-    hidden={viewMode !== 'timeline'}
-  >
-    {timelineYears.map(item => (
-      <a
-        class="dir-name-link num"
-        href={item.sectionHash}
-        data-dir-section-id={item.sectionId}
-      >
-        <span>{item.year}</span>
-        <span>{item.count}</span>
-      </a>
-    ))}
-  </div>
-
-  <div class="dir-foot">
+  <div class="dir-tools">
     <nav
       class="lang-links"
       aria-label={localeSwitcherLabel}
@@ -187,6 +89,120 @@ const resolvedArchivedCount = archivedCharacters.length > 0
       <a href="#colophon" id="about-jump-link" data-i18n-control="about">{controls.about}</a>
     </div>
   </div>
+
+  <nav class="dir-modes" aria-label={controls.orderAriaLabel} data-i18n-aria-control="orderAriaLabel">
+    <a
+      href={characterHref}
+      class="dir-mode-btn"
+      data-mode="character"
+      data-view-mode="character"
+      data-mobile-view-mode-toggle="true"
+      aria-current={viewMode === 'character'
+        ? 'page'
+        : undefined}
+    >
+      <span data-i18n-control="byCharacter">{controls.byCharacter}</span>
+      <span class="mode-dot" aria-hidden="true"></span>
+    </a>
+    <a
+      href={timelineHref}
+      class="dir-mode-btn"
+      data-mode="timeline"
+      data-view-mode="timeline"
+      data-mobile-view-mode-toggle="true"
+      aria-current={viewMode === 'timeline'
+        ? 'page'
+        : undefined}
+    >
+      <span data-i18n-control="byDate">{controls.byDate}</span>
+      <span class="mode-dot" aria-hidden="true"></span>
+    </a>
+  </nav>
+
+  <div class="dir-names-stage">
+    <div
+      class="dir-names"
+      id="dir-names-character"
+      data-directory-names="character"
+      data-dir-strip-inactive={viewMode !== 'character'
+        ? 'true'
+        : undefined}
+      aria-hidden={viewMode !== 'character'
+        ? 'true'
+        : undefined}
+      inert={viewMode !== 'character'}
+    >
+      {activeCharacters.map(item => (
+        <a
+          class="dir-name-link"
+          href={item.sectionHash}
+          data-dir-section-id={item.sectionId}
+        >
+          <span>{item.displayName}</span>
+          <span class="num">{item.count}</span>
+        </a>
+      ))}
+      {resolvedArchivedCount > 0 && (
+        <button
+          type="button"
+          class="dir-name-link dir-archived-toggle"
+          data-toggle-archived-dir="true"
+          aria-expanded="false"
+          aria-controls="dir-archived-list"
+        >
+          <span data-i18n-control="archivedCharacters">{controls.archivedCharacters}</span>
+          <span class="num">{resolvedArchivedCount}</span>
+          <span class="disclosure-cue" aria-hidden="true"></span>
+        </button>
+      )}
+    </div>
+
+    <div
+      class="dir-names"
+      id="dir-names-timeline"
+      data-directory-names="timeline"
+      data-dir-strip-inactive={viewMode !== 'timeline'
+        ? 'true'
+        : undefined}
+      aria-hidden={viewMode !== 'timeline'
+        ? 'true'
+        : undefined}
+      inert={viewMode !== 'timeline'}
+    >
+      {timelineYears.map(item => (
+        <a
+          class="dir-name-link num"
+          href={item.sectionHash}
+          data-dir-section-id={item.sectionId}
+        >
+          <span>{item.year}</span>
+          <span>{item.count}</span>
+        </a>
+      ))}
+    </div>
+  </div>
+
+  {archivedCharacters.length > 0 && (
+    <div
+      class="dir-archived-names"
+      id="dir-archived-list"
+      hidden
+    >
+      {archivedCharacters.map(item => (
+        <a
+          class="dir-name-link dir-archived-char"
+          href={item.sectionHash}
+          data-archived-directory-char-link="true"
+          data-section-id={item.sectionId}
+        >
+          <span>{item.displayName}</span>
+          <span class="num">{item.count}</span>
+        </a>
+      ))}
+    </div>
+  )}
+
+  <div class="dir-floor" aria-hidden="true"></div>
 </section>
 
 {/* Pre-boot fallback: suppress mobile top-left Index while #directory is already visible at scroll-top,

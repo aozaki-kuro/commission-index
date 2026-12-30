@@ -74,23 +74,7 @@ function setupAfterlightChromeDom() {
       <button type="button" class="spine-count num" id="spine-count" data-open-index="true">147</button>
     </aside>
     <section class="directory-band" id="directory" data-exhibition-directory="true">
-      <nav class="dir-modes" aria-label="Order">
-        <a href="/" class="dir-mode-btn" data-mode="character" data-view-mode="character" data-mobile-view-mode-toggle="true" aria-current="page">By character</a>
-        <a href="/timeline/" class="dir-mode-btn" data-mode="timeline" data-view-mode="timeline" data-mobile-view-mode-toggle="true">By date</a>
-      </nav>
-      <div class="dir-names" id="dir-names-character" data-directory-names="character">
-        <a class="dir-name-link" href="#alpha" data-dir-section-id="alpha"><span>Alpha</span><span class="num">24</span></a>
-        <button type="button" class="dir-name-link dir-archived-toggle" data-toggle-archived-dir="true" aria-expanded="false" aria-controls="dir-archived-list">
-          <span>Archived</span><span class="num">8</span><span class="disclosure-cue" aria-hidden="true"></span>
-        </button>
-      </div>
-      <div class="dir-archived-names" id="dir-archived-list" hidden>
-        <a class="dir-name-link dir-archived-char" href="#orion" data-archived-directory-char-link="true" data-section-id="orion"><span>Orion</span><span class="num">6</span></a>
-      </div>
-      <div class="dir-names" id="dir-names-timeline" data-directory-names="timeline" hidden>
-        <a class="dir-name-link num" href="#timeline-year-2026" data-dir-section-id="timeline-year-2026"><span>2026</span><span>12</span></a>
-      </div>
-      <div class="dir-foot">
+      <div class="dir-tools">
         <nav class="lang-links" aria-label="Language">
           <a href="/" data-locale="en" aria-current="page">EN</a>
           <a href="/zh-tw/" data-locale="zh-tw">繁體中文</a>
@@ -101,6 +85,25 @@ function setupAfterlightChromeDom() {
           <a href="#colophon" id="about-jump-link">About</a>
         </div>
       </div>
+      <nav class="dir-modes" aria-label="Order">
+        <a href="/" class="dir-mode-btn" data-mode="character" data-view-mode="character" data-mobile-view-mode-toggle="true" aria-current="page"><span>By character</span><span class="mode-dot" aria-hidden="true"></span></a>
+        <a href="/timeline/" class="dir-mode-btn" data-mode="timeline" data-view-mode="timeline" data-mobile-view-mode-toggle="true"><span>By date</span><span class="mode-dot" aria-hidden="true"></span></a>
+      </nav>
+      <div class="dir-names-stage">
+        <div class="dir-names" id="dir-names-character" data-directory-names="character">
+          <a class="dir-name-link" href="#alpha" data-dir-section-id="alpha"><span>Alpha</span><span class="num">24</span></a>
+          <button type="button" class="dir-name-link dir-archived-toggle" data-toggle-archived-dir="true" aria-expanded="false" aria-controls="dir-archived-list">
+            <span>Archived</span><span class="num">8</span><span class="disclosure-cue" aria-hidden="true"></span>
+          </button>
+        </div>
+        <div class="dir-names" id="dir-names-timeline" data-directory-names="timeline" data-dir-strip-inactive="true" aria-hidden="true" inert>
+          <a class="dir-name-link num" href="#timeline-year-2026" data-dir-section-id="timeline-year-2026"><span>2026</span><span>12</span></a>
+        </div>
+      </div>
+      <div class="dir-archived-names" id="dir-archived-list" hidden>
+        <a class="dir-name-link dir-archived-char" href="#orion" data-archived-directory-char-link="true" data-section-id="orion"><span>Orion</span><span class="num">6</span></a>
+      </div>
+      <div class="dir-floor" aria-hidden="true"></div>
     </section>
     <dialog class="index-sheet" id="index-dialog" aria-labelledby="index-sheet-title" tabindex="-1" closedby="any">
       <div class="index-sheet-inner">
@@ -376,8 +379,14 @@ describe('afterlightChromeClient', () => {
     expect(window.location.pathname).toBe('/timeline/')
     expect(spineChar.getAttribute('aria-current')).toBeNull()
     expect(spineDate.getAttribute('aria-current')).toBe('page')
-    expect(charStrip.hidden).toBe(true)
+    expect(charStrip.hidden).toBe(false)
+    expect(charStrip.dataset.dirStripInactive).toBe('true')
+    expect(charStrip.getAttribute('aria-hidden')).toBe('true')
+    expect(charStrip.hasAttribute('inert')).toBe(true)
     expect(timelineStrip.hidden).toBe(false)
+    expect(timelineStrip.dataset.dirStripInactive).toBeUndefined()
+    expect(timelineStrip.getAttribute('aria-hidden')).toBeNull()
+    expect(timelineStrip.hasAttribute('inert')).toBe(false)
     expect(indexCharStrip.hidden).toBe(true)
     expect(indexTimelineStrip.hidden).toBe(false)
 
@@ -387,7 +396,13 @@ describe('afterlightChromeClient', () => {
     expect(getHomeUiState().viewMode).toBe('character')
     expect(window.location.pathname).toBe('/')
     expect(charStrip.hidden).toBe(false)
-    expect(timelineStrip.hidden).toBe(true)
+    expect(charStrip.dataset.dirStripInactive).toBeUndefined()
+    expect(charStrip.getAttribute('aria-hidden')).toBeNull()
+    expect(charStrip.hasAttribute('inert')).toBe(false)
+    expect(timelineStrip.hidden).toBe(false)
+    expect(timelineStrip.dataset.dirStripInactive).toBe('true')
+    expect(timelineStrip.getAttribute('aria-hidden')).toBe('true')
+    expect(timelineStrip.hasAttribute('inert')).toBe(true)
     expect(indexCharStrip.hidden).toBe(false)
     expect(indexTimelineStrip.hidden).toBe(true)
 

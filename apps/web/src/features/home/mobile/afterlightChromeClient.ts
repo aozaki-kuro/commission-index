@@ -298,11 +298,37 @@ export function mountAfterlightChrome({
     }
 
     // 2. Toggle character vs timeline directory name strips across BOTH inline #directory and #index-dialog.
+    // Inline strips inside `.dir-names-stage` use `data-dir-strip-inactive` + `aria-hidden` + `inert`
+    // (avoiding HTML `[hidden]`, which Tailwind Preflight forces to `display: none !important`) so
+    // the taller strip always sizes the shared 1x1 grid stage; `#index-dialog` keeps native `hidden`.
+    const setStripHidden = (el: HTMLElement, isHidden: boolean) => {
+      if (el.closest('.dir-names-stage')) {
+        el.hidden = false
+        if (isHidden) {
+          el.dataset.dirStripInactive = 'true'
+          el.setAttribute('aria-hidden', 'true')
+        }
+        else {
+          delete el.dataset.dirStripInactive
+          el.removeAttribute('aria-hidden')
+        }
+      }
+      else {
+        el.hidden = isHidden
+      }
+      el.inert = isHidden
+      if (isHidden) {
+        el.setAttribute('inert', '')
+      }
+      else {
+        el.removeAttribute('inert')
+      }
+    }
     for (const el of doc.querySelectorAll<HTMLElement>('[data-directory-names="character"]')) {
-      el.hidden = activeViewMode !== 'character'
+      setStripHidden(el, activeViewMode !== 'character')
     }
     for (const el of doc.querySelectorAll<HTMLElement>('[data-directory-names="timeline"]')) {
-      el.hidden = activeViewMode !== 'timeline'
+      setStripHidden(el, activeViewMode !== 'timeline')
     }
 
     // 3. Sync active filter feedback on `#corner-find` (`Find 13`) and inside `#index-dialog`
@@ -411,7 +437,12 @@ export function mountAfterlightChrome({
     const syncArchivedToggleState = (btn: HTMLButtonElement | null, expanded: boolean) => {
       if (!btn)
         return
-      btn.hidden = isTimelineView
+      // Keep `#dir-names-character`'s inline Archived toggle participating in its hidden grid flow
+      // so `.dir-names-stage` preserves identical reserved height across view switches; the parent
+      // `[data-directory-names="character"]` already carries `hidden` + `inert`.
+      if (!btn.closest('[data-directory-names="character"]')) {
+        btn.hidden = isTimelineView
+      }
       if (disableArchivedDirectory) {
         btn.disabled = true
         btn.setAttribute('aria-disabled', 'true')
