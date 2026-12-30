@@ -105,18 +105,10 @@ const resolvedArchivedCount = archivedCharacters.length > 0
         <span class="num">{item.count}</span>
       </a>
     ))}
-  </div>
-
-  {resolvedArchivedCount > 0 && (
-    <div
-      class="dir-annex"
-      id="dir-archived-annex"
-      data-directory-names="character"
-      hidden={viewMode !== 'character'}
-    >
+    {resolvedArchivedCount > 0 && (
       <button
         type="button"
-        class="dir-archived-toggle"
+        class="dir-name-link dir-archived-toggle"
         data-toggle-archived-dir="true"
         aria-expanded="false"
         aria-controls="dir-archived-list"
@@ -125,26 +117,26 @@ const resolvedArchivedCount = archivedCharacters.length > 0
         <span class="num">{resolvedArchivedCount}</span>
         <span class="disclosure-cue" aria-hidden="true"></span>
       </button>
+    )}
+  </div>
 
-      {archivedCharacters.length > 0 && (
-        <div
-          class="dir-archived-names"
-          id="dir-archived-list"
-          hidden
+  {archivedCharacters.length > 0 && (
+    <div
+      class="dir-archived-names"
+      id="dir-archived-list"
+      hidden
+    >
+      {archivedCharacters.map(item => (
+        <a
+          class="dir-name-link dir-archived-char"
+          href={item.sectionHash}
+          data-archived-directory-char-link="true"
+          data-section-id={item.sectionId}
         >
-          {archivedCharacters.map(item => (
-            <a
-              class="dir-name-link dir-archived-char"
-              href={item.sectionHash}
-              data-archived-directory-char-link="true"
-              data-section-id={item.sectionId}
-            >
-              <span>{item.displayName}</span>
-              <span class="num">{item.count}</span>
-            </a>
-          ))}
-        </div>
-      )}
+          <span>{item.displayName}</span>
+          <span class="num">{item.count}</span>
+        </a>
+      ))}
     </div>
   )}
 
