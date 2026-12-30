@@ -100,66 +100,6 @@ interface FilterBandSnapshot {
   isListHydrationFailed: boolean
 }
 
-const FALLBACK_SYNTAX_EXAMPLES: Record<'en' | 'zh-tw' | 'ja', readonly SearchSyntaxExample[]> = {
-  'en': [
-    { query: 'Lucia dress', desc: 'AND (space)' },
-    { query: 'Lucia | Kanaut', desc: 'OR (|)' },
-    { query: 'Lucia !chibi', desc: 'Exclude (!)' },
-  ],
-  'zh-tw': [
-    { query: 'Lucia dress', desc: '同時符合（空格）' },
-    { query: 'Lucia | Kanaut', desc: '任一符合（|）' },
-    { query: 'Lucia !chibi', desc: '排除條件（!）' },
-  ],
-  'ja': [
-    { query: 'Lucia dress', desc: 'AND（スペース）' },
-    { query: 'Lucia | Kanaut', desc: 'OR（|）' },
-    { query: 'Lucia !chibi', desc: '除外（!）' },
-  ],
-}
-
-const FALLBACK_AFTERLIGHT_LABELS: Record<'en' | 'zh-tw' | 'ja', {
-  find: string
-  close: string
-  clear: string
-  tags: string
-  characters: string
-  artists: string
-  syntaxTitle: string
-  revealArchived: string
-}> = {
-  'en': {
-    find: 'Find',
-    close: 'Close',
-    clear: 'Clear',
-    tags: 'Tags',
-    characters: 'Characters',
-    artists: 'Artists',
-    syntaxTitle: 'Search syntax',
-    revealArchived: 'Show works',
-  },
-  'zh-tw': {
-    find: '搜尋',
-    close: '關閉',
-    clear: '清除',
-    tags: '標籤',
-    characters: '角色',
-    artists: '繪師',
-    syntaxTitle: '搜尋語法',
-    revealArchived: '展開作品',
-  },
-  'ja': {
-    find: '探す',
-    close: '閉じる',
-    clear: 'クリア',
-    tags: 'タグ',
-    characters: 'キャラクター',
-    artists: '作者',
-    syntaxTitle: '検索のヒント',
-    revealArchived: '作品をひらく',
-  },
-}
-
 const EMPTY_PANEL_VIEW: SearchSpotlightDialogView = {
   shouldShowSuggestions: false,
   suggestionViewModels: [],
@@ -167,7 +107,6 @@ const EMPTY_PANEL_VIEW: SearchSpotlightDialogView = {
   suggestionOperator: null,
   shouldShowHiddenArchivedNotice: false,
   hiddenArchivedNoticeMessage: '',
-  visibleStatusMessage: '',
   showEmptyHint: false,
   hasIndexError: false,
   hasFuseError: false,
@@ -221,19 +160,16 @@ export function SearchSpotlightIsland({
     ? storeLocale
     : locale)
   const controls = useMemo(() => resolveHomeSearchControls(activeLocale), [activeLocale])
-  const fallbackLabels = FALLBACK_AFTERLIGHT_LABELS[activeLocale]
 
-  const findHeading = storeMessages?.controls.find ?? fallbackLabels.find
+  const findHeading = storeMessages?.controls.find ?? controls.findHeading
   const closeLabel = storeMessages?.controls.close ?? controls.closeSearchPanel
   const clearLabel = controls.clear
-  const tagsLabel = storeMessages?.controls.tags ?? controls.tags ?? fallbackLabels.tags
-  const charactersLabel = storeMessages?.controls.browseCharacters ?? fallbackLabels.characters
-  const artistsLabel = storeMessages?.controls.browseArtists ?? fallbackLabels.artists
+  const tagsLabel = storeMessages?.controls.tags ?? controls.tags
+  const charactersLabel = storeMessages?.controls.browseCharacters ?? controls.charactersLabel
+  const artistsLabel = storeMessages?.controls.browseArtists ?? controls.artistsLabel
   const syntaxTitle = controls.syntaxTitle
   const revealArchivedLabel = controls.revealArchived
-  const syntaxExamples: readonly SearchSyntaxExample[] = controls.syntaxExamples.length > 0
-    ? controls.syntaxExamples
-    : FALLBACK_SYNTAX_EXAMPLES[activeLocale]
+  const syntaxExamples: readonly SearchSyntaxExample[] = controls.syntaxExamples
 
   // UI state
   const [inputText, setInputText] = useState('')
@@ -621,7 +557,6 @@ export function SearchSpotlightIsland({
       suggestionOperator: model.suggestionOperator,
       shouldShowHiddenArchivedNotice: model.shouldShowHiddenArchivedNotice,
       hiddenArchivedNoticeMessage: model.hiddenArchivedNoticeMessage,
-      visibleStatusMessage: model.visibleStatusMessage,
       showEmptyHint,
       hasIndexError: model.hasIndexError,
       hasFuseError: model.isDegradedFuseResult,

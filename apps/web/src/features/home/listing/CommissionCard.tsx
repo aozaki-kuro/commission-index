@@ -43,8 +43,8 @@ function CommissionCardBase({
   onImageLoaded,
 }: CommissionCardProps) {
   const presentation = useMemo(
-    () => deriveCommissionPresentation(entry, listingMessages),
-    [entry, listingMessages],
+    () => deriveCommissionPresentation(entry, listingMessages, locale),
+    [entry, listingMessages, locale],
   )
 
   const shouldRenderLegacyAnchor

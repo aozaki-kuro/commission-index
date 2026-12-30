@@ -27,10 +27,8 @@ function mountSampleHomeDom() {
     <button data-mobile-hamburger-inline-toggle="true" aria-expanded="false" aria-label="Open navigation menu"></button>
     <span data-i18n="description.introductionTitle">Introduction</span>
     <p data-i18n="update.totalCommissions" data-i18n-count="150" data-i18n-milestone="true">Currently 150 commissions 🎉</p>
-    <p data-i18n="update.lastUpdate">Last update:</p>
-    <p data-i18n="footer.rightsLine" data-i18n-index="0">Rights</p>
-    <p data-i18n="footer.obscuredNames">Obscured</p>
-    <p data-i18n="footer.noIndexing">No index</p>
+    <p data-i18n="update.recentUpdates">Recent updates</p>
+    <p data-i18n="footer.notice">Notice</p>
     <div data-age-gate-bar-anchor="true" data-age-gate-locked-alt="Age-restricted preview">
       <div data-age-gate-bar="true" role="region" aria-label="Age confirmation"></div>
     </div>
@@ -98,6 +96,12 @@ describe('in-place locale switching', () => {
     ).toBe(ja.controls.openNavigationMenu)
     expect(document.querySelector('[data-i18n="update.totalCommissions"]')?.textContent).toBe(
       `${ja.update.formatTotalCommissions(150)} 🎉`,
+    )
+    expect(document.querySelector('[data-i18n="update.recentUpdates"]')?.textContent).toBe(
+      ja.update.recentUpdates,
+    )
+    expect(document.querySelector('[data-i18n="footer.notice"]')?.textContent).toBe(
+      ja.footer.notice,
     )
     expect(document.getElementById('--------Commissions--------')?.dataset.titleTimeline).toBe(
       getHomePageTitle(ja, 'timeline'),

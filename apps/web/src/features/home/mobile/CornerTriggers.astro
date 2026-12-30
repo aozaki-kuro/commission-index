@@ -68,6 +68,12 @@ function resolveShortLabel(option: HomeLocaleOption): string {
             href={option.href}
             class="bare-trigger"
             data-locale={option.locale}
+            lang={option.locale === 'zh-tw'
+              ? 'zh-Hant-TW'
+              : option.locale}
+            aria-label={option.locale === 'en'
+              ? 'English'
+              : option.label}
             aria-current={isCurrent ? 'page' : undefined}
             style={isCurrent
               ? 'color: var(--ink); font-weight: 500;'

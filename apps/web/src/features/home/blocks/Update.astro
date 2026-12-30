@@ -16,8 +16,8 @@ const messages = getHomeLocaleMessages(normalizeHomeLocale(locale))
 const resolvedSummary = summary ?? buildHomeUpdateSummary(commissionData, activeCharacters)
 ---
 
-<div id="updates-pop" class="updates-pop" popover="auto" data-home-update-links="true">
-  <h2 id="updates-heading" data-i18n="update.lastUpdate">{messages.update.recentUpdates}</h2>
+<div id="updates-pop" class="updates-pop" popover="auto" role="region" aria-labelledby="updates-heading" data-home-update-links="true">
+  <h2 id="updates-heading" data-i18n="update.recentUpdates">{messages.update.recentUpdates}</h2>
   {
     resolvedSummary.entries.length === 0
       ? (

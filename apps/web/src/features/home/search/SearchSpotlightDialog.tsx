@@ -27,7 +27,6 @@ export interface SearchSpotlightDialogView {
   suggestionOperator: SuggestionTokenOperator
   shouldShowHiddenArchivedNotice: boolean
   hiddenArchivedNoticeMessage: string
-  visibleStatusMessage: string
   showEmptyHint: boolean
   hasIndexError: boolean
   hasFuseError: boolean
@@ -336,7 +335,7 @@ export function SearchSpotlightDialog({
 
         {panelView.showEmptyHint && (
           <p id="search-panel-empty-hint" className="paper-group-title">
-            {panelView.visibleStatusMessage}
+            {controls.emptySearch}
           </p>
         )}
 

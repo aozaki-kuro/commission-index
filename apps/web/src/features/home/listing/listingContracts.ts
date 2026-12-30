@@ -83,16 +83,16 @@ export interface HiddenHashTargetNoticeCopy {
 
 const HIDDEN_HASH_NOTICE_COPY: Record<WebLocale, HiddenHashTargetNoticeCopy> = {
   'en': {
-    message: 'Target hidden by active filter — clear filter to view.',
-    clearActionLabel: 'Clear filter',
+    message: 'This link points to content outside your search results.',
+    clearActionLabel: 'Clear search',
   },
   'zh-tw': {
-    message: '目標已被目前的篩選條件隱藏，清除篩選即可查看。',
-    clearActionLabel: '清除篩選',
+    message: '這個連結的內容不在目前的搜尋結果中。',
+    clearActionLabel: '清除搜尋',
   },
   'ja': {
-    message: '対象は現在のフィルターにより非表示になっています。フィルターを解除すると表示されます。',
-    clearActionLabel: 'フィルターを解除',
+    message: 'リンク先は現在の検索結果に含まれていません。',
+    clearActionLabel: '検索をクリア',
   },
 }
 

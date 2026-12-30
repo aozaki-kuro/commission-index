@@ -284,6 +284,7 @@ export function deriveCommissionPresentation(
     'characterName' | 'commissionDate' | 'yearKey' | 'creatorName' | 'partNumber' | 'description' | 'elementId'
   >,
   localeStrings: Pick<ListingLocaleStrings, 'anonymousCreator' | 'formatPartLabel'>,
+  locale?: string,
 ): DerivedCommissionPresentation {
   const formattedDate = formatCommissionDate(entry.commissionDate)
   // Derived from the validated display date so unparseable raw values never reach <time datetime>.
@@ -306,6 +307,7 @@ export function deriveCommissionPresentation(
     creatorLabel,
     dateLabel: formattedDate,
     partLabel,
+    locale,
   })
 
   return {

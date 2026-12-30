@@ -809,7 +809,7 @@ describe('commissionListView SSR & zero-mismatch hydration', () => {
     // Both buttons are now recorded; analytics fired ONLY for btn2 (early click), NOT btn3 (pre-existing storage).
     expect(btn2.disabled).toBe(true)
     expect(btn2.getAttribute('aria-pressed')).toBe('true')
-    expect(btn2.querySelector('[data-commission-interest-label]')?.textContent).toBe('Recorded')
+    expect(btn2.querySelector('[data-commission-interest-label]')?.textContent).toBe('Noted')
     expect(btn3.disabled).toBe(true)
     expect(btn3.getAttribute('aria-pressed')).toBe('true')
     expect(trackSpy).toHaveBeenCalledTimes(1)
@@ -911,7 +911,7 @@ describe('commissionListView SSR & zero-mismatch hydration', () => {
     })
     expect(container.querySelector<HTMLImageElement>('#alice-2222222 img')).toBe(img2)
     expect(container.querySelector('#alice-2222222 [data-commission-image]')?.getAttribute('data-commission-alt'))
-      .toBe('© 2025 匿名 & Crystallize')
+      .toBe('© 2025 作者名非公開 & Crystallize')
 
     // Archived disclosure click, custom event bridge, and direct store mutations must fire
     // ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT only AFTER React commits the DOM visibility change.
@@ -1660,7 +1660,7 @@ describe('commissionListView SSR & zero-mismatch hydration', () => {
     const leadWallLinks = [
       ...openingEl.querySelectorAll('.label-link'),
     ].map(el => el.textContent)
-    expect(leadWallLinks).toEqual(['Design >', 'Twitter >'])
+    expect(leadWallLinks).toEqual(['Character sheet >', 'Twitter >'])
 
     const allIds = [
       ...document.querySelectorAll('[id]'),
