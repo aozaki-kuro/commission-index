@@ -51,8 +51,9 @@ function prefersReducedMotion(win: Window): boolean {
  * - Out-of-flow `position: fixed` bar guarantees structurally 0 CLS across confirm, cross-tab
  *   sync, and mid-page unlock with zero scroll compensation needed.
  * - Promotes/demotes both `#opening-plate` and `#--------Commissions--------` before React hydrates.
- * - Flashes a stationary `--rose` offset outline ring on `[data-age-gate-confirm]::before` when
- *   a visitor clicks a locked plate (restarted via `getComputedStyle`, never calling `.focus()`).
+ * - Triggers a borderless rose wash (`::before`) and 1px -> 3px rose underline bloom (`::after`)
+ *   on `[data-age-gate-confirm]` when a visitor clicks a locked plate (restarted via
+ *   `getComputedStyle`, never calling `.focus()`).
  */
 export function mountAgeGateController(
   win: Window = window,
@@ -239,8 +240,10 @@ export function mountAgeGateController(
 
     if (bar.dataset.nudge === 'true') {
       delete bar.dataset.nudge
-      // Style-only flush (no layout) so Chromium commits removal before restarting `age-gate-cta-ring`.
+      // Style-only flush (no layout) so Chromium/WebKit commit removal before restarting both
+      // `afterlight-nudge` (`::before` wash) and `afterlight-nudge-line` (`::after` hairline).
       void win.getComputedStyle(confirmButton, '::before').animationName
+      void win.getComputedStyle(confirmButton, '::after').animationName
     }
     bar.dataset.nudge = 'true'
     scheduleNudgeClear()
