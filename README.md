@@ -59,4 +59,4 @@ Deploys run from GitHub Actions CI — each worker owns its `wrangler.jsonc`.
 
 ## License
 
-[MIT + NO CLAUDE License (`MITNC-1.0`)](LICENSE) (`LicenseRef-MITNC-1.0`).
+[MIT + No Capture License (`MITNC-1.1`)](LICENSE) (`LicenseRef-MITNC-1.1`).
