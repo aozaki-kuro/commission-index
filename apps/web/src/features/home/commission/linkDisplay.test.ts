@@ -1,11 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { COMMISSION_LINK_TEXT_CLASS, formatExternalLinkLabel, selectDisplayLinks } from './linkDisplay'
+import { COMMISSION_LINK_TEXT_CLASS, selectDisplayLinks } from './linkDisplay'
 
 describe('linkDisplay', () => {
-  it('formats external link labels with ">" and exports the Afterlight link class', () => {
+  it('exports the Afterlight link class', () => {
     expect(COMMISSION_LINK_TEXT_CLASS).toBe('label-link')
-    expect(formatExternalLinkLabel('Pixiv')).toBe('Pixiv >')
-    expect(formatExternalLinkLabel('Design')).toBe('Design >')
   })
 
   it('orders links by platform priority and numbers duplicate hosts', () => {

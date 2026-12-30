@@ -164,7 +164,7 @@ const HOME_LOCALE_MESSAGES: Record<HomeLocale, HomeLocaleMessages> = {
       toBeAnnounced: 'No works yet',
       sourceImageNotFound: 'Preview unavailable',
       designLink: 'Design',
-      wantThis: 'Interested',
+      wantThis: 'Want This',
       wantThisTitle: 'I’d like to see the full illustration',
       wantThisRecorded: 'Noted',
       wantThisRecordedTitle: 'Your interest has been noted.',

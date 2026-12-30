@@ -21,6 +21,22 @@ export interface CommissionAttributionProps {
   readonly ageConfirmed?: boolean
 }
 
+function LinkChevronIcon() {
+  return (
+    <svg
+      className="label-link-arrow"
+      viewBox="0 0 8 12"
+      width="8"
+      height="12"
+      fill="none"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path d="M2 2.75L5.25 6L2 9.25" stroke="currentColor" strokeWidth="1" />
+    </svg>
+  )
+}
+
 function CommissionAttributionBase({
   publicId,
   locale = 'en',
@@ -105,8 +121,7 @@ function CommissionAttributionBase({
               >
                 <span>
                   {listingMessages.designLink}
-                  {' '}
-                  <span className="label-link-arrow" aria-hidden="true">&gt;</span>
+                  <LinkChevronIcon />
                 </span>
               </a>
             )
@@ -129,8 +144,7 @@ function CommissionAttributionBase({
           >
             <span>
               {link.type}
-              {' '}
-              <span className="label-link-arrow" aria-hidden="true">&gt;</span>
+              <LinkChevronIcon />
             </span>
           </a>
         ))}

@@ -21,7 +21,7 @@ Every preview in the collection shares an exact **2.44:1 panoramic strip ratio (
 2. **Zero Technical-Doc Clutter.** No dot leaders, no `<dl>` spec tables, no monospace metadata walls, no decorative `01`/`02` counters, no tracked-out `ALL CAPS` kickers, and no card-in-card chrome.
 3. **Strict Zero Middle-Dot Discipline.** Never use `·`, `･`, or `・` anywhere in public UI chrome, metadata rows, titles, or copy. Separate peers with whitespace (`gap`), weight/color contrast, or `/` only for explicit parallel switches (e.g. `EN / 繁 / 日`).
 4. **Mobile-First (`390×844`), Desktop-Elevated (`1280px+`).** Optimize opening hierarchy, single-hand scanning, and `>= 44×44px` coarse touch targets for phones first, then expand into the left-spine gallery spread on desktop.
-5. **No Decorative Link Underlines.** Text links communicate interactivity via `--water` ink (with `--rose` reserved strictly for active language underline, current-room indicator, `Interested` action, and AgeGate). Never apply default `text-decoration: underline` across body/exhibition links.
+5. **No Decorative Link Underlines.** Text links communicate interactivity via `--water` ink (with `--rose` reserved strictly for active language underline, current-room indicator, `Want This` action, and AgeGate). Never apply default `text-decoration: underline` across body/exhibition links.
 
 ---
 
@@ -29,15 +29,15 @@ Every preview in the collection shares an exact **2.44:1 panoramic strip ratio (
 
 Implemented with `<meta name="color-scheme" content="light dark">`, `:root { color-scheme: light dark; }`, `light-dark()`, `@media (prefers-color-scheme: dark)` fallback, and manual `html[data-theme='light' | 'dark']` override.
 
-| Token     | Light (`昼の展示室`)   | Dark (`閉館後`)           | Role                                                                                                                                    |
-| :-------- | :--------------------- | :------------------------ | :-------------------------------------------------------------------------------------------------------------------------------------- |
-| `--paper` | `#F7F8FB`              | `#141720`                 | Primary gallery wall / canvas (cool porcelain / deep indigo-slate)                                                                      |
-| `--wall`  | `#EEF0F5`              | `#1C202C`                 | Recessed plate placeholder surface before image decode                                                                                  |
-| `--ink`   | `#262C3A`              | `#E9ECF4`                 | Primary text, titles, chapter headings, artist signatures (WCAG AAA)                                                                    |
-| `--mist`  | `#646D80`              | `#939CB1`                 | Secondary metadata, dates, counts, archived toggle, colophon (`>= 4.6:1` AA — do not lighten further in light mode)                     |
-| `--water` | `#1E5B94`              | `#8ABCF0`                 | Interactive links (`Design >`, `Pixiv >`, `Twitter >`, `Fantia >`, character anchor links, `Recent updates`)                            |
-| `--rose`  | `#9D3757`              | `#D46689`                 | Brand thread (`SiteMeta.themeColor`): active view dot, active language/location underline, `Interested` action, AgeGate wash & hairline |
-| `--rule`  | `rgb(38 44 58 / 0.10)` | `rgb(233 236 244 / 0.11)` | Whisper-thin structural hairlines (book spine, directory floor, colophon)                                                               |
+| Token     | Light (`昼の展示室`)   | Dark (`閉館後`)           | Role                                                                                                                                             |
+| :-------- | :--------------------- | :------------------------ | :----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--paper` | `#F7F8FB`              | `#141720`                 | Primary gallery wall / canvas (cool porcelain / deep indigo-slate)                                                                               |
+| `--wall`  | `#EEF0F5`              | `#1C202C`                 | Recessed plate placeholder surface before image decode                                                                                           |
+| `--ink`   | `#262C3A`              | `#E9ECF4`                 | Primary text, titles, chapter headings, artist signatures (WCAG AAA)                                                                             |
+| `--mist`  | `#646D80`              | `#939CB1`                 | Secondary metadata, dates, counts, archived toggle, colophon (`>= 4.6:1` AA — do not lighten further in light mode)                              |
+| `--water` | `#1E5B94`              | `#8ABCF0`                 | Interactive links (`Design`, `Pixiv`, `Twitter`, `Fantia` with inline SVG chevron `.label-link-arrow`, character anchor links, `Recent updates`) |
+| `--rose`  | `#9D3757`              | `#D46689`                 | Brand thread (`SiteMeta.themeColor`): active view dot, active language/location underline, `Want This` action, AgeGate wash & hairline           |
+| `--rule`  | `rgb(38 44 58 / 0.10)` | `rgb(233 236 244 / 0.11)` | Whisper-thin structural hairlines (book spine, directory floor, colophon)                                                                        |
 
 ---
 
@@ -55,7 +55,7 @@ Implemented with `<meta name="color-scheme" content="light dark">`, `:root { col
 - **Unified Wall Label 1B (`figcaption.wall-label`):**
   - Single unified `15px` (`--text-base`) scale throughout; both `.label-left` and `.label-right` align on `align-items: baseline` while interactive anchors preserve `>= 44×44px` coarse touch targets.
   - **Left (`gap: 0.125rem 0.875rem`):** optional character link (`Shippori Mincho 400`, `--water`, links to localized Character route `#<sectionId>`) + artist name (`Shippori Mincho 500`, `--ink`) + optional work title (`Zen Kaku Gothic New 400`) + optional `Part N`. Wide `0.875rem` column gap ensures Japanese readers never misread `Lucia  もけ太` as a single full name.
-  - **Right (`gap: 0.25rem 0.875rem`):** `tabular-nums` date permalink + `Design >` (when present) + platform links (`Pixiv >`, `Twitter >`, `Fantia >`, etc.) or unpublished `Interested` / `Noted` button (`--rose`).
+  - **Right (`gap: 0.25rem 0.875rem`):** `tabular-nums` date permalink + `Design` (when present) + platform links (`Pixiv`, `Twitter`, `Fantia`, etc., each paired with a static `8×12` `1px`-stroke inline SVG chevron `.label-link-arrow` optically aligned to `0.44cap`) or unpublished `Want This` / `Noted` button (`--rose`).
 
 ---
 
@@ -140,7 +140,7 @@ Owned by [`homeLocale.ts`](../apps/web/src/features/home/i18n/homeLocale.ts), [`
 | Work count / Total       | `{n} work(s)`                | `{n} 件作品` / `共 {n} 件作品`   | `{n}点` / `全{n}点`             |
 | Multi-part label         | `Part {n}`                   | `第 {n} 張`                      | `その{n}`                       |
 | Design reference link    | `Design`                     | `Design`                         | `Design`                        |
-| Unpublished interest     | `Interested` / `Noted`       | `想看這張` / `已記下`            | `見たい` / `記録済み`           |
+| Unpublished interest     | `Want This` / `Noted`        | `想看這張` / `已記下`            | `見たい` / `記録済み`           |
 | Archived / Foldout title | `Archived` / `Earlier works` | `已封存` / `往日作品`            | `アーカイブ` / `これまでの作品` |
 | Spine views              | `Characters` / `Chronology`  | `角色` / `年表`                  | `キャラクター` / `年表`         |
 | Inline mode links        | `By character` / `By date`   | `依角色` / `依日期`              | `キャラクター別` / `日付順`     |
