@@ -81,8 +81,8 @@ test.describe('desktop book spine, gallery geometry, and deep links', () => {
       }))
       const spineCountStyle = getComputedStyle(document.getElementById('spine-count')!)
       const cornerLeftDisplay = getComputedStyle(document.getElementById('corner-left')!).display
-      const dirModesDisplay = getComputedStyle(document.querySelector('.dir-modes')!).display
-      const dirLangDisplay = getComputedStyle(document.querySelector('.dir-foot .lang-links')!).display
+      const dirModesDisplay = getComputedStyle(document.querySelector('#directory .dir-modes')!).display
+      const dirLangDisplay = getComputedStyle(document.querySelector('#directory .dir-tools .lang-links')!).display
       const leadPlate = document.querySelector<HTMLElement>('#opening-plate .exhibit-plate')
       const openingPlateInnerIds = document.querySelectorAll('#opening-plate [id]').length
       const allDomIds = Array.from(document.querySelectorAll('[id]')).map(el => el.id)
@@ -577,6 +577,107 @@ test.describe('mobile bare corners, directory, and restore', () => {
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve(undefined))))
     expect(Math.abs((await page.evaluate(() => window.scrollY)) - scrollBefore)).toBeLessThanOrEqual(1)
     expect(Math.abs((await dirModes.boundingBox())!.y - topBefore)).toBeLessThanOrEqual(1)
+  })
+
+  test('narrow 320px viewport with 20px root font-size keeps 0px floor/Room 1 shift on view toggle and inert inactive strip', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 844 })
+    await page.goto('/')
+    await expectFixtureData(page)
+    await page.addStyleTag({ content: 'html { font-size: 20px !important; }' })
+
+    const root = page.locator('#--------Commissions--------')
+    const dirModes = page.locator('#directory .dir-modes')
+    const dateLink = dirModes.locator('a[data-view-mode="timeline"]')
+    const charLink = dirModes.locator('a[data-view-mode="character"]')
+
+    await dateLink.focus()
+    await expect(root).toHaveAttribute('data-commission-list-hydrated', 'true')
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve(undefined))))
+
+    const measureState = () => page.evaluate(() => {
+      const floor = document.querySelector<HTMLElement>('#directory .dir-floor')!
+      const roomTitle = document.querySelector<HTMLElement>('[data-commission-view-panel][data-commission-view-active="true"] .room-title')!
+      const charStrip = document.getElementById('dir-names-character')!
+      const timelineStrip = document.getElementById('dir-names-timeline')!
+      const charStyle = getComputedStyle(charStrip)
+      const timelineStyle = getComputedStyle(timelineStrip)
+      return {
+        floorTop: floor.getBoundingClientRect().top,
+        roomTop: roomTitle.getBoundingClientRect().top,
+        charInactive: charStrip.dataset.dirStripInactive === 'true',
+        charAriaHidden: charStrip.getAttribute('aria-hidden'),
+        charInert: charStrip.inert || charStrip.hasAttribute('inert'),
+        charDisplay: charStyle.display,
+        charVisibility: charStyle.visibility,
+        charPointerEvents: charStyle.pointerEvents,
+        timelineInactive: timelineStrip.dataset.dirStripInactive === 'true',
+        timelineAriaHidden: timelineStrip.getAttribute('aria-hidden'),
+        timelineInert: timelineStrip.inert || timelineStrip.hasAttribute('inert'),
+        timelineDisplay: timelineStyle.display,
+        timelineVisibility: timelineStyle.visibility,
+        timelinePointerEvents: timelineStyle.pointerEvents,
+      }
+    })
+
+    const initial = await measureState()
+    expect(initial.charInactive).toBe(false)
+    expect(initial.charAriaHidden).toBeNull()
+    expect(initial.charInert).toBe(false)
+    expect(initial.charDisplay).not.toBe('none')
+    expect(initial.charVisibility).toBe('visible')
+    expect(initial.timelineInactive).toBe(true)
+    expect(initial.timelineAriaHidden).toBe('true')
+    expect(initial.timelineInert).toBe(true)
+    expect(initial.timelineDisplay).not.toBe('none')
+    expect(initial.timelineVisibility).toBe('hidden')
+    expect(initial.timelinePointerEvents).toBe('none')
+
+    const waitForPanelSettle = () => page.evaluate(async () => {
+      const panel = document.querySelector<HTMLElement>('[data-commission-view-panel][data-commission-view-active="true"]')
+      if (panel && typeof panel.getAnimations === 'function') {
+        await Promise.allSettled(panel.getAnimations().map(anim => anim.finished))
+      }
+      await new Promise(resolve => requestAnimationFrame(() => resolve(undefined)))
+    })
+
+    await dateLink.click()
+    await expect(page.locator('[data-commission-view-panel="timeline"]')).toBeVisible()
+    await waitForPanelSettle()
+
+    const onTimeline = await measureState()
+    expect(Math.abs(onTimeline.floorTop - initial.floorTop)).toBeLessThanOrEqual(0.5)
+    expect(Math.abs(onTimeline.roomTop - initial.roomTop)).toBeLessThanOrEqual(0.5)
+    expect(onTimeline.charInactive).toBe(true)
+    expect(onTimeline.charAriaHidden).toBe('true')
+    expect(onTimeline.charInert).toBe(true)
+    expect(onTimeline.charDisplay).not.toBe('none')
+    expect(onTimeline.charVisibility).toBe('hidden')
+    expect(onTimeline.charPointerEvents).toBe('none')
+    expect(onTimeline.timelineInactive).toBe(false)
+    expect(onTimeline.timelineAriaHidden).toBeNull()
+    expect(onTimeline.timelineInert).toBe(false)
+    expect(onTimeline.timelineDisplay).not.toBe('none')
+    expect(onTimeline.timelineVisibility).toBe('visible')
+
+    // Tabbing from `By date` must skip the inert `#dir-names-character` strip and land on `#dir-names-timeline`.
+    await dateLink.focus()
+    await page.keyboard.press('Tab')
+    const focusedParentId = await page.evaluate(() => document.activeElement?.closest('[data-directory-names]')?.id ?? null)
+    expect(focusedParentId).toBe('dir-names-timeline')
+
+    await charLink.click()
+    await expect(characterPanel(page)).toBeVisible()
+    await waitForPanelSettle()
+
+    const backOnCharacter = await measureState()
+    expect(Math.abs(backOnCharacter.floorTop - initial.floorTop)).toBeLessThanOrEqual(0.5)
+    expect(Math.abs(backOnCharacter.roomTop - initial.roomTop)).toBeLessThanOrEqual(0.5)
+    expect(backOnCharacter.timelineInactive).toBe(true)
+    expect(backOnCharacter.timelineAriaHidden).toBe('true')
+    expect(backOnCharacter.timelineInert).toBe(true)
+    expect(backOnCharacter.timelineDisplay).not.toBe('none')
+    expect(backOnCharacter.timelineVisibility).toBe('hidden')
+    expect(backOnCharacter.timelinePointerEvents).toBe('none')
   })
 
   test('mobile 404 catalog fallback degrades to native /timeline/ navigation and preserves scroll pre-paint', async ({ page }) => {

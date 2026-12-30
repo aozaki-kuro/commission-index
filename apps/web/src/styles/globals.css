@@ -694,29 +694,56 @@ html[data-theme='dark'],
   }
 
   /* Inline borderless exhibition directory beneath opening artwork.
-     The floor hairline lives on `.dir-foot` so GPU FLIP slides the border together with the gallery. */
+     The single bottom hairline lives on `.dir-floor` so GPU FLIP slides only the floor and
+     gallery below while `.dir-tools` and `.dir-modes` remain completely motionless. */
   .directory-band {
-    padding: 1.5rem 1.25rem 0;
+    --dir-row-h: max(var(--target), 2.5rem);
+    padding: 0.75rem 1.25rem 0;
     display: flex;
     flex-direction: column;
-    gap: 0.875rem;
     overflow-anchor: none;
+  }
+
+  .directory-band a,
+  .index-sheet a {
+    overflow-wrap: break-word;
+  }
+
+  .dir-tools {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0.25rem 0.75rem;
+    font-family: var(--font-sans);
+    font-size: var(--text-sm);
+    color: var(--mist);
   }
 
   .dir-modes {
     display: flex;
     align-items: center;
-    gap: 1rem;
+    gap: 1.25rem;
+    font-family: var(--font-sans);
     font-size: var(--text-sm);
+  }
+
+  .directory-band .dir-modes {
+    margin-block-start: 0.25rem;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 1.25rem;
+    align-items: center;
+    justify-items: start;
   }
 
   .dir-mode-btn {
     position: relative;
     min-inline-size: var(--target);
-    min-block-size: max(var(--target), 2.5rem);
+    min-block-size: max(var(--target), 2.25rem);
     display: inline-flex;
     align-items: center;
-    gap: 0.45rem;
+    gap: 0.375rem;
     font-weight: 400;
     color: var(--mist);
     transition: color var(--dur-micro) var(--ease-tactile);
@@ -775,11 +802,42 @@ html[data-theme='dark'],
     gap: 0.125rem 1.375rem;
   }
 
+  /* Shared 1x1 grid stage so the taller strip always sizes `#directory` at every viewport width
+     and root font-size (guaranteed 0px `.dir-floor` / Room 1 shift on Character <-> Date toggle). */
+  .dir-names-stage {
+    margin-block-start: 0.25rem;
+    display: grid;
+    align-items: start;
+  }
+
+  .directory-band .dir-names {
+    grid-area: 1 / 1;
+    min-inline-size: 0;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-auto-rows: minmax(var(--dir-row-h), auto);
+    align-content: start;
+    column-gap: 1.25rem;
+    row-gap: 0;
+  }
+
+  .directory-band #dir-names-timeline {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
   .dir-names[hidden] {
     display: none;
   }
 
-  html[data-vt-kind='view-switch'] .directory-band .dir-names:not([hidden]) {
+  /* Inactive strip inside `.dir-names-stage` avoids HTML `[hidden]` (which Tailwind Preflight sets
+     to `display: none !important` in `@layer base`) so it stays in layout flow for exact height
+     reservation while remaining invisible, `aria-hidden`, non-interactive, and `inert`. */
+  .directory-band .dir-names[data-dir-strip-inactive='true'] {
+    visibility: hidden;
+    pointer-events: none;
+  }
+
+  html[data-vt-kind='view-switch'] .directory-band .dir-names:not([hidden]):not([data-dir-strip-inactive='true']) {
     view-transition-name: afterlight-dir-strip;
   }
 
@@ -806,9 +864,31 @@ html[data-theme='dark'],
     font-family: var(--font-sans);
     font-size: var(--text-sm);
     color: var(--mist);
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+
+  .directory-band .dir-name-link {
+    inline-size: 100%;
+    min-inline-size: 0;
+    min-block-size: var(--dir-row-h);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding-block: 0.25rem;
+  }
+
+  .directory-band .dir-name-link > span:first-child {
+    min-inline-size: 0;
+    line-height: 1.35;
+    text-align: start;
   }
 
   .dir-archived-toggle {
+    font-family: var(--font-sans);
+    font-size: var(--text-sm);
+    font-weight: 400;
     min-inline-size: var(--target);
     min-block-size: var(--target);
     display: inline-flex;
@@ -819,6 +899,15 @@ html[data-theme='dark'],
       color var(--dur-micro) var(--ease-tactile),
       opacity var(--dur-micro) var(--ease-tactile),
       transform 140ms var(--ease-tactile);
+  }
+
+  .directory-band .dir-archived-toggle {
+    justify-content: flex-start;
+    gap: 0.375rem;
+  }
+
+  .directory-band .dir-archived-toggle > span:first-child {
+    margin-inline-end: auto;
   }
 
   .dir-archived-toggle:hover,
@@ -840,7 +929,15 @@ html[data-theme='dark'],
     gap: 0.125rem 1.25rem;
   }
 
-  .dir-archived-names[hidden] {
+  .directory-band .dir-archived-names {
+    margin-block-start: 0.5rem;
+    grid-auto-rows: minmax(var(--dir-row-h), auto);
+    column-gap: 1.25rem;
+    row-gap: 0;
+  }
+
+  .dir-archived-names[hidden],
+  .directory-band .dir-archived-names[hidden] {
     display: none;
   }
 
@@ -850,8 +947,19 @@ html[data-theme='dark'],
     align-items: center;
   }
 
+  .directory-band .dir-archived-char {
+    min-block-size: var(--dir-row-h);
+  }
+
   .dir-archived-char:hover {
     color: var(--water);
+  }
+
+  .dir-floor {
+    margin-inline: -1.25rem;
+    margin-block-start: 1rem;
+    block-size: 0;
+    border-bottom: 1px solid var(--rule);
   }
 
   .dir-foot {
@@ -865,16 +973,10 @@ html[data-theme='dark'],
     padding-top: 0.25rem;
   }
 
-  .directory-band > .dir-foot {
-    margin-inline: -1.25rem;
-    padding: 0.25rem 1.25rem 1.875rem;
-    border-bottom: 1px solid var(--rule);
-  }
-
   .lang-links {
     display: inline-flex;
     align-items: center;
-    gap: 0.875rem;
+    gap: 0.75rem;
   }
 
   .lang-links a {
@@ -884,9 +986,12 @@ html[data-theme='dark'],
     align-items: center;
     justify-content: center;
     color: var(--mist);
-    transition:
-      color var(--dur-micro) var(--ease-tactile),
-      text-decoration-color 180ms var(--ease-tactile);
+    font-weight: 400;
+    transition: color var(--dur-micro) var(--ease-tactile);
+  }
+
+  .lang-links a:first-child {
+    justify-content: flex-start;
   }
 
   .lang-links a:hover {
@@ -895,15 +1000,13 @@ html[data-theme='dark'],
 
   .lang-links a[aria-current='page'] {
     color: var(--ink);
-    text-decoration: underline;
-    text-underline-offset: 4px;
-    text-decoration-color: var(--rose);
+    font-weight: 500;
   }
 
   .dir-info-links {
     display: inline-flex;
     align-items: center;
-    gap: 1rem;
+    gap: 0.875rem;
   }
 
   .dir-info-links a {
@@ -911,13 +1014,54 @@ html[data-theme='dark'],
     min-block-size: var(--target);
     display: inline-flex;
     align-items: center;
-    justify-content: center;
+    justify-content: flex-end;
     color: var(--mist);
     transition: color 160ms var(--ease);
   }
 
   .dir-info-links a:hover {
     color: var(--water);
+  }
+
+  @media (pointer: coarse) {
+    .directory-band .dir-tools .lang-links,
+    .directory-band .dir-tools .dir-info-links {
+      gap: 0;
+    }
+
+    .directory-band .dir-tools .lang-links a {
+      padding-inline: 0.375rem;
+    }
+
+    .directory-band .dir-tools .lang-links a:first-child {
+      padding-inline: 0.875rem 0.375rem;
+      margin-inline-start: -0.875rem;
+      justify-content: flex-start;
+    }
+
+    .directory-band .dir-tools .dir-info-links a {
+      padding-inline: 0.375rem;
+      justify-content: flex-end;
+    }
+
+    .directory-band .dir-tools .dir-info-links a:last-child {
+      padding-inline: 0.375rem 0.75rem;
+      margin-inline-end: -0.75rem;
+      justify-content: flex-end;
+    }
+  }
+
+  @media (min-width: 42rem) and (max-width: 63.99rem) {
+    .directory-band .dir-modes,
+    .directory-band .dir-names,
+    .directory-band .dir-archived-names {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      column-gap: 1.5rem;
+    }
+
+    .directory-band #dir-names-timeline {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
   }
 
   /* Filter notice (native @starting-style entry + zero-jump [data-closing] exit fade) */
@@ -2340,29 +2484,63 @@ html[data-theme='dark'],
     }
 
     .directory-band {
-      padding: 1.5rem 0 0;
-    }
-
-    .dir-archived-names {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 0.125rem 1.375rem;
-    }
-
-    .dir-archived-char {
-      min-block-size: var(--target);
+      --dir-row-h: max(var(--target), 2.25rem);
+      padding: 0.875rem 0 0;
     }
 
     .directory-band .dir-modes,
-    .directory-band .dir-foot .lang-links {
+    .directory-band .dir-tools .lang-links {
       display: none;
     }
 
-    .directory-band .dir-foot {
+    .directory-band .dir-tools {
       justify-content: flex-end;
+    }
+
+    .directory-band .dir-names-stage {
+      margin-block-start: 0.375rem;
+    }
+
+    .directory-band .dir-names {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.25rem 1.25rem;
+      min-block-size: var(--dir-row-h);
+    }
+
+    .directory-band .dir-names .dir-name-link {
+      inline-size: auto;
+      min-inline-size: var(--target);
+      justify-content: flex-start;
+      gap: 0.375rem;
+      padding-block: 0;
+    }
+
+    .directory-band .dir-archived-toggle > span:first-child {
+      margin-inline-end: 0;
+    }
+
+    .directory-band .dir-archived-names {
+      margin-block-start: 0.625rem;
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      column-gap: 1.5rem;
+      row-gap: 0.125rem;
+    }
+
+    .directory-band .dir-archived-names[hidden] {
+      display: none;
+    }
+
+    .directory-band .dir-archived-char {
+      min-block-size: var(--dir-row-h);
+    }
+
+    .directory-band .dir-floor {
       margin-inline: 0;
-      padding-inline: 0;
+      margin-block-start: 1.25rem;
     }
 
     /* Desktop Index sheet folds out beside the 60px Japanese book spine */
@@ -2404,6 +2582,7 @@ html[data-theme='dark'],
 
     /* Desktop Index sidebar uses an orderly vertical book-TOC column instead of horizontal wrapping */
     .index-sheet-names {
+      display: flex;
       flex-direction: column;
       flex-wrap: nowrap;
       align-items: stretch;
@@ -2438,6 +2617,7 @@ html[data-theme='dark'],
     }
 
     .index-sheet-archived-names {
+      display: flex;
       flex-direction: column;
       flex-wrap: nowrap;
       align-items: stretch;

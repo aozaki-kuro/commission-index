@@ -181,15 +181,20 @@ describe('afterlightMotion', () => {
   it('runs GPU-only WAAPI FLIP for archived directory expand/collapse (including filter-band) and continues smoothly on mid-flight reversal', async () => {
     document.body.innerHTML = `
       <section id="directory">
+        <div class="dir-tools"></div>
+        <nav class="dir-modes"></nav>
+        <div id="dir-names-character"></div>
         <div id="dir-archived-list" hidden></div>
-        <div class="dir-foot"></div>
+        <div class="dir-floor" aria-hidden="true"></div>
       </section>
       <div id="commission-search" class="filter-band" data-active="true"></div>
       <div data-home-scroll-restore-shell="true"></div>
       <footer class="colophon-footer"></footer>
     `
+    const dirTools = document.querySelector<HTMLElement>('#directory .dir-tools')!
+    const dirModes = document.querySelector<HTMLElement>('#directory .dir-modes')!
     const list = document.getElementById('dir-archived-list')!
-    const dirFoot = document.querySelector<HTMLElement>('#directory .dir-foot')!
+    const dirFloor = document.querySelector<HTMLElement>('#directory .dir-floor')!
     const filterBand = document.getElementById('commission-search')!
     const shell = document.querySelector<HTMLElement>('[data-home-scroll-restore-shell="true"]')!
     const footer = document.querySelector<HTMLElement>('.colophon-footer')!
@@ -207,23 +212,25 @@ describe('afterlightMotion', () => {
         return fake.anim
       })
     }
+    attachMockAnimate(dirTools)
+    attachMockAnimate(dirModes)
     attachMockAnimate(list)
-    attachMockAnimate(dirFoot)
+    attachMockAnimate(dirFloor)
     attachMockAnimate(filterBand)
     attachMockAnimate(shell)
     attachMockAnimate(footer)
 
-    // Simulate dirFoot shifting down 80px when #dir-archived-list is unhidden, or mid-flight visual top.
+    // Simulate dirFloor shifting down 80px when #dir-archived-list is unhidden, or mid-flight visual top.
     let visualTopOverride: number | null = null
-    vi.spyOn(dirFoot, 'getBoundingClientRect').mockImplementation(() => {
+    vi.spyOn(dirFloor, 'getBoundingClientRect').mockImplementation(() => {
       const top = visualTopOverride ?? (list.hidden ? 200 : 280)
       return {
         top,
-        bottom: top + 40,
+        bottom: top + 1,
         left: 0,
         right: 390,
         width: 390,
-        height: 40,
+        height: 1,
         x: 0,
         y: top,
         toJSON: () => ({}),
@@ -232,11 +239,14 @@ describe('afterlightMotion', () => {
 
     const controller = createArchivedDirectoryFlipController({ listId: 'dir-archived-list' })
 
-    // Expand animates list + all 4 followers (dirFoot, #commission-search, shell, footer).
+    // Expand animates list + all 4 followers (dirFloor, #commission-search, shell, footer)
+    // while .dir-tools and .dir-modes stay completely motionless.
     controller.toggle(true)
     expect(list.hidden).toBe(false)
+    expect(dirTools.animate).not.toHaveBeenCalled()
+    expect(dirModes.animate).not.toHaveBeenCalled()
     expect(list.animate).toHaveBeenCalledOnce()
-    expect(dirFoot.animate).toHaveBeenCalledOnce()
+    expect(dirFloor.animate).toHaveBeenCalledOnce()
     expect(filterBand.animate).toHaveBeenCalledOnce()
     expect(shell.animate).toHaveBeenCalledOnce()
     expect(footer.animate).toHaveBeenCalledOnce()
@@ -274,7 +284,7 @@ describe('afterlightMotion', () => {
     const interruptedAnims = created.slice(interruptedStartIdx)
 
     visualTopOverride = 240
-    const dirFootCallsBeforeReverse = (dirFoot.animate as ReturnType<typeof vi.fn>).mock.calls.length
+    const dirFloorCallsBeforeReverse = (dirFloor.animate as ReturnType<typeof vi.fn>).mock.calls.length
     interruptedAnims[0]!.cancel.mockImplementation(() => {
       // Once WAAPI cancels, layout returns to expanded top (280).
       visualTopOverride = null
@@ -282,9 +292,11 @@ describe('afterlightMotion', () => {
 
     controller.toggle(true)
     expect(interruptedAnims[0]!.cancel).toHaveBeenCalled()
-    const reverseKeyframes = (dirFoot.animate as ReturnType<typeof vi.fn>).mock.calls[dirFootCallsBeforeReverse]?.[0] as Array<Record<string, string>>
+    const reverseKeyframes = (dirFloor.animate as ReturnType<typeof vi.fn>).mock.calls[dirFloorCallsBeforeReverse]?.[0] as Array<Record<string, string>>
     expect(reverseKeyframes?.[0]?.transform).toBe('translateY(-40px)')
     expect(reverseKeyframes?.[1]?.transform).toBe('translateY(0)')
+    expect(dirTools.animate).not.toHaveBeenCalled()
+    expect(dirModes.animate).not.toHaveBeenCalled()
 
     for (const item of interruptedAnims) {
       item.finish()

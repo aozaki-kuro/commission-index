@@ -576,8 +576,9 @@ export interface ArchivedDirectoryFlipController {
 /**
  * Pure GPU compositor FLIP controller for the inline `Archived N` directory list (`#dir-archived-list`).
  * Animates only `transform` and `opacity` (zero `height` / `grid-template-rows` layout animation),
- * gliding `.dir-foot` (including the directory floor hairline), the commission listing, and the
- * colophon footer smoothly into place on both expand and collapse, with safe mid-flight reversal.
+ * gliding `.dir-floor` (the single bottom hairline anchor), the commission listing, and the
+ * colophon footer smoothly into place on both expand and collapse while `.dir-tools` and
+ * `.dir-modes` remain motionless, with safe mid-flight reversal.
  */
 export function createArchivedDirectoryFlipController({
   win = window,
@@ -591,9 +592,13 @@ export function createArchivedDirectoryFlipController({
   let runningAnimations: Animation[] = []
   let collapseRunId = 0
 
+  const getFloorAnchor = (): HTMLElement | null =>
+    doc.querySelector<HTMLElement>('#directory .dir-floor')
+    ?? doc.querySelector<HTMLElement>('#directory .dir-foot')
+
   const getFollowers = (): HTMLElement[] => {
     const els: Array<HTMLElement | null> = [
-      doc.querySelector<HTMLElement>('#directory .dir-foot'),
+      getFloorAnchor(),
       doc.getElementById('commission-search'),
       doc.querySelector<HTMLElement>('[data-home-scroll-restore-shell="true"]'),
       doc.querySelector<HTMLElement>('.colophon-footer'),
@@ -620,13 +625,13 @@ export function createArchivedDirectoryFlipController({
       return
 
     const canAnimate = !prefersReducedMotion(win) && supportsWaapi(list)
-    const dirFoot = doc.querySelector<HTMLElement>('#directory .dir-foot')
+    const dirFloor = getFloorAnchor()
     const wasAnimating = runningAnimations.length > 0
 
     // Sample current visual geometry & opacity BEFORE cancelling active WAAPI animations so
     // mid-flight reversals continue smoothly from the exact on-screen position instead of jumping.
-    const visualBeforeTop = canAnimate && dirFoot
-      ? dirFoot.getBoundingClientRect().top
+    const visualBeforeTop = canAnimate && dirFloor
+      ? dirFloor.getBoundingClientRect().top
       : 0
     const rawVisualOpacity = canAnimate && !list.hidden
       ? Number.parseFloat(win.getComputedStyle(list).opacity)
@@ -646,8 +651,8 @@ export function createArchivedDirectoryFlipController({
       if (!canAnimate)
         return
 
-      const targetTop = dirFoot
-        ? dirFoot.getBoundingClientRect().top
+      const targetTop = dirFloor
+        ? dirFloor.getBoundingClientRect().top
         : 0
       const deltaY = targetTop - visualBeforeTop
       const startLiftPx = Math.round(-8 * (1 - startOpacity))
@@ -699,13 +704,13 @@ export function createArchivedDirectoryFlipController({
       return
     }
 
-    const layoutExpandedTop = dirFoot
-      ? dirFoot.getBoundingClientRect().top
+    const layoutExpandedTop = dirFloor
+      ? dirFloor.getBoundingClientRect().top
       : 0
     // Measure exact collapsed layout position synchronously without painting the hidden frame.
     list.hidden = true
-    const collapsedTop = dirFoot
-      ? dirFoot.getBoundingClientRect().top
+    const collapsedTop = dirFloor
+      ? dirFloor.getBoundingClientRect().top
       : 0
     const endOffset = collapsedTop - layoutExpandedTop
     if (Math.abs(endOffset) <= 0.5) {
