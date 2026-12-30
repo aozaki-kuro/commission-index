@@ -811,6 +811,18 @@ export const factSourceSnapshotSql = `SELECT ${factSourceSnapshotTables.map(({ f
   `(SELECT json_group_array(json_object(${fields.map(field => `'${field}', ${field}`).join(', ')})) FROM (${query})) AS table${index}`,
 ).join(', ')}`
 
+// Read-only fallback snapshot for remote D1 instances before migration 0006 creates home_opening_plate.
+export const factSourceSnapshotSqlWithoutOpeningPlate = `SELECT ${factSourceSnapshotTables.slice(0, -1).map(({ fields, query }, index) =>
+  `(SELECT json_group_array(json_object(${fields.map(field => `'${field}', ${field}`).join(', ')})) FROM (${query})) AS table${index}`,
+).join(', ')}`
+
+function isMissingHomeOpeningPlateTableError(error: unknown) {
+  const message = error instanceof Error
+    ? error.message
+    : String(error)
+  return /no such table:\s*home_opening_plate/i.test(message)
+}
+
 function loadRemoteFactSource({
   databaseBinding,
   usePreview,
@@ -818,7 +830,19 @@ function loadRemoteFactSource({
   databaseBinding: string
   usePreview: boolean
 }): Omit<GeneratedFactSourceContent, 'meta'> & { sourceImages: SourceImageRow[] } {
-  const snapshotRows = executeRemoteStatements([factSourceSnapshotSql], { databaseBinding, usePreview })
+  let snapshotRows: unknown[][]
+  let hasOpeningPlateTable = true
+  try {
+    snapshotRows = executeRemoteStatements([factSourceSnapshotSql], { databaseBinding, usePreview })
+  }
+  catch (error) {
+    if (!isMissingHomeOpeningPlateTableError(error)) {
+      throw error
+    }
+    hasOpeningPlateTable = false
+    snapshotRows = executeRemoteStatements([factSourceSnapshotSqlWithoutOpeningPlate], { databaseBinding, usePreview })
+  }
+
   const snapshot = snapshotRows[0]?.[0] as Record<string, string> | undefined
   if (!snapshot) {
     throw new Error('D1 未返回完整事实源快照。')
@@ -832,8 +856,12 @@ function loadRemoteFactSource({
     rawKeywordAliasRows,
     rawFeaturedKeywordRows,
     rawSourceImageRows,
-    rawOpeningPlateRows,
-  ] = factSourceSnapshotTables.map((_, index) => JSON.parse(snapshot[`table${index}`]) as unknown[])
+    rawOpeningPlateRows = [],
+  ] = factSourceSnapshotTables.map((_, index) => (
+    !hasOpeningPlateTable && index === factSourceSnapshotTables.length - 1
+      ? []
+      : JSON.parse(snapshot[`table${index}`]) as unknown[]
+  ))
 
   const characters = buildCharacterRecords(
     rawCharacterRows as CharacterRow[],

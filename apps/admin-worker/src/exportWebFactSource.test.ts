@@ -7,6 +7,7 @@ import {
   buildSourceImageFileRecord,
   createSnapshot,
   factSourceSnapshotSql,
+  factSourceSnapshotSqlWithoutOpeningPlate,
   getLocalImageName,
   main,
   resolveReusableSourceImageRecord,
@@ -468,6 +469,47 @@ describe('事实源快照导出', () => {
     const exported = JSON.parse(readFileSync(path.join(directory, 'fact-source/content.json'), 'utf8')) as GeneratedFactSourceContent
     expect(exported.openingPlatePublicId).toBe(legacyPublicId)
     expect(verifyExistingSnapshot(directory)).toBe(exported.meta.revision)
+  })
+
+  it('远程 D1 尚未创建 home_opening_plate 时只读回退到 7 表快照并导出 openingPlatePublicId: null', async () => {
+    const { database } = createSQLiteD1()
+    const imageBytes = new TextEncoder().encode('legacy-no-opening-table-bytes')
+    const imageHash = createHash('sha256').update(imageBytes).digest('hex')
+    database.exec(`
+      DROP TABLE home_opening_plate;
+      INSERT INTO characters(id, name, status, sort_order) VALUES (1, 'Alice', 'active', 1);
+      INSERT INTO commissions(id, public_id, character_id, commission_date, creator_name, file_name, links, hidden) VALUES
+        (1, '11111111-1111-4111-8111-111111111111', 1, '2026-01-01', 'creator', '20260101_creator', '[]', 0);
+      INSERT INTO source_images(commission_file_name, object_key, mime_type, byte_size, sha256, commission_id) VALUES
+        ('20260101_creator', 'source-images/k1.png', 'image/png', ${imageBytes.length}, '${imageHash}', 1);
+    `)
+    const fallbackRow = database.prepare(factSourceSnapshotSqlWithoutOpeningPlate).get() as Record<string, string>
+    const fallbackStdout = JSON.stringify([
+      {
+        results: [fallbackRow],
+      },
+    ])
+    spyOnWranglerSpawnSync()
+      .mockReturnValueOnce({
+        status: 1,
+        stdout: '',
+        stderr: 'no such table: home_opening_plate: SQLITE_ERROR',
+      } as never)
+      .mockReturnValueOnce({
+        status: 0,
+        stdout: fallbackStdout,
+        stderr: '',
+      } as never)
+    mockWranglerSpawn((args, child) => {
+      writeFileSync(args[args.indexOf('--file') + 1]!, imageBytes)
+      child.emit('close', 0)
+    })
+
+    const directory = temporaryDirectory()
+    await main(['--output-root', directory])
+    const exported = JSON.parse(readFileSync(path.join(directory, 'fact-source/content.json'), 'utf8')) as GeneratedFactSourceContent
+    expect(exported.openingPlatePublicId).toBeNull()
+    expect(exported.characters).toHaveLength(1)
   })
 
   it('缺少 source_images 行时按 ID 失败不泄密文件名，并上报 D1 spawnSync 错误', async () => {

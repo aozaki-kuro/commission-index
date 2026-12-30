@@ -26,7 +26,7 @@ import {
   parseCommissionLinksJson,
   splitKeywordTerms,
 } from '@commission-index/domain'
-import { queryBatch, queryRows, resolveD1Database } from './adminPersistence'
+import { ensureHomeOpeningPlateTable, queryBatch, queryRows, resolveD1Database } from './adminPersistence'
 import { getSourceImageMimeType } from './adminSourceImages'
 
 interface ApiState {
@@ -259,8 +259,34 @@ function mapHomeOpeningPlateRow(row?: HomeOpeningPlateRow): HomeOpeningPlateAdmi
   }
 }
 
+function isMissingHomeOpeningPlateTableError(error: unknown) {
+  const causeMessage = error instanceof Error && error.cause instanceof Error
+    ? error.cause.message
+    : ''
+  const text = error instanceof Error
+    ? `${error.message} ${causeMessage}`
+    : String(error)
+  return /no such table:\s*home_opening_plate/i.test(text)
+}
+
+async function withHomeOpeningPlateTable<T>(
+  db: D1DatabaseLike,
+  operation: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await operation()
+  }
+  catch (error) {
+    if (!isMissingHomeOpeningPlateTableError(error)) {
+      throw error
+    }
+    await ensureHomeOpeningPlateTable(db)
+    return operation()
+  }
+}
+
 async function loadAdminBootstrapData(db: D1DatabaseLike): Promise<AdminBootstrapData> {
-  const [characterRows, rawRows, creatorAliasRows, openingPlateRows] = await queryBatch(db, [
+  const [characterRows, rawRows, creatorAliasRows, openingPlateRows] = await withHomeOpeningPlateTable(db, () => queryBatch(db, [
     {
       query: `
         SELECT
@@ -309,7 +335,7 @@ async function loadAdminBootstrapData(db: D1DatabaseLike): Promise<AdminBootstra
     {
       query: HOME_OPENING_PLATE_QUERY,
     },
-  ]) as [
+  ])) as [
     Array<Omit<CharacterCountRow, 'commissionCount'>>,
     BootstrapCommissionRow[],
     CreatorAliasJsonRow[],
@@ -351,7 +377,7 @@ async function loadAdminBootstrapData(db: D1DatabaseLike): Promise<AdminBootstra
 }
 
 async function loadHomeOpeningPlateAdminData(db: D1DatabaseLike): Promise<HomeOpeningPlateAdminData> {
-  const rows = await queryRows<HomeOpeningPlateRow>(db, HOME_OPENING_PLATE_QUERY)
+  const rows = await withHomeOpeningPlateTable(db, () => queryRows<HomeOpeningPlateRow>(db, HOME_OPENING_PLATE_QUERY))
   return mapHomeOpeningPlateRow(rows[0])
 }
 

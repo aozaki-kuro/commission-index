@@ -315,7 +315,7 @@ async function ensureHomeFeaturedSearchKeywordsTable(db: D1DatabaseLike) {
   await runStatement(db, CREATE_HOME_FEATURED_SEARCH_KEYWORDS_TABLE_SQL)
 }
 
-async function ensureHomeOpeningPlateTable(db: D1DatabaseLike) {
+export async function ensureHomeOpeningPlateTable(db: D1DatabaseLike) {
   await runStatement(db, CREATE_HOME_OPENING_PLATE_TABLE_SQL)
 }
 
