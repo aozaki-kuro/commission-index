@@ -428,10 +428,43 @@ html[data-theme='dark'],
   .corner-find-count {
     color: var(--rose);
     font-weight: 500;
+    opacity: 1;
+    translate: 0 0;
+    transition:
+      opacity var(--dur-micro) var(--ease-tactile),
+      translate var(--dur-micro) var(--ease-tactile),
+      display var(--dur-micro);
+    transition-behavior: allow-discrete;
+  }
+
+  @starting-style {
+    .corner-find-count {
+      opacity: 0;
+      translate: -3px 0;
+    }
   }
 
   .corner-find-count[hidden] {
     display: none;
+    opacity: 0;
+    translate: -3px 0;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .corner-find-count {
+      translate: none;
+      transition: none;
+    }
+
+    @starting-style {
+      .corner-find-count {
+        translate: none;
+      }
+    }
+
+    .corner-find-count[hidden] {
+      translate: none;
+    }
   }
 
   /* Desktop vertical Japanese exhibition book spine */
@@ -756,7 +789,9 @@ html[data-theme='dark'],
     display: inline-flex;
     align-items: center;
     gap: 0.4rem;
-    transition: color 160ms var(--ease);
+    transition:
+      color var(--dur-micro) var(--ease-tactile),
+      opacity var(--dur-micro) var(--ease-tactile);
   }
 
   .dir-name-link:hover {
@@ -776,6 +811,7 @@ html[data-theme='dark'],
     color: var(--mist);
     transition:
       color var(--dur-micro) var(--ease-tactile),
+      opacity var(--dur-micro) var(--ease-tactile),
       transform 140ms var(--ease-tactile);
   }
 
@@ -877,7 +913,7 @@ html[data-theme='dark'],
     color: var(--water);
   }
 
-  /* Filter notice */
+  /* Filter notice (native @starting-style entry + zero-jump [data-closing] exit fade) */
   .filter-band {
     display: none;
     padding: 0.75rem 1.25rem;
@@ -886,10 +922,57 @@ html[data-theme='dark'],
     justify-content: space-between;
     gap: 0.75rem;
     font-size: var(--text-sm);
+    opacity: 0;
+    translate: 0 -6px;
+    transition:
+      opacity 220ms var(--ease-enter),
+      translate 220ms var(--ease-enter);
   }
 
   .filter-band[data-active='true'] {
     display: flex;
+    opacity: 1;
+    translate: 0 0;
+  }
+
+  @starting-style {
+    .filter-band[data-active='true'] {
+      opacity: 0;
+      translate: 0 -6px;
+    }
+  }
+
+  .filter-band[data-closing='true'] {
+    opacity: 0;
+    translate: 0 -6px;
+    margin-block-end: var(--filter-band-exit-offset, 0px);
+    pointer-events: none;
+    transition:
+      opacity 180ms var(--ease-exit),
+      translate 180ms var(--ease-exit);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .filter-band {
+      translate: none;
+      transition: none;
+    }
+
+    @starting-style {
+      .filter-band[data-active='true'] {
+        translate: none;
+      }
+    }
+
+    .filter-band[data-closing='true'] {
+      translate: none;
+      transition: none;
+    }
+  }
+
+  /* Keep `#opening-plate` strictly hidden via the HTML `[hidden]` attribute while search is active. */
+  #opening-plate[hidden] {
+    display: none;
   }
 
   /* Full-bleed opening artwork on mobile (390px @ 3x = 1170px < 1280px) */
@@ -1157,6 +1240,15 @@ html[data-theme='dark'],
     margin-top: 2rem;
     border-top: 1px solid var(--rule);
     padding-inline: 1.25rem;
+  }
+
+  .archived-sec[data-no-top-border='true'] {
+    margin-top: 0;
+    border-top: 0;
+  }
+
+  .archived-sec[data-hide-summary='true'] > summary {
+    display: none;
   }
 
   .archived-sec > summary {
@@ -1779,6 +1871,19 @@ html[data-theme='dark'],
     gap: 0.25rem 1.375rem;
   }
 
+  .paper-suggestion-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+
+  .paper-op-badge {
+    font-family: var(--font-sans);
+    font-size: 0.6875rem;
+    letter-spacing: 0.04em;
+    color: var(--rose);
+  }
+
   .paper-word {
     font-family: var(--font-serif);
     font-size: var(--text-base);
@@ -1792,8 +1897,22 @@ html[data-theme='dark'],
       transform 140ms var(--ease-tactile);
   }
 
-  .paper-word:hover {
+  .paper-word:hover,
+  .paper-word[data-highlighted='true'] {
     color: var(--water);
+  }
+
+  .paper-word[data-highlighted='true'] {
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 4px;
+    text-decoration-color: var(--water);
+  }
+
+  .paper-word[data-browse-active='true'] {
+    text-decoration: underline;
+    text-underline-offset: 4px;
+    text-decoration-color: var(--rose);
   }
 
   @media (prefers-reduced-motion: no-preference) {

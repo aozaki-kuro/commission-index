@@ -6,6 +6,8 @@ import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
 export interface ArchivedDisclosureProps {
   readonly archivedVisible: boolean
   readonly showDisclosure: boolean
+  readonly hideSummary?: boolean
+  readonly showTopDivider?: boolean
   readonly archivedCharacterCount: number
   readonly archivedCommissionCount: number
   readonly controls: HomeLocaleMessages['controls']
@@ -25,6 +27,8 @@ const APPLE_EXIT_EASING = 'cubic-bezier(0.4, 0, 0.2, 1)'
 function ArchivedDisclosureBase({
   archivedVisible,
   showDisclosure,
+  hideSummary = false,
+  showTopDivider = true,
   archivedCharacterCount,
   archivedCommissionCount,
   controls,
@@ -219,6 +223,12 @@ function ArchivedDisclosureBase({
       id="archived-sec"
       data-archived-details="true"
       data-archived-collapsing={collapsing ? 'true' : undefined}
+      data-hide-summary={hideSummary
+        ? 'true'
+        : undefined}
+      data-no-top-border={!showTopDivider
+        ? 'true'
+        : undefined}
       className={showDisclosure ? 'archived-sec' : 'archived-sec hidden'}
       open={archivedVisible}
       onToggle={handleToggle}

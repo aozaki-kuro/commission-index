@@ -110,16 +110,36 @@ test('desktop Index sheet (pure SSR, zero React/catalog fetch) and Find workbenc
   await expect(cornerFindCount).toHaveText('1')
   await expect(page).toHaveURL(/[?&]q=rooftop/)
 
-  // Opening Index while filtered surfaces active query row with matching visible count (1 work) and one-tap Clear.
+  // Opening Index while filtered surfaces active query row with matching visible count (1 work).
   await page.locator('#spine-count').click()
   await expect(indexDialog).toBeVisible()
   await expect(page.locator('#index-sheet-filter')).toBeVisible()
   await expect(page.locator('#index-sheet-filter-q')).toHaveText('rooftop')
   await expect(page.locator('#index-sheet-filter-count')).toHaveText('1 work')
+  await page.locator('#close-index-btn').click()
+  await expect(indexDialog).toBeHidden()
+
+  // A query with 0 archived matches dims & disables Archived in place (preventing directory row jump).
+  const archivedDirToggle = page.locator('#dir-names-character button[data-toggle-archived-dir="true"]')
+  await page.locator('#filter-q').click()
+  await expect(findDialog).toBeVisible()
+  await input.fill('spring')
+  await page.keyboard.press('Enter')
+  await expect(findDialog).toBeHidden()
+  await expect(archivedDirToggle).toBeVisible()
+  await expect(archivedDirToggle).toBeDisabled()
+  await expect(archivedDirToggle).toHaveAttribute('aria-disabled', 'true')
+
+  // One-tap Clear inside Index restores enabled Archived toggle and closes filter band cleanly.
+  await page.locator('#spine-count').click()
+  await expect(indexDialog).toBeVisible()
+  await expect(page.locator('#index-sheet-filter')).toBeVisible()
+  await expect(page.locator('#index-sheet-filter-q')).toHaveText('spring')
   await page.locator('#index-sheet-clear-btn').click()
   await expect(page.locator('#index-sheet-filter')).toBeHidden()
   await expect(cornerFindCount).toBeHidden()
   await expect(filterBand).toHaveAttribute('data-active', 'false')
+  await expect(archivedDirToggle).toBeEnabled()
   await page.locator('#close-index-btn').click()
   await expect(indexDialog).toBeHidden()
 })

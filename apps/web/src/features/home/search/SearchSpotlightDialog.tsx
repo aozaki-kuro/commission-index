@@ -1,11 +1,14 @@
 import type { HomeSearchControls } from '@features/home/i18n/homeSearchControls'
 import type { SuggestionViewModel } from '@features/home/search/commissionSearchModel'
+import type { SuggestionTokenOperator } from '@lib/search/index'
 import type {
   CompositionEvent,
   FormEvent,
   KeyboardEvent as ReactKeyboardEvent,
+  MouseEvent as ReactMouseEvent,
   RefObject,
 } from 'react'
+import { resolveOperatorBadge } from '@features/home/search/searchQueryHelpers'
 
 export interface SearchIndexCountItem {
   name: string
@@ -20,6 +23,8 @@ export interface SearchSyntaxExample {
 export interface SearchSpotlightDialogView {
   shouldShowSuggestions: boolean
   suggestionViewModels: SuggestionViewModel[]
+  suggestionIsExclusion: boolean
+  suggestionOperator: SuggestionTokenOperator
   shouldShowHiddenArchivedNotice: boolean
   hiddenArchivedNoticeMessage: string
   visibleStatusMessage: string
@@ -48,6 +53,7 @@ export interface SearchSpotlightDialogProps {
   controls: HomeSearchControls
   inputText: string
   liveMatchHint: string
+  highlightedSuggestionIndex: number
   panelView: SearchSpotlightDialogView
   isListHydrationFailed: boolean
   artistItems: readonly SearchIndexCountItem[]
@@ -61,7 +67,9 @@ export interface SearchSpotlightDialogProps {
   onCompositionEnd: (event: CompositionEvent<HTMLInputElement>) => void
   onInputKeyDown: (event: ReactKeyboardEvent<HTMLInputElement>) => void
   onClearInPanel: () => void
-  onPickTerm: (term: string, source: 'keyword' | 'input') => void
+  onPickSuggestion: (term: string) => void
+  onPickBrowseTerm: (event: ReactMouseEvent<HTMLButtonElement>, term: string) => void
+  onPickExample: (query: string) => void
   onRevealArchived: () => void
   onRetryListHydration: () => void
   onRetrySearchIndex: () => void
@@ -117,6 +125,7 @@ export function SearchSpotlightDialog({
   controls,
   inputText,
   liveMatchHint,
+  highlightedSuggestionIndex,
   panelView,
   isListHydrationFailed,
   artistItems,
@@ -130,12 +139,28 @@ export function SearchSpotlightDialog({
   onCompositionEnd,
   onInputKeyDown,
   onClearInPanel,
-  onPickTerm,
+  onPickSuggestion,
+  onPickBrowseTerm,
+  onPickExample,
   onRevealArchived,
   onRetryListHydration,
   onRetrySearchIndex,
   onRetryFuseHydration,
 }: SearchSpotlightDialogProps) {
+  const visibleSuggestions = panelView.shouldShowSuggestions
+    ? panelView.suggestionViewModels.slice(0, 12)
+    : []
+  const hasVisibleSuggestions = visibleSuggestions.length > 0
+  const activeSuggestionId = hasVisibleSuggestions
+    && highlightedSuggestionIndex >= 0
+    && highlightedSuggestionIndex < visibleSuggestions.length
+    ? `search-suggestion-opt-${highlightedSuggestionIndex}`
+    : undefined
+  const operatorBadge = resolveOperatorBadge(
+    panelView.suggestionIsExclusion,
+    panelView.suggestionOperator,
+  )
+
   return (
     <dialog
       ref={dialogRef}
@@ -170,11 +195,16 @@ export function SearchSpotlightDialog({
             <input
               ref={inputRef}
               type="search"
+              role="combobox"
               className="underline-input"
               id="commission-search-input"
               placeholder={controls.searchInputPlaceholder}
               autoComplete="off"
               aria-label={controls.searchCommissions}
+              aria-expanded={hasVisibleSuggestions}
+              aria-controls="search-suggestion-list"
+              aria-autocomplete="list"
+              aria-activedescendant={activeSuggestionId}
               value={inputText}
               onChange={event => onInputChange(event.target.value)}
               onPointerDown={onPrepareSearchInteraction}
@@ -258,26 +288,52 @@ export function SearchSpotlightDialog({
           </div>
         )}
 
-        {panelView.shouldShowSuggestions && panelView.suggestionViewModels.length > 0 && (
-          <div id="search-suggestion-list">
-            <div className="paper-flow">
-              {panelView.suggestionViewModels.slice(0, 12).map(vm => (
-                <button
+        {hasVisibleSuggestions && (
+          <ul
+            id="search-suggestion-list"
+            role="listbox"
+            aria-label={controls.searchCommissions}
+            className="paper-flow paper-suggestion-list"
+          >
+            {visibleSuggestions.map((vm, index) => {
+              const isHighlighted = index === highlightedSuggestionIndex
+              return (
+                <li
                   key={vm.term}
-                  type="button"
-                  className="paper-word"
-                  data-q={vm.term}
-                  data-suggestion-term={vm.term}
-                  onClick={() => onPickTerm(vm.term, 'input')}
+                  id={`search-suggestion-opt-${index}`}
+                  role="option"
+                  aria-selected={isHighlighted}
                 >
-                  <span>{vm.term}</span>
-                  <span className="num" style={COUNT_SPAN_STYLE}>
-                    {vm.matchCountLabel}
-                  </span>
-                </button>
-              ))}
-            </div>
-          </div>
+                  <button
+                    type="button"
+                    className="paper-word"
+                    tabIndex={-1}
+                    data-q={vm.term}
+                    data-suggestion-term={vm.term}
+                    data-highlighted={isHighlighted
+                      ? 'true'
+                      : undefined}
+                    onClick={() => onPickSuggestion(vm.term)}
+                  >
+                    {operatorBadge && (
+                      <span className="paper-op-badge">{operatorBadge}</span>
+                    )}
+                    <span>{vm.term}</span>
+                    {vm.relatedTerms.length > 0 && (
+                      <span style={COUNT_SPAN_STYLE}>
+                        (
+                        {vm.relatedTerms.join(' / ')}
+                        )
+                      </span>
+                    )}
+                    <span className="num" style={COUNT_SPAN_STYLE}>
+                      {vm.matchCountLabel}
+                    </span>
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
         )}
 
         {panelView.showEmptyHint && (
@@ -290,23 +346,30 @@ export function SearchSpotlightDialog({
           <div>
             <p className="paper-group-title">{artistsLabel}</p>
             <div className="paper-flow" id="s-artists">
-              {artistItems.map(item => (
-                <button
-                  key={item.name}
-                  type="button"
-                  className="paper-word"
-                  data-q={item.name}
-                  data-browse-term={item.name}
-                  onClick={() => onPickTerm(item.name, 'keyword')}
-                >
-                  <span>{item.name}</span>
-                  {item.count > 0 && (
-                    <span className="num" style={COUNT_SPAN_STYLE}>
-                      {item.count}
-                    </span>
-                  )}
-                </button>
-              ))}
+              {artistItems.map((item) => {
+                const isActive = panelView.activePositiveTerms.has(item.name.trim().toLowerCase())
+                return (
+                  <button
+                    key={item.name}
+                    type="button"
+                    className="paper-word"
+                    data-q={item.name}
+                    data-browse-term={item.name}
+                    data-browse-active={isActive
+                      ? 'true'
+                      : undefined}
+                    aria-pressed={isActive}
+                    onClick={event => onPickBrowseTerm(event, item.name)}
+                  >
+                    <span>{item.name}</span>
+                    {item.count > 0 && (
+                      <span className="num" style={COUNT_SPAN_STYLE}>
+                        {item.count}
+                      </span>
+                    )}
+                  </button>
+                )
+              })}
             </div>
           </div>
         )}
@@ -315,23 +378,30 @@ export function SearchSpotlightDialog({
           <div>
             <p className="paper-group-title">{tagsLabel}</p>
             <div className="paper-flow" id="s-tags">
-              {tagItems.map(item => (
-                <button
-                  key={item.name}
-                  type="button"
-                  className="paper-word"
-                  data-q={item.name}
-                  data-browse-term={item.name}
-                  onClick={() => onPickTerm(item.name, 'keyword')}
-                >
-                  <span>{item.name}</span>
-                  {item.count > 0 && (
-                    <span className="num" style={COUNT_SPAN_STYLE}>
-                      {item.count}
-                    </span>
-                  )}
-                </button>
-              ))}
+              {tagItems.map((item) => {
+                const isActive = panelView.activePositiveTerms.has(item.name.trim().toLowerCase())
+                return (
+                  <button
+                    key={item.name}
+                    type="button"
+                    className="paper-word"
+                    data-q={item.name}
+                    data-browse-term={item.name}
+                    data-browse-active={isActive
+                      ? 'true'
+                      : undefined}
+                    aria-pressed={isActive}
+                    onClick={event => onPickBrowseTerm(event, item.name)}
+                  >
+                    <span>{item.name}</span>
+                    {item.count > 0 && (
+                      <span className="num" style={COUNT_SPAN_STYLE}>
+                        {item.count}
+                      </span>
+                    )}
+                  </button>
+                )
+              })}
             </div>
           </div>
         )}
@@ -344,23 +414,30 @@ export function SearchSpotlightDialog({
               <span className="disclosure-cue" aria-hidden="true" />
             </summary>
             <div className="paper-flow" id="s-chars" style={{ marginTop: '0.5rem' }}>
-              {characterItems.map(item => (
-                <button
-                  key={item.name}
-                  type="button"
-                  className="paper-word"
-                  data-q={item.name}
-                  data-browse-term={item.name}
-                  onClick={() => onPickTerm(item.name, 'keyword')}
-                >
-                  <span>{item.name}</span>
-                  {item.count > 0 && (
-                    <span className="num" style={COUNT_SPAN_STYLE}>
-                      {item.count}
-                    </span>
-                  )}
-                </button>
-              ))}
+              {characterItems.map((item) => {
+                const isActive = panelView.activePositiveTerms.has(item.name.trim().toLowerCase())
+                return (
+                  <button
+                    key={item.name}
+                    type="button"
+                    className="paper-word"
+                    data-q={item.name}
+                    data-browse-term={item.name}
+                    data-browse-active={isActive
+                      ? 'true'
+                      : undefined}
+                    aria-pressed={isActive}
+                    onClick={event => onPickBrowseTerm(event, item.name)}
+                  >
+                    <span>{item.name}</span>
+                    {item.count > 0 && (
+                      <span className="num" style={COUNT_SPAN_STYLE}>
+                        {item.count}
+                      </span>
+                    )}
+                  </button>
+                )
+              })}
             </div>
           </details>
         )}
@@ -378,7 +455,7 @@ export function SearchSpotlightDialog({
                   type="button"
                   className="paper-word"
                   data-q={ex.query}
-                  onClick={() => onPickTerm(ex.query, 'keyword')}
+                  onClick={() => onPickExample(ex.query)}
                 >
                   <span>{ex.query}</span>
                   <span style={COUNT_SPAN_STYLE}>{ex.desc}</span>

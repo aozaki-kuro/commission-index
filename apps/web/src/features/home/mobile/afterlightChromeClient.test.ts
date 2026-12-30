@@ -405,7 +405,8 @@ describe('afterlightChromeClient', () => {
     expect(document.activeElement).toBe(archivedToggle)
     expect(showSpy).not.toHaveBeenCalled()
 
-    // 2. Active search with 0 archived matches hides BOTH the toggle and the inline list; clearing restores expanded state.
+    // 2. Active search with 0 archived matches dims & disables the toggle in place (preventing row reflow)
+    // while collapsing the inline list; clearing restores enabled & expanded state cleanly.
     setSearchProjection({
       matchedPublicIds: new Set(['p-alpha']),
       visibleSectionIds: new Set(['alpha']),
@@ -413,7 +414,11 @@ describe('afterlightChromeClient', () => {
       hiddenArchivedMatchedCount: 0,
     })
     expect(alphaLink.getAttribute('aria-disabled')).toBeNull()
-    expect(archivedToggle.hidden).toBe(true)
+    expect(archivedToggle.hidden).toBe(false)
+    expect(archivedToggle.disabled).toBe(true)
+    expect(archivedToggle.getAttribute('aria-disabled')).toBe('true')
+    expect(archivedToggle.getAttribute('aria-expanded')).toBe('false')
+    expect(archivedToggle.style.opacity).toBe('0.35')
     expect(archivedDirList.hidden).toBe(true)
 
     setSearchProjection({
@@ -424,12 +429,16 @@ describe('afterlightChromeClient', () => {
     })
     expect(alphaLink.getAttribute('aria-disabled')).toBe('true')
     expect(archivedToggle.hidden).toBe(false)
+    expect(archivedToggle.disabled).toBe(false)
+    expect(archivedToggle.getAttribute('aria-disabled')).toBeNull()
+    expect(archivedToggle.getAttribute('aria-expanded')).toBe('true')
     expect(archivedDirList.hidden).toBe(false)
     expect(orionDirLink.getAttribute('aria-disabled')).toBeNull()
 
     setListHydrationStatus('failed')
     expect(alphaLink.getAttribute('aria-disabled')).toBeNull()
     expect(archivedToggle.hidden).toBe(false)
+    expect(archivedToggle.disabled).toBe(false)
     setListHydrationStatus('ready')
     setSearchProjection({
       matchedPublicIds: null,
@@ -438,6 +447,8 @@ describe('afterlightChromeClient', () => {
       hiddenArchivedMatchedCount: 0,
     })
     expect(archivedToggle.hidden).toBe(false)
+    expect(archivedToggle.disabled).toBe(false)
+    expect(archivedToggle.getAttribute('aria-expanded')).toBe('true')
     expect(archivedDirList.hidden).toBe(false)
 
     // 3. Clicking an archived character link inside #index-dialog closes Index and expands+scrolls to #orion.
