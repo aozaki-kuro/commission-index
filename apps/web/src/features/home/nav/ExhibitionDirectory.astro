@@ -1,6 +1,6 @@
 ---
 import type { CommissionViewMode } from '@features/home/commission/viewModeState'
-import type { HomeLocaleMessages, HomeLocaleOption } from '@features/home/i18n/homeLocale'
+import type { HomeLocaleMessages } from '@features/home/i18n/homeLocale'
 import { normalizeWebLocale } from '@config/locales'
 import { getHomeRoutePathname } from '@lib/navigation/homeLocation'
 
@@ -21,8 +21,6 @@ export interface DirectoryYearItem {
 interface ExhibitionDirectoryProps {
   locale: string
   viewMode?: CommissionViewMode
-  localeOptions: HomeLocaleOption[]
-  localeSwitcherLabel: string
   controls: HomeLocaleMessages['controls']
   activeCharacters: DirectoryCharacterItem[]
   archivedCharacters?: DirectoryCharacterItem[]
@@ -34,8 +32,6 @@ interface ExhibitionDirectoryProps {
 const {
   locale,
   viewMode = 'character',
-  localeOptions,
-  localeSwitcherLabel,
   controls,
   activeCharacters,
   archivedCharacters = [],
@@ -60,36 +56,6 @@ const resolvedArchivedCount = archivedCharacters.length > 0
   aria-label={controls.directoryAriaLabel}
   data-i18n-aria-control="directoryAriaLabel"
 >
-  <div class="dir-tools">
-    <nav
-      class="lang-links"
-      aria-label={localeSwitcherLabel}
-      data-i18n-aria-locale-switcher="true"
-    >
-      {localeOptions.map(option => (
-        <a
-          href={option.href}
-          data-locale={option.locale}
-          lang={option.locale === 'zh-tw'
-            ? 'zh-Hant-TW'
-            : option.locale}
-          aria-label={option.locale === 'en'
-            ? 'English'
-            : undefined}
-          aria-current={option.locale === normalizedLocale
-            ? 'page'
-            : undefined}
-        >
-          {option.label}
-        </a>
-      ))}
-    </nav>
-    <div class="dir-info-links">
-      <a href="/rss.xml" id="dir-rss-link">RSS</a>
-      <a href="#colophon" id="about-jump-link" data-i18n-control="about">{controls.about}</a>
-    </div>
-  </div>
-
   <nav class="dir-modes" aria-label={controls.orderAriaLabel} data-i18n-aria-control="orderAriaLabel">
     <a
       href={characterHref}
@@ -150,9 +116,11 @@ const resolvedArchivedCount = archivedCharacters.length > 0
           aria-expanded="false"
           aria-controls="dir-archived-list"
         >
-          <span data-i18n-control="archivedCharacters">{controls.archivedCharacters}</span>
+          <span class="dir-archived-label">
+            <span data-i18n-control="archivedCharacters">{controls.archivedCharacters}</span>
+            <span class="disclosure-cue" aria-hidden="true"></span>
+          </span>
           <span class="num">{resolvedArchivedCount}</span>
-          <span class="disclosure-cue" aria-hidden="true"></span>
         </button>
       )}
     </div>
@@ -214,6 +182,7 @@ const resolvedArchivedCount = archivedCharacters.length > 0
     return
   if (document.documentElement.dataset.homeScrollRestoring !== 'true') {
     const cornerLeft = document.getElementById('corner-left')
+    const mobileTopLang = document.getElementById('mobile-top-lang')
     if (cornerLeft) {
       let isDirVisible = false
       if (window.scrollY <= 12 && window.innerWidth < 1024 && !window.location.hash) {
@@ -221,6 +190,15 @@ const resolvedArchivedCount = archivedCharacters.length > 0
         isDirVisible = rect.height > 0 && rect.bottom > 0 && rect.top < window.innerHeight
       }
       cornerLeft.classList.toggle('is-directory-visible', isDirVisible)
+      if (mobileTopLang && window.innerWidth < 1024) {
+        mobileTopLang.inert = !isDirVisible
+        if (isDirVisible) {
+          mobileTopLang.removeAttribute('aria-hidden')
+        }
+        else {
+          mobileTopLang.setAttribute('aria-hidden', 'true')
+        }
+      }
     }
     delete document.documentElement.dataset.cornerBoot
   }

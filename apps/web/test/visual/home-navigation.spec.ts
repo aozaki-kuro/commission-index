@@ -82,8 +82,9 @@ test.describe('desktop book spine, gallery geometry, and deep links', () => {
       }))
       const spineCountStyle = getComputedStyle(document.getElementById('spine-count')!)
       const cornerLeftDisplay = getComputedStyle(document.getElementById('corner-left')!).display
+      const mobileTopLangDisplay = getComputedStyle(document.getElementById('mobile-top-lang')!).display
       const dirModesDisplay = getComputedStyle(document.querySelector('#directory .dir-modes')!).display
-      const dirLangDisplay = getComputedStyle(document.querySelector('#directory .dir-tools .lang-links')!).display
+      const hasDirTools = document.querySelector('#directory .dir-tools') !== null
       const leadPlate = document.querySelector<HTMLElement>('#opening-plate .exhibit-plate')
       const openingPlateInnerIds = document.querySelectorAll('#opening-plate [id]').length
       const allDomIds = Array.from(document.querySelectorAll('[id]')).map(el => el.id)
@@ -107,8 +108,9 @@ test.describe('desktop book spine, gallery geometry, and deep links', () => {
         spineItems,
         spineCountOrientation: spineCountStyle.textOrientation,
         cornerLeftDisplay,
+        mobileTopLangDisplay,
         dirModesDisplay,
-        dirLangDisplay,
+        hasDirTools,
         leadWidth: leadPlate
           ? Math.round(leadPlate.getBoundingClientRect().width)
           : null,
@@ -134,8 +136,9 @@ test.describe('desktop book spine, gallery geometry, and deep links', () => {
     }
     expect(metrics.spineCountOrientation).toBe('upright')
     expect(metrics.cornerLeftDisplay).toBe('none')
+    expect(metrics.mobileTopLangDisplay).toBe('none')
     expect(metrics.dirModesDisplay).toBe('none')
-    expect(metrics.dirLangDisplay).toBe('none')
+    expect(metrics.hasDirTools).toBe(false)
     if (metrics.leadWidth !== null) {
       expect(metrics.leadWidth).toBe(640)
     }
@@ -679,6 +682,131 @@ test.describe('mobile bare corners, directory, and restore', () => {
     expect(backOnCharacter.timelineDisplay).not.toBe('none')
     expect(backOnCharacter.timelineVisibility).toBe('hidden')
     expect(backOnCharacter.timelinePointerEvents).toBe('none')
+  })
+
+  test('mobile top-left language strip, optical right-flush theme glyph, and right-aligned Archived count column stay locked at 390px and 360px JA', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.goto('/')
+    await expectFixtureData(page)
+    await page.evaluate(async () => {
+      if ('fonts' in document)
+        await document.fonts.ready
+    })
+
+    const metrics = await page.evaluate(() => {
+      const topLang = document.getElementById('mobile-top-lang')!
+      const enLink = topLang.querySelector<HTMLElement>('a[data-locale="en"]')!
+      const brandTitle = document.getElementById('brand-title')!
+      const themeGlyph = document.querySelector<HTMLElement>('#theme-corner-btn .theme-glyph')!
+      const seal = document.getElementById('vertical-seal')!
+      const archivedBtn = document.querySelector<HTMLElement>('#dir-names-character .dir-archived-toggle')!
+      const archivedNum = archivedBtn.querySelector<HTMLElement>('.num')!
+      const archivedLabel = archivedBtn.querySelector<HTMLElement>('.dir-archived-label')!
+      const archivedCue = archivedBtn.querySelector<HTMLElement>('.disclosure-cue')!
+      const col1FirstNum = document.querySelector<HTMLElement>('#dir-names-character .dir-name-link .num')!
+      const allCharItems = Array.from(document.querySelectorAll<HTMLElement>('#dir-names-character > .dir-name-link'))
+      // Compare archived count right edge against the other item in the same grid column.
+      const archivedIndex = allCharItems.indexOf(archivedBtn)
+      const sameColPeer = allCharItems[archivedIndex % 2]
+      const peerNum = sameColPeer?.querySelector<HTMLElement>('.num')
+
+      const enTextRange = document.createRange()
+      enTextRange.selectNodeContents(enLink)
+      const enGlyphLeft = enTextRange.getBoundingClientRect().left
+
+      return {
+        hasDirTools: document.querySelector('#directory .dir-tools') !== null,
+        topLangPosition: getComputedStyle(topLang).position,
+        topLangVisibility: getComputedStyle(topLang).visibility,
+        topLangInert: topLang.inert || topLang.hasAttribute('inert'),
+        enGlyphLeft,
+        brandLeft: brandTitle.getBoundingClientRect().left,
+        themeGlyphRight: themeGlyph.getBoundingClientRect().right,
+        sealRight: seal.getBoundingClientRect().right,
+        archivedCueLeftOfNum: archivedCue.getBoundingClientRect().right < archivedNum.getBoundingClientRect().left,
+        archivedLabelContainsCue: archivedLabel.contains(archivedCue),
+        archivedNumRight: archivedNum.getBoundingClientRect().right,
+        peerNumRight: peerNum
+          ? peerNum.getBoundingClientRect().right
+          : col1FirstNum.getBoundingClientRect().right,
+        cornerRightLeft: document.getElementById('corner-right')!.getBoundingClientRect().left,
+        topLangRight: topLang.getBoundingClientRect().right,
+      }
+    })
+
+    expect(metrics.hasDirTools).toBe(false)
+    expect(metrics.topLangPosition).toBe('absolute')
+    expect(metrics.topLangVisibility).toBe('visible')
+    expect(metrics.topLangInert).toBe(false)
+    expect(Math.abs(metrics.enGlyphLeft - metrics.brandLeft)).toBeLessThanOrEqual(1.5)
+    expect(Math.abs(metrics.themeGlyphRight - metrics.sealRight)).toBeLessThanOrEqual(1.5)
+    expect(metrics.archivedLabelContainsCue).toBe(true)
+    expect(metrics.archivedCueLeftOfNum).toBe(true)
+    expect(Math.abs(metrics.archivedNumRight - metrics.peerNumRight)).toBeLessThanOrEqual(1)
+    expect(metrics.topLangRight).toBeLessThan(metrics.cornerRightLeft - 24)
+
+    // Scrolling past #directory reveals Index and makes #mobile-top-lang mutually exclusive (hidden + inert).
+    await page.evaluate(() => window.scrollTo(0, 950))
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve(undefined))))
+    await expect(page.locator('#corner-left')).not.toHaveClass(/is-directory-visible/)
+    const scrolledTopLang = await page.evaluate(() => {
+      const el = document.getElementById('mobile-top-lang')!
+      return {
+        visibility: getComputedStyle(el).visibility,
+        inert: el.inert || el.hasAttribute('inert'),
+      }
+    })
+    expect(scrolledTopLang.visibility).toBe('hidden')
+    expect(scrolledTopLang.inert).toBe(true)
+
+    // Keyboard-focusing `Index` then scrolling back to the top must keep `Index` visible while
+    // keeping `#mobile-top-lang` hidden + inert (zero overlap), then restore it on blur.
+    await page.locator('#open-index-btn').focus()
+    await page.evaluate(() => window.scrollTo(0, 0))
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve(undefined))))
+    await expect(page.locator('#corner-left')).toHaveClass(/is-directory-visible/)
+    const focusedAtTop = await page.evaluate(() => {
+      const cornerLeft = document.getElementById('corner-left')!
+      const topLang = document.getElementById('mobile-top-lang')!
+      return {
+        indexVisibility: getComputedStyle(cornerLeft).visibility,
+        topLangVisibility: getComputedStyle(topLang).visibility,
+        topLangInert: topLang.inert || topLang.hasAttribute('inert'),
+      }
+    })
+    expect(focusedAtTop.indexVisibility).toBe('visible')
+    expect(focusedAtTop.topLangVisibility).toBe('hidden')
+    expect(focusedAtTop.topLangInert).toBe(true)
+
+    await page.locator('#open-index-btn').blur()
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve(undefined))))
+    const blurredAtTop = await page.evaluate(() => {
+      const cornerLeft = document.getElementById('corner-left')!
+      const topLang = document.getElementById('mobile-top-lang')!
+      return {
+        indexVisibility: getComputedStyle(cornerLeft).visibility,
+        topLangVisibility: getComputedStyle(topLang).visibility,
+        topLangInert: topLang.inert || topLang.hasAttribute('inert'),
+      }
+    })
+    expect(blurredAtTop.indexVisibility).toBe('hidden')
+    expect(blurredAtTop.topLangVisibility).toBe('visible')
+    expect(blurredAtTop.topLangInert).toBe(false)
+
+    // Narrow 360px JA route must have zero horizontal overflow and clear separation between top corners.
+    await page.setViewportSize({ width: 360, height: 800 })
+    await page.goto('/ja/')
+    await expectFixtureData(page)
+    const jaMetrics = await page.evaluate(() => {
+      const topLang = document.getElementById('mobile-top-lang')!
+      const cornerRight = document.getElementById('corner-right')!
+      return {
+        overflow: document.documentElement.scrollWidth > window.innerWidth,
+        gap: cornerRight.getBoundingClientRect().left - topLang.getBoundingClientRect().right,
+      }
+    })
+    expect(jaMetrics.overflow).toBe(false)
+    expect(jaMetrics.gap).toBeGreaterThanOrEqual(24)
   })
 
   test('mobile 404 catalog fallback degrades to native /timeline/ navigation and preserves scroll pre-paint', async ({ page }) => {

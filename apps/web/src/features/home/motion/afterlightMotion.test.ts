@@ -181,7 +181,6 @@ describe('afterlightMotion', () => {
   it('runs GPU-only WAAPI FLIP for archived directory expand/collapse (including filter-band) and continues smoothly on mid-flight reversal', async () => {
     document.body.innerHTML = `
       <section id="directory">
-        <div class="dir-tools"></div>
         <nav class="dir-modes"></nav>
         <div id="dir-names-character"></div>
         <div id="dir-archived-list" hidden></div>
@@ -191,7 +190,6 @@ describe('afterlightMotion', () => {
       <div data-home-scroll-restore-shell="true"></div>
       <footer class="colophon-footer"></footer>
     `
-    const dirTools = document.querySelector<HTMLElement>('#directory .dir-tools')!
     const dirModes = document.querySelector<HTMLElement>('#directory .dir-modes')!
     const list = document.getElementById('dir-archived-list')!
     const dirFloor = document.querySelector<HTMLElement>('#directory .dir-floor')!
@@ -212,7 +210,6 @@ describe('afterlightMotion', () => {
         return fake.anim
       })
     }
-    attachMockAnimate(dirTools)
     attachMockAnimate(dirModes)
     attachMockAnimate(list)
     attachMockAnimate(dirFloor)
@@ -240,10 +237,9 @@ describe('afterlightMotion', () => {
     const controller = createArchivedDirectoryFlipController({ listId: 'dir-archived-list' })
 
     // Expand animates list + all 4 followers (dirFloor, #commission-search, shell, footer)
-    // while .dir-tools and .dir-modes stay completely motionless.
+    // while .dir-modes stays completely motionless.
     controller.toggle(true)
     expect(list.hidden).toBe(false)
-    expect(dirTools.animate).not.toHaveBeenCalled()
     expect(dirModes.animate).not.toHaveBeenCalled()
     expect(list.animate).toHaveBeenCalledOnce()
     expect(dirFloor.animate).toHaveBeenCalledOnce()
@@ -295,7 +291,6 @@ describe('afterlightMotion', () => {
     const reverseKeyframes = (dirFloor.animate as ReturnType<typeof vi.fn>).mock.calls[dirFloorCallsBeforeReverse]?.[0] as Array<Record<string, string>>
     expect(reverseKeyframes?.[0]?.transform).toBe('translateY(-40px)')
     expect(reverseKeyframes?.[1]?.transform).toBe('translateY(0)')
-    expect(dirTools.animate).not.toHaveBeenCalled()
     expect(dirModes.animate).not.toHaveBeenCalled()
 
     for (const item of interruptedAnims) {

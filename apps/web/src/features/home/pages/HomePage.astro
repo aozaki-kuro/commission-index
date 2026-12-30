@@ -498,6 +498,16 @@ try {
             const rect = dirEl.getBoundingClientRect()
             const isDirVisible = rect.height > 0 && rect.bottom > 0 && rect.top < window.innerHeight
             cornerLeft.classList.toggle('is-directory-visible', isDirVisible)
+            const mobileTopLang = document.getElementById('mobile-top-lang')
+            if (mobileTopLang) {
+              mobileTopLang.inert = !isDirVisible
+              if (isDirVisible) {
+                mobileTopLang.removeAttribute('aria-hidden')
+              }
+              else {
+                mobileTopLang.setAttribute('aria-hidden', 'true')
+              }
+            }
           }
           delete document.documentElement.dataset.cornerBoot
         }
@@ -890,8 +900,6 @@ catch {
     <ExhibitionDirectory
       locale={resolvedLocale}
       viewMode={resolvedViewMode}
-      localeOptions={localeOptions}
-      localeSwitcherLabel={messages.localeSwitcherLabel}
       controls={messages.controls}
       activeCharacters={directoryActiveCharacters}
       archivedCharacters={directoryArchivedCharacters}
@@ -1186,6 +1194,7 @@ catch {
   const syncMobileCornersPrePaint = () => {
     const cornerLeft = document.getElementById('corner-left')
     const cornerRight = document.getElementById('corner-right')
+    const mobileTopLang = document.getElementById('mobile-top-lang')
     const dirEl = document.getElementById('directory')
     if (window.innerWidth < 1024) {
       const scrolled = (window.scrollY || 0) > 12
@@ -1195,6 +1204,15 @@ catch {
         const rect = dirEl.getBoundingClientRect()
         const isDirVisible = rect.height > 0 && rect.bottom > 0 && rect.top < window.innerHeight
         cornerLeft.classList.toggle('is-directory-visible', isDirVisible)
+        if (mobileTopLang) {
+          mobileTopLang.inert = !isDirVisible
+          if (isDirVisible) {
+            mobileTopLang.removeAttribute('aria-hidden')
+          }
+          else {
+            mobileTopLang.setAttribute('aria-hidden', 'true')
+          }
+        }
       }
     }
     delete document.documentElement.dataset.cornerBoot

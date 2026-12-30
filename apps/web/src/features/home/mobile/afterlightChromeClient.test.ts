@@ -51,6 +51,13 @@ function setupAfterlightChromeDom() {
     <div class="corner-left" id="corner-left">
       <button type="button" class="bare-trigger" id="open-index-btn" data-open-index="true" data-i18n-control="index">Index</button>
     </div>
+    <nav class="mobile-top-lang" id="mobile-top-lang" aria-label="Language">
+      <a href="/" class="bare-trigger" data-locale="en" aria-current="page">EN</a>
+      <span aria-hidden="true">/</span>
+      <a href="/zh-tw/" class="bare-trigger" data-locale="zh-tw">繁</a>
+      <span aria-hidden="true">/</span>
+      <a href="/ja/" class="bare-trigger" data-locale="ja">日</a>
+    </nav>
     <div class="corner-right" id="corner-right">
       <button type="button" class="bare-trigger corner-find-trigger" id="corner-find" data-open-find="true">
         <span data-i18n-control="find">Find</span>
@@ -74,17 +81,6 @@ function setupAfterlightChromeDom() {
       <button type="button" class="spine-count num" id="spine-count" data-open-index="true">147</button>
     </aside>
     <section class="directory-band" id="directory" data-exhibition-directory="true">
-      <div class="dir-tools">
-        <nav class="lang-links" aria-label="Language">
-          <a href="/" data-locale="en" aria-current="page">EN</a>
-          <a href="/zh-tw/" data-locale="zh-tw">繁體中文</a>
-          <a href="/ja/" data-locale="ja">日本語</a>
-        </nav>
-        <div class="dir-info-links">
-          <a href="/rss.xml" id="dir-rss-link">RSS</a>
-          <a href="#colophon" id="about-jump-link">About</a>
-        </div>
-      </div>
       <nav class="dir-modes" aria-label="Order">
         <a href="/" class="dir-mode-btn" data-mode="character" data-view-mode="character" data-mobile-view-mode-toggle="true" aria-current="page"><span>By character</span><span class="mode-dot" aria-hidden="true"></span></a>
         <a href="/timeline/" class="dir-mode-btn" data-mode="timeline" data-view-mode="timeline" data-mobile-view-mode-toggle="true"><span>By date</span><span class="mode-dot" aria-hidden="true"></span></a>
@@ -93,7 +89,8 @@ function setupAfterlightChromeDom() {
         <div class="dir-names" id="dir-names-character" data-directory-names="character">
           <a class="dir-name-link" href="#alpha" data-dir-section-id="alpha"><span>Alpha</span><span class="num">24</span></a>
           <button type="button" class="dir-name-link dir-archived-toggle" data-toggle-archived-dir="true" aria-expanded="false" aria-controls="dir-archived-list">
-            <span>Archived</span><span class="num">8</span><span class="disclosure-cue" aria-hidden="true"></span>
+            <span class="dir-archived-label"><span data-i18n-control="archivedCharacters">Archived</span><span class="disclosure-cue" aria-hidden="true"></span></span>
+            <span class="num">8</span>
           </button>
         </div>
         <div class="dir-names" id="dir-names-timeline" data-directory-names="timeline" data-dir-strip-inactive="true" aria-hidden="true" inert>
@@ -131,7 +128,8 @@ function setupAfterlightChromeDom() {
           </div>
           <div class="index-sheet-archived-annex" id="index-archived-annex" data-directory-names="character">
             <button type="button" class="dir-archived-toggle index-archived-toggle" id="index-archived-toggle" data-toggle-index-archived="true" aria-expanded="false" aria-controls="index-archived-list">
-              <span>Archived</span><span class="num">8</span><span class="disclosure-cue" aria-hidden="true"></span>
+              <span class="dir-archived-label"><span data-i18n-control="archivedCharacters">Archived</span><span class="disclosure-cue" aria-hidden="true"></span></span>
+              <span class="num">8</span>
             </button>
             <div class="dir-archived-names index-sheet-archived-names" id="index-archived-list" hidden>
               <a class="dir-name-link dir-archived-char index-section-link" href="#orion" data-archived-directory-char-link="true" data-index-nav-link="true" data-section-id="orion"><span>Orion</span><span class="num">6</span></a>
