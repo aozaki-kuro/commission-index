@@ -1,6 +1,7 @@
 import type { HomeLocaleMessages } from '@features/home/i18n/homeLocale'
 import type { MouseEvent, ReactNode, SyntheticEvent } from 'react'
-import { memo } from 'react'
+import { prefersReducedMotion } from '@lib/utils/prefersReducedMotion'
+import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 export interface ArchivedDisclosureProps {
   readonly archivedVisible: boolean
@@ -12,6 +13,15 @@ export interface ArchivedDisclosureProps {
   readonly children: ReactNode
 }
 
+const useIsomorphicLayoutEffect = typeof window !== 'undefined'
+  ? useLayoutEffect
+  : useEffect
+
+const ARCHIVED_EXPAND_MS = 280
+const ARCHIVED_COLLAPSE_MS = 160
+const APPLE_ENTER_EASING = 'cubic-bezier(0.32, 0.72, 0, 1)'
+const APPLE_EXIT_EASING = 'cubic-bezier(0.4, 0, 0.2, 1)'
+
 function ArchivedDisclosureBase({
   archivedVisible,
   showDisclosure,
@@ -21,9 +31,175 @@ function ArchivedDisclosureBase({
   onToggleArchived,
   children,
 }: ArchivedDisclosureProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null)
+  const activeAnimRef = useRef<Animation | null>(null)
+  const pendingUserExpandRef = useRef(false)
+  const [isCollapsing, setIsCollapsing] = useState(false)
+  const collapsing = archivedVisible && isCollapsing
+
+  const stopActiveAnimation = () => {
+    const anim = activeAnimRef.current
+    activeAnimRef.current = null
+    if (anim) {
+      try {
+        anim.cancel()
+      }
+      catch {
+        // Ignore already-settled animations.
+      }
+    }
+  }
+
+  // Only animate expand on explicit user click of `<summary>` (never on initial load, hash deep
+  // link, reload restore, or view-switch remount). Also cancel held collapse `fill: 'forwards'`
+  // strictly after React commits `.hidden` to eliminate any 1-frame flash.
+  useIsomorphicLayoutEffect(() => {
+    if (!archivedVisible) {
+      pendingUserExpandRef.current = false
+      stopActiveAnimation()
+      return
+    }
+
+    if (!pendingUserExpandRef.current)
+      return
+    pendingUserExpandRef.current = false
+
+    const container = containerRef.current
+    if (
+      typeof window === 'undefined'
+      || prefersReducedMotion(window)
+      || !container
+      || typeof container.animate !== 'function'
+    ) {
+      return
+    }
+
+    stopActiveAnimation()
+    const anim = container.animate(
+      [
+        { opacity: 0, transform: 'translateY(8px)' },
+        { opacity: 1, transform: 'translateY(0)' },
+      ],
+      {
+        duration: ARCHIVED_EXPAND_MS,
+        easing: APPLE_ENTER_EASING,
+      },
+    )
+    activeAnimRef.current = anim
+    void anim.finished.then(
+      () => {
+        if (activeAnimRef.current === anim) {
+          activeAnimRef.current = null
+        }
+      },
+      () => {
+        // Cancelled mid-flight.
+      },
+    )
+  }, [archivedVisible])
+
+  useEffect(() => () => {
+    stopActiveAnimation()
+  }, [])
+
   const handleSummaryClick = (event: MouseEvent<HTMLElement>) => {
     event.preventDefault()
-    onToggleArchived(!archivedVisible)
+
+    const container = containerRef.current
+    const canAnimate = typeof window !== 'undefined'
+      && !prefersReducedMotion(window)
+      && container !== null
+      && typeof container.animate === 'function'
+
+    // Re-clicking mid-collapse reads the live visual state and smoothly reverses back to open.
+    if (collapsing) {
+      const computed = container && typeof window !== 'undefined'
+        ? window.getComputedStyle(container)
+        : null
+      const startOpacity = computed
+        ? Math.max(0, Math.min(1, Number.parseFloat(computed.opacity) || 0))
+        : 0
+      const startTransform = computed && computed.transform !== 'none'
+        ? computed.transform
+        : 'translateY(-4px)'
+
+      stopActiveAnimation()
+      setIsCollapsing(false)
+
+      if (canAnimate && container) {
+        const anim = container.animate(
+          [
+            { opacity: startOpacity, transform: startTransform },
+            { opacity: 1, transform: 'translateY(0)' },
+          ],
+          {
+            duration: ARCHIVED_EXPAND_MS,
+            easing: APPLE_ENTER_EASING,
+          },
+        )
+        activeAnimRef.current = anim
+        void anim.finished.then(
+          () => {
+            if (activeAnimRef.current === anim) {
+              activeAnimRef.current = null
+            }
+          },
+          () => {
+            // Cancelled mid-flight.
+          },
+        )
+      }
+      return
+    }
+
+    if (!archivedVisible) {
+      setIsCollapsing(false)
+      pendingUserExpandRef.current = true
+      onToggleArchived(true)
+      return
+    }
+
+    if (!canAnimate || !container) {
+      onToggleArchived(false)
+      return
+    }
+
+    const computed = window.getComputedStyle(container)
+    const parsedOpacity = Number.parseFloat(computed.opacity)
+    const startOpacity = Number.isFinite(parsedOpacity)
+      ? Math.max(0, Math.min(1, parsedOpacity))
+      : 1
+    const startTransform = computed.transform !== 'none'
+      ? computed.transform
+      : 'translateY(0)'
+
+    stopActiveAnimation()
+    setIsCollapsing(true)
+    const anim = container.animate(
+      [
+        { opacity: startOpacity, transform: startTransform },
+        { opacity: 0, transform: 'translateY(-6px)' },
+      ],
+      {
+        duration: ARCHIVED_COLLAPSE_MS,
+        easing: APPLE_EXIT_EASING,
+        fill: 'forwards',
+      },
+    )
+    activeAnimRef.current = anim
+    void anim.finished.then(
+      () => {
+        if (activeAnimRef.current !== anim)
+          return
+        setIsCollapsing(false)
+        // Keep `fill: 'forwards'` active until `useIsomorphicLayoutEffect` cancels it right after
+        // React commits `archivedVisible = false` (`.hidden`), preventing a 1-frame snap-back.
+        onToggleArchived(false)
+      },
+      () => {
+        // Cancelled mid-flight.
+      },
+    )
   }
 
   const handleToggle = (event: SyntheticEvent<HTMLDetailsElement>) => {
@@ -31,6 +207,9 @@ function ArchivedDisclosureBase({
       return
     const nextOpen = event.currentTarget.open
     if (nextOpen !== archivedVisible) {
+      stopActiveAnimation()
+      setIsCollapsing(false)
+      pendingUserExpandRef.current = false
       onToggleArchived(nextOpen)
     }
   }
@@ -39,6 +218,7 @@ function ArchivedDisclosureBase({
     <details
       id="archived-sec"
       data-archived-details="true"
+      data-archived-collapsing={collapsing ? 'true' : undefined}
       className={showDisclosure ? 'archived-sec' : 'archived-sec hidden'}
       open={archivedVisible}
       onToggle={handleToggle}
@@ -69,6 +249,7 @@ function ArchivedDisclosureBase({
         </span>
       </summary>
       <div
+        ref={containerRef}
         data-archived-sections-container="true"
         className={archivedVisible ? '' : 'hidden'}
       >

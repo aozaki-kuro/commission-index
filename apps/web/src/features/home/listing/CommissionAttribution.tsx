@@ -1,7 +1,7 @@
 import type { WebLocale } from '@config/locales'
 import type { HomeLocaleMessages } from '@features/home/i18n/homeLocale'
 import type { CommissionDisplayLinks, CommissionPresentation, ListingViewMode } from './listingContracts'
-import { COMMISSION_LINK_TEXT_CLASS, formatExternalLinkLabel } from '@features/home/commission/linkDisplay'
+import { COMMISSION_LINK_TEXT_CLASS } from '@features/home/commission/linkDisplay'
 import { memo } from 'react'
 import { InterestButton } from './InterestButton'
 import { buildCharacterSectionLinkHref } from './listingContracts'
@@ -103,7 +103,11 @@ function CommissionAttributionBase({
                 target="_blank"
                 rel="noopener noreferrer"
               >
-                {formatExternalLinkLabel(listingMessages.designLink)}
+                <span>
+                  {listingMessages.designLink}
+                  {' '}
+                  <span className="label-link-arrow" aria-hidden="true">&gt;</span>
+                </span>
               </a>
             )
           : null}
@@ -123,7 +127,11 @@ function CommissionAttributionBase({
             target="_blank"
             rel="noopener noreferrer"
           >
-            {formatExternalLinkLabel(link.type)}
+            <span>
+              {link.type}
+              {' '}
+              <span className="label-link-arrow" aria-hidden="true">&gt;</span>
+            </span>
           </a>
         ))}
 

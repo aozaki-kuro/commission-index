@@ -2,6 +2,7 @@ export interface NoticeState {
   left: number
   top: number
   text: string
+  transformOrigin?: string
 }
 
 export interface NoticeViewSnapshot {
@@ -40,14 +41,17 @@ export function buildNoticeFromContextMenu(event: MouseEvent, win: Window): Noti
     return null
 
   event.preventDefault()
-  const left = Math.min(
-    event.clientX + NOTICE_OFFSET,
-    Math.max(NOTICE_MIN_OFFSET, win.innerWidth - NOTICE_WIDTH),
-  )
-  const top = Math.min(
-    event.clientY + NOTICE_OFFSET,
-    Math.max(NOTICE_MIN_OFFSET, win.innerHeight - NOTICE_HEIGHT),
-  )
+  const maxLeft = Math.max(NOTICE_MIN_OFFSET, win.innerWidth - NOTICE_WIDTH)
+  const maxTop = Math.max(NOTICE_MIN_OFFSET, win.innerHeight - NOTICE_HEIGHT)
+  const left = Math.min(event.clientX + NOTICE_OFFSET, maxLeft)
+  const top = Math.min(event.clientY + NOTICE_OFFSET, maxTop)
+  const originX = Math.max(0, Math.min(NOTICE_WIDTH, Math.round(event.clientX - left)))
+  const originY = Math.max(0, Math.min(NOTICE_HEIGHT, Math.round(event.clientY - top)))
 
-  return { left, top, text: altText }
+  return {
+    left,
+    top,
+    text: altText,
+    transformOrigin: `${originX}px ${originY}px`,
+  }
 }

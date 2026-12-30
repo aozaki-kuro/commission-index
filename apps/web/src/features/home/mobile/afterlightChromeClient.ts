@@ -14,6 +14,7 @@ import {
   switchHomeLocale,
 } from '@features/home/i18n/localeSwitchTrigger'
 import { COMMISSION_LIST_RETRY_EVENT, COMMISSION_LIST_ROOT_ID } from '@features/home/listing/listingConstants'
+import { createArchivedDirectoryFlipController } from '@features/home/motion/afterlightMotion'
 import { mountFloatingButtonsAutoHide } from '@features/home/nav/hamburger/floatingButtonsAutoHide'
 import {
   buildNavLocaleSwitchHref,
@@ -118,6 +119,11 @@ export function mountAfterlightChrome({
 
   const initialArchivedToggle = doc.querySelector<HTMLButtonElement>('[data-toggle-archived-dir="true"]')
   let archivedDirExpanded = initialArchivedToggle?.getAttribute('aria-expanded') === 'true'
+  const archivedDirFlip = createArchivedDirectoryFlipController({
+    win,
+    doc,
+    listId: ARCHIVED_DIR_LIST_ID,
+  })
 
   const cleanupCornerAutoHide = mountFloatingButtonsAutoHide({ win, doc })
 
@@ -236,7 +242,11 @@ export function mountAfterlightChrome({
         : 'false')
     }
     if (archivedDirList) {
-      archivedDirList.hidden = hideArchivedDirectory || !archivedDirExpanded
+      const shouldHideArchivedList = hideArchivedDirectory || !archivedDirExpanded
+      if (shouldHideArchivedList !== archivedDirList.hidden) {
+        archivedDirFlip.cancel()
+        archivedDirList.hidden = shouldHideArchivedList
+      }
     }
 
     // Backwards-compatible guard if a legacy jump link is rendered in isolation.
@@ -403,17 +413,14 @@ export function mountAfterlightChrome({
       return
     }
 
-    // 3b. In-place Archived directory disclosure button (`Archived N` -> toggles `#dir-archived-list` in-place, zero scroll/focus steal)
+    // 3b. In-place Archived directory disclosure button (`Archived N` -> pure GPU FLIP toggle, zero scroll/focus steal)
     const archivedDirToggle = target.closest<HTMLButtonElement>('[data-toggle-archived-dir="true"]')
     if (archivedDirToggle) {
       archivedDirExpanded = !archivedDirExpanded
       archivedDirToggle.setAttribute('aria-expanded', archivedDirExpanded
         ? 'true'
         : 'false')
-      const archivedList = doc.getElementById(ARCHIVED_DIR_LIST_ID)
-      if (archivedList) {
-        archivedList.hidden = !archivedDirExpanded
-      }
+      archivedDirFlip.toggle(archivedDirExpanded)
       return
     }
 
@@ -559,6 +566,7 @@ export function mountAfterlightChrome({
 
   return () => {
     abortController.abort()
+    archivedDirFlip.cancel()
     cleanupCornerAutoHide()
     unsubStore()
     unsubNav()

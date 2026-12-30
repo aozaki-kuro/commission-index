@@ -24,6 +24,9 @@ export function ImageCopyrightNotice({ store }: ImageCopyrightNoticeProps) {
       style={{
         left: `${notice.left}px`,
         top: `${notice.top}px`,
+        ...(notice.transformOrigin
+          ? { transformOrigin: notice.transformOrigin }
+          : null),
       }}
       className={visible ? 'copyright-notice is-open' : 'copyright-notice'}
     >
