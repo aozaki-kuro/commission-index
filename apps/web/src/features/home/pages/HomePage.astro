@@ -16,6 +16,10 @@ import {
   normalizeHomeLocale,
 } from '@features/home/i18n/homeLocale'
 import {
+  OPENING_PLATE_LAST_SLOT_STORAGE_KEY,
+  OPENING_PLATE_PRESERVE_SLOT_STORAGE_KEY,
+} from '@features/home/listing/listingConstants'
+import {
   renderCommissionListServer,
   renderOpeningLeadPlateServer,
 } from '@features/home/listing/renderCommissionListServer'
@@ -33,7 +37,7 @@ import {
 import AgeGateScript from '@features/home/warning/AgeGateScript.astro'
 import BaseLayout from '@layouts/BaseLayout.astro'
 import { getHomePageSharedData } from '@lib/home/buildSitePayload'
-import { resolvePriorityImageFromCatalog } from '@lib/home/homePriorityImage'
+import { resolveOpeningPlatePreloadImagesFromCatalog } from '@lib/home/homePriorityImage'
 import { getHomeRoutePathname } from '@lib/navigation/homeLocation'
 import { buildHomeDisplayCatalogArtifact } from '@lib/pipeline/homeDisplayCatalog'
 import { buildHomeSearchEntriesArtifact } from '@lib/pipeline/homeSearchEntries'
@@ -78,16 +82,20 @@ if (missingSourceImages.length > 0) {
 }
 
 const catalogArtifact = await buildHomeDisplayCatalogArtifact()
-const priorityImage = resolvePriorityImageFromCatalog(catalogArtifact.catalog, resolvedViewMode)
-const openingLeadPublicId = priorityImage?.publicId ?? ''
-const prioritySrcKey = priorityImage
-  ? encodeDeferredImageSrc(priorityImage.src)
-  : ''
-const prioritySrcSetKey = priorityImage?.srcSet
-  ? encodeDeferredImageSrcSet(priorityImage.srcSet)
-  : ''
+const openingPlatePreloadImages = resolveOpeningPlatePreloadImagesFromCatalog(
+  catalogArtifact.catalog,
+  resolvedViewMode,
+)
+const openingLeadPublicId = openingPlatePreloadImages[0]?.publicId ?? ''
+const openingPlatePreloads = openingPlatePreloadImages.map(image => ({
+  id: image.publicId,
+  k: encodeDeferredImageSrc(image.src),
+  s: image.srcSet
+    ? encodeDeferredImageSrcSet(image.srcSet)
+    : '',
+}))
 // Must match the exact `sizes` rendered on the lead plate `<img fetchpriority="high">`.
-const prioritySizes = priorityImage
+const prioritySizes = openingPlatePreloads.length > 0
   ? COMMISSION_LEAD_IMAGE_SIZES
   : ''
 const searchIndexVersion = buildHomeSearchEntriesArtifact().version
@@ -180,15 +188,16 @@ const timelineRoutePath = getHomeRoutePathname(resolvedLocale, 'timeline')
       memoryFlag: CONFIRMED_IN_MEMORY_FLAG,
       confirmDuration: AGE_CONFIRM_DURATION,
       lighthouseToken: LIGHTHOUSE_USER_AGENT_TOKEN,
-      prioritySrcKey,
-      prioritySrcSetKey,
+      lastSlotKey: OPENING_PLATE_LAST_SLOT_STORAGE_KEY,
+      preserveSlotKey: OPENING_PLATE_PRESERVE_SLOT_STORAGE_KEY,
+      openingPlatePreloads,
       prioritySizes,
     }}
   >
 // Runs ahead of inline CSS in `head-start` (default-locked polarity):
-// confirmed returning visitors & Lighthouse immediately mark `data-age-confirmed="true"`
-// (`display: none` on bar/veils -> 0 CLS) and inject the exact hero `<link rel="preload">`
-// before the inline stylesheet parses, while unconfirmed visitors never fetch full-res art.
+// selects the active Opening Plate pool slot (0..k-1) before Frame 0 with zero flash/CLS,
+// marks confirmed returning visitors & Lighthouse `data-age-confirmed="true"`, and injects
+// strictly ONE `<link rel="preload">` matching the active slot while unconfirmed visitors never fetch art.
 {
   const decodeKey = (encoded) => {
     if (!encoded)
@@ -224,8 +233,8 @@ const timelineRoutePath = getHomeRoutePathname(resolvedLocale, 'timeline')
     return decodeKey(encoded)
   }
 
-  let isConfirmed = window[memoryFlag] === true
-    || navigator.userAgent.toLowerCase().includes(lighthouseToken)
+  const isLighthouse = navigator.userAgent.toLowerCase().includes(lighthouseToken)
+  let isConfirmed = window[memoryFlag] === true || isLighthouse
   if (!isConfirmed) {
     try {
       const confirmedAt = Number(localStorage.getItem(confirmedKey))
@@ -237,25 +246,94 @@ const timelineRoutePath = getHomeRoutePathname(resolvedLocale, 'timeline')
   }
 
   const ds = document.documentElement.dataset
+  const slotCount = Array.isArray(openingPlatePreloads)
+    ? openingPlatePreloads.length
+    : 0
+  let selectedSlot = 0
+  if (slotCount >= 2) {
+    if (isLighthouse) {
+      selectedSlot = 0
+    }
+    else {
+      let preservedSlot = -1
+      try {
+        const rawPreserve = window.sessionStorage.getItem(preserveSlotKey)
+        if (rawPreserve !== null) {
+          window.sessionStorage.removeItem(preserveSlotKey)
+          const parsed = Number.parseInt(rawPreserve, 10)
+          if (Number.isInteger(parsed) && parsed >= 0 && parsed < slotCount) {
+            preservedSlot = parsed
+          }
+        }
+      }
+      catch {
+        preservedSlot = -1
+      }
+
+      if (preservedSlot >= 0) {
+        selectedSlot = preservedSlot
+      }
+      else {
+        let lastSlot = -1
+        try {
+          const rawLast = window.sessionStorage.getItem(lastSlotKey)
+          if (rawLast !== null) {
+            const parsed = Number.parseInt(rawLast, 10)
+            if (Number.isInteger(parsed) && parsed >= 0 && parsed < slotCount) {
+              lastSlot = parsed
+            }
+          }
+        }
+        catch {
+          lastSlot = -1
+        }
+
+        if (lastSlot >= 0) {
+          const offset = Math.floor(Math.random() * (slotCount - 1))
+          selectedSlot = offset >= lastSlot
+            ? offset + 1
+            : offset
+        }
+        else {
+          selectedSlot = Math.floor(Math.random() * slotCount)
+        }
+      }
+
+      try {
+        window.sessionStorage.setItem(lastSlotKey, String(selectedSlot))
+      }
+      catch {
+        // Ignore blocked sessionStorage.
+      }
+    }
+    ds.leadSlot = String(selectedSlot)
+  }
+
+  const activePreload = slotCount > 0
+    ? (openingPlatePreloads[selectedSlot] || openingPlatePreloads[0] || null)
+    : null
+
   if (isConfirmed) {
     ds.ageConfirmed = 'true'
     ds.ageConfirmedInitial = 'true'
     ds.ageGateOpen = 'false'
     ds.gate = 'open'
-    const href = decodeKey(prioritySrcKey)
-    if (href) {
-      const link = document.createElement('link')
-      link.rel = 'preload'
-      link.as = 'image'
-      link.type = 'image/webp'
-      link.href = href
-      const srcSet = decodeSrcSet(prioritySrcSetKey)
-      if (srcSet)
-        link.setAttribute('imagesrcset', srcSet)
-      if (prioritySizes)
-        link.setAttribute('imagesizes', prioritySizes)
-      link.setAttribute('fetchpriority', 'high')
-      document.head.appendChild(link)
+    if (activePreload) {
+      const href = decodeKey(activePreload.k)
+      if (href) {
+        const link = document.createElement('link')
+        link.rel = 'preload'
+        link.as = 'image'
+        link.type = 'image/webp'
+        link.href = href
+        const srcSet = decodeSrcSet(activePreload.s)
+        if (srcSet)
+          link.setAttribute('imagesrcset', srcSet)
+        if (prioritySizes)
+          link.setAttribute('imagesizes', prioritySizes)
+        link.setAttribute('fetchpriority', 'high')
+        document.head.appendChild(link)
+      }
     }
   }
   else {
@@ -490,6 +568,16 @@ catch {
       return
 
     if (htmlDataset.afterlightChromeReady !== 'true') {
+      const localeLink = target.closest('a[data-locale]')
+      if (localeLink instanceof HTMLAnchorElement && htmlDataset.leadSlot !== undefined) {
+        try {
+          window.sessionStorage.setItem('home:opening-plate-preserve-slot', htmlDataset.leadSlot)
+        }
+        catch {
+          // Ignore blocked sessionStorage.
+        }
+        return
+      }
       const indexTrigger = target.closest('[data-open-index="true"]')
       if (indexTrigger instanceof HTMLElement) {
         queue.searchOpen = null
@@ -713,8 +801,34 @@ catch {
     return
   const canvas = document.getElementById('top') ?? document
 
+  const openingPlateEl = document.getElementById('opening-plate')
+  const openingSlots = openingPlateEl
+    ? openingPlateEl.querySelectorAll('.opening-plate-slot[data-lead-slot]')
+    : []
+  const rawLeadSlot = document.documentElement.dataset.leadSlot
+  const parsedLeadSlot = rawLeadSlot !== undefined
+    ? Number.parseInt(rawLeadSlot, 10)
+    : 0
+  const activeLeadSlot = openingSlots.length >= 2
+    && Number.isInteger(parsedLeadSlot)
+    && parsedLeadSlot >= 0
+    && parsedLeadSlot < openingSlots.length
+    ? parsedLeadSlot
+    : 0
+  if (openingPlateEl && openingSlots.length >= 2) {
+    const activeSlotEl = openingPlateEl.querySelector(`.opening-plate-slot[data-lead-slot="${activeLeadSlot}"]`)
+    const activePublicId = activeSlotEl
+      ?.querySelector('[data-opening-lead-public-id]')
+      ?.getAttribute('data-opening-lead-public-id')
+    if (activePublicId) {
+      openingPlateEl.dataset.openingLeadPublicId = activePublicId
+      root.dataset.openingLeadPublicId = activePublicId
+    }
+  }
+
   // Synchronously promote reader-mode-safe deferred image keys and external links across both
-  // `#opening-plate` and `#--------Commissions--------` for already-confirmed visitors before first paint.
+  // `#opening-plate` (active slot ONLY) and `#--------Commissions--------` for already-confirmed
+  // visitors before first paint.
   if (document.documentElement.dataset.ageConfirmed === 'true') {
     const decodeKey = (encoded) => {
       if (!encoded)
@@ -749,7 +863,18 @@ catch {
       }
       return decodeKey(encoded)
     }
+    const activeLeadSlotStr = String(activeLeadSlot)
     for (const img of canvas.querySelectorAll('[data-commission-image="true"] img[data-img-k]')) {
+      const slotEl = img.closest('.opening-plate-slot[data-lead-slot]')
+      if (slotEl) {
+        if (slotEl.dataset.leadSlot !== activeLeadSlotStr) {
+          img.setAttribute('fetchpriority', 'low')
+          img.setAttribute('loading', 'lazy')
+          continue
+        }
+        img.setAttribute('fetchpriority', 'high')
+        img.setAttribute('loading', 'eager')
+      }
       const src = decodeKey(img.dataset.imgK)
       if (!src)
         continue
@@ -763,6 +888,9 @@ catch {
         img.parentElement?.setAttribute('data-loaded', '')
     }
     for (const link of canvas.querySelectorAll('a[data-locked-href]')) {
+      const slotEl = link.closest('.opening-plate-slot[data-lead-slot]')
+      if (slotEl && slotEl.dataset.leadSlot !== activeLeadSlotStr)
+        continue
       const href = link.dataset.lockedHref
       if (!href)
         continue

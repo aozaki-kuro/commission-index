@@ -26,6 +26,7 @@ import {
   createCommissionDisplayModel,
   dedupeLegacyDateAnchors,
   HOME_DISPLAY_CATALOG_SCHEMA_VERSION,
+  normalizeOpeningPlatePublicIds,
 } from '@lib/home/listingDisplayModel'
 import { sampleImageFrostPalette } from '@lib/images/sampleImageFrostPalette'
 import {
@@ -48,6 +49,7 @@ export type CommissionImageOptimizer = (
 
 export interface HomeDisplayCatalogDeps {
   readonly payload: Pick<SitePayload, 'characterStatus' | 'commissionMap' | 'timelineGroups'> & {
+    readonly openingPlatePublicIds?: readonly string[] | null
     readonly openingPlatePublicId?: string | null
   }
   readonly resolveSourceImage: (commissionId: number) => ImageMetadata | null
@@ -273,16 +275,27 @@ export async function createHomeDisplayCatalogArtifact(
     .map(group => buildTimelineSectionProjection(group, validPublicIds))
     .filter((section): section is ListingSectionProjection => section !== null)
 
+  // Filter curated pool to visible commissions with images so Hidden/deleted IDs never leak
+  // into the public display catalog JSON.
+  const openingPlatePublicIds = normalizeOpeningPlatePublicIds(
+    payload.openingPlatePublicIds,
+    payload.openingPlatePublicId,
+  ).filter(id => Boolean(commissionsById.get(id)?.image))
+  const openingPlatePublicId = openingPlatePublicIds[0] ?? null
+
   const projection = buildListingProjection({
     activeCharacterSections,
     archivedCharacterSections,
     timelineSections,
     commissionsById,
-    openingPlatePublicId: payload.openingPlatePublicId ?? null,
+    openingPlatePublicIds,
+    openingPlatePublicId,
   })
 
   const catalogBody = {
     schemaVersion: HOME_DISPLAY_CATALOG_SCHEMA_VERSION,
+    openingPlatePublicIds,
+    openingPlatePublicId,
     commissions,
     projection,
   }
@@ -290,6 +303,8 @@ export async function createHomeDisplayCatalogArtifact(
   const catalog: HomeDisplayCatalog = {
     schemaVersion: HOME_DISPLAY_CATALOG_SCHEMA_VERSION,
     catalogVersion,
+    openingPlatePublicIds,
+    openingPlatePublicId,
     commissions,
     projection,
   }

@@ -41,7 +41,13 @@ import {
 import { notifyDataUpdate } from '../../lib/dataUpdateSignal'
 import { findDuplicateCommissionHints } from '../../lib/duplicateCommissionHints'
 import { INITIAL_FORM_STATE } from '../../lib/formState'
-import { hasCommissionSourceImage } from '../../lib/openingPlate'
+import {
+  buildHomeOpeningPlateAdminData,
+  extractOpeningPlateCommissionIds,
+  hasCommissionSourceImage,
+  MAX_OPENING_PLATE_POOL_SIZE,
+  normalizeOpeningPlateCommissionIds,
+} from '../../lib/openingPlate'
 import { markPendingRebuild } from '../../lib/pendingRebuildSignal'
 import {
   getCommissionSourceImageUrl,
@@ -65,10 +71,12 @@ interface CommissionEditFormProps {
   onCancel?: () => void
   onDelete?: () => void
   onDirtyChange?: (isDirty: boolean) => void
-  onOpeningPlateChange?: (commissionId: number | null) => void
+  onOpeningPlateChange?: (commissionIds: number[]) => void
   onSaveSuccess?: (updated: CommissionRow) => void
-  openingPlateCommissionId?: number | null
+  openingPlateCommissionIds?: readonly number[]
 }
+
+const emptyOpeningPlateIds: readonly number[] = []
 
 export function CommissionEditForm({
   characters,
@@ -80,7 +88,7 @@ export function CommissionEditForm({
   onDirtyChange,
   onOpeningPlateChange,
   onSaveSuccess,
-  openingPlateCommissionId = null,
+  openingPlateCommissionIds = emptyOpeningPlateIds,
 }: CommissionEditFormProps) {
   const toast = useToast()
   const [state, formAction, isSaving] = useActionState(saveCommission, INITIAL_FORM_STATE)
@@ -91,14 +99,19 @@ export function CommissionEditForm({
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const [openingPlateError, setOpeningPlateError] = useState<string | null>(null)
   const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false)
+  const normalizedPropOpeningPlateIds = useMemo(
+    () => normalizeOpeningPlateCommissionIds(openingPlateCommissionIds),
+    [openingPlateCommissionIds],
+  )
+  const propOpeningPlateKey = normalizedPropOpeningPlateIds.join(',')
   const [openingPlateState, setOpeningPlateState] = useState(() => ({
-    propValue: openingPlateCommissionId,
-    currentId: openingPlateCommissionId,
+    propKey: propOpeningPlateKey,
+    currentIds: normalizedPropOpeningPlateIds,
   }))
-  if (openingPlateState.propValue !== openingPlateCommissionId) {
+  if (openingPlateState.propKey !== propOpeningPlateKey) {
     setOpeningPlateState({
-      propValue: openingPlateCommissionId,
-      currentId: openingPlateCommissionId,
+      propKey: propOpeningPlateKey,
+      currentIds: normalizedPropOpeningPlateIds,
     })
   }
   const sortedCharacters = useMemo(
@@ -153,7 +166,10 @@ export function CommissionEditForm({
   const previewImageSrc = getCommissionSourceImageUrl(commission.id, imageVersion, commission.sourceImageHash)
   const accessibleLabel = getCommissionAccessibleLabel(commission)
   const hasSourceImage = hasCommissionSourceImage(commission) || imageVersion > 0
-  const isCuratedOpeningPlate = openingPlateState.currentId === commission.id
+  const openingPlatePoolIds = openingPlateState.currentIds
+  const openingPlateSlotIndex = openingPlatePoolIds.indexOf(commission.id)
+  const isCuratedOpeningPlate = openingPlateSlotIndex !== -1
+  const isOpeningPlatePoolFull = openingPlatePoolIds.length >= MAX_OPENING_PLATE_POOL_SIZE
   const canSetAsOpeningPlate = !commission.hidden && !isHidden && hasSourceImage
   const showHiddenOpeningPlateWarning = isCuratedOpeningPlate && isHidden
   const duplicateHints = useMemo(
@@ -221,15 +237,21 @@ export function CommissionEditForm({
         ? savedGroupId
         : current)
       if (updated.hidden && isCuratedOpeningPlate) {
+        const remainingIds = openingPlatePoolIds.filter(id => id !== commission.id)
         const cached = readCachedAdminJson<AdminBootstrapData>('/api/admin/bootstrap')
         if (cached) {
           writeCachedAdminJson<AdminBootstrapData>('/api/admin/bootstrap', {
             ...cached,
-            homeOpeningPlate: { commissionId: null, updatedAt: null },
+            homeOpeningPlate: buildHomeOpeningPlateAdminData(
+              remainingIds,
+              remainingIds.length > 0
+                ? (cached.homeOpeningPlate?.updatedAt ?? new Date().toISOString())
+                : null,
+            ),
           })
         }
-        setOpeningPlateState(previous => ({ ...previous, currentId: null }))
-        onOpeningPlateChange?.(null)
+        setOpeningPlateState(previous => ({ ...previous, currentIds: remainingIds }))
+        onOpeningPlateChange?.(remainingIds)
       }
       notifyDataUpdate()
       markPendingRebuild()
@@ -344,18 +366,21 @@ export function CommissionEditForm({
   }
 
   const handleSetAsOpeningPlate = () => {
-    if (!canSetAsOpeningPlate || isCuratedOpeningPlate) {
+    if (!canSetAsOpeningPlate || isCuratedOpeningPlate || isOpeningPlatePoolFull) {
       return
     }
+    const expectedCommissionIds = [...openingPlatePoolIds]
+    const nextIds = [...openingPlatePoolIds, commission.id]
     setOpeningPlateError(null)
     startSetOpeningPlate(() => {
-      return saveHomeOpeningPlate(commission.id)
+      return saveHomeOpeningPlate(nextIds, { expectedCommissionIds })
         .then((result) => {
           if (result.status === 'success') {
-            const nextData: HomeOpeningPlateAdminData = result.homeOpeningPlate ?? {
-              commissionId: commission.id,
-              updatedAt: new Date().toISOString(),
-            }
+            const nextData: HomeOpeningPlateAdminData = result.homeOpeningPlate ?? buildHomeOpeningPlateAdminData(
+              nextIds,
+              new Date().toISOString(),
+            )
+            const persistedIds = extractOpeningPlateCommissionIds(nextData)
             const cached = readCachedAdminJson<AdminBootstrapData>('/api/admin/bootstrap')
             if (cached) {
               writeCachedAdminJson<AdminBootstrapData>('/api/admin/bootstrap', {
@@ -363,17 +388,31 @@ export function CommissionEditForm({
                 homeOpeningPlate: nextData,
               })
             }
-            setOpeningPlateState(previous => ({ ...previous, currentId: nextData.commissionId }))
+            setOpeningPlateState(previous => ({ ...previous, currentIds: persistedIds }))
             notifyDataUpdate()
             markPendingRebuild()
-            onOpeningPlateChange?.(nextData.commissionId)
+            onOpeningPlateChange?.(persistedIds)
             toast.push({
               id: `set-opening-plate:${commission.id}`,
               tone: 'success',
-              message: 'Opening plate updated.',
+              message: persistedIds.length === 1
+                ? 'Opening plate updated.'
+                : `Added to opening plate pool (${persistedIds.length} / ${MAX_OPENING_PLATE_POOL_SIZE}).`,
               durationMs: 2500,
             })
             return
+          }
+          if (result.conflict && result.homeOpeningPlate) {
+            const latestIds = extractOpeningPlateCommissionIds(result.homeOpeningPlate)
+            const cached = readCachedAdminJson<AdminBootstrapData>('/api/admin/bootstrap')
+            if (cached) {
+              writeCachedAdminJson<AdminBootstrapData>('/api/admin/bootstrap', {
+                ...cached,
+                homeOpeningPlate: result.homeOpeningPlate,
+              })
+            }
+            setOpeningPlateState(previous => ({ ...previous, currentIds: latestIds }))
+            onOpeningPlateChange?.(latestIds)
           }
           setOpeningPlateError(result.message ?? 'Failed to set opening plate.')
         })
@@ -458,29 +497,45 @@ export function CommissionEditForm({
           >
             <div className="flex min-w-0 items-center gap-2 text-gray-700 dark:text-gray-200">
               <IconStar className="size-4 shrink-0 text-gray-500 dark:text-gray-400" stroke={1.8} aria-hidden="true" />
-              <span>
+              <span className="tabular-nums">
                 {isCuratedOpeningPlate
-                  ? 'Curated as the home opening plate.'
-                  : 'Home opening plate'}
+                  ? openingPlatePoolIds.length === 1
+                    ? 'Curated as the home opening plate.'
+                    : `In opening plate pool (slot ${openingPlateSlotIndex + 1} of ${openingPlatePoolIds.length}).`
+                  : isOpeningPlatePoolFull
+                    ? `Opening plate pool is full (${openingPlatePoolIds.length} / ${MAX_OPENING_PLATE_POOL_SIZE}).`
+                    : 'Home opening plate'}
               </span>
             </div>
             {isCuratedOpeningPlate
               ? (
-                  <Badge variant="default" className="text-caption font-medium">
-                    Opening plate
+                  <Badge variant="default" className="text-caption font-medium tabular-nums">
+                    {openingPlatePoolIds.length === 1
+                      ? 'Opening plate'
+                      : `Pool #${openingPlateSlotIndex + 1}`}
                   </Badge>
                 )
-              : (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={handleSetAsOpeningPlate}
-                    disabled={isDeleting || isUploading || isSaving || isInspectingImage || isSettingOpeningPlate}
-                  >
-                    {isSettingOpeningPlate ? 'Setting…' : 'Set as opening plate'}
-                  </Button>
-                )}
+              : isOpeningPlatePoolFull
+                ? (
+                    <Badge variant="secondary" className="text-caption font-medium tabular-nums">
+                      {`${openingPlatePoolIds.length} / ${MAX_OPENING_PLATE_POOL_SIZE}`}
+                    </Badge>
+                  )
+                : (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={handleSetAsOpeningPlate}
+                      disabled={isDeleting || isUploading || isSaving || isInspectingImage || isSettingOpeningPlate}
+                    >
+                      {isSettingOpeningPlate
+                        ? 'Saving…'
+                        : openingPlatePoolIds.length === 0
+                          ? 'Set as opening plate'
+                          : 'Add to opening plate pool'}
+                    </Button>
+                  )}
           </div>
         )}
 
@@ -512,9 +567,15 @@ export function CommissionEditForm({
           <Alert variant="warning" data-opening-plate-hidden-warning="true">
             <IconAlertTriangle className="mt-0.5 size-4 shrink-0" stroke={1.8} aria-hidden="true" />
             <div className="min-w-0 space-y-0.5">
-              <AlertTitle>Opening plate will reset to Auto</AlertTitle>
+              <AlertTitle>
+                {openingPlatePoolIds.length === 1
+                  ? 'Opening plate will reset to Auto'
+                  : 'Commission will be removed from opening plate pool'}
+              </AlertTitle>
               <AlertDescription>
-                This commission is currently the curated opening plate. Saving it as Hidden will automatically reset the opening plate to Auto.
+                {openingPlatePoolIds.length === 1
+                  ? 'This commission is currently the curated opening plate. Saving it as Hidden will automatically reset the opening plate to Auto.'
+                  : 'This commission is currently in the opening plate pool. Saving it as Hidden will automatically remove it from the pool.'}
               </AlertDescription>
             </div>
           </Alert>

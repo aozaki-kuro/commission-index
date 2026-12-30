@@ -3,7 +3,7 @@ import type { HomeLocaleMessages } from '@features/home/i18n/homeLocale'
 import type { OpeningPlateFlipController } from '@features/home/motion/afterlightMotion'
 import type { HomeUiState, HomeUiStore } from '@features/home/store/homeUiStoreCore'
 import type { UnpublishedInterestStore } from './interestStore'
-import type { HomeDisplayCatalog, ListingViewMode } from './listingContracts'
+import type { CommissionDisplayModel, HomeDisplayCatalog, ListingViewMode } from './listingContracts'
 import { getHomeLocaleMessages } from '@features/home/i18n/homeLocale'
 import {
   consumeOpeningPlateFlipSuppression,
@@ -13,12 +13,13 @@ import { homeUiStore, useIsHydrated } from '@features/home/store/homeUiStore'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { CommissionCard } from './CommissionCard'
 import { createUnpublishedInterestStore, UnpublishedInterestContext } from './interestStore'
-import { OPENING_PLATE_ROOT_ID } from './listingConstants'
+import { OPENING_PLATE_ROOT_ID, OPENING_PLATE_SLOT_CLASS } from './listingConstants'
 import {
   indexCommissionsByPublicId,
   readHomeUiListingSlice,
   toStoreViewMode,
 } from './listingContracts'
+import { clampOpeningPlateSlot, readDocumentLeadSlot } from './openingPlateSlot'
 
 const useIsomorphicLayoutEffect = typeof window !== 'undefined'
   ? useLayoutEffect
@@ -29,6 +30,7 @@ export interface OpeningLeadPlateProps {
   readonly initialLocale: WebLocale
   readonly initialViewMode: ListingViewMode
   readonly initialAgeConfirmed?: boolean
+  readonly initialLeadSlot?: number
   readonly initialLocaleMessages?: HomeLocaleMessages
   readonly initialLoadedPublicIds?: ReadonlySet<string>
   readonly sharedLoadedPublicIds?: Set<string>
@@ -58,6 +60,7 @@ export function OpeningLeadPlate({
   initialLocale,
   initialViewMode,
   initialAgeConfirmed = false,
+  initialLeadSlot,
   initialLocaleMessages,
   initialLoadedPublicIds,
   sharedLoadedPublicIds,
@@ -189,33 +192,123 @@ export function OpeningLeadPlate({
     })
   }, [hasHydrated, effectiveHasActiveSearch, resolvedWindow])
 
-  const leadPublicId = catalog.projection.imagePriority[effectiveViewMode].priorityPublicId
-  const leadEntry = leadPublicId
-    ? commissionsById.get(leadPublicId)
-    : null
-  if (!leadEntry) {
+  const candidates = useMemo(() => {
+    const rawCandidateIds = catalog.projection.openingPlateCandidates.length > 0
+      ? catalog.projection.openingPlateCandidates
+      : (catalog.projection.imagePriority[effectiveViewMode].priorityPublicId
+          ? [catalog.projection.imagePriority[effectiveViewMode].priorityPublicId!]
+          : [])
+
+    const resolved: CommissionDisplayModel[] = []
+    for (const publicId of rawCandidateIds) {
+      const entry = commissionsById.get(publicId)
+      if (entry) {
+        resolved.push(entry)
+      }
+    }
+    return resolved
+  }, [
+    catalog.projection.openingPlateCandidates,
+    catalog.projection.imagePriority,
+    effectiveViewMode,
+    commissionsById,
+  ])
+
+  // Keep SSR & locked initial hydration strictly on slot 0 (`priority={index === 0}`), while
+  // pre-confirmed hydration mirrors the already-promoted live DOM slot with zero mismatch.
+  // Once `hasHydrated` flips true via `useIsHydrated()`, read `html[data-lead-slot]` directly
+  // so no extra `useState`/`setState` effect cycle is needed.
+  const effectiveActiveSlot = useMemo(() => {
+    if (candidates.length <= 1)
+      return 0
+    if (hasHydrated)
+      return readDocumentLeadSlot(resolvedWindow?.document, candidates.length)
+    if (!initialAgeConfirmed)
+      return 0
+    if (initialLeadSlot !== undefined)
+      return clampOpeningPlateSlot(initialLeadSlot, candidates.length)
+    return readDocumentLeadSlot(resolvedWindow?.document, candidates.length)
+  }, [
+    candidates.length,
+    hasHydrated,
+    initialAgeConfirmed,
+    initialLeadSlot,
+    resolvedWindow,
+  ])
+
+  useIsomorphicLayoutEffect(() => {
+    if (!hasHydrated || !resolvedWindow || candidates.length === 0)
+      return
+    const activeEntry = candidates[effectiveActiveSlot]
+    const plate = resolvedWindow.document.getElementById(OPENING_PLATE_ROOT_ID)
+    if (plate && activeEntry && plate.dataset.openingLeadPublicId !== activeEntry.publicId) {
+      plate.dataset.openingLeadPublicId = activeEntry.publicId
+    }
+  }, [
+    hasHydrated,
+    resolvedWindow,
+    candidates,
+    effectiveActiveSlot,
+  ])
+
+  if (candidates.length === 0) {
     return null
+  }
+
+  if (candidates.length === 1) {
+    const leadEntry = candidates[0]!
+    return (
+      <UnpublishedInterestContext value={interestStore}>
+        <CommissionCard
+          key={leadEntry.publicId}
+          entry={leadEntry}
+          sectionId={leadEntry.characterSectionId}
+          locale={effectiveLocale}
+          viewMode={effectiveViewMode}
+          listingMessages={localeMessages.listing}
+          lockedPreviewAlt={localeMessages.warning.lockedPreviewAlt}
+          ageConfirmed={effectiveAgeConfirmed}
+          side="left"
+          showCharacterLink={true}
+          isOpeningLead={true}
+          priority={true}
+          eager={false}
+          initialLoaded={isImageInitiallyLoaded(leadEntry.publicId)}
+          onImageLoaded={markImageLoaded}
+        />
+      </UnpublishedInterestContext>
+    )
   }
 
   return (
     <UnpublishedInterestContext value={interestStore}>
-      <CommissionCard
-        key={leadEntry.publicId}
-        entry={leadEntry}
-        sectionId={leadEntry.characterSectionId}
-        locale={effectiveLocale}
-        viewMode={effectiveViewMode}
-        listingMessages={localeMessages.listing}
-        lockedPreviewAlt={localeMessages.warning.lockedPreviewAlt}
-        ageConfirmed={effectiveAgeConfirmed}
-        side="left"
-        showCharacterLink={true}
-        isOpeningLead={true}
-        priority={true}
-        eager={false}
-        initialLoaded={isImageInitiallyLoaded(leadEntry.publicId)}
-        onImageLoaded={markImageLoaded}
-      />
+      {candidates.map((entry, index) => {
+        const isActiveSlot = index === effectiveActiveSlot
+        return (
+          <div
+            key={entry.publicId}
+            className={OPENING_PLATE_SLOT_CLASS}
+            data-lead-slot={String(index)}
+          >
+            <CommissionCard
+              entry={entry}
+              sectionId={entry.characterSectionId}
+              locale={effectiveLocale}
+              viewMode={effectiveViewMode}
+              listingMessages={localeMessages.listing}
+              lockedPreviewAlt={localeMessages.warning.lockedPreviewAlt}
+              ageConfirmed={effectiveAgeConfirmed && isActiveSlot}
+              side="left"
+              showCharacterLink={true}
+              isOpeningLead={true}
+              priority={isActiveSlot}
+              eager={false}
+              initialLoaded={isActiveSlot && isImageInitiallyLoaded(entry.publicId)}
+              onImageLoaded={markImageLoaded}
+            />
+          </div>
+        )
+      })}
     </UnpublishedInterestContext>
   )
 }

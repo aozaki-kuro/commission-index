@@ -18,6 +18,7 @@ import {
   dedupeKeywords,
   GENERATED_FACT_SOURCE_SCHEMA_VERSION,
   GENERATED_FACT_SOURCE_SOURCE,
+  MAX_OPENING_PLATE_POOL_SIZE,
   mergeCharacterAliasRows,
   mergeCreatorAliasRows,
   mergeKeywordAliasRows,
@@ -329,11 +330,21 @@ function buildFeaturedSearchKeywords(rows: FeaturedKeywordRow[]): string[] {
   return dedupeKeywords(rows.map(row => String(row.keyword)))
 }
 
-function buildOpeningPlatePublicId(rows: OpeningPlateRow[]): string | null {
-  const publicId = rows[0]?.publicId
-  return typeof publicId === 'string' && publicId.trim()
-    ? publicId.trim()
-    : null
+function buildOpeningPlatePublicIds(rows: OpeningPlateRow[]): string[] {
+  const publicIds: string[] = []
+  for (const row of rows) {
+    const publicId = typeof row.publicId === 'string'
+      ? row.publicId.trim()
+      : ''
+    if (!publicId || publicIds.includes(publicId)) {
+      continue
+    }
+    publicIds.push(publicId)
+    if (publicIds.length >= MAX_OPENING_PLATE_POOL_SIZE) {
+      break
+    }
+  }
+  return publicIds
 }
 
 function ensureOutputImagePath(outputImagesDir: string, fileName: string): string {
@@ -802,25 +813,45 @@ const factSourceSnapshotTables = [
   },
   {
     fields: ['publicId'],
-    query: 'SELECT commissions.public_id as publicId FROM home_opening_plate JOIN commissions ON commissions.id = home_opening_plate.commission_id LEFT JOIN source_images si_id ON si_id.commission_id = commissions.id LEFT JOIN source_images si_fn ON si_id.commission_id IS NULL AND si_fn.commission_id IS NULL AND si_fn.commission_file_name = commissions.file_name WHERE home_opening_plate.singleton_id = 1 AND commissions.hidden = 0 AND COALESCE(si_id.object_key, si_fn.object_key) IS NOT NULL LIMIT 1',
+    query: `SELECT commissions.public_id as publicId FROM home_opening_plate_pool JOIN commissions ON commissions.id = home_opening_plate_pool.commission_id LEFT JOIN source_images si_id ON si_id.commission_id = commissions.id LEFT JOIN source_images si_fn ON si_id.commission_id IS NULL AND si_fn.commission_id IS NULL AND si_fn.commission_file_name = commissions.file_name WHERE commissions.hidden = 0 AND COALESCE(si_id.object_key, si_fn.object_key) IS NOT NULL ORDER BY home_opening_plate_pool.sort_order ASC LIMIT ${MAX_OPENING_PLATE_POOL_SIZE}`,
   },
 ]
 
+const legacyOpeningPlateSnapshotTable = {
+  fields: ['publicId'],
+  query: 'SELECT commissions.public_id as publicId FROM home_opening_plate JOIN commissions ON commissions.id = home_opening_plate.commission_id LEFT JOIN source_images si_id ON si_id.commission_id = commissions.id LEFT JOIN source_images si_fn ON si_id.commission_id IS NULL AND si_fn.commission_id IS NULL AND si_fn.commission_file_name = commissions.file_name WHERE home_opening_plate.singleton_id = 1 AND commissions.hidden = 0 AND COALESCE(si_id.object_key, si_fn.object_key) IS NOT NULL LIMIT 1',
+}
+
+function buildSnapshotSql(tables: Array<{ fields: string[], query: string }>) {
+  return `SELECT ${tables.map(({ fields, query }, index) =>
+    `(SELECT json_group_array(json_object(${fields.map(field => `'${field}', ${field}`).join(', ')})) FROM (${query})) AS table${index}`,
+  ).join(', ')}`
+}
+
 // 一个 SELECT 读取全部 D1 表，避免跨语句拼接不同时间的业务状态。
-export const factSourceSnapshotSql = `SELECT ${factSourceSnapshotTables.map(({ fields, query }, index) =>
-  `(SELECT json_group_array(json_object(${fields.map(field => `'${field}', ${field}`).join(', ')})) FROM (${query})) AS table${index}`,
-).join(', ')}`
+export const factSourceSnapshotSql = buildSnapshotSql(factSourceSnapshotTables)
+
+// Read-only fallback snapshot for remote D1 instances with migration 0006 applied but before migration 0007 creates home_opening_plate_pool.
+export const factSourceSnapshotSqlWithLegacyOpeningPlate = buildSnapshotSql([
+  ...factSourceSnapshotTables.slice(0, -1),
+  legacyOpeningPlateSnapshotTable,
+])
 
 // Read-only fallback snapshot for remote D1 instances before migration 0006 creates home_opening_plate.
-export const factSourceSnapshotSqlWithoutOpeningPlate = `SELECT ${factSourceSnapshotTables.slice(0, -1).map(({ fields, query }, index) =>
-  `(SELECT json_group_array(json_object(${fields.map(field => `'${field}', ${field}`).join(', ')})) FROM (${query})) AS table${index}`,
-).join(', ')}`
+export const factSourceSnapshotSqlWithoutOpeningPlate = buildSnapshotSql(factSourceSnapshotTables.slice(0, -1))
+
+function isMissingHomeOpeningPlatePoolTableError(error: unknown) {
+  const message = error instanceof Error
+    ? error.message
+    : String(error)
+  return /no such table:\s*home_opening_plate_pool\b/i.test(message)
+}
 
 function isMissingHomeOpeningPlateTableError(error: unknown) {
   const message = error instanceof Error
     ? error.message
     : String(error)
-  return /no such table:\s*home_opening_plate/i.test(message)
+  return /no such table:\s*home_opening_plate\b/i.test(message)
 }
 
 function loadRemoteFactSource({
@@ -836,11 +867,25 @@ function loadRemoteFactSource({
     snapshotRows = executeRemoteStatements([factSourceSnapshotSql], { databaseBinding, usePreview })
   }
   catch (error) {
-    if (!isMissingHomeOpeningPlateTableError(error)) {
+    if (isMissingHomeOpeningPlatePoolTableError(error)) {
+      try {
+        snapshotRows = executeRemoteStatements([factSourceSnapshotSqlWithLegacyOpeningPlate], { databaseBinding, usePreview })
+      }
+      catch (legacyError) {
+        if (!isMissingHomeOpeningPlateTableError(legacyError)) {
+          throw legacyError
+        }
+        hasOpeningPlateTable = false
+        snapshotRows = executeRemoteStatements([factSourceSnapshotSqlWithoutOpeningPlate], { databaseBinding, usePreview })
+      }
+    }
+    else if (isMissingHomeOpeningPlateTableError(error)) {
+      hasOpeningPlateTable = false
+      snapshotRows = executeRemoteStatements([factSourceSnapshotSqlWithoutOpeningPlate], { databaseBinding, usePreview })
+    }
+    else {
       throw error
     }
-    hasOpeningPlateTable = false
-    snapshotRows = executeRemoteStatements([factSourceSnapshotSqlWithoutOpeningPlate], { databaseBinding, usePreview })
   }
 
   const snapshot = snapshotRows[0]?.[0] as Record<string, string> | undefined
@@ -867,6 +912,7 @@ function loadRemoteFactSource({
     rawCharacterRows as CharacterRow[],
     rawCommissionRows as CommissionRow[],
   )
+  const openingPlatePublicIds = buildOpeningPlatePublicIds(rawOpeningPlateRows as OpeningPlateRow[])
 
   return {
     characters,
@@ -874,7 +920,8 @@ function loadRemoteFactSource({
     characterAliases: buildCharacterAliases(rawCharacterAliasRows as CharacterAliasRow[]),
     keywordAliases: buildKeywordAliases(rawKeywordAliasRows as KeywordAliasRow[]),
     featuredSearchKeywords: buildFeaturedSearchKeywords(rawFeaturedKeywordRows as FeaturedKeywordRow[]),
-    openingPlatePublicId: buildOpeningPlatePublicId(rawOpeningPlateRows as OpeningPlateRow[]),
+    openingPlatePublicId: openingPlatePublicIds[0] ?? null,
+    openingPlatePublicIds,
     sourceImages: (rawSourceImageRows as SourceImageRow[]).map(row => ({
       byteSize: Number(row.byteSize),
       commissionId: Number(row.commissionId),
@@ -942,6 +989,7 @@ export async function main(argv: string[] = process.argv.slice(2)) {
     keywordAliases: factSource.keywordAliases,
     featuredSearchKeywords: factSource.featuredSearchKeywords,
     openingPlatePublicId: factSource.openingPlatePublicId,
+    openingPlatePublicIds: factSource.openingPlatePublicIds,
   } satisfies SnapshotContentInput
   const snapshot = createSnapshot(content, { meta, files: imageExport.files, missing: imageExport.missing })
   writeJsonFile(path.join(factSourceDir, 'content.json'), snapshot.content)
@@ -956,7 +1004,9 @@ export async function main(argv: string[] = process.argv.slice(2)) {
       `characterAliases=${factSource.characterAliases.length}`,
       `keywordAliases=${factSource.keywordAliases.length}`,
       `featuredKeywords=${factSource.featuredSearchKeywords.length}`,
-      `openingPlate=${factSource.openingPlatePublicId ?? 'auto'}`,
+      `openingPlate=${factSource.openingPlatePublicIds.length > 0
+        ? factSource.openingPlatePublicIds.join(',')
+        : 'auto'}`,
       `materializedImages=${imageExport.files.length}`,
       `downloadedImages=${imageExport.downloadedCount}`,
       `reusedImages=${imageExport.reusedCount}`,

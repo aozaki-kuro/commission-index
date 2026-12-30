@@ -11,6 +11,7 @@ import {
   COMMISSION_LIST_RETRY_EVENT,
   COMMISSION_LIST_ROOT_ID,
 } from '@features/home/listing/listingConstants'
+import { persistOpeningPlateSlotForNavigation } from '@features/home/listing/openingPlateSlot'
 import {
   animateCommissionPanelEnter,
   runAfterlightViewTransition,
@@ -229,6 +230,7 @@ export function handleViewModeLinkClick({
       plan: scrollPlan,
       win,
     })
+    persistOpeningPlateSlotForNavigation(doc, win)
     return 'native'
   }
 

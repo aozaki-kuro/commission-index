@@ -47,6 +47,7 @@ export interface AdminCommissionSearchRow {
 
 export interface HomeOpeningPlateAdminData {
   commissionId: number | null
+  commissionIds?: number[]
   updatedAt: string | null
 }
 

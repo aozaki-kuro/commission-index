@@ -1,6 +1,7 @@
 import type { WebLocale } from '@config/locales'
 import { normalizeWebLocale } from '@config/locales'
 import { COMMISSION_LIST_ROOT_ID } from '@features/home/listing/listingConstants'
+import { persistOpeningPlateSlotForNavigation } from '@features/home/listing/openingPlateSlot'
 import { runAfterlightViewTransition } from '@features/home/motion/afterlightMotion'
 import { homeUiStore } from '@features/home/store/homeUiStoreCore'
 import { buildHomeLocaleSwitchUrl, parseHomeLocation } from '@lib/navigation/homeLocation'
@@ -108,6 +109,7 @@ export async function switchHomeLocale(
   // to the localized static route instead of creating chrome-only locale drift.
   if (!canUseInPlaceLocaleSwitch(doc)) {
     if (historyMode === 'push') {
+      persistOpeningPlateSlotForNavigation(doc, win)
       win.location.assign(buildLocaleUrl(nextLocale, win.location.href))
     }
     return false
@@ -121,6 +123,7 @@ export async function switchHomeLocale(
 
     if (!canUseInPlaceLocaleSwitch(doc)) {
       if (historyMode === 'push') {
+        persistOpeningPlateSlotForNavigation(doc, win)
         win.location.assign(buildLocaleUrl(nextLocale, win.location.href))
       }
       return false
@@ -170,6 +173,7 @@ export async function switchHomeLocale(
   catch {
     if (isCurrentRequest() && historyMode === 'push') {
       // Graceful fallback when an immutable chunk cannot be fetched (e.g. stale tab after a deploy).
+      persistOpeningPlateSlotForNavigation(doc, win)
       win.location.assign(buildLocaleUrl(nextLocale, win.location.href))
     }
     return false

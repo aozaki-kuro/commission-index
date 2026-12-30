@@ -18,6 +18,7 @@ import {
   COMMISSION_LIST_RETRY_EVENT,
   COMMISSION_LIST_ROOT_ID,
 } from '@features/home/listing/listingConstants'
+import { persistOpeningPlateSlotForNavigation } from '@features/home/listing/openingPlateSlot'
 import {
   createArchivedDirectoryFlipController,
   createIndexArchivedFlipController,
@@ -904,6 +905,7 @@ export function mountAfterlightChrome({
         return
       }
       if (!canUseInPlaceLocaleSwitch(doc)) {
+        persistOpeningPlateSlotForNavigation(doc, win)
         return
       }
       event.preventDefault()

@@ -1,12 +1,104 @@
-import type { AdminCommissionSearchRow, CharacterRow, FrostPalette } from '@commission-index/domain'
+import type {
+  AdminCommissionSearchRow,
+  CharacterRow,
+  FrostPalette,
+  HomeOpeningPlateAdminData,
+} from '@commission-index/domain'
 import type { CSSProperties } from 'react'
-import { sampleFrostPaletteFromRgb2x2, sortCommissionsByDate } from '@commission-index/domain'
+import {
+  MAX_OPENING_PLATE_POOL_SIZE,
+  sampleFrostPaletteFromRgb2x2,
+  sortCommissionsByDate,
+} from '@commission-index/domain'
+
+export { MAX_OPENING_PLATE_POOL_SIZE }
+
+export type OpeningPlateMode = 'auto' | 'single' | 'pool'
+
+export type HomeOpeningPlateLike = {
+  commissionId?: number | null
+  commissionIds?: readonly number[] | null
+  updatedAt?: string | null
+} | null | undefined
+
+export interface HomeOpeningPlatePoolAdminData extends HomeOpeningPlateAdminData {
+  commissionIds: number[]
+}
 
 export interface OpeningPlateState {
-  mode: 'curated' | 'auto'
+  mode: OpeningPlateMode
+  isRotating: boolean
+  curatedCommissions: AdminCommissionSearchRow[]
   curatedCommission: AdminCommissionSearchRow | null
   autoCommission: AdminCommissionSearchRow | null
+  effectiveCommissions: AdminCommissionSearchRow[]
   effectiveCommission: AdminCommissionSearchRow | null
+  ineligibleIds: number[]
+}
+
+export function normalizeOpeningPlateCommissionIds(
+  commissionIds: readonly number[] | null | undefined,
+  fallbackCommissionId: number | null | undefined = null,
+): number[] {
+  const raw = Array.isArray(commissionIds)
+    ? commissionIds
+    : fallbackCommissionId !== null && fallbackCommissionId !== undefined
+      ? [fallbackCommissionId]
+      : []
+
+  const seen = new Set<number>()
+  const normalized: number[] = []
+  for (const id of raw) {
+    if (
+      typeof id === 'number'
+      && Number.isSafeInteger(id)
+      && id > 0
+      && !seen.has(id)
+    ) {
+      seen.add(id)
+      normalized.push(id)
+      if (normalized.length >= MAX_OPENING_PLATE_POOL_SIZE) {
+        break
+      }
+    }
+  }
+  return normalized
+}
+
+export function extractOpeningPlateCommissionIds(data: HomeOpeningPlateLike): number[] {
+  if (!data) {
+    return []
+  }
+  return normalizeOpeningPlateCommissionIds(data.commissionIds, data.commissionId)
+}
+
+export function buildHomeOpeningPlateAdminData(
+  commissionIds: readonly number[],
+  updatedAt: string | null,
+): HomeOpeningPlatePoolAdminData {
+  const normalized = normalizeOpeningPlateCommissionIds(commissionIds)
+  return {
+    commissionId: normalized[0] ?? null,
+    commissionIds: normalized,
+    updatedAt: normalized.length === 0
+      ? null
+      : updatedAt,
+  }
+}
+
+export function areCommissionIdListsEqual(
+  left: readonly number[],
+  right: readonly number[],
+): boolean {
+  if (left.length !== right.length) {
+    return false
+  }
+  for (let i = 0; i < left.length; i += 1) {
+    if (left[i] !== right[i]) {
+      return false
+    }
+  }
+  return true
 }
 
 export function hasCommissionSourceImage(commission: { sourceImageHash?: string | null }): boolean {
@@ -81,28 +173,49 @@ export function resolveAutoOpeningPlate(
 
 export function resolveOpeningPlateState(
   rows: readonly AdminCommissionSearchRow[],
-  curatedCommissionId: number | null,
+  curatedCommissionIds: readonly number[] | number | null,
   characters: readonly CharacterRow[] = [],
 ): OpeningPlateState {
   const autoCommission = resolveAutoOpeningPlate(rows, characters)
-  const curatedCommission = curatedCommissionId !== null
-    ? rows.find(row => row.id === curatedCommissionId && isEligibleOpeningPlate(row)) ?? null
-    : null
+  const requestedIds = typeof curatedCommissionIds === 'number' || curatedCommissionIds === null
+    ? normalizeOpeningPlateCommissionIds(undefined, curatedCommissionIds)
+    : normalizeOpeningPlateCommissionIds(curatedCommissionIds)
 
-  if (curatedCommission) {
-    return {
-      mode: 'curated',
-      curatedCommission,
-      autoCommission,
-      effectiveCommission: curatedCommission,
+  const rowById = new Map(rows.map(row => [row.id, row] as const))
+  const curatedCommissions: AdminCommissionSearchRow[] = []
+  const ineligibleIds: number[] = []
+
+  for (const id of requestedIds) {
+    const row = rowById.get(id)
+    if (row && isEligibleOpeningPlate(row)) {
+      curatedCommissions.push(row)
+    }
+    else {
+      ineligibleIds.push(id)
     }
   }
 
+  const mode: OpeningPlateMode = curatedCommissions.length >= 2
+    ? 'pool'
+    : curatedCommissions.length === 1
+      ? 'single'
+      : 'auto'
+
+  const effectiveCommissions = curatedCommissions.length > 0
+    ? curatedCommissions
+    : autoCommission
+      ? [autoCommission]
+      : []
+
   return {
-    mode: 'auto',
-    curatedCommission: null,
+    mode,
+    isRotating: mode === 'pool',
+    curatedCommissions,
+    curatedCommission: curatedCommissions[0] ?? null,
     autoCommission,
-    effectiveCommission: autoCommission,
+    effectiveCommissions,
+    effectiveCommission: effectiveCommissions[0] ?? null,
+    ineligibleIds,
   }
 }
 

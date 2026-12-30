@@ -18,6 +18,7 @@ import {
   buildKeywordBrowseGroups,
   buildTagBrowseTerms,
 } from '@lib/home/keywordBrowseGroups'
+import { normalizeOpeningPlatePublicIds } from '@lib/home/listingDisplayModel'
 import { buildHomeUpdateSummary } from '@lib/home/updateSummary'
 import { listMissingSourceImages } from '@lib/images/sourceImageRegistry'
 
@@ -41,10 +42,12 @@ function loadSitePayload(): SitePayload {
   const commissionMap = getCommissionDataMap()
   const characterStatus = buildCharacterStatus(records)
   const { groups: timelineGroups, navItems: monthNavItems } = buildCommissionTimeline(commissionMap)
-  const rawOpeningPlatePublicId = getGeneratedFactSourceContent().openingPlatePublicId
-  const openingPlatePublicId = typeof rawOpeningPlatePublicId === 'string' && rawOpeningPlatePublicId.trim()
-    ? rawOpeningPlatePublicId.trim()
-    : null
+  const factSource = getGeneratedFactSourceContent()
+  const openingPlatePublicIds = normalizeOpeningPlatePublicIds(
+    factSource.openingPlatePublicIds,
+    factSource.openingPlatePublicId,
+  )
+  const openingPlatePublicId = openingPlatePublicIds[0] ?? null
 
   return {
     commissionData,
@@ -54,6 +57,7 @@ function loadSitePayload(): SitePayload {
     timelineGroups,
     monthNavItems,
     activeCharacterNames: characterStatus.active.map(item => item.DisplayName),
+    openingPlatePublicIds,
     openingPlatePublicId,
   }
 }

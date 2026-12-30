@@ -250,6 +250,15 @@ const resolvedArchivedCount = archivedCharacters.length > 0
           // Storage blocked or quota exceeded.
         }
       }
+      const leadSlot = document.documentElement.dataset.leadSlot
+      if (leadSlot !== undefined) {
+        try {
+          window.sessionStorage.setItem('home:opening-plate-preserve-slot', leadSlot)
+        }
+        catch {
+          // Ignore blocked sessionStorage.
+        }
+      }
       if (appendedQ) {
         event.preventDefault()
         window.location.assign(targetUrl.toString())

@@ -16,8 +16,12 @@ export {
   COMMISSION_LIST_ROOT_SELECTOR,
   HOME_PENDING_INTEREST_MEMORY_KEY,
   type ListHydrationStatus,
+  OPENING_PLATE_LAST_SLOT_STORAGE_KEY,
+  OPENING_PLATE_PRESERVE_SLOT_STORAGE_KEY,
   OPENING_PLATE_ROOT_ID,
   OPENING_PLATE_ROOT_SELECTOR,
+  OPENING_PLATE_SLOT_ATTR,
+  OPENING_PLATE_SLOT_CLASS,
 } from './listingConstants'
 
 export type CommissionPresentation = DerivedCommissionPresentation
@@ -39,6 +43,7 @@ export {
   type ListingSectionProjection,
   type ListingViewImagePriority,
   type ListingViewMode,
+  MAX_OPENING_PLATE_POOL_SIZE,
   type OptimizedImageDescriptor,
   type ResolvedListingAnchor,
   resolveListingAnchor,

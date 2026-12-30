@@ -121,6 +121,9 @@ export function mountAgeGateController(
       return
     const openingPlate = doc.getElementById(OPENING_PLATE_ROOT_ID)
     if (openingPlate) {
+      // On first-time confirmation the HTML body is already parsed, so promoting the active
+      // slot's in-DOM `<img>` synchronously with `fetchpriority="high"` & `loading="eager"`
+      // starts the LCP fetch immediately without injecting a redundant post-parse `<link rel="preload">`.
       promoteLockedCommissionDom(openingPlate)
     }
     if (listRoot) {

@@ -56,6 +56,7 @@ export {
 export {
   GENERATED_FACT_SOURCE_SCHEMA_VERSION,
   GENERATED_FACT_SOURCE_SOURCE,
+  MAX_OPENING_PLATE_POOL_SIZE,
 } from './factSource'
 export type {
   GeneratedFactSourceContent,

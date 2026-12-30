@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
 import { ARCHIVED_CHARACTERS_SHOW_REQUEST_EVENT } from '@features/home/commission/archivedCharactersState'
-import { COMMISSION_LIST_COMMITTED_EVENT } from '@features/home/listing/listingConstants'
+import {
+  COMMISSION_LIST_COMMITTED_EVENT,
+  OPENING_PLATE_PRESERVE_SLOT_STORAGE_KEY,
+} from '@features/home/listing/listingConstants'
 import {
   getHomeUiState,
   homeUiStore,
@@ -169,6 +172,8 @@ describe('afterlightChromeClient', () => {
     homeUiStore.reset()
     resetHomeNavigationTransaction()
     localStorage.clear()
+    sessionStorage.clear()
+    delete document.documentElement.dataset.leadSlot
     delete document.documentElement.dataset.theme
     delete document.documentElement.dataset.homeCvBypass
     delete document.documentElement.dataset.afterlightChromeReady
@@ -192,6 +197,8 @@ describe('afterlightChromeClient', () => {
     homeUiStore.reset()
     resetHomeNavigationTransaction()
     localStorage.clear()
+    sessionStorage.clear()
+    delete document.documentElement.dataset.leadSlot
     document.head.innerHTML = ''
     document.body.innerHTML = ''
     vi.restoreAllMocks()
@@ -528,6 +535,40 @@ describe('afterlightChromeClient', () => {
     expect(getHomeUiState().hasActiveSearch).toBe(false)
 
     window.removeEventListener(ARCHIVED_CHARACTERS_SHOW_REQUEST_EVENT, showSpy)
+    cleanup()
+  })
+
+  it('preserves active opening-plate slot in sessionStorage when a locale link degrades to native MPA navigation', () => {
+    const listRoot = document.getElementById('--------Commissions--------')!
+    listRoot.dataset.catalogVersion = 'v1-test'
+    document.documentElement.dataset.leadSlot = '2'
+
+    const cleanup = mountAfterlightChrome()
+    const jaLink = document.querySelector<HTMLAnchorElement>('.desktop-corner-lang a[data-locale="ja"]')!
+
+    // Catalog list is still unhydrated (`listHydrationStatus === 'idle'`), so in-place locale
+    // switch is unavailable -> allow native navigation and persist `data-lead-slot` for handoff.
+    const degradedClick = new MouseEvent('click', {
+      bubbles: true,
+      cancelable: true,
+      button: 0,
+    })
+    jaLink.dispatchEvent(degradedClick)
+    expect(degradedClick.defaultPrevented).toBe(false)
+    expect(sessionStorage.getItem(OPENING_PLATE_PRESERVE_SLOT_STORAGE_KEY)).toBe('2')
+
+    // Once list hydration is ready, clicking a locale link switches in-place without writing preserve-slot.
+    sessionStorage.removeItem(OPENING_PLATE_PRESERVE_SLOT_STORAGE_KEY)
+    setListHydrationStatus('ready')
+    const inPlaceClick = new MouseEvent('click', {
+      bubbles: true,
+      cancelable: true,
+      button: 0,
+    })
+    jaLink.dispatchEvent(inPlaceClick)
+    expect(inPlaceClick.defaultPrevented).toBe(true)
+    expect(sessionStorage.getItem(OPENING_PLATE_PRESERVE_SLOT_STORAGE_KEY)).toBeNull()
+
     cleanup()
   })
 })

@@ -87,6 +87,81 @@ describe('commissionImageKey', () => {
     expect(link.getAttribute('tabindex')).toBe('-1')
   })
 
+  it('promotes only the active multi-slot #opening-plate candidate and demotes back to SSR defaults', () => {
+    const opening = document.createElement('div')
+    opening.id = 'opening-plate'
+    opening.dataset.openingLeadPublicId = 'pub-0'
+    opening.innerHTML = [0, 1, 2].map((slot) => {
+      const loading = slot === 0
+        ? 'eager'
+        : 'lazy'
+      const fetchPriority = slot === 0
+        ? 'high'
+        : 'low'
+      return `
+      <div class="opening-plate-slot" data-lead-slot="${slot}">
+        <figure data-opening-lead-plate="true" data-opening-lead-public-id="pub-${slot}">
+          <div data-commission-image="true">
+            <img
+              data-img-k="${encodeDeferredImageSrc(`/_astro/slot-${slot}.webp`)}"
+              data-img-s="${encodeDeferredImageSrcSet(`/_astro/slot-${slot}_768.webp 768w, /_astro/slot-${slot}.webp 1280w`)}"
+              data-img-a="Slot ${slot} alt"
+              alt="Age-restricted preview"
+              loading="${loading}"
+              fetchpriority="${fetchPriority}"
+            />
+          </div>
+          <a data-locked-href="https://example.com/slot-${slot}" aria-disabled="true" tabindex="-1">Link</a>
+        </figure>
+      </div>
+    `
+    }).join('')
+    document.body.appendChild(opening)
+    document.documentElement.dataset.leadSlot = '1'
+
+    try {
+      promoteLockedCommissionDom(opening)
+
+      expect(opening.dataset.openingLeadPublicId).toBe('pub-1')
+      const imgs = Array.from(opening.querySelectorAll('img'))
+      const links = Array.from(opening.querySelectorAll('a'))
+
+      // Inactive slot 0 & 2 never receive src/srcset or unlocked links
+      for (const inactive of [0, 2]) {
+        expect(imgs[inactive]!.getAttribute('src')).toBeNull()
+        expect(imgs[inactive]!.getAttribute('srcset')).toBeNull()
+        expect(imgs[inactive]!.getAttribute('fetchpriority')).toBe('low')
+        expect(imgs[inactive]!.getAttribute('loading')).toBe('lazy')
+        expect(links[inactive]!.getAttribute('href')).toBeNull()
+      }
+
+      // Active slot 1 is promoted with high priority & eager loading
+      expect(imgs[1]!.getAttribute('src')).toBe('/_astro/slot-1.webp')
+      expect(imgs[1]!.getAttribute('srcset')).toBe('/_astro/slot-1_768.webp 768w, /_astro/slot-1.webp 1280w')
+      expect(imgs[1]!.getAttribute('alt')).toBe('Slot 1 alt')
+      expect(imgs[1]!.getAttribute('fetchpriority')).toBe('high')
+      expect(imgs[1]!.getAttribute('loading')).toBe('eager')
+      expect(links[1]!.getAttribute('href')).toBe('https://example.com/slot-1')
+
+      // Demotion clears promoted attributes and restores SSR slot-0 priority defaults
+      demoteLockedCommissionDom(opening, 'Age-restricted preview')
+      for (const img of imgs) {
+        expect(img.getAttribute('src')).toBeNull()
+        expect(img.getAttribute('srcset')).toBeNull()
+        expect(img.getAttribute('alt')).toBe('Age-restricted preview')
+      }
+      expect(imgs[0]!.getAttribute('fetchpriority')).toBe('high')
+      expect(imgs[0]!.getAttribute('loading')).toBe('eager')
+      expect(imgs[1]!.getAttribute('fetchpriority')).toBe('low')
+      expect(imgs[1]!.getAttribute('loading')).toBe('lazy')
+      expect(links[1]!.getAttribute('href')).toBeNull()
+    }
+    finally {
+      delete document.documentElement.dataset.leadSlot
+      opening.remove()
+    }
+  })
+
   it('detects very dark frost palettes that need light badge ink under the light-mode scrim', () => {
     expect(isDarkFrostPalette(['#000', '#111', '#111', '#000'])).toBe(true)
     expect(isDarkFrostPalette(['#bbb', '#ccc', '#ddd', '#eee'])).toBe(false)

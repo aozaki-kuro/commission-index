@@ -23,6 +23,7 @@ import {
   toStoreViewMode,
 } from './listingContracts'
 import { OpeningLeadPlate } from './OpeningLeadPlate'
+import { clampOpeningPlateSlot } from './openingPlateSlot'
 
 export {
   COMMISSION_LIST_COMMITTED_EVENT,
@@ -40,6 +41,7 @@ export interface PreHydrationDomSnapshot {
   readonly pendingArchivedExpand: boolean
   readonly pendingArchivedCollapse: boolean
   readonly initialAgeConfirmed: boolean
+  readonly initialLeadSlot: number
   readonly initialLoadedPublicIds: ReadonlySet<string>
   readonly initialOpeningLoadedPublicIds: ReadonlySet<string>
   readonly initialDomRecordedInterestKeys: ReadonlySet<string>
@@ -154,16 +156,29 @@ function doesCatalogMatchSsrDom(
     ? openingPlateContainer.querySelectorAll<HTMLElement>('[data-opening-lead-plate="true"]')
     : null
   if (openingPlates && openingPlates.length > 0) {
-    if (openingPlates.length !== 1)
+    const expectedCandidateIds = catalog.projection.openingPlateCandidates.length > 0
+      ? catalog.projection.openingPlateCandidates
+      : (catalog.projection.imagePriority[initialViewMode].priorityPublicId
+          ? [catalog.projection.imagePriority[initialViewMode].priorityPublicId!]
+          : [])
+    if (openingPlates.length !== expectedCandidateIds.length)
       return false
-    const expectedLeadId = catalog.projection.imagePriority[initialViewMode].priorityPublicId
-    const expectedLead = expectedLeadId
-      ? commissionsById.get(expectedLeadId)
-      : null
-    const openingPlate = openingPlates[0]!
-    const openingPublicId = openingPlate.dataset.openingLeadPublicId?.trim() || null
-    if (!expectedLead || openingPublicId !== expectedLead.publicId || openingPlate.hasAttribute('id')) {
-      return false
+    for (let i = 0; i < expectedCandidateIds.length; i += 1) {
+      const expectedLead = commissionsById.get(expectedCandidateIds[i]!)
+      const openingPlate = openingPlates[i]!
+      const openingPublicId = openingPlate.dataset.openingLeadPublicId?.trim() || null
+      if (!expectedLead || openingPublicId !== expectedLead.publicId || openingPlate.hasAttribute('id')) {
+        return false
+      }
+    }
+    if (expectedCandidateIds.length >= 2) {
+      const openingSlots = openingPlateContainer!.querySelectorAll<HTMLElement>('.opening-plate-slot[data-lead-slot]')
+      if (openingSlots.length !== expectedCandidateIds.length)
+        return false
+      for (let i = 0; i < openingSlots.length; i += 1) {
+        if (openingSlots[i]!.dataset.leadSlot !== String(i))
+          return false
+      }
     }
   }
 
@@ -336,6 +351,12 @@ export function snapshotPreHydrationDomState(
   }
 
   const initialAgeConfirmed = doc.documentElement.dataset.ageConfirmed === 'true'
+  const openingSlotCount = openingPlateContainer
+    ? openingPlateContainer.querySelectorAll('.opening-plate-slot[data-lead-slot]').length
+    : 0
+  const initialLeadSlot = openingSlotCount >= 2
+    ? clampOpeningPlateSlot(doc.documentElement.dataset.leadSlot, openingSlotCount)
+    : 0
 
   const roots: HTMLElement[] = [container]
   if (openingPlateContainer && openingPlateContainer !== container) {
@@ -398,6 +419,7 @@ export function snapshotPreHydrationDomState(
     pendingArchivedExpand,
     pendingArchivedCollapse,
     initialAgeConfirmed,
+    initialLeadSlot,
     initialLoadedPublicIds,
     initialOpeningLoadedPublicIds,
     initialDomRecordedInterestKeys,
@@ -759,6 +781,7 @@ export async function mountCommissionListHydration(
               initialLocale: snapshot.initialLocale,
               initialViewMode: snapshot.initialViewMode,
               initialAgeConfirmed: snapshot.initialAgeConfirmed,
+              initialLeadSlot: snapshot.initialLeadSlot,
               initialLocaleMessages,
               sharedLoadedPublicIds: openingLoadedPublicIds,
               sharedInterestStore,
