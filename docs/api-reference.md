@@ -41,6 +41,7 @@ directly. All JSON responses send `Cache-Control: no-store`, except `200 OK` on
 | `400`  | Validation failure, **and** any failure inside a mutation (including D1 errors and missing rows)                                                                                                          |
 | `403`  | Non-GET request whose `Origin` header is not the worker's own origin (see below)                                                                                                                          |
 | `404`  | Unmatched route; unresolved source image                                                                                                                                                                  |
+| `409`  | Optimistic-concurrency conflict on `PUT /api/admin/home-opening-plate` when `expectedCommissionIds` does not match the current pool                                                                       |
 | `413`  | JSON request body exceeds 1 MiB (`Request JSON body must be 1 MiB or smaller.`)                                                                                                                           |
 | `500`  | Failure while loading a `GET` payload (bootstrap, aliases, suggestion, character commissions, source image); uncaught worker fault                                                                        |
 | `502`  | `POST /rebuild` could not reach or was rejected by GitHub; `GET /interest` / `GET /link-clicks` could not get a valid Rybbit answer; `POST /aliases/suggest` failed reaching or parsing the alias LLM API |
@@ -169,7 +170,8 @@ All characters, a flat commission row list for admin search, and creator alias d
     hidden: boolean
   }> // ordered by character sortOrder, character id, commissionDate desc, id desc
   homeOpeningPlate: {
-    commissionId: number | null // curated commission ID, or null when Auto
+    commissionId: number | null // slot 0 curated commission ID, or null when Auto
+    commissionIds: number[] // ordered 0..5 curated visible commission IDs ([] = Auto, 1 = fixed single, 2..5 = rotation pool)
     updatedAt: string | null // ISO-8601 UTC timestamp of last save, or null when Auto
   }
 }
@@ -218,16 +220,17 @@ curl https://admin.crystallize.cc/api/admin/suggestion
 
 ### `GET /api/admin/home-opening-plate`
 
-Returns the current home page opening lead plate curation setting from the single-row `home_opening_plate` table (`0` rows = `Auto`). Requires `DB`.
+Returns the current home page opening lead plate curation pool from `home_opening_plate_pool` ordered by `sort_order ASC` (`0` rows = `Auto`, `1` row = fixed single plate, `2–5` rows = random rotation pool on the public site). Requires `DB`.
 
 ```typescript
 {
-  commissionId: number | null // curated visible commission ID with a source image, or null when Auto
+  commissionId: number | null // slot 0 curated visible commission ID with a source image, or null when Auto
+  commissionIds: number[] // ordered 0..5 unique visible commission IDs with source images
   updatedAt: string | null // ISO-8601 UTC timestamp of last save, or null when Auto
 }
 ```
 
-If the stored row no longer points to a visible commission with a `source_images` row, both this endpoint and `GET /api/admin/bootstrap` return `{ "commissionId": null, "updatedAt": null }`.
+Any stored pool rows that no longer point to a visible commission with a `source_images` row are excluded; when no eligible rows remain, both this endpoint and `GET /api/admin/bootstrap` return `{ "commissionId": null, "commissionIds": [], "updatedAt": null }`. On an unmigrated D1 lacking `home_opening_plate_pool`, reads lazily create the table and seed slot 0 from legacy `home_opening_plate` (`singleton_id = 1`).
 
 ```bash
 curl https://admin.crystallize.cc/api/admin/home-opening-plate
@@ -382,8 +385,10 @@ curl -X PUT https://admin.crystallize.cc/api/admin/characters/order \
 ### `DELETE /api/admin/characters/:id`
 
 Deletes the character **and all of its commissions and their `source_images` rows** in one atomic
-D1 batch. After the batch commits, the character's R2 image objects are deleted; a cleanup failure
-does not roll back D1 or change the response (the surviving objects become orphans — reclaim them with
+D1 batch, removing any deleted commissions from `home_opening_plate_pool` and mirroring the
+remaining first eligible pool item (or deleting when empty) in legacy `home_opening_plate`. After
+the batch commits, the character's R2 image objects are deleted; a cleanup failure does not roll
+back D1 or change the response (the surviving objects become orphans — reclaim them with
 `r2:list-orphans`, see [Source image storage](#source-image-storage)). Requires `DB` and `IMAGES`;
 without `IMAGES` it returns `503` and deletes nothing.
 
@@ -500,9 +505,10 @@ bytes.
 ```
 
 If the new values equal the stored ones, nothing is written and the response is still `200`. When
-`hidden` is set to `true`, any `home_opening_plate` row pointing to this commission is atomically
-deleted in the same D1 batch so hidden works immediately reset to `Auto` and never resurrect if
-later un-hidden.
+`hidden` is set to `true`, any `home_opening_plate_pool` row pointing to this commission is
+atomically removed in the same D1 batch and legacy `home_opening_plate` (`singleton_id = 1`) is
+mirrored to the remaining first eligible pool item (or deleted when empty), so hidden works never
+leak or resurrect if later un-hidden.
 
 **`200`:** `{ "status": "success", "message": "Commission dated 2024-03-15 updated." }`
 
@@ -529,8 +535,9 @@ curl -X PATCH https://admin.crystallize.cc/api/admin/commissions/12 \
 
 ### `DELETE /api/admin/commissions/:id`
 
-Deletes the commission row and its `source_images` row in one atomic D1 batch (`home_opening_plate`
-rows referencing it cascade-delete via foreign key). The R2 object is kept (orphan). Requires `DB`.
+Deletes the commission row and its `source_images` row in one atomic D1 batch, removing it from
+`home_opening_plate_pool` and mirroring the remaining first eligible pool item (or deleting) in
+legacy `home_opening_plate`. The R2 object is kept (orphan). Requires `DB`.
 
 **`200`:** `{ "status": "success", "message": "Commission deleted." }` — also returned when the
 ID does not exist (no-op).
@@ -706,16 +713,23 @@ curl -X POST https://admin.crystallize.cc/api/admin/suggestion \
 
 ### `PUT /api/admin/home-opening-plate`
 
-Sets or resets the curated home page opening lead plate in the single-row `home_opening_plate` table (`singleton_id = 1`). Requires `DB`.
+Sets or resets the curated home page opening lead plate pool (`0–5` ordered works) in `home_opening_plate_pool` while atomically mirroring slot 0 (or deleting when empty) in legacy `home_opening_plate` (`singleton_id = 1`). Requires `DB`.
 
 ```text
 {
-  commissionId: number | null // required key; positive safe integer to curate, or null to reset to Auto
+  commissionIds: number[]           // preferred: 0..5 unique positive safe integers ([] = Auto)
+  expectedCommissionIds?: number[]  // optional optimistic-concurrency guard: current ordered pool IDs (0..5 unique positive safe integers)
+}
+// or legacy single-plate payload:
+{
+  commissionId: number | null       // positive safe integer to curate, or null to reset to Auto
+  expectedCommissionIds?: number[]  // optional optimistic-concurrency guard
 }
 ```
 
-- When `commissionId` is `null`, deletes the `home_opening_plate` row (`Auto`).
-- When `commissionId` is a positive integer, atomically validates in D1 that the commission exists, is visible (`hidden = 0`), and has a `source_images` row (never probes R2 by filename), then upserts `singleton_id = 1`.
+- When `commissionIds` is `[]` (or legacy `commissionId` is `null`), atomically clears both `home_opening_plate_pool` and `home_opening_plate` (`Auto`).
+- When `commissionIds` has 1..5 unique positive integers, atomically validates in D1 inside the write batch that every commission exists, is visible (`hidden = 0`), and has a `source_images` row (ID-first with legacy `commission_file_name` fallback; never probes R2), then replaces `home_opening_plate_pool` in order and mirrors slot 0 into `home_opening_plate`.
+- When `expectedCommissionIds` is provided, the write batch atomically verifies that the current ordered eligible pool IDs in D1 match `expectedCommissionIds` before writing; on mismatch, nothing is written and the worker returns `409` with the latest `homeOpeningPlate`. Omitting `expectedCommissionIds` preserves unconditional overwrite semantics.
 
 **`200` (set):**
 
@@ -723,7 +737,14 @@ Sets or resets the curated home page opening lead plate in the single-row `home_
 {
   "status": "success",
   "message": "Home opening plate saved.",
-  "homeOpeningPlate": { "commissionId": 12, "updatedAt": "2026-10-09T10:00:00.000Z" }
+  "commissionId": 12,
+  "commissionIds": [12, 18],
+  "updatedAt": "2026-10-09T10:00:00.000Z",
+  "homeOpeningPlate": {
+    "commissionId": 12,
+    "commissionIds": [12, 18],
+    "updatedAt": "2026-10-09T10:00:00.000Z"
+  }
 }
 ```
 
@@ -733,20 +754,43 @@ Sets or resets the curated home page opening lead plate in the single-row `home_
 {
   "status": "success",
   "message": "Home opening plate reset to automatic.",
-  "homeOpeningPlate": { "commissionId": null, "updatedAt": null }
+  "commissionId": null,
+  "commissionIds": [],
+  "updatedAt": null,
+  "homeOpeningPlate": {
+    "commissionId": null,
+    "commissionIds": [],
+    "updatedAt": null
+  }
+}
+```
+
+**`409` (stale `expectedCommissionIds`):**
+
+```json
+{
+  "status": "error",
+  "message": "Opening plate pool was updated elsewhere. Loaded the latest pool.",
+  "error": "Opening plate pool was updated elsewhere. Loaded the latest pool.",
+  "homeOpeningPlate": {
+    "commissionId": 12,
+    "commissionIds": [12, 20],
+    "updatedAt": "2026-10-09T10:01:00.000Z"
+  }
 }
 ```
 
 **Errors:**
 
-- `400` — invalid/missing `commissionId` (`Commission identifier must be a positive integer or null.`); unknown commission (`Commission not found.`); hidden commission (`Hidden commissions cannot be set as the opening plate.`); commission without a `source_images` row (`Opening plate commission must have a source image.`)
+- `400` — invalid/missing payload (`Commission identifier must be a positive integer or null.`, `Opening plate commissionIds must be an array of up to 5 positive integers.`, `Opening plate expectedCommissionIds must be an array of up to 5 positive integers.`, `At most 5 commissions can be set in the opening plate pool.`, `Commission identifier must be a positive integer.`, `Opening plate commissionIds must not contain duplicates.`, `Opening plate expectedCommissionIds must not contain duplicates.`); unknown commission (`Commission not found.`); hidden commission (`Hidden commissions cannot be set as the opening plate.`); commission without a `source_images` row (`Opening plate commission must have a source image.`)
+- `409` — optimistic-concurrency mismatch (`Opening plate pool was updated elsewhere. Loaded the latest pool.`), returning the latest `homeOpeningPlate` without mutating D1
 - `413` — JSON body exceeds 1 MiB
 - `503` — missing `DB`
 
 ```bash
 curl -X PUT https://admin.crystallize.cc/api/admin/home-opening-plate \
   -H 'Content-Type: application/json' \
-  -d '{"commissionId": 12}'
+  -d '{"commissionIds": [12, 18]}'
 ```
 
 ---
@@ -755,7 +799,8 @@ curl -X PUT https://admin.crystallize.cc/api/admin/home-opening-plate \
 
 `exportWebFactSource.ts` reads all tables in one D1 `SELECT` and writes `content.json` (`GeneratedFactSourceContent`), including:
 
-- `openingPlatePublicId: string | null` — always emitted as a key (`null` when Auto). Resolved by joining `home_opening_plate` with `commissions` and `source_images` with `WHERE commissions.hidden = 0`. Never contains internal integer `id` or `updated_at` timestamps so `meta.revision` stays deterministic.
+- `openingPlatePublicIds: string[]` — ordered `0..5` unique visible `publicId`s resolved by joining `home_opening_plate_pool` (`ORDER BY sort_order ASC LIMIT 5`) with `commissions` (`hidden = 0`) and `source_images` (ID-first with legacy `commission_file_name` fallback). Falls back read-only to legacy `home_opening_plate` (`singleton_id = 1`) on unmigrated remote D1 instances lacking `home_opening_plate_pool`, and to `[]` if neither table exists.
+- `openingPlatePublicId: string | null` — always emitted as a key (`openingPlatePublicIds[0] ?? null` for backwards compatibility). Never contains internal integer `id` or `updated_at` timestamps so `meta.revision` stays deterministic.
 
 ---
 

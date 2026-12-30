@@ -74,8 +74,10 @@ interface CommissionManagerProps {
   isCharacterDataStale?: boolean
   isRefreshing?: boolean
   onRefresh?: () => void
-  openingPlateCommissionId?: number | null
+  openingPlateCommissionIds?: readonly number[]
 }
+
+const emptyOpeningPlateIds: readonly number[] = []
 
 function CharacterSectionSkeleton({ thumbnailCount }: { thumbnailCount: number }) {
   return (
@@ -101,7 +103,7 @@ export function CommissionManager({
   isCharacterDataStale = false,
   isRefreshing = false,
   onRefresh,
-  openingPlateCommissionId = null,
+  openingPlateCommissionIds = emptyOpeningPlateIds,
 }: CommissionManagerProps) {
   const isInitialLoading = bootstrapState === 'loading'
   const isInitialError = bootstrapState === 'unavailable'
@@ -964,7 +966,7 @@ export function CommissionManager({
             onDelete={handleDrawerDelete}
             onOpeningPlateChange={() => onRefresh?.()}
             onSaveSuccess={handleDrawerSaveSuccess}
-            openingPlateCommissionId={openingPlateCommissionId}
+            openingPlateCommissionIds={openingPlateCommissionIds}
           />
         )
       })()}

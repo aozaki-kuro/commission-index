@@ -3,6 +3,7 @@ import type { AliasSuggestionEnv } from './adminAliasSuggestions'
 import type { D1DatabaseLike } from './adminPersistence'
 import {
   ALIAS_SPLIT_PATTERN,
+  MAX_OPENING_PLATE_POOL_SIZE,
   normalizeCreatorName,
   normalizeKeywordAliasKey,
   normalizeKeywordBaseTerm,
@@ -11,6 +12,7 @@ import { MAX_SUGGEST_ITEMS, suggestAliases } from './adminAliasSuggestions'
 import { failure, failureFrom, handleAdminReadRequest, json, missingDbBinding, parsePositiveId, success } from './adminData'
 import { INTEREST_SINCE, loadInterestCounts, loadLinkClicks } from './adminInterest'
 import {
+  HomeOpeningPlateConflictError,
   createCharacter as persistCharacterCreate,
   deleteCharacter as persistCharacterDelete,
   updateCharacterOrder as persistCharacterOrderUpdate,
@@ -427,6 +429,45 @@ function parseFeaturedKeywords(body: Record<string, unknown>) {
   return keywords
 }
 
+function parseOpeningPlateCommissionIds(
+  rawValue: unknown,
+  fieldName: 'commissionIds' | 'expectedCommissionIds',
+): { ok: true, ids: number[] } | { ok: false, response: Response } {
+  if (!Array.isArray(rawValue)) {
+    return {
+      ok: false,
+      response: failure(`Opening plate ${fieldName} must be an array of up to ${MAX_OPENING_PLATE_POOL_SIZE} positive integers.`),
+    }
+  }
+  if (rawValue.length > MAX_OPENING_PLATE_POOL_SIZE) {
+    return {
+      ok: false,
+      response: failure(`At most ${MAX_OPENING_PLATE_POOL_SIZE} commissions can be set in the opening plate pool.`),
+    }
+  }
+
+  const seen = new Set<number>()
+  const ids: number[] = []
+  for (const rawId of rawValue) {
+    if (typeof rawId !== 'number' || !Number.isSafeInteger(rawId) || rawId <= 0) {
+      return {
+        ok: false,
+        response: failure('Commission identifier must be a positive integer.'),
+      }
+    }
+    if (seen.has(rawId)) {
+      return {
+        ok: false,
+        response: failure(`Opening plate ${fieldName} must not contain duplicates.`),
+      }
+    }
+    seen.add(rawId)
+    ids.push(rawId)
+  }
+
+  return { ok: true, ids }
+}
+
 async function handleCrudRequest(request: Request, env: Env, pathname: string) {
   const db = resolveD1Database(env.DB)
   const imagesBucket = resolveImageWriteBucket(env.IMAGES)
@@ -694,20 +735,37 @@ async function handleCrudRequest(request: Request, env: Env, pathname: string) {
     }
 
     const body = jsonResult.body
-    if (!Object.hasOwn(body, 'commissionId')) {
-      return failure('Commission identifier must be a positive integer or null.')
+    let commissionIds: number[]
+    if (Object.hasOwn(body, 'commissionIds')) {
+      const parsedIds = parseOpeningPlateCommissionIds(body.commissionIds, 'commissionIds')
+      if (!parsedIds.ok) {
+        return parsedIds.response
+      }
+      commissionIds = parsedIds.ids
     }
-
-    const rawCommissionId = body.commissionId
-    let commissionId: number | null
-    if (rawCommissionId === null) {
-      commissionId = null
-    }
-    else if (typeof rawCommissionId === 'number' && Number.isSafeInteger(rawCommissionId) && rawCommissionId > 0) {
-      commissionId = rawCommissionId
+    else if (Object.hasOwn(body, 'commissionId')) {
+      const rawCommissionId = body.commissionId
+      if (rawCommissionId === null) {
+        commissionIds = []
+      }
+      else if (typeof rawCommissionId === 'number' && Number.isSafeInteger(rawCommissionId) && rawCommissionId > 0) {
+        commissionIds = [rawCommissionId]
+      }
+      else {
+        return failure('Commission identifier must be a positive integer or null.')
+      }
     }
     else {
       return failure('Commission identifier must be a positive integer or null.')
+    }
+
+    let expectedCommissionIds: number[] | undefined
+    if (Object.hasOwn(body, 'expectedCommissionIds') && body.expectedCommissionIds !== undefined) {
+      const parsedExpected = parseOpeningPlateCommissionIds(body.expectedCommissionIds, 'expectedCommissionIds')
+      if (!parsedExpected.ok) {
+        return parsedExpected.response
+      }
+      expectedCommissionIds = parsedExpected.ids
     }
 
     if (!db) {
@@ -715,16 +773,29 @@ async function handleCrudRequest(request: Request, env: Env, pathname: string) {
     }
 
     try {
-      const homeOpeningPlate = await persistHomeOpeningPlate(db, commissionId)
+      const homeOpeningPlate = await persistHomeOpeningPlate(db, commissionIds, {
+        expectedCommissionIds,
+      })
       return json({
         status: 'success',
-        message: homeOpeningPlate.commissionId === null
+        message: homeOpeningPlate.commissionIds.length === 0
           ? 'Home opening plate reset to automatic.'
           : 'Home opening plate saved.',
+        commissionId: homeOpeningPlate.commissionId,
+        commissionIds: homeOpeningPlate.commissionIds,
+        updatedAt: homeOpeningPlate.updatedAt,
         homeOpeningPlate,
       })
     }
     catch (error) {
+      if (error instanceof HomeOpeningPlateConflictError) {
+        return json({
+          status: 'error',
+          message: error.message,
+          error: error.message,
+          homeOpeningPlate: error.homeOpeningPlate,
+        }, 409)
+      }
       return failureFrom(error, 'Failed to save home opening plate.')
     }
   }

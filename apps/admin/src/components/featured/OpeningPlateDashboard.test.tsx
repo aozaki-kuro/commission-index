@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { saveHomeOpeningPlate } from '../../lib/adminActions'
 import { readCachedAdminJson, writeCachedAdminJson } from '../../lib/adminApi'
 import { notifyDataUpdate } from '../../lib/dataUpdateSignal'
+import { buildHomeOpeningPlateAdminData } from '../../lib/openingPlate'
 import { markPendingRebuild } from '../../lib/pendingRebuildSignal'
 import { createDomHarness, setInputValue } from '../../test/domHarness'
 import { FloatingNoticeProvider } from '../FloatingNotice'
@@ -26,14 +27,14 @@ const characters: CharacterRow[] = [
     name: 'Aster',
     status: 'active',
     sortOrder: 1,
-    commissionCount: 3,
+    commissionCount: 6,
   },
   {
     id: 2,
     name: 'Briar',
     status: 'archived',
     sortOrder: 2,
-    commissionCount: 1,
+    commissionCount: 2,
   },
 ]
 
@@ -94,6 +95,62 @@ const rows: AdminCommissionSearchRow[] = [
     hidden: false,
     sourceImageHash: null,
   },
+  {
+    id: 5,
+    publicId: '00000000-0000-4000-8000-000000000005',
+    characterId: 2,
+    characterName: 'Briar',
+    commissionDate: '2026-08-20',
+    creatorName: 'Sora',
+    workGroupId: null,
+    partNumber: null,
+    fileName: 'asset-5',
+    links: '[]',
+    hidden: false,
+    sourceImageHash: 'hash-5',
+  },
+  {
+    id: 6,
+    publicId: '00000000-0000-4000-8000-000000000006',
+    characterId: 1,
+    characterName: 'Aster',
+    commissionDate: '2026-06-15',
+    creatorName: 'Mina',
+    workGroupId: null,
+    partNumber: null,
+    fileName: 'asset-6',
+    links: '[]',
+    hidden: false,
+    sourceImageHash: 'hash-6',
+  },
+  {
+    id: 7,
+    publicId: '00000000-0000-4000-8000-000000000007',
+    characterId: 1,
+    characterName: 'Aster',
+    commissionDate: '2026-05-10',
+    creatorName: 'Ren',
+    workGroupId: null,
+    partNumber: null,
+    fileName: 'asset-7',
+    links: '[]',
+    hidden: false,
+    sourceImageHash: 'hash-7',
+  },
+  {
+    id: 8,
+    publicId: '00000000-0000-4000-8000-000000000008',
+    characterId: 1,
+    characterName: 'Aster',
+    commissionDate: '2026-04-01',
+    creatorName: 'Yuki',
+    workGroupId: null,
+    partNumber: null,
+    fileName: 'asset-8',
+    links: '[]',
+    hidden: false,
+    sourceImageHash: 'hash-8',
+  },
 ]
 
 describe('opening plate dashboard', () => {
@@ -105,7 +162,7 @@ describe('opening plate dashboard', () => {
       characters,
       commissionSearchRows: rows,
       creatorAliases: [],
-      homeOpeningPlate: { commissionId: null, updatedAt: null },
+      homeOpeningPlate: buildHomeOpeningPlateAdminData([], null),
     })
   })
 
@@ -114,7 +171,7 @@ describe('opening plate dashboard', () => {
   })
 
   const renderDashboard = (
-    commissionId: number | null = null,
+    commissionIds: number[] = [],
     onSaved = vi.fn(),
     overrideRows: AdminCommissionSearchRow[] = rows,
   ) => dom.render(
@@ -123,12 +180,12 @@ describe('opening plate dashboard', () => {
         characters={characters}
         commissionSearchRows={overrideRows}
         creatorAliases={[]}
-        homeOpeningPlate={{
-          commissionId,
-          updatedAt: commissionId
+        homeOpeningPlate={buildHomeOpeningPlateAdminData(
+          commissionIds,
+          commissionIds.length > 0
             ? '2026-10-01T00:00:00.000Z'
             : null,
-        }}
+        )}
         isReady
         isLoading={false}
         onSaved={onSaved}
@@ -136,17 +193,22 @@ describe('opening plate dashboard', () => {
     </FloatingNoticeProvider>,
   )
 
+  const findButton = (label: string) => [
+    ...dom.container.querySelectorAll<HTMLButtonElement>('button'),
+  ].find(button => button.textContent === label)!
+
   it('excludes hidden and image-less rows, displays auto fallback, and toggles viewport and 18+ veil preview', async () => {
-    await renderDashboard(null)
+    await renderDashboard([])
 
     expect(dom.container.querySelector('[data-opening-plate-status]')?.textContent).toBe('Auto')
+    expect(dom.container.querySelector('[data-opening-plate-pool-count]')?.textContent).toBe('0 / 5')
     expect(dom.container.textContent).toContain('Auto fallback: 2026-09-29 · Nanashi · Aster')
 
-    // Picker only lists eligible works (1 and 2); hidden (3) and image-less (4) are excluded.
+    // Picker only lists eligible works (1, 5, 2, 6, 7, 8); hidden (3) and image-less (4) are excluded.
     const candidates = [
       ...dom.container.querySelectorAll<HTMLButtonElement>('[data-opening-plate-candidate]'),
     ]
-    expect(candidates.map(el => el.dataset.openingPlateCandidate)).toEqual(['1', '2'])
+    expect(candidates.map(el => el.dataset.openingPlateCandidate)).toEqual(['1', '5', '2', '6', '7', '8'])
     expect(dom.container.textContent).toContain('2 excluded')
 
     const preview = dom.container.querySelector<HTMLElement>('[data-opening-plate-preview]')!
@@ -162,16 +224,17 @@ describe('opening plate dashboard', () => {
 
     const veilToggle = [
       ...dom.container.querySelectorAll<HTMLButtonElement>('button'),
-    ].find(b => b.textContent?.includes('18+ Veil'))!
+    ].find(button => button.textContent?.includes('18+ Veil'))!
     await act(async () => veilToggle.click())
     expect(preview.dataset.previewVisibility).toBe('veil')
     expect(dom.container.querySelector('[data-opening-plate-veil]')?.getAttribute('data-veil-active')).toBe('true')
   })
 
-  it('filters candidates, saves curated selection, preserves dirty drafts across refresh, and resets to auto', async () => {
+  it('builds an ordered pool with preview slot tabs, reorder/remove controls, 5-item cap, save, and reset to auto', async () => {
     const onSaved = vi.fn()
-    await renderDashboard(null, onSaved)
+    await renderDashboard([], onSaved)
 
+    // Filter by search and add Kumo (id 2).
     const search = dom.container.querySelector<HTMLInputElement>('input[aria-label="Search eligible works"]')!
     await act(async () => {
       search.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
@@ -186,84 +249,175 @@ describe('opening plate dashboard', () => {
     })
 
     await act(async () => dom.container.querySelector<HTMLButtonElement>('[data-opening-plate-candidate="2"]')!.click())
+    expect(dom.container.querySelector('[data-opening-plate-pool-count]')?.textContent).toBe('1 / 5')
+    expect(dom.container.querySelector('[data-opening-plate-mode-summary]')?.textContent).toContain('Fixed single (1 / 5)')
     expect(dom.container.textContent).toContain('Unsaved changes')
 
-    // Background refresh with a different remote value must not clobber dirty selection.
-    await renderDashboard(1, onSaved)
-    expect(dom.container.querySelector('[data-opening-plate-candidate="2"]')?.getAttribute('aria-pressed')).toBe('true')
+    // Clear search and add 4 more works to reach the 5-item cap.
+    await setInputValue(search, '')
+    await vi.waitFor(() => {
+      expect(dom.container.querySelectorAll('[data-opening-plate-candidate]').length).toBe(6)
+    })
 
+    for (const id of [5, 1, 6, 7]) {
+      await act(async () => {
+        dom.container.querySelector<HTMLButtonElement>(`[data-opening-plate-candidate="${id}"]`)!.click()
+      })
+    }
+
+    expect(dom.container.querySelector('[data-opening-plate-pool-count]')?.textContent).toBe('5 / 5')
+    expect(dom.container.querySelector('[data-opening-plate-mode-summary]')?.textContent).toContain('Random rotation pool (5 / 5)')
+    // 6th unselected candidate (id 8) is disabled when pool is at 5.
+    expect(dom.container.querySelector<HTMLButtonElement>('[data-opening-plate-candidate="8"]')!.disabled).toBe(true)
+    expect(dom.container.querySelector('[data-opening-plate-candidate="2"]')?.getAttribute('data-opening-plate-slot')).toBe('1')
+    expect(dom.container.querySelector('[data-opening-plate-candidate="7"]')?.getAttribute('data-opening-plate-slot')).toBe('5')
+
+    // Preview stage exposes 1..5 slot buttons and switches previewed work.
+    const slotButtons = [
+      ...dom.container.querySelectorAll<HTMLButtonElement>('[data-opening-plate-preview-slot]'),
+    ]
+    expect(slotButtons.map(button => button.dataset.openingPlatePreviewSlot)).toEqual(['1', '2', '3', '4', '5'])
+    await act(async () => slotButtons[0]!.click())
+    expect(dom.container.querySelector('[data-opening-plate-preview]')?.textContent).toContain('Kumo')
+
+    // Remove 3 works via queue remove and candidate toggle, leaving [2, 5].
+    await act(async () => {
+      dom.container.querySelector<HTMLButtonElement>('[data-pool-remove-id="6"]')!.click()
+    })
+    await act(async () => {
+      dom.container.querySelector<HTMLButtonElement>('[data-pool-remove-id="7"]')!.click()
+    })
+    await act(async () => {
+      dom.container.querySelector<HTMLButtonElement>('[data-opening-plate-candidate="1"]')!.click()
+    })
+    expect(dom.container.querySelector<HTMLButtonElement>('[data-opening-plate-candidate="8"]')!.disabled).toBe(false)
+
+    // Reorder [2, 5] -> [5, 2] via Move Up on id 5.
+    await act(async () => {
+      dom.container.querySelector<HTMLButtonElement>('[data-pool-move-id="5"][data-pool-move-direction="up"]')!.click()
+    })
+    const queueIds = [
+      ...dom.container.querySelectorAll<HTMLElement>('[data-opening-plate-pool-item]'),
+    ].map(el => el.dataset.openingPlatePoolItem)
+    expect(queueIds).toEqual(['5', '2'])
+
+    // Background refresh with a different remote value must not clobber dirty pool draft.
+    await renderDashboard([1], onSaved)
+    const preservedQueueIds = [
+      ...dom.container.querySelectorAll<HTMLElement>('[data-opening-plate-pool-item]'),
+    ].map(el => el.dataset.openingPlatePoolItem)
+    expect(preservedQueueIds).toEqual(['5', '2'])
+
+    const savedPayload = buildHomeOpeningPlateAdminData([5, 2], '2026-10-02T00:00:00.000Z')
     vi.mocked(saveHomeOpeningPlate).mockResolvedValueOnce({
       status: 'success',
       message: 'Home opening plate saved.',
-      homeOpeningPlate: { commissionId: 2, updatedAt: '2026-10-02T00:00:00.000Z' },
+      homeOpeningPlate: savedPayload,
     })
-    const saveButton = [
-      ...dom.container.querySelectorAll<HTMLButtonElement>('button'),
-    ].find(b => b.textContent === 'Save')!
-    await act(async () => saveButton.click())
-    await vi.waitFor(() => expect(saveHomeOpeningPlate).toHaveBeenCalledWith(2))
+
+    await act(async () => findButton('Save').click())
+    await vi.waitFor(() => expect(saveHomeOpeningPlate).toHaveBeenCalledWith(
+      [5, 2],
+      {
+        expectedCommissionIds: [1],
+      },
+    ))
     expect(notifyDataUpdate).toHaveBeenCalled()
     expect(markPendingRebuild).toHaveBeenCalled()
-    expect(onSaved).toHaveBeenCalledWith({
-      commissionId: 2,
-      updatedAt: '2026-10-02T00:00:00.000Z',
-    })
-    // Even before parent bootstrap prop refreshes (or if refresh fails), status stays Curated and Reset stays enabled.
-    expect(dom.container.querySelector('[data-opening-plate-status]')?.textContent).toBe('Curated')
-    expect(dom.container.textContent).toContain('Saved curated plate')
-    const resetBeforeRefresh = [
-      ...dom.container.querySelectorAll<HTMLButtonElement>('button'),
-    ].find(b => b.textContent?.includes('Reset to auto'))!
-    expect(resetBeforeRefresh.disabled).toBe(false)
-    expect(readCachedAdminJson<AdminBootstrapData>('/api/admin/bootstrap')?.homeOpeningPlate).toEqual({
-      commissionId: 2,
-      updatedAt: '2026-10-02T00:00:00.000Z',
-    })
+    expect(onSaved).toHaveBeenCalledWith(savedPayload)
+    expect(dom.container.querySelector('[data-opening-plate-status]')?.textContent).toBe('Pool (2 / 5)')
+    expect(dom.container.textContent).toContain('Saved rotation pool (2 works)')
+    expect(readCachedAdminJson<AdminBootstrapData>('/api/admin/bootstrap')?.homeOpeningPlate).toEqual(savedPayload)
 
-    await renderDashboard(2, onSaved)
-    expect(dom.container.querySelector('[data-opening-plate-status]')?.textContent).toBe('Curated')
-
+    // Parent prop syncs and Reset to auto sends [].
+    await renderDashboard([5, 2], onSaved)
+    const resetPayload = buildHomeOpeningPlateAdminData([], null)
     vi.mocked(saveHomeOpeningPlate).mockResolvedValueOnce({
       status: 'success',
       message: 'Home opening plate reset to automatic.',
-      homeOpeningPlate: { commissionId: null, updatedAt: null },
+      homeOpeningPlate: resetPayload,
     })
     const resetButton = [
       ...dom.container.querySelectorAll<HTMLButtonElement>('button'),
-    ].find(b => b.textContent?.includes('Reset to auto'))!
+    ].find(button => button.textContent?.includes('Reset to auto'))!
     await act(async () => resetButton.click())
-    await vi.waitFor(() => expect(saveHomeOpeningPlate).toHaveBeenCalledWith(null))
-    // Authoritative reset persists immediately even before parent bootstrap prop updates.
+    await vi.waitFor(() => expect(saveHomeOpeningPlate).toHaveBeenCalledWith(
+      [],
+      {
+        expectedCommissionIds: [5, 2],
+      },
+    ))
     expect(dom.container.querySelector('[data-opening-plate-status]')?.textContent).toBe('Auto')
-    expect(readCachedAdminJson<AdminBootstrapData>('/api/admin/bootstrap')?.homeOpeningPlate).toEqual({
-      commissionId: null,
-      updatedAt: null,
-    })
+    expect(readCachedAdminJson<AdminBootstrapData>('/api/admin/bootstrap')?.homeOpeningPlate).toEqual(resetPayload)
   })
 
-  it('blocks saving a stale drafted commission that becomes hidden/deleted and clears dirty when remote catches up', async () => {
-    await renderDashboard(null)
+  it('tracks ordered dirty state, blocks saving stale drafted works, and clears dirty when remote catches up', async () => {
+    await renderDashboard([2, 5])
 
-    await act(async () => dom.container.querySelector<HTMLButtonElement>('[data-opening-plate-candidate="2"]')!.click())
+    // Reordering saved [2, 5] -> [5, 2] marks dirty and enables Save.
+    expect(findButton('Save').disabled).toBe(true)
+    await act(async () => {
+      dom.container.querySelector<HTMLButtonElement>('[data-pool-move-id="5"][data-pool-move-direction="up"]')!.click()
+    })
     expect(dom.container.textContent).toContain('Unsaved changes')
-    const findSave = () => [
-      ...dom.container.querySelectorAll<HTMLButtonElement>('button'),
-    ].find(b => b.textContent === 'Save')!
-    expect(findSave().disabled).toBe(false)
+    expect(findButton('Save').disabled).toBe(false)
 
-    // Another tab hides commission 2: Save must disable and an inline warning must explain why.
+    // Another tab hides commission 2: Save must disable and inline warning must explain why.
     const rowsWithTwoHidden = rows.map(row => row.id === 2
       ? { ...row, hidden: true }
       : row)
-    await renderDashboard(null, vi.fn(), rowsWithTwoHidden)
-    expect(findSave().disabled).toBe(true)
+    await renderDashboard([2, 5], vi.fn(), rowsWithTwoHidden)
+    expect(findButton('Save').disabled).toBe(true)
     expect(dom.container.querySelector('[data-opening-plate-stale-draft]')?.textContent)
       .toContain('Selected artwork is no longer eligible')
 
-    // When commission 2 is eligible again and remote catches up to commission 2, dirty clears automatically.
-    await renderDashboard(2, vi.fn(), rows)
+    // Removing the unavailable entry re-enables Save for the remaining eligible work [5].
+    await act(async () => {
+      dom.container.querySelector<HTMLButtonElement>('[data-pool-remove-id="2"]')!.click()
+    })
     expect(dom.container.querySelector('[data-opening-plate-stale-draft]')).toBeNull()
-    expect(dom.container.textContent).toContain('Saved curated plate')
-    expect(findSave().disabled).toBe(true)
+    expect(findButton('Save').disabled).toBe(false)
+
+    // When remote catches up to [5], dirty clears automatically.
+    await renderDashboard([5], vi.fn(), rows)
+    expect(dom.container.textContent).toContain('Saved fixed plate')
+    expect(findButton('Save').disabled).toBe(true)
+  })
+
+  it('refreshes to the latest remote pool on 409 conflict without marking pending rebuild', async () => {
+    const onSaved = vi.fn()
+    await renderDashboard([1], onSaved)
+
+    await act(async () => {
+      dom.container.querySelector<HTMLButtonElement>('[data-opening-plate-candidate="2"]')!.click()
+    })
+
+    const latestRemote = buildHomeOpeningPlateAdminData([6, 7], '2026-10-05T00:00:00.000Z')
+    vi.mocked(saveHomeOpeningPlate).mockResolvedValueOnce({
+      status: 'error',
+      conflict: true,
+      message: 'Opening plate pool was updated elsewhere. Loaded the latest pool.',
+      homeOpeningPlate: latestRemote,
+    })
+
+    await act(async () => findButton('Save').click())
+    await vi.waitFor(() => {
+      expect(dom.container.textContent).toContain('Opening plate pool was updated elsewhere. Loaded the latest pool.')
+    })
+
+    expect(saveHomeOpeningPlate).toHaveBeenCalledWith(
+      [1, 2],
+      {
+        expectedCommissionIds: [1],
+      },
+    )
+    const refreshedIds = [
+      ...dom.container.querySelectorAll<HTMLElement>('[data-opening-plate-pool-item]'),
+    ].map(el => el.dataset.openingPlatePoolItem)
+    expect(refreshedIds).toEqual(['6', '7'])
+    expect(dom.container.querySelector('[data-opening-plate-status]')?.textContent).toBe('Pool (2 / 5)')
+    expect(onSaved).toHaveBeenCalledWith(latestRemote)
+    expect(readCachedAdminJson<AdminBootstrapData>('/api/admin/bootstrap')?.homeOpeningPlate).toEqual(latestRemote)
+    expect(markPendingRebuild).not.toHaveBeenCalled()
   })
 })

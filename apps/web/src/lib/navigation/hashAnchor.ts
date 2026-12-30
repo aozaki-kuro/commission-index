@@ -75,6 +75,12 @@ export function isEntryVisibleForAnchoring(entry: HTMLElement): boolean {
     return false
   if (entry.closest('[data-character-section="true"].hidden'))
     return false
+  const openingSlot = entry.closest<HTMLElement>('.opening-plate-slot[data-lead-slot]')
+  if (openingSlot) {
+    const activeSlot = entry.ownerDocument.documentElement.dataset.leadSlot ?? '0'
+    if (openingSlot.dataset.leadSlot !== activeSlot)
+      return false
+  }
   return true
 }
 

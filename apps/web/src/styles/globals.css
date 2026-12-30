@@ -12,6 +12,7 @@
 @source not '../components/shared/NotFoundPage.astro';
 @source not '../features/home/commission/commissionImageKey.ts';
 @source not '../features/home/commission/ImageCopyrightNotice.tsx';
+@source not '../features/home/listing/openingPlateSlot.ts';
 @source not '../features/home/search/SearchSpotlightDialog.tsx';
 @source not '../features/home/warning/ageGate.ts';
 @source not '../features/home/warning/ageGateMount.ts';
@@ -981,8 +982,19 @@ html[data-theme='dark'],
     display: none;
   }
 
+  /* Zero-flash Opening Plate pool slot selection before Frame 0 (deterministic slot 0 without JS). */
+  html:not([data-lead-slot]) .opening-plate-slot:not([data-lead-slot='0']),
+  html[data-lead-slot='0'] .opening-plate-slot:not([data-lead-slot='0']),
+  html[data-lead-slot='1'] .opening-plate-slot:not([data-lead-slot='1']),
+  html[data-lead-slot='2'] .opening-plate-slot:not([data-lead-slot='2']),
+  html[data-lead-slot='3'] .opening-plate-slot:not([data-lead-slot='3']),
+  html[data-lead-slot='4'] .opening-plate-slot:not([data-lead-slot='4']) {
+    display: none;
+  }
+
   /* Full-bleed opening artwork on mobile (390px @ 3x = 1170px < 1280px) */
-  #opening-plate .exhibit-plate .art-stage {
+  #opening-plate .exhibit-plate .art-stage,
+  #opening-plate .opening-plate-slot .exhibit-plate .art-stage {
     padding-inline: 0;
   }
 

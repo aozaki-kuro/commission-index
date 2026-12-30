@@ -23,6 +23,7 @@ export interface SitePayload {
   timelineGroups: TimelineYearGroup[]
   monthNavItems: CharacterNavItem[]
   activeCharacterNames: string[]
+  openingPlatePublicIds?: readonly string[]
   openingPlatePublicId?: string | null
 }
 

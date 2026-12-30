@@ -21,6 +21,7 @@ import {
   webVisualFeaturedSearchKeywords,
   webVisualKeywordAliases,
   webVisualOpeningPlatePublicId,
+  webVisualOpeningPlatePublicIds,
 } from './webVisualFixture'
 
 type SnapshotInput = Parameters<typeof createSnapshot>
@@ -54,7 +55,8 @@ const content: SnapshotInput[0] = {
   characterAliases: webVisualCharacterAliases,
   keywordAliases: webVisualKeywordAliases,
   featuredSearchKeywords: webVisualFeaturedSearchKeywords,
-  openingPlatePublicId: webVisualOpeningPlatePublicId,
+  openingPlatePublicId: webVisualOpeningPlatePublicIds[0] ?? webVisualOpeningPlatePublicId,
+  openingPlatePublicIds: webVisualOpeningPlatePublicIds,
 }
 const commissions = webVisualCharacters.flatMap(character => character.commissions)
 let manifest: SnapshotInput[1]

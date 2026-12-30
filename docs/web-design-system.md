@@ -132,27 +132,28 @@ All motion respects `@media (prefers-reduced-motion: reduce)` case-by-case (neve
 
 Owned by [`homeLocale.ts`](../apps/web/src/features/home/i18n/homeLocale.ts), [`homeSearchControls.ts`](../apps/web/src/features/home/i18n/homeSearchControls.ts), [`listingContracts.ts`](../apps/web/src/features/home/listing/listingContracts.ts), [`siteMeta.ts`](../apps/web/src/config/siteMeta.ts), and [`rss.ts`](../apps/web/src/lib/rss.ts).
 
-| Concept                  | English (`en`)                     | 繁體中文 (`zh-tw`, Taiwan usage) | 日本語 (`ja`, collector voice)  |
-| :----------------------- | :--------------------------------- | :------------------------------- | :------------------------------ |
-| Brand H1 (`lang="en"`)   | `Commission Index`                 | `Commission Index`               | `Commission Index`              |
-| Document `<title>`       | `Commission Index`                 | `委託索引`                       | `Commission Index`              |
-| Artist / Undisclosed     | `Artist(s)` / `Artist undisclosed` | `繪師` / `繪師未公開`            | `作者` / `作者名非公開`         |
-| Work count / Total       | `{n} work(s)`                      | `{n} 件作品` / `共 {n} 件作品`   | `{n}点` / `全{n}点`             |
-| Multi-part label         | `Part {n}`                         | `第 {n} 張`                      | `その{n}`                       |
-| Design reference link    | `Design`                           | `Design`                         | `Design`                        |
-| Unpublished interest     | `Want This` / `Noted`              | `想看這張` / `已記下`            | `見たい` / `記録済み`           |
-| Archived / Foldout title | `Archived` / `Earlier works`       | `已封存` / `往日作品`            | `アーカイブ` / `これまでの作品` |
-| Spine views              | `Characters` / `Chronology`        | `角色` / `年表`                  | `キャラクター` / `年表`         |
-| Inline mode links        | `By character` / `By date`         | `依角色` / `依日期`              | `キャラクター別` / `日付順`     |
-| Index / Find / About     | `Index` / `Find` / `About`         | `目錄` / `搜尋` / `關於本站`     | `目次` / `探す` / `このサイト`  |
-| AgeGate bar              | `Artwork for ages 18+`             | `插畫僅限年滿 18 歲者瀏覽`       | `閲覧は18歳以上の方のみ`        |
+| Concept                  | English (`en`)               | 繁體中文 (`zh-tw`, Taiwan usage) | 日本語 (`ja`, collector voice)  |
+| :----------------------- | :--------------------------- | :------------------------------- | :------------------------------ |
+| Brand H1 (`lang="en"`)   | `Commission Index`           | `Commission Index`               | `Commission Index`              |
+| Document `<title>`       | `Commission Index`           | `委託索引`                       | `Commission Index`              |
+| Artist / Anonymous       | `Artist(s)` / `Anon`         | `繪師` / `匿名`                  | `作者` / `匿名`                 |
+| Work count / Total       | `{n} work(s)`                | `{n} 件作品` / `共 {n} 件作品`   | `{n}点` / `全{n}点`             |
+| Multi-part label         | `Part {n}`                   | `第 {n} 張`                      | `その{n}`                       |
+| Design reference link    | `Design`                     | `Design`                         | `Design`                        |
+| Unpublished interest     | `Want This` / `Noted`        | `想看這張` / `已記下`            | `見たい` / `記録済み`           |
+| Archived / Foldout title | `Archived` / `Earlier works` | `已封存` / `往日作品`            | `アーカイブ` / `これまでの作品` |
+| Spine views              | `Characters` / `Chronology`  | `角色` / `年表`                  | `キャラクター` / `年表`         |
+| Inline mode links        | `By character` / `By date`   | `依角色` / `依日期`              | `キャラクター別` / `日付順`     |
+| Index / Find / About     | `Index` / `Find` / `About`   | `目錄` / `搜尋` / `關於本站`     | `目次` / `探す` / `このサイト`  |
+| AgeGate bar              | `Artwork for ages 18+`       | `插畫僅限年滿 18 歲者瀏覽`       | `閲覧は18歳以上の方のみ`        |
 
 ### Localization Invariants
 
 - **Universal `Design` link:** Keep `Design` in English across all 3 locales so it matches sibling platform links (`Pixiv`, `Twitter`, `Fantia`, `Skeb`) and accurately covers outfit/costume designs as well as character sheets.
 - **Taiwan Traditional Chinese:** Use `繪師`, `追蹤`, `已封存`, `共 N 件作品`, `標籤`, `電子郵件`; avoid mainland phrasing (`画师`, `关注`, `归档`, `关键词`, `停更角色`).
-- **Natural Japanese collector voice:** Avoid translationese (`私はイラストレーターではなく…`, `コミッション一覧`, `人物目録`, `パート 2`); count artworks with `点` (`全147点`, `3点`) and use `作者` / `作者名非公開`.
+- **Concise anonymous attribution (`Anon` / `匿名` / `匿名`):** Keep the anonymous creator placeholder short across all 3 locales so `.wall-label` links stay on a single line on narrow viewports and `© {year} {creator} & Crystallize` reads naturally (never expand to verbose status phrases like `Artist undisclosed`, `繪師未公開`, or `作者名非公開`).
+- **Natural Japanese collector voice:** Avoid translationese (`私はイラストレーターではなく…`, `コミッション一覧`, `人物目録`, `パート 2`); count artworks with `点` (`全147点`, `3点`) and use `作者` / `匿名`.
 - **Zero CJK inter-sentence spaces:** Footer legal/policy text is rendered from a single `footer.notice` string (`data-i18n="footer.notice"`) joined with `' '` in English and `''` in `zh-tw`/`ja`.
-- **Locale-aware `alt` & RSS:** `buildCommissionImageAlt` joins segments with `、` in `zh-tw`/`ja` and `, ` in `en`. RSS uses `<dc:creator>Artist undisclosed</dc:creator>` and `<description><![CDATA[Artist: Undisclosed...]]></description>` (no `"Artist: Artist undisclosed"` stutter).
+- **Locale-aware `alt` & RSS:** `buildCommissionImageAlt` joins segments with `、` in `zh-tw`/`ja` and `, ` in `en`. RSS uses `<dc:creator>Anon</dc:creator>` and `<description><![CDATA[Artist: Anon...]]></description>` when the artist is anonymous.
 - **Verified search examples:** Always keep syntax examples live-verified against real catalog data (`Lucia 七市`, `Lucia | 七市`, `Lucia !七市` — never `!Anon`, which matches 0 entries because undisclosed creators are blank in the search index).
 - **Language switcher semantics:** Every locale `<a>` carries exact `lang` (`en` / `zh-Hant-TW` / `ja`) and full native `aria-label` (`English` / `繁體中文` / `日本語`) when compact labels (`EN` / `繁` / `日`) are rendered.

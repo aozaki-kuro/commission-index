@@ -1,5 +1,5 @@
 import type { CharacterStatus, FrostPalette } from '@commission-index/domain'
-import { buildCommissionSearchDomKey } from '@commission-index/domain'
+import { buildCommissionSearchDomKey, MAX_OPENING_PLATE_POOL_SIZE } from '@commission-index/domain'
 import { buildCommissionImageAlt } from '@features/home/commission/commissionImageAlt'
 import { selectDisplayLinks } from '@features/home/commission/linkDisplay'
 import { formatCommissionDate } from '@lib/date/format'
@@ -7,6 +7,7 @@ import { formatCommissionDate } from '@lib/date/format'
 export type ListingViewMode = 'character' | 'timeline'
 
 export const HOME_DISPLAY_CATALOG_SCHEMA_VERSION = 1 as const
+export { MAX_OPENING_PLATE_POOL_SIZE }
 
 export type { FrostPalette }
 
@@ -83,6 +84,7 @@ export interface ListingProjection {
   readonly archivedCommissionCount: number
   readonly totalPublicCommissions: number
   readonly totalDatedCommissions: number
+  readonly openingPlateCandidates: readonly string[]
   readonly imagePriority: Readonly<Record<ListingViewMode, ListingViewImagePriority>>
 }
 
@@ -106,6 +108,8 @@ export interface ListingResult {
 export interface HomeDisplayCatalog {
   readonly schemaVersion: typeof HOME_DISPLAY_CATALOG_SCHEMA_VERSION
   readonly catalogVersion: string
+  readonly openingPlatePublicIds: readonly string[]
+  readonly openingPlatePublicId: string | null
   readonly commissions: readonly CommissionDisplayModel[]
   readonly projection: ListingProjection
 }
@@ -324,23 +328,66 @@ export function deriveCommissionPresentation(
 }
 
 /**
- * Resolves the shared opening lead plate `publicId` used identically across both `character` and
- * `timeline` views:
- * 1. If curated `openingPlatePublicId` matches a visible public work (active OR archived) that
- *    has an image, returns it.
- * 2. Otherwise (`null`, hidden, deleted, or image-less), falls back deterministically to the
- *    newest visible dated work with an image (tie-breaking by `timelineSections` order, then
- *    character order; falling back to the first visible undated work with an image only if no
- *    dated work has an image).
+ * Normalizes an opening plate pool (`openingPlatePublicIds`, falling back to legacy single
+ * `openingPlatePublicId` when only the legacy field is present) to unique non-empty IDs,
+ * preserving caller order and capping at `MAX_OPENING_PLATE_POOL_SIZE` (5).
  */
-export function resolveOpeningPlatePublicId(input: {
+export function normalizeOpeningPlatePublicIds(
+  openingPlatePublicIds?: readonly unknown[] | null,
+  openingPlatePublicId?: string | null,
+): string[] {
+  const result: string[] = []
+  const seen = new Set<string>()
+  const push = (value: unknown) => {
+    if (result.length >= MAX_OPENING_PLATE_POOL_SIZE)
+      return
+    if (typeof value !== 'string')
+      return
+    const trimmed = value.trim()
+    if (!trimmed || seen.has(trimmed))
+      return
+    seen.add(trimmed)
+    result.push(trimmed)
+  }
+
+  if (Array.isArray(openingPlatePublicIds)) {
+    for (const id of openingPlatePublicIds) {
+      push(id)
+    }
+    return result
+  }
+
+  if (openingPlatePublicId != null) {
+    push(openingPlatePublicId)
+  }
+  return result
+}
+
+export interface ResolveOpeningPlateCandidatesInput {
+  readonly openingPlatePublicIds?: readonly string[] | null
   readonly openingPlatePublicId?: string | null
   readonly activeCharacterSections: readonly ListingSectionProjection[]
   readonly archivedCharacterSections: readonly ListingSectionProjection[]
   readonly timelineSections: readonly ListingSectionProjection[]
   readonly hasImage: (publicId: string) => boolean
   readonly getDate: (publicId: string) => string | null | undefined
-}): string | null {
+}
+
+/**
+ * Resolves the shared 0..5 opening lead plate candidate pool used identically across both
+ * `character` and `timeline` views:
+ * 1. Normalizes `openingPlatePublicIds` (falling back to `[openingPlatePublicId]` if only the
+ *    legacy field is present), filters to unique visible public works (active OR archived) that
+ *    have an image, and caps at 5.
+ * 2. If non-empty, returns those 1..5 curated publicIds in order.
+ * 3. Otherwise, falls back deterministically to `[autoPriorityPublicId]` — the newest visible
+ *    dated work with an image (tie-breaking by `timelineSections` order, then character order;
+ *    falling back to the first visible undated work with an image only if no dated work has one),
+ *    or `[]` if no visible work has an image.
+ */
+export function resolveOpeningPlateCandidates(
+  input: ResolveOpeningPlateCandidatesInput,
+): readonly string[] {
   const publicIdSet = new Set<string>()
   const candidateOrder: string[] = []
   const pushUnique = (sections: readonly ListingSectionProjection[]) => {
@@ -360,9 +407,13 @@ export function resolveOpeningPlatePublicId(input: {
   pushUnique(input.activeCharacterSections)
   pushUnique(input.archivedCharacterSections)
 
-  const curatedId = input.openingPlatePublicId?.trim() || null
-  if (curatedId && publicIdSet.has(curatedId) && input.hasImage(curatedId)) {
-    return curatedId
+  const curatedIds = normalizeOpeningPlatePublicIds(
+    input.openingPlatePublicIds,
+    input.openingPlatePublicId,
+  ).filter(id => publicIdSet.has(id) && input.hasImage(id))
+
+  if (curatedIds.length > 0) {
+    return curatedIds
   }
 
   let bestDatedId: string | null = null
@@ -382,7 +433,20 @@ export function resolveOpeningPlatePublicId(input: {
     }
   }
 
-  return bestDatedId ?? firstWithImage
+  const autoId = bestDatedId ?? firstWithImage
+  return autoId
+    ? [autoId]
+    : []
+}
+
+/**
+ * Resolves the deterministic slot-0 opening lead plate `publicId` used identically across both
+ * `character` and `timeline` views.
+ */
+export function resolveOpeningPlatePublicId(
+  input: ResolveOpeningPlateCandidatesInput,
+): string | null {
+  return resolveOpeningPlateCandidates(input)[0] ?? null
 }
 
 /**
@@ -442,11 +506,13 @@ export function buildListingProjection(input: {
     string,
     Pick<CommissionDisplayModel, 'image'> & { readonly commissionDate?: string | null }
   >
+  readonly openingPlatePublicIds?: readonly string[] | null
   readonly openingPlatePublicId?: string | null
 }): ListingProjection {
   const hasImage = (publicId: string) => Boolean(input.commissionsById.get(publicId)?.image)
   const getDate = (publicId: string) => input.commissionsById.get(publicId)?.commissionDate ?? null
-  const sharedOpeningPlatePublicId = resolveOpeningPlatePublicId({
+  const openingPlateCandidates = resolveOpeningPlateCandidates({
+    openingPlatePublicIds: input.openingPlatePublicIds,
     openingPlatePublicId: input.openingPlatePublicId,
     activeCharacterSections: input.activeCharacterSections,
     archivedCharacterSections: input.archivedCharacterSections,
@@ -454,6 +520,7 @@ export function buildListingProjection(input: {
     hasImage,
     getDate,
   })
+  const sharedOpeningPlatePublicId = openingPlateCandidates[0] ?? null
   const archivedCharacterCount = input.archivedCharacterSections.length
   const archivedCommissionCount = input.archivedCharacterSections.reduce(
     (sum, section) => sum + section.totalCommissions,
@@ -476,9 +543,10 @@ export function buildListingProjection(input: {
     archivedCommissionCount,
     totalPublicCommissions: activeCommissionCount + archivedCommissionCount,
     totalDatedCommissions,
+    openingPlateCandidates,
     imagePriority: {
-      // Both views share the exact same opening plate; `eagerPublicId` is each view's first
-      // visible gallery image (active sections on Character, timeline sections on Timeline).
+      // Both views share the exact same opening plate slot 0; `eagerPublicId` is each view's
+      // first visible gallery image (active sections on Character, timeline sections on Timeline).
       character: resolveViewImagePriority(
         input.activeCharacterSections,
         hasImage,
@@ -927,6 +995,21 @@ function isViewPriority(
   return validPriority && validEager
 }
 
+function isValidOpeningPlateIdList(
+  value: unknown,
+  commissionsById: ReadonlyMap<string, CommissionDisplayModel>,
+): value is readonly string[] {
+  if (!Array.isArray(value) || value.length > MAX_OPENING_PLATE_POOL_SIZE)
+    return false
+  const seen = new Set<string>()
+  for (const id of value) {
+    if (!isNonEmptyString(id) || seen.has(id) || !commissionsById.has(id))
+      return false
+    seen.add(id)
+  }
+  return true
+}
+
 export function isValidHomeDisplayCatalog(
   value: unknown,
   expectedVersion?: string,
@@ -964,6 +1047,13 @@ export function isValidHomeDisplayCatalog(
     }
   }
 
+  if (!isValidOpeningPlateIdList(value.openingPlatePublicIds, commissionsById))
+    return false
+
+  const expectedLegacyOpeningPlateId = value.openingPlatePublicIds[0] ?? null
+  if (value.openingPlatePublicId !== expectedLegacyOpeningPlateId)
+    return false
+
   if (!isRecord(value.projection))
     return false
 
@@ -980,6 +1070,7 @@ export function isValidHomeDisplayCatalog(
     || projection.archivedCommissionCount !== expectedArchivedCommissionCount
     || projection.totalPublicCommissions !== commissionsById.size
     || projection.totalDatedCommissions !== expectedDatedCommissionCount
+    || !isValidOpeningPlateIdList(projection.openingPlateCandidates, commissionsById)
     || !isRecord(projection.imagePriority)
     || !isViewPriority(projection.imagePriority.character, commissionsById)
     || !isViewPriority(projection.imagePriority.timeline, commissionsById)

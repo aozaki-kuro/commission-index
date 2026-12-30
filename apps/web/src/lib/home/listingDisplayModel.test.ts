@@ -16,7 +16,10 @@ import {
   HOME_DISPLAY_CATALOG_SCHEMA_VERSION,
   indexCommissionsByPublicId,
   isValidHomeDisplayCatalog,
+  MAX_OPENING_PLATE_POOL_SIZE,
+  normalizeOpeningPlatePublicIds,
   resolveListingAnchor,
+  resolveOpeningPlateCandidates,
   resolveOpeningPlatePublicId,
   resolveViewImagePriority,
 } from './listingDisplayModel'
@@ -243,10 +246,10 @@ describe('listingDisplayModel', () => {
     expect(anonJa.imageAlt).toBe('Alice、匿名、2026/03/10')
 
     const anonZhTw = deriveCommissionPresentation(anonymousSameDay, {
-      anonymousCreator: '繪師未公開',
+      anonymousCreator: '匿名',
       formatPartLabel: n => `第 ${n} 張`,
     }, 'zh-tw')
-    expect(anonZhTw.imageAlt).toBe('Alice、繪師未公開、2026/03/10')
+    expect(anonZhTw.imageAlt).toBe('Alice、匿名、2026/03/10')
 
     const undatedEn = deriveCommissionPresentation(undated, EN_STRINGS)
     expect(undatedEn.formattedDate).toBe('')
@@ -467,6 +470,68 @@ describe('listingDisplayModel', () => {
         : commissionsById.get(id)?.commissionDate ?? null),
     })
     expect(newerArchivedId).toBe(claraArchived.publicId)
+
+    // Multi-slot curated openingPlatePublicIds (2..5, active + archived): dedupes, skips invalid/image-less, caps at 5.
+    expect(MAX_OPENING_PLATE_POOL_SIZE).toBe(5)
+    expect(
+      normalizeOpeningPlatePublicIds([
+        '  a  ',
+        'b',
+        'a',
+        '',
+        'c',
+        'd',
+        'e',
+        'f',
+      ]),
+    ).toEqual(['a', 'b', 'c', 'd', 'e'])
+    expect(normalizeOpeningPlatePublicIds(undefined, '  legacy-id  ')).toEqual(['legacy-id'])
+    expect(normalizeOpeningPlatePublicIds([], 'legacy-id')).toEqual([])
+
+    const pooledProjection = buildListingProjection({
+      activeCharacterSections: projection.activeCharacterSections,
+      archivedCharacterSections: projection.archivedCharacterSections,
+      timelineSections: projection.timelineSections,
+      commissionsById: commissionsWithoutSecondImage,
+      openingPlatePublicIds: [
+        claraArchived.publicId,
+        '99999999-9999-4999-8999-999999999999',
+        aliceSecond.publicId, // image-less -> filtered out
+        bobUndated.publicId,
+        claraArchived.publicId, // duplicate -> deduped
+        aliceFirst.publicId,
+      ],
+    })
+    expect(pooledProjection.openingPlateCandidates).toEqual([
+      claraArchived.publicId,
+      bobUndated.publicId,
+      aliceFirst.publicId,
+    ])
+    expect(pooledProjection.imagePriority.character.priorityPublicId).toBe(claraArchived.publicId)
+    expect(pooledProjection.imagePriority.timeline.priorityPublicId).toBe(claraArchived.publicId)
+
+    // Empty curated list (or all invalid/image-less) falls back to deterministic [autoPriorityPublicId].
+    expect(
+      resolveOpeningPlateCandidates({
+        openingPlatePublicIds: [],
+        activeCharacterSections: projection.activeCharacterSections,
+        archivedCharacterSections: projection.archivedCharacterSections,
+        timelineSections: projection.timelineSections,
+        hasImage: id => Boolean(commissionsById.get(id)?.image),
+        getDate: id => commissionsById.get(id)?.commissionDate ?? null,
+      }),
+    ).toEqual([aliceFirst.publicId])
+
+    // Zero images across the whole catalog yields [] candidates and null priorityPublicId.
+    const emptyImagesCandidates = resolveOpeningPlateCandidates({
+      openingPlatePublicIds: [aliceFirst.publicId],
+      activeCharacterSections: projection.activeCharacterSections,
+      archivedCharacterSections: projection.archivedCharacterSections,
+      timelineSections: projection.timelineSections,
+      hasImage: () => false,
+      getDate: () => null,
+    })
+    expect(emptyImagesCandidates).toEqual([])
   })
 
   it('resolves all 7 anchor formats including UUID rename fallback and timeline boundaries', () => {
@@ -620,6 +685,8 @@ describe('listingDisplayModel', () => {
     const validCatalog = {
       schemaVersion: HOME_DISPLAY_CATALOG_SCHEMA_VERSION,
       catalogVersion: 'abc123def456',
+      openingPlatePublicIds: [],
+      openingPlatePublicId: null,
       commissions,
       projection,
     }
@@ -707,6 +774,43 @@ describe('listingDisplayModel', () => {
               eagerPublicId: null,
             },
           },
+        },
+      }),
+    ).toBe(false)
+
+    // Invalid openingPlatePublicIds / mismatched legacy openingPlatePublicId / invalid openingPlateCandidates
+    expect(
+      isValidHomeDisplayCatalog({
+        ...validCatalog,
+        openingPlatePublicIds: [commissions[0].publicId],
+        openingPlatePublicId: null,
+      }),
+    ).toBe(false)
+
+    expect(
+      isValidHomeDisplayCatalog({
+        ...validCatalog,
+        openingPlatePublicIds: ['missing-opening-id'],
+        openingPlatePublicId: 'missing-opening-id',
+      }),
+    ).toBe(false)
+
+    expect(
+      isValidHomeDisplayCatalog({
+        ...validCatalog,
+        projection: {
+          ...projection,
+          openingPlateCandidates: [commissions[0].publicId, commissions[0].publicId],
+        },
+      }),
+    ).toBe(false)
+
+    expect(
+      isValidHomeDisplayCatalog({
+        ...validCatalog,
+        projection: {
+          ...projection,
+          openingPlateCandidates: ['missing-candidate-id'],
         },
       }),
     ).toBe(false)

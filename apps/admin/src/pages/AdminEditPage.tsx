@@ -13,6 +13,7 @@ import { useBootstrapFreshness } from '../hooks/useBootstrapFreshness'
 import { fetchAdminJsonWithRetry, readCachedAdminJson } from '../lib/adminApi'
 import { subscribeToDataUpdates } from '../lib/dataUpdateSignal'
 import { getWindowScrollTop } from '../lib/navigation'
+import { extractOpeningPlateCommissionIds } from '../lib/openingPlate'
 import { claimReloadRestore, isReloadRestoreAvailable } from '../lib/reloadRestoreClaim'
 import { safeStorageSet } from '../lib/storageHelper'
 
@@ -398,7 +399,7 @@ export function AdminEditPage({ onReady }: { onReady?: () => void }) {
         isCharacterDataStale={isCharacterDataStale}
         isRefreshing={state.isLoading && state.payload !== null}
         onRefresh={refreshData}
-        openingPlateCommissionId={state.payload?.homeOpeningPlate?.commissionId ?? null}
+        openingPlateCommissionIds={extractOpeningPlateCommissionIds(state.payload?.homeOpeningPlate)}
       />
     </>
   )

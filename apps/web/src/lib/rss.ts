@@ -30,9 +30,7 @@ function escapeXml(value: string): string {
 }
 
 export function buildRssItem(commission: CommissionWithCharacter): RssItem {
-  const rawArtist = commission.creatorName?.trim() || ''
-  const creator = rawArtist || 'Artist undisclosed'
-  const descriptionArtist = rawArtist || 'Undisclosed'
+  const creator = commission.creatorName?.trim() || 'Anon'
   const dateObj = parseIsoDate(commission.commissionDate)
   const pubDate = dateObj?.toUTCString() ?? null
   const formatted = dateObj
@@ -43,7 +41,7 @@ export function buildRssItem(commission: CommissionWithCharacter): RssItem {
     ? `, published on ${formatted}`
     : ''
   // Split any `]]>` so creator-supplied text cannot terminate the CDATA section early.
-  const cdataSafe = `Artist: ${descriptionArtist}${dateText}`.replaceAll(']]>', ']]]]><![CDATA[>')
+  const cdataSafe = `Artist: ${creator}${dateText}`.replaceAll(']]>', ']]]]><![CDATA[>')
   const description = `<![CDATA[${cdataSafe}]]>`
 
   return {

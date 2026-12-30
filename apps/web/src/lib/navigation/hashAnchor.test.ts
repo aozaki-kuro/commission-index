@@ -6,6 +6,7 @@ import {
   clearLocationHash,
   getHashAnchorLifecycle,
   getHashTarget,
+  isEntryVisibleForAnchoring,
   isHashTargetHiddenByFilter,
   resetHashAnchorState,
   resetHomeContentVisibilityBypass,
@@ -252,6 +253,54 @@ describe('hashAnchor', () => {
     expect(getHashTarget(`#studio-k-commission-${leadUuid}`)).toBe(canonicalGalleryFigure)
     expect(getHashTarget(`#renamed-studio-commission-${leadUuid}`)).toBe(canonicalGalleryFigure)
     expect(getHashTarget('#studio-k-20261222')).toBe(canonicalDateAnchor)
+  })
+
+  it('keeps canonical gallery anchoring intact and excludes inactive slots when #opening-plate has multiple pool slots', () => {
+    const slot0Uuid = '11111111-1111-4111-8111-111111111111'
+    const slot1Uuid = '22222222-2222-4222-8222-222222222222'
+    document.body.innerHTML = `
+      <div id="opening-plate" data-opening-lead-public-id="${slot1Uuid}">
+        <div class="opening-plate-slot" data-lead-slot="0">
+          <figure class="exhibit-plate" data-opening-lead-plate="true" data-opening-lead-public-id="${slot0Uuid}"></figure>
+        </div>
+        <div class="opening-plate-slot" data-lead-slot="1">
+          <figure class="exhibit-plate" data-opening-lead-plate="true" data-opening-lead-public-id="${slot1Uuid}"></figure>
+        </div>
+      </div>
+      <div data-commission-view-panel="character" data-commission-view-active="true">
+        <section id="studio-k" data-character-section="true">
+          <figure
+            id="studio-k-1111111"
+            data-commission-entry="true"
+            data-commission-public-id="${slot0Uuid}"
+            data-commission-search-key="studio-k::${slot0Uuid}"
+          ></figure>
+          <figure
+            id="studio-k-2222222"
+            data-commission-entry="true"
+            data-commission-public-id="${slot1Uuid}"
+            data-commission-search-key="studio-k::${slot1Uuid}"
+          ></figure>
+        </section>
+      </div>
+    `
+    document.documentElement.dataset.leadSlot = '1'
+    try {
+      const slot0Figure = document.querySelector<HTMLElement>('.opening-plate-slot[data-lead-slot="0"] figure')!
+      const slot1Figure = document.querySelector<HTMLElement>('.opening-plate-slot[data-lead-slot="1"] figure')!
+      const gallerySlot0 = document.querySelector<HTMLElement>('#studio-k-1111111')!
+      const gallerySlot1 = document.querySelector<HTMLElement>('#studio-k-2222222')!
+
+      expect(isEntryVisibleForAnchoring(slot0Figure)).toBe(false)
+      expect(isEntryVisibleForAnchoring(slot1Figure)).toBe(true)
+      expect(getHashTarget('#studio-k-1111111')).toBe(gallerySlot0)
+      expect(getHashTarget(`#studio-k-commission-${slot0Uuid}`)).toBe(gallerySlot0)
+      expect(getHashTarget('#studio-k-2222222')).toBe(gallerySlot1)
+      expect(getHashTarget(`#studio-k-commission-${slot1Uuid}`)).toBe(gallerySlot1)
+    }
+    finally {
+      delete document.documentElement.dataset.leadSlot
+    }
   })
 
   it('notifies homeNavigationTransaction when clearLocationHash removes a hash silently', () => {

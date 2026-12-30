@@ -260,6 +260,9 @@ describe('homeDisplayCatalog', () => {
         openingPlatePublicId: archivedWork.publicId,
       },
     })
+    expect(curatedArchivedArtifact.catalog.openingPlatePublicIds).toEqual([archivedWork.publicId])
+    expect(curatedArchivedArtifact.catalog.openingPlatePublicId).toBe(archivedWork.publicId)
+    expect(curatedArchivedArtifact.catalog.projection.openingPlateCandidates).toEqual([archivedWork.publicId])
     expect(curatedArchivedArtifact.catalog.projection.imagePriority).toEqual({
       character: {
         priorityPublicId: archivedWork.publicId,
@@ -273,6 +276,49 @@ describe('homeDisplayCatalog', () => {
     expect(curatedArchivedArtifact.catalogVersion).not.toBe(artifact.catalogVersion)
     expect(isValidHomeDisplayCatalog(JSON.parse(curatedArchivedArtifact.serialized), curatedArchivedArtifact.catalogVersion)).toBe(true)
 
+    // Multi-slot curated pool filters out Hidden and image-less IDs (zero Hidden leak), preserves order, and hashes into catalogVersion
+    const pooledArtifact = await createHomeDisplayCatalogArtifact({
+      ...deps,
+      payload: {
+        ...deps.payload,
+        openingPlatePublicIds: [
+          archivedWork.publicId,
+          hiddenWork.publicId,
+          activeSameDay.publicId, // image-less -> skipped
+          activeUndated.publicId,
+          activeFirst.publicId,
+        ],
+      },
+    })
+    expect(pooledArtifact.catalog.openingPlatePublicIds).toEqual([
+      archivedWork.publicId,
+      activeUndated.publicId,
+      activeFirst.publicId,
+    ])
+    expect(pooledArtifact.catalog.openingPlatePublicId).toBe(archivedWork.publicId)
+    expect(pooledArtifact.catalog.projection.openingPlateCandidates).toEqual([
+      archivedWork.publicId,
+      activeUndated.publicId,
+      activeFirst.publicId,
+    ])
+    expect(pooledArtifact.serialized).not.toContain(hiddenWork.publicId)
+    expect(pooledArtifact.catalogVersion).not.toBe(curatedArchivedArtifact.catalogVersion)
+    expect(isValidHomeDisplayCatalog(JSON.parse(pooledArtifact.serialized), pooledArtifact.catalogVersion)).toBe(true)
+
+    // Reordering the pool changes catalogVersion
+    const reorderedPoolArtifact = await createHomeDisplayCatalogArtifact({
+      ...deps,
+      payload: {
+        ...deps.payload,
+        openingPlatePublicIds: [
+          activeUndated.publicId,
+          archivedWork.publicId,
+          activeFirst.publicId,
+        ],
+      },
+    })
+    expect(reorderedPoolArtifact.catalogVersion).not.toBe(pooledArtifact.catalogVersion)
+
     // Hidden curated openingPlatePublicId falls back deterministically to the newest visible dated work
     const curatedHiddenArtifact = await createHomeDisplayCatalogArtifact({
       ...deps,
@@ -281,6 +327,10 @@ describe('homeDisplayCatalog', () => {
         openingPlatePublicId: hiddenWork.publicId,
       },
     })
+    expect(curatedHiddenArtifact.catalog.openingPlatePublicIds).toEqual([])
+    expect(curatedHiddenArtifact.catalog.openingPlatePublicId).toBeNull()
+    expect(curatedHiddenArtifact.catalog.projection.openingPlateCandidates).toEqual([activeFirst.publicId])
+    expect(curatedHiddenArtifact.serialized).not.toContain(hiddenWork.publicId)
     expect(curatedHiddenArtifact.catalog.projection.imagePriority).toEqual(artifact.catalog.projection.imagePriority)
 
     // Zero Hidden, zero raw fileName, zero internal integer id in serialized JSON

@@ -51,7 +51,9 @@ function CommissionCardBase({
     = !isOpeningLead
       && Boolean(entry.legacyDateAnchorId)
       && entry.legacyDateAnchorId !== entry.elementId
-  const isOffscreenCv = !priority && !eager
+  // Opening lead slots sit above the fold (inactive slots are `display: none`) and must never
+  // carry offscreen `content-visibility` or drift attributes across slot activation.
+  const isOffscreenCv = !isOpeningLead && !priority && !eager
 
   return (
     <>

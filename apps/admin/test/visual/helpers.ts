@@ -226,6 +226,24 @@ const fixtureSearchRows: AdminCommissionSearchRow[] = fixtureCommissions.map(row
   links: JSON.stringify(row.links),
 }))
 
+type HomeOpeningPlateFixture = HomeOpeningPlateAdminData & { commissionIds: number[] }
+
+function makeOpeningPlateFixture(
+  commissionIds: readonly number[],
+  updatedAt: string | null,
+): HomeOpeningPlateFixture {
+  const normalized = [
+    ...new Set(commissionIds),
+  ].slice(0, 5)
+  return {
+    commissionId: normalized[0] ?? null,
+    commissionIds: normalized,
+    updatedAt: normalized.length === 0
+      ? null
+      : updatedAt,
+  }
+}
+
 const fixtureBootstrap: AdminBootstrapData = {
   characters: fixtureCharacters,
   commissionSearchRows: fixtureSearchRows,
@@ -237,10 +255,7 @@ const fixtureBootstrap: AdminBootstrapData = {
     },
     { creatorName: 'Kumo', commissionCount: 1, aliases: [] },
   ],
-  homeOpeningPlate: {
-    commissionId: null,
-    updatedAt: null,
-  },
+  homeOpeningPlate: makeOpeningPlateFixture([], null),
 }
 
 const fixtureAliases: AdminAliasesData = {
@@ -341,10 +356,10 @@ export async function mockAdminApi(
     sourceImageBody: null,
     sourceImageContentType: '',
   }
-  let mutableOpeningPlate: HomeOpeningPlateAdminData = resolveOption(options.homeOpeningPlate, {
-    commissionId: null,
-    updatedAt: null,
-  })
+  let mutableOpeningPlate: HomeOpeningPlateAdminData = resolveOption(
+    options.homeOpeningPlate,
+    makeOpeningPlateFixture([], null),
+  )
 
   await page.route('**/build-info.json', async (route) => {
     const timestamp = options.buildInfoNow
@@ -390,25 +405,37 @@ export async function mockAdminApi(
       }
     }
     if (pathname.endsWith('/home-opening-plate') && method === 'PUT') {
-      const body = request.postDataJSON() as { commissionId?: number | null }
+      const body = request.postDataJSON() as {
+        commissionId?: number | null
+        commissionIds?: number[]
+        expectedCommissionIds?: number[]
+      }
       capture.mutations.push({
         path: pathname,
         body,
       })
-      const commissionId = body?.commissionId ?? null
-      mutableOpeningPlate = {
-        commissionId,
-        updatedAt: commissionId === null
+      const commissionIds = Array.isArray(body?.commissionIds)
+        ? body.commissionIds
+        : body?.commissionId != null
+          ? [body.commissionId]
+          : []
+      const nextPlate = makeOpeningPlateFixture(
+        commissionIds,
+        commissionIds.length === 0
           ? null
           : '2026-09-29T00:00:00.000Z',
-      }
+      )
+      mutableOpeningPlate = nextPlate
       await route.fulfill({
         json: {
           status: 'success',
-          message: commissionId === null
+          message: nextPlate.commissionIds.length === 0
             ? 'Home opening plate reset to automatic.'
             : 'Home opening plate saved.',
-          homeOpeningPlate: mutableOpeningPlate,
+          commissionId: nextPlate.commissionId,
+          commissionIds: nextPlate.commissionIds,
+          updatedAt: nextPlate.updatedAt,
+          homeOpeningPlate: nextPlate,
         },
       })
       return

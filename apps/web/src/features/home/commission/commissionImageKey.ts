@@ -164,13 +164,66 @@ export function isDarkFrostPalette(palette?: readonly [string, string, string, s
   return count > 0 && (luminanceSum / count) < DARK_FROST_LUMINANCE_THRESHOLD
 }
 
+function resolveSlotContainerActiveIndex(slotEl: HTMLElement): number {
+  const parent = slotEl.parentElement
+  const slots = parent
+    ? parent.querySelectorAll<HTMLElement>('.opening-plate-slot[data-lead-slot]')
+    : []
+  if (slots.length <= 1)
+    return 0
+  const raw = slotEl.ownerDocument?.documentElement.dataset.leadSlot
+  const parsed = raw !== undefined
+    ? Number.parseInt(raw, 10)
+    : 0
+  return Number.isInteger(parsed) && parsed >= 0 && parsed < slots.length
+    ? parsed
+    : 0
+}
+
 /**
  * Promotes locked commission `<img>` elements and external attribution links in place.
  * Attribute order is strictly `sizes` -> `srcset` -> `src` so browsers select the optimal width
  * rung on the first network request without double-fetching.
+ *
+ * For multi-slot `#opening-plate` pools (`.opening-plate-slot[data-lead-slot]`), ONLY promotes
+ * the active slot (`html[data-lead-slot]`, default `0`) and demotes inactive slots' fetchpriority
+ * / loading without promoting their `src`/`srcset` so unselected hidden candidates never download.
  */
 export function promoteLockedCommissionDom(root: ParentNode): void {
+  const slotContainer = root instanceof HTMLElement && root.id === 'opening-plate'
+    ? root
+    : root.querySelector?.<HTMLElement>('#opening-plate') ?? null
+  if (slotContainer) {
+    const slots = slotContainer.querySelectorAll<HTMLElement>('.opening-plate-slot[data-lead-slot]')
+    if (slots.length >= 2) {
+      const activeIdx = resolveSlotContainerActiveIndex(slots[0]!)
+      const activeSlotEl = slotContainer.querySelector<HTMLElement>(
+        `.opening-plate-slot[data-lead-slot="${activeIdx}"]`,
+      )
+      const activePublicId = activeSlotEl
+        ?.querySelector<HTMLElement>('[data-opening-lead-public-id]')
+        ?.dataset
+        .openingLeadPublicId
+        ?.trim()
+      if (activePublicId) {
+        slotContainer.dataset.openingLeadPublicId = activePublicId
+      }
+    }
+  }
+
   for (const img of root.querySelectorAll<HTMLImageElement>('[data-commission-image="true"] img[data-img-k]')) {
+    const slot = img.closest<HTMLElement>('.opening-plate-slot[data-lead-slot]')
+    if (slot) {
+      const activeIdx = resolveSlotContainerActiveIndex(slot)
+      if (slot.dataset.leadSlot !== String(activeIdx)) {
+        img.setAttribute('fetchpriority', 'low')
+        img.setAttribute('loading', 'lazy')
+        continue
+      }
+      img.setAttribute('fetchpriority', 'high')
+      img.setAttribute('loading', 'eager')
+    }
+
     const srcKey = img.dataset.imgK
     if (!srcKey)
       continue
@@ -198,6 +251,13 @@ export function promoteLockedCommissionDom(root: ParentNode): void {
   }
 
   for (const link of root.querySelectorAll<HTMLAnchorElement>('a[data-locked-href]')) {
+    const slot = link.closest<HTMLElement>('.opening-plate-slot[data-lead-slot]')
+    if (slot) {
+      const activeIdx = resolveSlotContainerActiveIndex(slot)
+      if (slot.dataset.leadSlot !== String(activeIdx)) {
+        continue
+      }
+    }
     const href = link.dataset.lockedHref
     if (!href)
       continue
@@ -217,6 +277,13 @@ export function demoteLockedCommissionDom(root: ParentNode, lockedAltLabel: stri
     img.removeAttribute('src')
     img.setAttribute('alt', lockedAltLabel)
     img.parentElement?.removeAttribute('data-loaded')
+
+    const slot = img.closest<HTMLElement>('.opening-plate-slot[data-lead-slot]')
+    if (slot) {
+      const isDefaultSlot = slot.dataset.leadSlot === '0'
+      img.setAttribute('fetchpriority', isDefaultSlot ? 'high' : 'low')
+      img.setAttribute('loading', isDefaultSlot ? 'eager' : 'lazy')
+    }
   }
 
   for (const link of root.querySelectorAll<HTMLAnchorElement>('a[data-locked-href]')) {

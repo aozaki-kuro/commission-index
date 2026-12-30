@@ -146,6 +146,8 @@ function createTestCatalog(catalogVersion = CATALOG_VERSION): HomeDisplayCatalog
   return {
     schemaVersion: HOME_DISPLAY_CATALOG_SCHEMA_VERSION,
     catalogVersion,
+    openingPlatePublicIds: [],
+    openingPlatePublicId: null,
     commissions,
     projection: {
       activeCharacterSections: [
@@ -220,6 +222,7 @@ function createTestCatalog(catalogVersion = CATALOG_VERSION): HomeDisplayCatalog
       archivedCommissionCount: 1,
       totalPublicCommissions: 4,
       totalDatedCommissions: 3,
+      openingPlateCandidates: ['11111111-1111-4111-8111-111111111111'],
       imagePriority: {
         character: {
           priorityPublicId: '11111111-1111-4111-8111-111111111111',
@@ -913,7 +916,7 @@ describe('commissionListView SSR & zero-mismatch hydration', () => {
     })
     expect(container.querySelector<HTMLImageElement>('#alice-2222222 img')).toBe(img2)
     expect(container.querySelector('#alice-2222222 [data-commission-image]')?.getAttribute('data-commission-alt'))
-      .toBe('© 2025 作者名非公開 & Crystallize')
+      .toBe('© 2025 匿名 & Crystallize')
 
     // Archived disclosure click, custom event bridge, and direct store mutations must fire
     // ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT only AFTER React commits the DOM visibility change.
@@ -1274,6 +1277,8 @@ describe('commissionListView SSR & zero-mismatch hydration', () => {
     const selfConsistentEmptyCatalog: HomeDisplayCatalog = {
       schemaVersion: HOME_DISPLAY_CATALOG_SCHEMA_VERSION,
       catalogVersion: CATALOG_VERSION,
+      openingPlatePublicIds: [],
+      openingPlatePublicId: null,
       commissions: [],
       projection: {
         activeCharacterSections: [],
@@ -1283,6 +1288,7 @@ describe('commissionListView SSR & zero-mismatch hydration', () => {
         archivedCommissionCount: 0,
         totalPublicCommissions: 0,
         totalDatedCommissions: 0,
+        openingPlateCandidates: [],
         imagePriority: {
           character: { priorityPublicId: null, eagerPublicId: null },
           timeline: { priorityPublicId: null, eagerPublicId: null },
@@ -1740,6 +1746,192 @@ describe('commissionListView SSR & zero-mismatch hydration', () => {
     delete document.documentElement.dataset.ageConfirmed
     await act(async () => {
       handle.dispose()
+    })
+  })
+
+  it('hydrates a multi-slot (3-candidate) #opening-plate pool with zero hydration mismatch, zero inactive-slot image promotion, and locked slot across view/locale switches', async () => {
+    const baseCatalog = createTestCatalog()
+    const poolIds = [
+      '11111111-1111-4111-8111-111111111111',
+      '22222222-2222-4222-8222-222222222222',
+      '44444444-4444-4444-8444-444444444444',
+    ] as const
+    const pooledCatalog: HomeDisplayCatalog = {
+      ...baseCatalog,
+      openingPlatePublicIds: [...poolIds],
+      openingPlatePublicId: poolIds[0],
+      projection: {
+        ...baseCatalog.projection,
+        openingPlateCandidates: [...poolIds],
+        imagePriority: {
+          character: {
+            priorityPublicId: poolIds[0],
+            eagerPublicId: baseCatalog.projection.imagePriority.character.eagerPublicId,
+          },
+          timeline: {
+            priorityPublicId: poolIds[0],
+            eagerPublicId: baseCatalog.projection.imagePriority.timeline.eagerPublicId,
+          },
+        },
+      },
+    }
+
+    // --- Scenario A: Pre-confirmed returning visitor on drawn slot 1 ---
+    const openingElA = document.createElement('div')
+    openingElA.id = 'opening-plate'
+    openingElA.dataset.openingLeadPublicId = poolIds[0]
+    openingElA.innerHTML = renderOpeningLeadPlateServer({
+      catalog: pooledCatalog,
+      locale: 'en',
+      viewMode: 'character',
+    })
+    document.body.appendChild(openingElA)
+
+    // SSR strictly emits 3 `.opening-plate-slot` wrappers, 1 fetchpriority="high" (slot 0), 0 [id], 0 raw src/srcset.
+    const ssrSlots = Array.from(openingElA.querySelectorAll<HTMLElement>('.opening-plate-slot[data-lead-slot]'))
+    expect(ssrSlots).toHaveLength(3)
+    expect(ssrSlots.map(s => s.dataset.leadSlot)).toEqual(['0', '1', '2'])
+    expect(openingElA.querySelectorAll('[id]')).toHaveLength(0)
+    expect(openingElA.querySelectorAll('img[fetchpriority="high"]')).toHaveLength(1)
+    expect(ssrSlots[0]!.querySelector('img')?.getAttribute('fetchpriority')).toBe('high')
+    expect(ssrSlots[1]!.querySelector('img')?.getAttribute('fetchpriority')).toBe('low')
+    expect(ssrSlots[2]!.querySelector('img')?.getAttribute('fetchpriority')).toBe('low')
+    for (const img of openingElA.querySelectorAll('img')) {
+      expect(img.getAttribute('src')).toBeNull()
+      expect(img.getAttribute('srcset')).toBeNull()
+    }
+
+    const containerA = document.createElement('div')
+    containerA.id = COMMISSION_LIST_ROOT_ID
+    containerA.dataset.catalogVersion = pooledCatalog.catalogVersion
+    containerA.dataset.catalogSchemaVersion = String(pooledCatalog.schemaVersion)
+    containerA.dataset.initialLocale = 'en'
+    containerA.dataset.initialViewMode = 'character'
+    containerA.innerHTML = renderCommissionListServer({
+      catalog: pooledCatalog,
+      locale: 'en',
+      viewMode: 'character',
+      hasExternalOpeningPlate: true,
+    })
+    document.body.appendChild(containerA)
+
+    // Simulate head-start drawing slot 1 and pre-paint promoting ONLY slot 1.
+    document.documentElement.dataset.leadSlot = '1'
+    document.documentElement.dataset.ageConfirmed = 'true'
+    promoteLockedCommissionDom(openingElA)
+    promoteLockedCommissionDom(containerA)
+    ssrSlots[1]!.querySelector('[data-commission-image="true"]')?.setAttribute('data-loaded', '')
+
+    const storeA = createHomeUiStore({ ageGateOpen: false })
+    const onRecoverableErrorA = vi.fn()
+    const handleA = await hydrateInAct({
+      container: containerA,
+      openingPlateContainer: openingElA,
+      store: storeA,
+      fetchImpl: createCatalogFetchMock(pooledCatalog),
+      onRecoverableError: onRecoverableErrorA,
+    })
+
+    expect(handleA.hydrated).toBe(true)
+    expect(onRecoverableErrorA).not.toHaveBeenCalled()
+    expect(consoleErrorSpy).not.toHaveBeenCalled()
+    expect(consoleWarnSpy).not.toHaveBeenCalled()
+    expect(openingElA.dataset.openingLeadPublicId).toBe(poolIds[1])
+
+    const imgsAfterHydrateA = Array.from(openingElA.querySelectorAll<HTMLImageElement>('img'))
+    expect(imgsAfterHydrateA[0]!.getAttribute('src')).toBeNull()
+    expect(imgsAfterHydrateA[0]!.getAttribute('srcset')).toBeNull()
+    expect(imgsAfterHydrateA[1]!.getAttribute('src')).toBe('/_astro/alice-2.webp')
+    expect(imgsAfterHydrateA[1]!.getAttribute('fetchpriority')).toBe('high')
+    expect(imgsAfterHydrateA[2]!.getAttribute('src')).toBeNull()
+    expect(imgsAfterHydrateA[2]!.getAttribute('srcset')).toBeNull()
+
+    // Client-side Character -> Timeline and EN -> JA switches keep slot 1 locked without re-rolling or loading inactive slots.
+    await act(async () => {
+      storeA.setViewMode('date')
+      storeA.patch({
+        locale: 'ja',
+        localeMessages: getHomeLocaleMessages('ja'),
+      })
+    })
+    expect(document.documentElement.dataset.leadSlot).toBe('1')
+    expect(openingElA.dataset.openingLeadPublicId).toBe(poolIds[1])
+    const imgsAfterSwitchA = Array.from(openingElA.querySelectorAll<HTMLImageElement>('img'))
+    expect(imgsAfterSwitchA[0]!.getAttribute('src')).toBeNull()
+    expect(imgsAfterSwitchA[1]!.getAttribute('src')).toBe('/_astro/alice-2.webp')
+    expect(imgsAfterSwitchA[2]!.getAttribute('src')).toBeNull()
+
+    await act(async () => {
+      handleA.dispose()
+    })
+    openingElA.remove()
+    containerA.remove()
+    delete document.documentElement.dataset.ageConfirmed
+    delete document.documentElement.dataset.leadSlot
+
+    // --- Scenario B: Default-locked visitor on drawn slot 2, unlocking AFTER hydration ---
+    const openingElB = document.createElement('div')
+    openingElB.id = 'opening-plate'
+    openingElB.dataset.openingLeadPublicId = poolIds[0]
+    openingElB.innerHTML = renderOpeningLeadPlateServer({
+      catalog: pooledCatalog,
+      locale: 'en',
+      viewMode: 'character',
+    })
+    document.body.appendChild(openingElB)
+
+    const containerB = document.createElement('div')
+    containerB.id = COMMISSION_LIST_ROOT_ID
+    containerB.dataset.catalogVersion = pooledCatalog.catalogVersion
+    containerB.dataset.catalogSchemaVersion = String(pooledCatalog.schemaVersion)
+    containerB.dataset.initialLocale = 'en'
+    containerB.dataset.initialViewMode = 'character'
+    containerB.innerHTML = renderCommissionListServer({
+      catalog: pooledCatalog,
+      locale: 'en',
+      viewMode: 'character',
+      hasExternalOpeningPlate: true,
+    })
+    document.body.appendChild(containerB)
+
+    document.documentElement.dataset.leadSlot = '2'
+    const storeB = createHomeUiStore({ ageGateOpen: true })
+    const onRecoverableErrorB = vi.fn()
+    const handleB = await hydrateInAct({
+      container: containerB,
+      openingPlateContainer: openingElB,
+      store: storeB,
+      fetchImpl: createCatalogFetchMock(pooledCatalog),
+      onRecoverableError: onRecoverableErrorB,
+    })
+
+    expect(handleB.hydrated).toBe(true)
+    expect(onRecoverableErrorB).not.toHaveBeenCalled()
+    expect(consoleErrorSpy).not.toHaveBeenCalled()
+    expect(consoleWarnSpy).not.toHaveBeenCalled()
+    expect(openingElB.dataset.openingLeadPublicId).toBe(poolIds[2])
+
+    // While locked, ALL 3 slots remain src-less.
+    for (const img of openingElB.querySelectorAll('img')) {
+      expect(img.getAttribute('src')).toBeNull()
+      expect(img.getAttribute('srcset')).toBeNull()
+    }
+
+    // Unlocking AgeGate post-hydration loads ONLY active slot 2; slots 0 & 1 stay src-less forever.
+    await act(async () => {
+      storeB.setAgeGateOpen(false)
+    })
+    const imgsAfterUnlockB = Array.from(openingElB.querySelectorAll<HTMLImageElement>('img'))
+    expect(imgsAfterUnlockB[0]!.getAttribute('src')).toBeNull()
+    expect(imgsAfterUnlockB[0]!.getAttribute('srcset')).toBeNull()
+    expect(imgsAfterUnlockB[1]!.getAttribute('src')).toBeNull()
+    expect(imgsAfterUnlockB[1]!.getAttribute('srcset')).toBeNull()
+    expect(imgsAfterUnlockB[2]!.getAttribute('src')).toBe('/_astro/bob-4.webp')
+    expect(imgsAfterUnlockB[2]!.getAttribute('fetchpriority')).toBe('high')
+
+    delete document.documentElement.dataset.leadSlot
+    await act(async () => {
+      handleB.dispose()
     })
   })
 

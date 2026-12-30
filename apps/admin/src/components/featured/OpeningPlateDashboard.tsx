@@ -25,17 +25,19 @@ import { Toggle } from '@commission-index/ui/toggle'
 import { ToggleGroup } from '@commission-index/ui/toggle-group'
 import {
   IconAlertTriangle,
-  IconCheck,
+  IconArrowDown,
+  IconArrowUp,
   IconDeviceDesktop,
   IconDeviceMobile,
   IconEye,
   IconEyeOff,
   IconPhoto,
   IconRotate,
-  IconStar,
+  IconX,
 } from '@tabler/icons-react'
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, useTransition } from 'react'
+import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, useTransition } from 'react'
 import { useAdminCommissionSearch } from '../../hooks/useAdminCommissionSearch'
+import { arrayMove } from '../../hooks/useNativeDragReorder'
 import { useToast } from '../../hooks/useToast'
 import { saveHomeOpeningPlate } from '../../lib/adminActions'
 import { readCachedAdminJson, writeCachedAdminJson } from '../../lib/adminApi'
@@ -48,8 +50,12 @@ import {
 } from '../../lib/commissionPresentation'
 import { notifyDataUpdate } from '../../lib/dataUpdateSignal'
 import {
+  areCommissionIdListsEqual,
+  buildHomeOpeningPlateAdminData,
   buildOpeningPlateVeilStyle,
+  extractOpeningPlateCommissionIds,
   isEligibleOpeningPlate,
+  MAX_OPENING_PLATE_POOL_SIZE,
   resolveOpeningPlateState,
   sampleFrostPaletteWithCorsFallback,
 } from '../../lib/openingPlate'
@@ -74,6 +80,7 @@ interface OpeningPlateDashboardProps {
 
 type PreviewViewport = 'desktop' | 'mobile'
 type PreviewVisibility = 'unlocked' | 'veil'
+type MoveDirection = 'up' | 'down'
 
 const viewportSpecs: Record<PreviewViewport, { label: string, dimensions: string, maxWidthClass: string }> = {
   desktop: {
@@ -89,17 +96,23 @@ const viewportSpecs: Record<PreviewViewport, { label: string, dimensions: string
 }
 
 interface PreviewStageProps {
+  activeSlotIndex: number
   commission: AdminCommissionSearchRow | null
+  effectiveCommissions: readonly AdminCommissionSearchRow[]
   isLoading: boolean
   isReady: boolean
+  onSelectSlot: (commissionId: number) => void
   viewport: PreviewViewport
   visibility: PreviewVisibility
 }
 
 function OpeningPlatePreviewStage({
+  activeSlotIndex,
   commission,
+  effectiveCommissions,
   isLoading,
   isReady,
+  onSelectSlot,
   viewport,
   visibility,
 }: PreviewStageProps) {
@@ -237,13 +250,59 @@ function OpeningPlatePreviewStage({
     )
   }
 
+  const activeSlotKey = activeSlotIndex >= 0
+    ? String(activeSlotIndex)
+    : ''
+  const previewSlotAttr = activeSlotIndex >= 0
+    ? String(activeSlotIndex + 1)
+    : undefined
+
   return (
     <div
       data-opening-plate-preview="true"
       data-preview-viewport={viewport}
       data-preview-visibility={visibility}
+      data-preview-slot={previewSlotAttr}
       className="min-w-0 rounded-xl border border-gray-200/90 bg-gray-50/80 p-3 sm:p-4 dark:border-gray-800 dark:bg-white/3"
     >
+      {effectiveCommissions.length >= 2 && (
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-gray-200/80 pb-2.5 dark:border-gray-800/80">
+          <span className="text-caption tabular-nums text-gray-600 dark:text-gray-300">
+            {`Slot ${activeSlotIndex + 1} of ${effectiveCommissions.length}`}
+            {activeSlotIndex === 0 && ' · Default'}
+          </span>
+          <ToggleGroup
+            variant="segmented"
+            size="sm"
+            aria-label="Preview pool slot"
+            value={[activeSlotKey]}
+            onValueChange={(next) => {
+              const selected = next[0]
+              if (selected === undefined) {
+                return
+              }
+              const index = Number(selected)
+              const target = effectiveCommissions[index]
+              if (target) {
+                onSelectSlot(target.id)
+              }
+            }}
+          >
+            {effectiveCommissions.map((item, index) => (
+              <Toggle
+                key={item.id}
+                value={String(index)}
+                data-opening-plate-preview-slot={index + 1}
+                aria-label={`Preview slot ${index + 1}: ${getCommissionTitle(item)}`}
+                className="min-w-7 tabular-nums"
+              >
+                {index + 1}
+              </Toggle>
+            ))}
+          </ToggleGroup>
+        </div>
+      )}
+
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-caption text-gray-500 dark:text-gray-400">
         <span className="tabular-nums">
           {spec.label}
@@ -282,12 +341,25 @@ function OpeningPlatePreviewStage({
   )
 }
 
-function CandidateRowThumbnail({ commission }: { commission: AdminCommissionSearchRow }) {
+function CandidateRowThumbnail({
+  commission,
+  compact = false,
+}: {
+  commission: AdminCommissionSearchRow
+  compact?: boolean
+}) {
   const [errorSrc, setErrorSrc] = useState<string | null>(null)
   const src = getCommissionSourceImageUrl(commission.id, 0, commission.sourceImageHash)
 
   return (
-    <div className="aspect-1280/525 w-20 shrink-0 overflow-hidden rounded bg-gray-100 dark:bg-gray-800">
+    <div
+      className={cn(
+        'aspect-1280/525 shrink-0 overflow-hidden rounded bg-gray-100 dark:bg-gray-800',
+        compact
+          ? 'hidden w-14 sm:block'
+          : 'w-20',
+      )}
+    >
       {errorSrc === src
         ? (
             <div className="flex size-full items-center justify-center text-2xs text-gray-500 dark:text-gray-400">
@@ -318,48 +390,61 @@ export function OpeningPlateDashboard({
   onSaved,
 }: OpeningPlateDashboardProps) {
   const toast = useToast()
-  const propCommissionId = homeOpeningPlate?.commissionId ?? null
+  const propCommissionIds = useMemo(
+    () => extractOpeningPlateCommissionIds(homeOpeningPlate),
+    [homeOpeningPlate],
+  )
+  const propIdsKey = propCommissionIds.join(',')
+
   // Authoritative override from the latest successful PUT so UI never snaps back to stale props while bootstrap refreshes or if refresh fails.
   const [savedOverride, setSavedOverride] = useState<{
-    propSource: number | null
-    commissionId: number | null
+    propSourceKey: string
+    commissionIds: number[]
   } | null>(null)
-  if (savedOverride !== null && savedOverride.propSource !== propCommissionId) {
+  if (savedOverride !== null && savedOverride.propSourceKey !== propIdsKey) {
     setSavedOverride(null)
   }
-  const savedCommissionId = savedOverride !== null && savedOverride.propSource === propCommissionId
-    ? savedOverride.commissionId
-    : propCommissionId
+  const savedCommissionIds = savedOverride !== null && savedOverride.propSourceKey === propIdsKey
+    ? savedOverride.commissionIds
+    : propCommissionIds
+  const savedIdsKey = savedCommissionIds.join(',')
 
   const [draftState, setDraftState] = useState<{
-    source: number | null
-    commissionId: number | null
+    sourceKey: string
+    commissionIds: number[]
     dirty: boolean
   }>(() => ({
-    source: savedCommissionId,
-    commissionId: savedCommissionId,
+    sourceKey: savedIdsKey,
+    commissionIds: savedCommissionIds,
     dirty: false,
   }))
 
-  // Preserve unsaved local selection across background bootstrap refreshes, and clear dirty when remote catches up to the draft.
-  if (draftState.source !== savedCommissionId) {
-    setDraftState(previous => ({
-      source: savedCommissionId,
-      commissionId: previous.dirty
-        ? previous.commissionId
-        : savedCommissionId,
-      dirty: previous.dirty && previous.commissionId !== savedCommissionId,
-    }))
+  // Preserve unsaved local pool edits across background bootstrap refreshes, and clear dirty when remote catches up to the exact ordered draft.
+  if (draftState.sourceKey !== savedIdsKey) {
+    setDraftState((previous) => {
+      const nextIds = previous.dirty
+        ? previous.commissionIds
+        : savedCommissionIds
+      return {
+        sourceKey: savedIdsKey,
+        commissionIds: nextIds,
+        dirty: previous.dirty && !areCommissionIdListsEqual(previous.commissionIds, savedCommissionIds),
+      }
+    })
   }
 
   const [previewViewport, setPreviewViewport] = useState<PreviewViewport>('desktop')
   const [previewVisibility, setPreviewVisibility] = useState<PreviewVisibility>('unlocked')
+  const [previewCommissionId, setPreviewCommissionId] = useState<number | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
   const [isSearchActive, setIsSearchActive] = useState(false)
   const [characterFilter, setCharacterFilter] = useState('all')
   const [saveError, setSaveError] = useState<string | null>(null)
+  const [orderAnnouncement, setOrderAnnouncement] = useState('')
   const [isSaving, startSave] = useTransition()
   const deferredSearchQuery = useDeferredValue(searchQuery)
+  const poolListRef = useRef<HTMLDivElement | null>(null)
+  const pendingMoveFocusRef = useRef<{ commissionId: number, direction: MoveDirection } | null>(null)
 
   const orderedCharacters = useMemo(() => {
     const active = characters
@@ -377,6 +462,11 @@ export function OpeningPlateDashboard({
   const characterStatusById = useMemo(
     () => new Map(characters.map(character => [character.id, character.status] as const)),
     [characters],
+  )
+
+  const rowById = useMemo(
+    () => new Map(commissionSearchRows.map(row => [row.id, row] as const)),
+    [commissionSearchRows],
   )
 
   const eligibleRows = useMemo(
@@ -502,30 +592,78 @@ export function OpeningPlateDashboard({
   ])
 
   const savedPlateState = useMemo(
-    () => resolveOpeningPlateState(commissionSearchRows, savedCommissionId, orderedCharacters),
-    [commissionSearchRows, orderedCharacters, savedCommissionId],
+    () => resolveOpeningPlateState(commissionSearchRows, savedCommissionIds, orderedCharacters),
+    [commissionSearchRows, orderedCharacters, savedCommissionIds],
   )
 
   const draftPlateState = useMemo(
-    () => resolveOpeningPlateState(commissionSearchRows, draftState.commissionId, orderedCharacters),
-    [commissionSearchRows, draftState.commissionId, orderedCharacters],
+    () => resolveOpeningPlateState(commissionSearchRows, draftState.commissionIds, orderedCharacters),
+    [commissionSearchRows, draftState.commissionIds, orderedCharacters],
   )
 
-  const isDirty = draftState.commissionId !== savedCommissionId
+  const draftCommissionIds = draftState.commissionIds
+  const draftSlotById = useMemo(
+    () => new Map(draftCommissionIds.map((id, index) => [id, index] as const)),
+    [draftCommissionIds],
+  )
+  const effectiveCommissions = draftPlateState.effectiveCommissions
+  const activePreviewIndex = useMemo(() => {
+    if (effectiveCommissions.length === 0) {
+      return -1
+    }
+    if (previewCommissionId !== null) {
+      const found = effectiveCommissions.findIndex(item => item.id === previewCommissionId)
+      if (found !== -1) {
+        return found
+      }
+    }
+    return 0
+  }, [effectiveCommissions, previewCommissionId])
+  const activePreviewCommission = activePreviewIndex >= 0
+    ? (effectiveCommissions[activePreviewIndex] ?? null)
+    : null
+
+  useLayoutEffect(() => {
+    const pending = pendingMoveFocusRef.current
+    if (!pending) {
+      return
+    }
+    pendingMoveFocusRef.current = null
+    const controls = [
+      ...poolListRef.current?.querySelectorAll<HTMLButtonElement>('button[data-pool-move-direction]') ?? [],
+    ].filter(control => Number(control.dataset.poolMoveId) === pending.commissionId && !control.disabled)
+    const target = controls.find(control => control.dataset.poolMoveDirection === pending.direction) ?? controls[0]
+    target?.focus()
+  }, [draftCommissionIds])
+
+  const isDirty = !areCommissionIdListsEqual(draftCommissionIds, savedCommissionIds)
+  const isPoolFull = draftCommissionIds.length >= MAX_OPENING_PLATE_POOL_SIZE
+  const hasStaleDraft = isReady && draftPlateState.ineligibleIds.length > 0
   const disabled = !isReady || isSaving
 
-  const persistOpeningPlate = (nextCommissionId: number | null) => {
+  const updateDraftIds = (nextIds: number[]) => {
+    setSaveError(null)
+    setDraftState(previous => ({
+      ...previous,
+      commissionIds: nextIds,
+      dirty: !areCommissionIdListsEqual(nextIds, savedCommissionIds),
+    }))
+  }
+
+  const persistOpeningPlate = (nextCommissionIds: number[]) => {
+    const expectedCommissionIds = [...savedCommissionIds]
     setSaveError(null)
     startSave(() => {
-      return saveHomeOpeningPlate(nextCommissionId)
+      return saveHomeOpeningPlate(nextCommissionIds, { expectedCommissionIds })
         .then((result) => {
           if (result.status === 'success') {
-            const nextData: HomeOpeningPlateAdminData = result.homeOpeningPlate ?? {
-              commissionId: nextCommissionId,
-              updatedAt: nextCommissionId === null
+            const nextData: HomeOpeningPlateAdminData = result.homeOpeningPlate ?? buildHomeOpeningPlateAdminData(
+              nextCommissionIds,
+              nextCommissionIds.length === 0
                 ? null
                 : new Date().toISOString(),
-            }
+            )
+            const persistedIds = extractOpeningPlateCommissionIds(nextData)
             const cached = readCachedAdminJson<AdminBootstrapData>('/api/admin/bootstrap')
             if (cached) {
               writeCachedAdminJson<AdminBootstrapData>('/api/admin/bootstrap', {
@@ -534,12 +672,12 @@ export function OpeningPlateDashboard({
               })
             }
             setSavedOverride({
-              propSource: propCommissionId,
-              commissionId: nextData.commissionId,
+              propSourceKey: propIdsKey,
+              commissionIds: persistedIds,
             })
             setDraftState({
-              source: nextData.commissionId,
-              commissionId: nextData.commissionId,
+              sourceKey: persistedIds.join(','),
+              commissionIds: persistedIds,
               dirty: false,
             })
             notifyDataUpdate()
@@ -548,12 +686,34 @@ export function OpeningPlateDashboard({
             toast.push({
               id: 'save-home-opening-plate',
               tone: 'success',
-              message: nextData.commissionId === null
+              message: persistedIds.length === 0
                 ? 'Opening plate reset to automatic.'
-                : 'Opening plate saved.',
+                : persistedIds.length === 1
+                  ? 'Opening plate saved.'
+                  : `Opening plate pool saved (${persistedIds.length} works).`,
               durationMs: 2500,
             })
             return
+          }
+          if (result.conflict && result.homeOpeningPlate) {
+            const latestIds = extractOpeningPlateCommissionIds(result.homeOpeningPlate)
+            const cached = readCachedAdminJson<AdminBootstrapData>('/api/admin/bootstrap')
+            if (cached) {
+              writeCachedAdminJson<AdminBootstrapData>('/api/admin/bootstrap', {
+                ...cached,
+                homeOpeningPlate: result.homeOpeningPlate,
+              })
+            }
+            setSavedOverride({
+              propSourceKey: propIdsKey,
+              commissionIds: latestIds,
+            })
+            setDraftState({
+              sourceKey: latestIds.join(','),
+              commissionIds: latestIds,
+              dirty: false,
+            })
+            onSaved?.(result.homeOpeningPlate)
           }
           setSaveError(result.message ?? 'Unable to save opening plate.')
         })
@@ -563,38 +723,101 @@ export function OpeningPlateDashboard({
     })
   }
 
-  const handleSelectCandidate = (commissionId: number) => {
-    setSaveError(null)
-    setDraftState(previous => ({
-      ...previous,
-      commissionId,
-      dirty: commissionId !== savedCommissionId,
-    }))
+  const handleToggleCandidate = (commissionId: number) => {
+    const existingIndex = draftCommissionIds.indexOf(commissionId)
+    if (existingIndex !== -1) {
+      updateDraftIds(draftCommissionIds.filter(id => id !== commissionId))
+      return
+    }
+    if (draftCommissionIds.length >= MAX_OPENING_PLATE_POOL_SIZE) {
+      return
+    }
+    setPreviewCommissionId(commissionId)
+    updateDraftIds([...draftCommissionIds, commissionId])
+  }
+
+  const handleMovePoolItem = (
+    commissionId: number,
+    index: number,
+    direction: MoveDirection,
+    button: HTMLButtonElement,
+  ) => {
+    const toIndex = direction === 'up'
+      ? index - 1
+      : index + 1
+    if (toIndex < 0 || toIndex >= draftCommissionIds.length) {
+      return
+    }
+    if (button === document.activeElement) {
+      pendingMoveFocusRef.current = { commissionId, direction }
+    }
+    const row = rowById.get(commissionId)
+    const label = row
+      ? getCommissionTitle(row)
+      : `Artwork #${commissionId}`
+    setPreviewCommissionId(commissionId)
+    updateDraftIds(arrayMove(draftCommissionIds, index, toIndex))
+    setOrderAnnouncement(`${label} moved to slot ${toIndex + 1} of ${draftCommissionIds.length}.`)
+  }
+
+  const handleRemovePoolItem = (commissionId: number) => {
+    const row = rowById.get(commissionId)
+    const label = row
+      ? getCommissionTitle(row)
+      : `Artwork #${commissionId}`
+    updateDraftIds(draftCommissionIds.filter(id => id !== commissionId))
+    setOrderAnnouncement(`${label} removed from opening plate pool.`)
   }
 
   const handleResetToAuto = () => {
     setSaveError(null)
-    if (savedCommissionId === null) {
+    setPreviewCommissionId(null)
+    if (savedCommissionIds.length === 0) {
       setDraftState({
-        source: null,
-        commissionId: null,
+        sourceKey: '',
+        commissionIds: [],
         dirty: false,
       })
       return
     }
-    persistOpeningPlate(null)
+    persistOpeningPlate([])
   }
 
   const handleSave = () => {
-    if (!isDirty || draftPlateState.curatedCommission === null) {
+    if (!isDirty || hasStaleDraft) {
       return
     }
-    persistOpeningPlate(draftState.commissionId)
+    persistOpeningPlate(draftCommissionIds)
   }
 
-  const isDraftIneligible = isReady && draftState.commissionId !== null && draftPlateState.curatedCommission === null
-  const canResetToAuto = !disabled && (savedCommissionId !== null || draftState.commissionId !== null)
-  const canSave = !disabled && isDirty && draftState.commissionId !== null && draftPlateState.curatedCommission !== null
+  const canResetToAuto = !disabled && (savedCommissionIds.length > 0 || draftCommissionIds.length > 0)
+  const canSave = !disabled && isDirty && !hasStaleDraft
+
+  const statusBadgeLabel = !isReady
+    ? 'Loading…'
+    : savedPlateState.mode === 'pool'
+      ? `Pool (${savedPlateState.curatedCommissions.length} / ${MAX_OPENING_PLATE_POOL_SIZE})`
+      : savedPlateState.mode === 'single'
+        ? 'Fixed'
+        : 'Auto'
+
+  const headerSubtitle = !isReady
+    ? `Choose up to ${MAX_OPENING_PLATE_POOL_SIZE} works for the public home page opening plate.`
+    : savedPlateState.mode === 'pool' && savedPlateState.curatedCommission
+      ? `Random pool (${savedPlateState.curatedCommissions.length} works) · Default slot 1: ${getCommissionTitle(savedPlateState.curatedCommission)} · ${savedPlateState.curatedCommission.characterName}`
+      : savedPlateState.mode === 'single' && savedPlateState.curatedCommission
+        ? `Fixed single: ${getCommissionTitle(savedPlateState.curatedCommission)} · ${savedPlateState.curatedCommission.characterName}`
+        : savedPlateState.autoCommission
+          ? `Auto fallback: ${getCommissionTitle(savedPlateState.autoCommission)} · ${savedPlateState.autoCommission.characterName}`
+          : 'Auto mode · No eligible works with a source image yet.'
+
+  const draftModeSummary = draftCommissionIds.length === 0
+    ? savedPlateState.autoCommission
+      ? `Auto (0 / ${MAX_OPENING_PLATE_POOL_SIZE}) — newest visible work with an image: ${getCommissionTitle(savedPlateState.autoCommission)} · ${savedPlateState.autoCommission.characterName}.`
+      : `Auto (0 / ${MAX_OPENING_PLATE_POOL_SIZE}) — newest visible work with an image when available.`
+    : draftCommissionIds.length === 1
+      ? `Fixed single (1 / ${MAX_OPENING_PLATE_POOL_SIZE}) — displays this work on every load.`
+      : `Random rotation pool (${draftCommissionIds.length} / ${MAX_OPENING_PLATE_POOL_SIZE}) — rotates across reloads without repeating consecutive visits. Slot 1 is the initial SSR default.`
 
   return (
     <section
@@ -606,102 +829,258 @@ export function OpeningPlateDashboard({
           <h2 id="featured-opening-plate-title" className="text-base font-semibold text-gray-900 dark:text-gray-100">
             Opening lead plate
           </h2>
-          <p className="text-caption text-gray-500 dark:text-gray-400">
-            {!isReady
-              ? 'Choose the artwork displayed first on the public home page.'
-              : savedPlateState.mode === 'curated' && savedPlateState.curatedCommission
-                ? `Curated: ${getCommissionTitle(savedPlateState.curatedCommission)} · ${savedPlateState.curatedCommission.characterName}`
-                : savedPlateState.autoCommission
-                  ? `Auto fallback: ${getCommissionTitle(savedPlateState.autoCommission)} · ${savedPlateState.autoCommission.characterName}`
-                  : 'Auto mode · No eligible works with a source image yet.'}
+          <p className="text-caption tabular-nums text-gray-500 dark:text-gray-400">
+            {headerSubtitle}
           </p>
         </div>
         <Badge
           data-opening-plate-status={isReady
             ? savedPlateState.mode
             : 'loading'}
-          variant={isReady && savedPlateState.mode === 'curated'
+          variant={isReady && savedPlateState.mode !== 'auto'
             ? 'default'
             : 'secondary'}
-          className="text-caption font-medium"
+          className="text-caption font-medium tabular-nums"
         >
-          {!isReady
-            ? 'Loading…'
-            : savedPlateState.mode === 'curated'
-              ? 'Curated'
-              : 'Auto'}
+          {statusBadgeLabel}
         </Badge>
       </header>
 
       <FieldSet disabled={disabled} aria-busy={!isReady && isLoading} className="min-w-0 gap-6">
         <div className="grid min-w-0 gap-8 @min-[54rem]/workspace:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
-          <div className="min-w-0 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <ToggleGroup
-                variant="segmented"
-                size="sm"
-                aria-label="Preview viewport"
-                value={[previewViewport]}
-                onValueChange={(next) => {
-                  const selected = next[0] as PreviewViewport | undefined
-                  if (selected) {
-                    setPreviewViewport(selected)
-                  }
-                }}
-              >
-                <Toggle value="desktop" aria-label="Desktop preview (640 by 262.5)">
-                  <IconDeviceDesktop className="size-3.5" stroke={1.8} aria-hidden="true" />
-                  <span>Desktop</span>
-                </Toggle>
-                <Toggle value="mobile" aria-label="Mobile preview (390 by 160)">
-                  <IconDeviceMobile className="size-3.5" stroke={1.8} aria-hidden="true" />
-                  <span>Mobile</span>
-                </Toggle>
-              </ToggleGroup>
+          <div className="min-w-0 space-y-5">
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <ToggleGroup
+                  variant="segmented"
+                  size="sm"
+                  aria-label="Preview viewport"
+                  value={[previewViewport]}
+                  onValueChange={(next) => {
+                    const selected = next[0] as PreviewViewport | undefined
+                    if (selected) {
+                      setPreviewViewport(selected)
+                    }
+                  }}
+                >
+                  <Toggle value="desktop" aria-label="Desktop preview (640 by 262.5)">
+                    <IconDeviceDesktop className="size-3.5" stroke={1.8} aria-hidden="true" />
+                    <span>Desktop</span>
+                  </Toggle>
+                  <Toggle value="mobile" aria-label="Mobile preview (390 by 160)">
+                    <IconDeviceMobile className="size-3.5" stroke={1.8} aria-hidden="true" />
+                    <span>Mobile</span>
+                  </Toggle>
+                </ToggleGroup>
 
-              <ToggleGroup
-                variant="segmented"
-                size="sm"
-                aria-label="Preview visibility"
-                value={[previewVisibility]}
-                onValueChange={(next) => {
-                  const selected = next[0] as PreviewVisibility | undefined
-                  if (selected) {
-                    setPreviewVisibility(selected)
-                  }
-                }}
-              >
-                <Toggle value="unlocked">
-                  <IconEye className="size-3.5" stroke={1.8} aria-hidden="true" />
-                  <span>Unlocked</span>
-                </Toggle>
-                <Toggle value="veil">
-                  <IconEyeOff className="size-3.5" stroke={1.8} aria-hidden="true" />
-                  <span>18+ Veil</span>
-                </Toggle>
-              </ToggleGroup>
+                <ToggleGroup
+                  variant="segmented"
+                  size="sm"
+                  aria-label="Preview visibility"
+                  value={[previewVisibility]}
+                  onValueChange={(next) => {
+                    const selected = next[0] as PreviewVisibility | undefined
+                    if (selected) {
+                      setPreviewVisibility(selected)
+                    }
+                  }}
+                >
+                  <Toggle value="unlocked">
+                    <IconEye className="size-3.5" stroke={1.8} aria-hidden="true" />
+                    <span>Unlocked</span>
+                  </Toggle>
+                  <Toggle value="veil">
+                    <IconEyeOff className="size-3.5" stroke={1.8} aria-hidden="true" />
+                    <span>18+ Veil</span>
+                  </Toggle>
+                </ToggleGroup>
+              </div>
+
+              <OpeningPlatePreviewStage
+                activeSlotIndex={activePreviewIndex}
+                commission={activePreviewCommission}
+                effectiveCommissions={effectiveCommissions}
+                isLoading={isLoading}
+                isReady={isReady}
+                onSelectSlot={setPreviewCommissionId}
+                viewport={previewViewport}
+                visibility={previewVisibility}
+              />
             </div>
 
-            <OpeningPlatePreviewStage
-              commission={draftPlateState.effectiveCommission}
-              isLoading={isLoading}
-              isReady={isReady}
-              viewport={previewViewport}
-              visibility={previewVisibility}
-            />
-
-            {isReady && savedPlateState.autoCommission && (
-              <p className="text-caption text-gray-500 dark:text-gray-400">
-                Automatic fallback resolves to newest visible work with an image:
-                {' '}
-                <span className="font-medium text-gray-700 tabular-nums dark:text-gray-200">
-                  {getCommissionTitle(savedPlateState.autoCommission)}
+            <div data-opening-plate-pool-queue="true" className="min-w-0 space-y-2.5">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <h3 id="opening-plate-pool-title" className="text-sm font-semibold text-gray-900 dark:text-gray-100">
+                  Opening plate pool
+                </h3>
+                <span
+                  data-opening-plate-pool-count="true"
+                  className="text-caption tabular-nums text-gray-500 dark:text-gray-400"
+                >
+                  {isReady
+                    ? `${draftCommissionIds.length} / ${MAX_OPENING_PLATE_POOL_SIZE}`
+                    : `— / ${MAX_OPENING_PLATE_POOL_SIZE}`}
                 </span>
-                {' · '}
-                <span>{savedPlateState.autoCommission.characterName}</span>
-                .
+              </div>
+
+              {isReady && (
+                <p
+                  data-opening-plate-mode-summary="true"
+                  className="text-caption tabular-nums text-gray-500 dark:text-gray-400"
+                >
+                  {draftModeSummary}
+                </p>
+              )}
+
+              <div
+                ref={poolListRef}
+                className="min-w-0 border-y border-gray-200 dark:border-gray-800"
+              >
+                {!isReady
+                  ? isLoading
+                    ? (
+                        <div className="divide-y divide-gray-200 dark:divide-gray-800">
+                          <span className="sr-only">Loading opening plate pool…</span>
+                          {[0, 1].map(index => (
+                            <div key={index} aria-hidden="true" className="flex items-center gap-2.5 py-2.5">
+                              <Skeleton animated className="size-5 shrink-0 rounded-full" />
+                              <Skeleton animated className="h-4 flex-1 rounded" />
+                              <Skeleton animated className="size-8 rounded-md" />
+                            </div>
+                          ))}
+                        </div>
+                      )
+                    : (
+                        <p className="py-3 text-caption text-gray-500 dark:text-gray-400">
+                          Opening plate pool is unavailable.
+                        </p>
+                      )
+                  : draftCommissionIds.length === 0
+                    ? (
+                        <p className="py-3 text-caption text-gray-500 dark:text-gray-400">
+                          No curated works selected. Pick 1 work for a fixed plate, or 2–5 works for a random rotation pool.
+                        </p>
+                      )
+                    : (
+                        <div
+                          role="list"
+                          aria-labelledby="opening-plate-pool-title"
+                          className="divide-y divide-gray-200 dark:divide-gray-800"
+                        >
+                          {draftCommissionIds.map((commissionId, index) => {
+                            const row = rowById.get(commissionId)
+                            const isEligible = Boolean(row && isEligibleOpeningPlate(row))
+                            const isPreviewing = activePreviewCommission?.id === commissionId
+                            const itemLabel = row
+                              ? getCommissionTitle(row)
+                              : `Artwork #${commissionId}`
+
+                            return (
+                              <div
+                                key={commissionId}
+                                role="listitem"
+                                data-opening-plate-pool-item={commissionId}
+                                data-pool-slot={index + 1}
+                                className={cn(
+                                  'flex min-w-0 items-center gap-2 py-2',
+                                  isPreviewing && 'bg-gray-900/4 dark:bg-white/6',
+                                )}
+                              >
+                                <span
+                                  aria-hidden="true"
+                                  className={cn(
+                                    'inline-flex size-5 shrink-0 items-center justify-center rounded-full text-2xs font-medium tabular-nums',
+                                    isEligible
+                                      ? 'bg-gray-900 text-white dark:bg-gray-100 dark:text-gray-950'
+                                      : 'bg-amber-600 text-white dark:bg-amber-400 dark:text-gray-950',
+                                  )}
+                                >
+                                  {index + 1}
+                                </span>
+
+                                <button
+                                  type="button"
+                                  disabled={!isEligible}
+                                  aria-current={isPreviewing ? 'true' : undefined}
+                                  onClick={() => {
+                                    if (isEligible) {
+                                      setPreviewCommissionId(commissionId)
+                                    }
+                                  }}
+                                  className={cn(
+                                    'flex min-w-0 flex-1 items-center gap-2.5 overflow-hidden rounded-md px-1.5 py-1 text-left transition-colors pointer-coarse:min-h-11',
+                                    focusOutlineClass,
+                                    isEligible
+                                      ? 'hover:bg-gray-900/4 dark:hover:bg-white/6'
+                                      : 'cursor-not-allowed opacity-75',
+                                  )}
+                                >
+                                  {row && isEligible && (
+                                    <CandidateRowThumbnail commission={row} compact />
+                                  )}
+                                  <span className="min-w-0 flex-1 space-y-0.5">
+                                    <span className="block truncate text-sm font-medium tabular-nums text-gray-900 dark:text-gray-100">
+                                      {itemLabel}
+                                    </span>
+                                    <span className="block truncate text-caption text-gray-500 dark:text-gray-400">
+                                      {row && isEligible
+                                        ? row.characterName
+                                        : 'Unavailable (hidden, deleted, or missing image)'}
+                                    </span>
+                                  </span>
+                                </button>
+
+                                <div className="flex shrink-0 items-center gap-0.5">
+                                  <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="icon-sm"
+                                    disabled={disabled || index === 0}
+                                    aria-label={`Move ${itemLabel} up`}
+                                    data-pool-move-id={commissionId}
+                                    data-pool-move-direction="up"
+                                    className="text-gray-500 dark:text-gray-400"
+                                    onClick={event => handleMovePoolItem(commissionId, index, 'up', event.currentTarget)}
+                                  >
+                                    <IconArrowUp className="size-4" stroke={1.8} aria-hidden="true" />
+                                  </Button>
+                                  <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="icon-sm"
+                                    disabled={disabled || index === draftCommissionIds.length - 1}
+                                    aria-label={`Move ${itemLabel} down`}
+                                    data-pool-move-id={commissionId}
+                                    data-pool-move-direction="down"
+                                    className="text-gray-500 dark:text-gray-400"
+                                    onClick={event => handleMovePoolItem(commissionId, index, 'down', event.currentTarget)}
+                                  >
+                                    <IconArrowDown className="size-4" stroke={1.8} aria-hidden="true" />
+                                  </Button>
+                                  <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="icon-sm"
+                                    disabled={disabled}
+                                    aria-label={`Remove ${itemLabel} from pool`}
+                                    data-pool-remove-id={commissionId}
+                                    className="text-gray-500 dark:text-gray-400"
+                                    onClick={() => handleRemovePoolItem(commissionId)}
+                                  >
+                                    <IconX className="size-4" stroke={1.8} aria-hidden="true" />
+                                  </Button>
+                                </div>
+                              </div>
+                            )
+                          })}
+                        </div>
+                      )}
+              </div>
+
+              <p className="sr-only" aria-live="polite" data-opening-plate-order-status="true">
+                {orderAnnouncement}
               </p>
-            )}
+            </div>
           </div>
 
           <div className="min-w-0 space-y-3 @min-[54rem]/workspace:border-l @min-[54rem]/workspace:border-gray-200 @min-[54rem]/workspace:pl-8 @min-[54rem]/workspace:dark:border-gray-800">
@@ -801,7 +1180,7 @@ export function OpeningPlateDashboard({
             <div
               role="list"
               aria-labelledby="opening-plate-picker-title"
-              className="h-72 overflow-y-auto rounded-lg border border-gray-200 divide-y divide-gray-200 dark:border-gray-800 dark:divide-gray-800"
+              className="h-72 overflow-y-auto rounded-lg border border-gray-200 divide-y divide-gray-200 @min-[54rem]/workspace:h-120 dark:border-gray-800 dark:divide-gray-800"
             >
               {!isReady
                 ? isLoading
@@ -833,23 +1212,31 @@ export function OpeningPlateDashboard({
                       </p>
                     )
                   : filteredCandidates.map((row) => {
-                      const isSelected = draftState.commissionId === row.id
-                      const isSavedCurated = savedPlateState.mode === 'curated' && savedPlateState.curatedCommission?.id === row.id
+                      const poolSlotIndex = draftSlotById.get(row.id)
+                      const isSelected = poolSlotIndex !== undefined
+                      const isAddDisabled = !isSelected && isPoolFull
                       const isAutoFallback = savedPlateState.autoCommission?.id === row.id
                       const isArchived = characterStatusById.get(row.characterId) === 'archived'
+
                       return (
                         <div key={row.id} role="listitem">
                           <button
                             type="button"
                             data-opening-plate-candidate={row.id}
+                            data-opening-plate-slot={isSelected
+                              ? String(poolSlotIndex + 1)
+                              : undefined}
                             aria-pressed={isSelected}
-                            onClick={() => handleSelectCandidate(row.id)}
+                            disabled={disabled || isAddDisabled}
+                            onClick={() => handleToggleCandidate(row.id)}
                             className={cn(
                               'flex w-full min-w-0 items-center gap-3 overflow-hidden px-2.5 py-2 text-left transition-colors pointer-coarse:min-h-11',
                               focusOutlineClass,
                               isSelected
                                 ? 'bg-gray-900/6 text-gray-950 dark:bg-white/10 dark:text-gray-100'
-                                : 'bg-transparent text-gray-800 hover:bg-gray-900/4 dark:text-gray-200 dark:hover:bg-white/5',
+                                : isAddDisabled
+                                  ? 'cursor-not-allowed bg-transparent text-gray-500 opacity-50 dark:text-gray-500'
+                                  : 'bg-transparent text-gray-800 hover:bg-gray-900/4 dark:text-gray-200 dark:hover:bg-white/5',
                             )}
                           >
                             <CandidateRowThumbnail commission={row} />
@@ -870,19 +1257,19 @@ export function OpeningPlateDashboard({
                               </span>
                             </span>
                             <span className="flex shrink-0 items-center gap-1.5">
-                              {isSavedCurated && (
-                                <Badge variant="default" className="text-2xs">
-                                  <IconStar className="size-3" stroke={1.8} aria-hidden="true" />
-                                  <span>Curated</span>
+                              {isSelected && (
+                                <Badge
+                                  variant="default"
+                                  data-opening-plate-candidate-slot={poolSlotIndex + 1}
+                                  className="min-w-6 justify-center text-2xs tabular-nums"
+                                >
+                                  {poolSlotIndex + 1}
                                 </Badge>
                               )}
-                              {!isSavedCurated && isAutoFallback && (
+                              {!isSelected && isAutoFallback && (
                                 <Badge variant="secondary" className="text-2xs">
                                   Auto
                                 </Badge>
-                              )}
-                              {isSelected && (
-                                <IconCheck className="size-4 text-gray-900 dark:text-gray-100" stroke={1.8} aria-hidden="true" />
                               )}
                             </span>
                           </button>
@@ -891,22 +1278,33 @@ export function OpeningPlateDashboard({
                     })}
             </div>
 
-            <p className="text-caption text-gray-500 dark:text-gray-400">
-              {excludedCount > 0
-                ? `Hidden works and works without a source image are excluded (${excludedCount} excluded).`
-                : 'Only visible works with a source image can be selected.'}
-            </p>
+            <div className="space-y-1 text-caption text-gray-500 dark:text-gray-400">
+              <p>
+                {isPoolFull
+                  ? `Pool limit reached (${MAX_OPENING_PLATE_POOL_SIZE} / ${MAX_OPENING_PLATE_POOL_SIZE}). Remove a work from the pool to add another.`
+                  : 'Click a work to add it to the pool; click again to remove.'}
+              </p>
+              <p>
+                {excludedCount > 0
+                  ? `Hidden works and works without a source image are excluded (${excludedCount} excluded).`
+                  : 'Only visible works with a source image can be selected.'}
+              </p>
+            </div>
           </div>
         </div>
       </FieldSet>
 
-      {isDraftIneligible && (
+      {hasStaleDraft && (
         <Alert variant="warning" data-opening-plate-stale-draft="true">
           <IconAlertTriangle className="mt-0.5 size-4 shrink-0" stroke={1.8} aria-hidden="true" />
           <div className="min-w-0 space-y-0.5">
-            <AlertTitle>Selected artwork is no longer eligible</AlertTitle>
+            <AlertTitle>
+              {draftPlateState.ineligibleIds.length === 1
+                ? 'Selected artwork is no longer eligible'
+                : 'Some selected artworks are no longer eligible'}
+            </AlertTitle>
             <AlertDescription>
-              The drafted commission was hidden, deleted, or lost its source image. Choose another eligible work or reset to auto.
+              One or more works in the drafted pool were hidden, deleted, or lost their source image. Remove unavailable entries or reset to auto.
             </AlertDescription>
           </div>
         </Alert>
@@ -920,12 +1318,14 @@ export function OpeningPlateDashboard({
 
       <footer className="flex flex-wrap items-center justify-between gap-4 border-t border-gray-200 pt-5 dark:border-gray-800">
         <div className="space-y-1">
-          <p className="text-sm font-medium text-gray-700 dark:text-gray-200" aria-live="polite">
+          <p className="text-sm font-medium tabular-nums text-gray-700 dark:text-gray-200" aria-live="polite">
             {isDirty
               ? 'Unsaved changes'
-              : savedPlateState.mode === 'curated'
-                ? 'Saved curated plate'
-                : 'Automatic selection active'}
+              : savedPlateState.mode === 'pool'
+                ? `Saved rotation pool (${savedPlateState.curatedCommissions.length} works)`
+                : savedPlateState.mode === 'single'
+                  ? 'Saved fixed plate'
+                  : 'Automatic selection active'}
           </p>
           <p className="text-caption text-gray-500 dark:text-gray-400">
             Save, then publish to update the home page.

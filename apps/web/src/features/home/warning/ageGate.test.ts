@@ -345,4 +345,86 @@ describe('ageGate decision and bottom floating dock controller', () => {
 
     cleanup()
   })
+
+  it('unlocks ONLY the active multi-slot #opening-plate candidate and never promotes inactive slots', () => {
+    const opening = document.createElement('div')
+    opening.id = 'opening-plate'
+    opening.dataset.openingLeadPublicId = 'pub-slot-0'
+    opening.innerHTML = [0, 1, 2].map((slot) => {
+      const loading = slot === 0
+        ? 'eager'
+        : 'lazy'
+      const fetchPriority = slot === 0
+        ? 'high'
+        : 'low'
+      return `
+      <div class="opening-plate-slot" data-lead-slot="${slot}">
+        <figure data-opening-lead-plate="true" data-opening-lead-public-id="pub-slot-${slot}">
+          <div class="art-stage">
+            <div data-commission-image="true" class="art-surface">
+              <img
+                data-img-k="${encodeDeferredImageSrc(`/_astro/pool-${slot}.webp`)}"
+                data-img-s="${encodeDeferredImageSrcSet(`/_astro/pool-${slot}_768.webp 768w, /_astro/pool-${slot}.webp 1280w`)}"
+                data-img-a="Pool Slot ${slot}"
+                alt="Age-restricted preview"
+                loading="${loading}"
+                fetchpriority="${fetchPriority}"
+                width="1280"
+                height="525"
+              />
+              <div data-commission-veil="true" class="veil"></div>
+            </div>
+          </div>
+          <a data-locked-href="https://www.pixiv.net/artworks/${slot + 1}" aria-disabled="true" tabindex="-1">Pixiv &gt;</a>
+        </figure>
+      </div>
+    `
+    }).join('')
+    document.body.prepend(opening)
+    document.documentElement.dataset.leadSlot = '2'
+
+    const cleanup = mountAgeGateController()!
+    try {
+      const slotImgs = Array.from(opening.querySelectorAll<HTMLImageElement>('img[data-img-k]'))
+      const slotLinks = Array.from(opening.querySelectorAll<HTMLAnchorElement>('a[data-locked-href]'))
+
+      // Before confirmation, all 3 slots remain strictly locked.
+      for (const img of slotImgs) {
+        expect(img.getAttribute('src')).toBeNull()
+        expect(img.getAttribute('srcset')).toBeNull()
+      }
+
+      // Confirming promotes ONLY active slot 2; slots 0 & 1 stay src-less and never download.
+      document.querySelector<HTMLButtonElement>('[data-age-gate-confirm]')!.click()
+      expect(opening.dataset.openingLeadPublicId).toBe('pub-slot-2')
+
+      for (const inactive of [0, 1]) {
+        expect(slotImgs[inactive]!.getAttribute('src')).toBeNull()
+        expect(slotImgs[inactive]!.getAttribute('srcset')).toBeNull()
+        expect(slotImgs[inactive]!.getAttribute('fetchpriority')).toBe('low')
+        expect(slotImgs[inactive]!.getAttribute('loading')).toBe('lazy')
+        expect(slotLinks[inactive]!.getAttribute('href')).toBeNull()
+      }
+
+      expect(slotImgs[2]!.getAttribute('src')).toBe('/_astro/pool-2.webp')
+      expect(slotImgs[2]!.getAttribute('srcset')).toBe('/_astro/pool-2_768.webp 768w, /_astro/pool-2.webp 1280w')
+      expect(slotImgs[2]!.getAttribute('alt')).toBe('Pool Slot 2')
+      expect(slotImgs[2]!.getAttribute('fetchpriority')).toBe('high')
+      expect(slotImgs[2]!.getAttribute('loading')).toBe('eager')
+      expect(slotLinks[2]!.getAttribute('href')).toBe('https://www.pixiv.net/artworks/3')
+
+      // Cross-tab revocation re-locks all slots and restores slot 0 SSR priority defaults.
+      localStorage.removeItem(CONFIRMED_AGE_KEY)
+      window.dispatchEvent(new StorageEvent('storage', { key: CONFIRMED_AGE_KEY }))
+      expect(slotImgs[2]!.getAttribute('src')).toBeNull()
+      expect(slotImgs[0]!.getAttribute('fetchpriority')).toBe('high')
+      expect(slotImgs[0]!.getAttribute('loading')).toBe('eager')
+      expect(slotImgs[2]!.getAttribute('fetchpriority')).toBe('low')
+      expect(slotImgs[2]!.getAttribute('loading')).toBe('lazy')
+    }
+    finally {
+      delete document.documentElement.dataset.leadSlot
+      cleanup()
+    }
+  })
 })

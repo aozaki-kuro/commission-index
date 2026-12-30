@@ -2,6 +2,7 @@ import type { CharacterStatus, HomeOpeningPlateAdminData } from '@commission-ind
 import {
   dedupeKeywords,
   MAX_FEATURED_KEYWORDS,
+  MAX_OPENING_PLATE_POOL_SIZE,
   normalizeAliases,
   normalizeCharacterAliases,
   normalizeCharacterAliasKey,
@@ -116,6 +117,99 @@ const CREATE_HOME_OPENING_PLATE_TABLE_SQL = `
     commission_id INTEGER NOT NULL REFERENCES commissions(id) ON DELETE CASCADE,
     updated_at TEXT NOT NULL
   )
+`
+
+// Must stay identical to migrations/0007_home_opening_plate_pool.sql (column order and constraints included).
+const CREATE_HOME_OPENING_PLATE_POOL_TABLE_SQL = `
+  CREATE TABLE IF NOT EXISTS home_opening_plate_pool (
+    sort_order INTEGER PRIMARY KEY CHECK (sort_order >= 0 AND sort_order < 5),
+    commission_id INTEGER NOT NULL UNIQUE REFERENCES commissions(id) ON DELETE CASCADE,
+    updated_at TEXT NOT NULL
+  )
+`
+
+const SEED_HOME_OPENING_PLATE_POOL_SQL = `
+  INSERT OR IGNORE INTO home_opening_plate_pool (sort_order, commission_id, updated_at)
+  SELECT 0, commission_id, updated_at
+  FROM home_opening_plate
+  WHERE singleton_id = 1
+    AND NOT EXISTS (SELECT 1 FROM home_opening_plate_pool)
+`
+
+const MIRROR_LEGACY_HOME_OPENING_PLATE_OPERATIONS: ReadonlyArray<{ query: string, values?: unknown[] }> = [
+  {
+    query: 'DELETE FROM home_opening_plate WHERE singleton_id = 1',
+  },
+  {
+    query: `
+      INSERT INTO home_opening_plate (singleton_id, commission_id, updated_at)
+      SELECT 1, p.commission_id, p.updated_at
+      FROM home_opening_plate_pool p
+      JOIN commissions c ON c.id = p.commission_id
+      LEFT JOIN source_images si_id ON si_id.commission_id = c.id
+      LEFT JOIN source_images si_fn ON si_id.commission_id IS NULL AND si_fn.commission_id IS NULL AND si_fn.commission_file_name = c.file_name
+      WHERE c.hidden = 0
+        AND COALESCE(si_id.object_key, si_fn.object_key) IS NOT NULL
+      ORDER BY p.sort_order ASC
+      LIMIT 1
+    `,
+  },
+]
+
+export type ResolvedHomeOpeningPlateAdminData = HomeOpeningPlateAdminData & {
+  commissionIds: number[]
+}
+
+export const HOME_OPENING_PLATE_CONFLICT_MESSAGE = 'Opening plate pool was updated elsewhere. Loaded the latest pool.'
+
+export class HomeOpeningPlateConflictError extends Error {
+  readonly homeOpeningPlate: ResolvedHomeOpeningPlateAdminData
+
+  constructor(homeOpeningPlate: ResolvedHomeOpeningPlateAdminData) {
+    super(HOME_OPENING_PLATE_CONFLICT_MESSAGE)
+    this.name = 'HomeOpeningPlateConflictError'
+    this.homeOpeningPlate = homeOpeningPlate
+  }
+}
+
+const HOME_OPENING_PLATE_POOL_ELIGIBLE_ROWS_QUERY = `
+  SELECT
+    home_opening_plate_pool.commission_id as commissionId,
+    home_opening_plate_pool.updated_at as updatedAt
+  FROM home_opening_plate_pool
+  JOIN commissions ON commissions.id = home_opening_plate_pool.commission_id
+  LEFT JOIN source_images si_id ON si_id.commission_id = commissions.id
+  LEFT JOIN source_images si_fn ON si_id.commission_id IS NULL AND si_fn.commission_id IS NULL AND si_fn.commission_file_name = commissions.file_name
+  WHERE commissions.hidden = 0
+    AND COALESCE(si_id.object_key, si_fn.object_key) IS NOT NULL
+  ORDER BY home_opening_plate_pool.sort_order ASC
+  LIMIT ${MAX_OPENING_PLATE_POOL_SIZE}
+`
+
+// Aborts the batch with CHECK constraint failed before any write if the current ordered eligible pool
+// no longer matches the caller's expectedCommissionIds (serialized as comma-separated IDs).
+const ASSERT_EXPECTED_HOME_OPENING_PLATE_POOL_SQL = `
+  INSERT INTO home_opening_plate_pool (sort_order, commission_id, updated_at)
+  SELECT -1, 0, ''
+  WHERE (
+    SELECT COALESCE(
+      (
+        SELECT group_concat(commission_id, ',')
+        FROM (
+          SELECT home_opening_plate_pool.commission_id AS commission_id
+          FROM home_opening_plate_pool
+          JOIN commissions ON commissions.id = home_opening_plate_pool.commission_id
+          LEFT JOIN source_images si_id ON si_id.commission_id = commissions.id
+          LEFT JOIN source_images si_fn ON si_id.commission_id IS NULL AND si_fn.commission_id IS NULL AND si_fn.commission_file_name = commissions.file_name
+          WHERE commissions.hidden = 0
+            AND COALESCE(si_id.object_key, si_fn.object_key) IS NOT NULL
+          ORDER BY home_opening_plate_pool.sort_order ASC
+          LIMIT ${MAX_OPENING_PLATE_POOL_SIZE}
+        )
+      ),
+      ''
+    )
+  ) != ?
 `
 
 // Must stay identical to the table and partial unique index that migrations 0002 + 0004 produce (column order included).
@@ -316,7 +410,11 @@ async function ensureHomeFeaturedSearchKeywordsTable(db: D1DatabaseLike) {
 }
 
 export async function ensureHomeOpeningPlateTable(db: D1DatabaseLike) {
-  await runStatement(db, CREATE_HOME_OPENING_PLATE_TABLE_SQL)
+  await runStatementsAtomically(db, [
+    { query: CREATE_HOME_OPENING_PLATE_TABLE_SQL },
+    { query: CREATE_HOME_OPENING_PLATE_POOL_TABLE_SQL },
+    { query: SEED_HOME_OPENING_PLATE_POOL_SQL },
+  ])
 }
 
 async function ensureSourceImagesTable(db: D1DatabaseLike) {
@@ -473,13 +571,18 @@ const CHARACTER_SOURCE_IMAGE_PREDICATE = `(
 
 export async function deleteCharacter(db: D1DatabaseLike, id: number) {
   await ensureSourceImagesTable(db)
+  await ensureHomeOpeningPlateTable(db)
   // Delete source_images with RETURNING inside the same atomic D1 batch as the commission/character deletes:
   // only object_keys actually removed by this transaction are returned for R2 cleanup, so a concurrent
   // commission transfer to another character can never cause a surviving image to be deleted from R2.
-  const [deletedImagesResult, , deletedCharactersResult] = await runStatementsAtomically(db, [
+  const [deletedImagesResult, , , deletedCharactersResult] = await runStatementsAtomically(db, [
     {
       query: `DELETE FROM source_images WHERE ${CHARACTER_SOURCE_IMAGE_PREDICATE} RETURNING object_key AS objectKey`,
       values: [id, id],
+    },
+    {
+      query: 'DELETE FROM home_opening_plate_pool WHERE commission_id IN (SELECT id FROM commissions WHERE character_id = ?)',
+      values: [id],
     },
     {
       query: 'DELETE FROM commissions WHERE character_id = ?',
@@ -489,6 +592,7 @@ export async function deleteCharacter(db: D1DatabaseLike, id: number) {
       query: 'DELETE FROM characters WHERE id = ? RETURNING id',
       values: [id],
     },
+    ...MIRROR_LEGACY_HOME_OPENING_PLATE_OPERATIONS,
   ])
 
   const deletedCharacters = Array.isArray(deletedCharactersResult?.results)
@@ -711,6 +815,7 @@ export async function updateCommission(
 
   if (normalizedInput.hidden === 1) {
     await ensureHomeOpeningPlateTable(db)
+    await ensureSourceImagesTable(db)
   }
 
   await runStatementsAtomically(db, [
@@ -723,14 +828,15 @@ export async function updateCommission(
         ]
       : []),
     updateOperation,
-    // Atomically clear any curated opening-plate reference when hiding a commission so it resets
-    // immediately to Auto and never resurrects if the commission is later un-hidden.
+    // Atomically remove a hidden commission from the opening-plate pool and mirror the next remaining
+    // slot (or Auto) to legacy home_opening_plate so hidden works never leak or resurrect on un-hide.
     ...(normalizedInput.hidden === 1
       ? [
           {
-            query: 'DELETE FROM home_opening_plate WHERE commission_id = ?',
+            query: 'DELETE FROM home_opening_plate_pool WHERE commission_id = ?',
             values: [input.id],
           },
+          ...MIRROR_LEGACY_HOME_OPENING_PLATE_OPERATIONS,
         ]
       : []),
   ])
@@ -750,15 +856,21 @@ export async function deleteCommission(db: D1DatabaseLike, id: number) {
   }
 
   await ensureSourceImagesTable(db)
+  await ensureHomeOpeningPlateTable(db)
   await runStatementsAtomically(db, [
     {
       query: 'DELETE FROM source_images WHERE commission_id = ? OR (commission_id IS NULL AND commission_file_name = ?)',
       values: [id, existing.fileName],
     },
     {
+      query: 'DELETE FROM home_opening_plate_pool WHERE commission_id = ?',
+      values: [id],
+    },
+    {
       query: 'DELETE FROM commissions WHERE id = ?',
       values: [id],
     },
+    ...MIRROR_LEGACY_HOME_OPENING_PLATE_OPERATIONS,
   ])
 }
 
@@ -1009,75 +1121,209 @@ export async function saveHomeFeaturedSearchKeywords(db: D1DatabaseLike, keyword
   await runStatementsAtomically(db, operations)
 }
 
+function getErrorText(error: unknown) {
+  const causeMessage = error instanceof Error && error.cause instanceof Error
+    ? error.cause.message
+    : ''
+  return error instanceof Error
+    ? `${error.message} ${causeMessage}`
+    : String(error)
+}
+
+function validateHomeOpeningPlateCommissionIds(commissionIds: number[], fieldName: string) {
+  if (commissionIds.length > MAX_OPENING_PLATE_POOL_SIZE) {
+    throw new Error(`At most ${MAX_OPENING_PLATE_POOL_SIZE} commissions can be set in the opening plate pool.`)
+  }
+  const seen = new Set<number>()
+  for (const commissionId of commissionIds) {
+    if (typeof commissionId !== 'number' || !Number.isSafeInteger(commissionId) || commissionId <= 0) {
+      throw new Error('Commission identifier must be a positive integer.')
+    }
+    if (seen.has(commissionId)) {
+      throw new Error(`Opening plate ${fieldName} must not contain duplicates.`)
+    }
+    seen.add(commissionId)
+  }
+}
+
+async function loadCurrentHomeOpeningPlate(db: D1DatabaseLike): Promise<ResolvedHomeOpeningPlateAdminData> {
+  const rows = await queryRows<{ commissionId: number, updatedAt: string }>(
+    db,
+    HOME_OPENING_PLATE_POOL_ELIGIBLE_ROWS_QUERY,
+  )
+  const commissionIds: number[] = []
+  let updatedAt: string | null = null
+
+  for (const row of rows) {
+    const id = Number(row.commissionId)
+    if (!Number.isSafeInteger(id) || id <= 0 || commissionIds.includes(id)) {
+      continue
+    }
+    commissionIds.push(id)
+    const rowUpdatedAt = String(row.updatedAt)
+    if (updatedAt === null || rowUpdatedAt > updatedAt) {
+      updatedAt = rowUpdatedAt
+    }
+    if (commissionIds.length >= MAX_OPENING_PLATE_POOL_SIZE) {
+      break
+    }
+  }
+
+  return {
+    commissionId: commissionIds[0] ?? null,
+    commissionIds,
+    updatedAt: commissionIds.length > 0
+      ? updatedAt
+      : null,
+  }
+}
+
+export interface SaveHomeOpeningPlateOptions {
+  expectedCommissionIds?: number[]
+}
+
 export async function saveHomeOpeningPlate(
   db: D1DatabaseLike,
-  commissionId: number | null,
-): Promise<HomeOpeningPlateAdminData> {
+  input: number[] | number | null,
+  options: SaveHomeOpeningPlateOptions = {},
+): Promise<ResolvedHomeOpeningPlateAdminData> {
+  const commissionIds = Array.isArray(input)
+    ? input
+    : input === null
+      ? []
+      : [input]
+
+  validateHomeOpeningPlateCommissionIds(commissionIds, 'commissionIds')
+  if (options.expectedCommissionIds !== undefined) {
+    validateHomeOpeningPlateCommissionIds(options.expectedCommissionIds, 'expectedCommissionIds')
+  }
+
   await ensureHomeOpeningPlateTable(db)
 
-  if (commissionId === null) {
-    await runStatement(db, 'DELETE FROM home_opening_plate WHERE singleton_id = 1')
-    return {
-      commissionId: null,
-      updatedAt: null,
+  const expectedGuardOperations: Array<{ query: string, values?: unknown[] }> = options.expectedCommissionIds === undefined
+    ? []
+    : [
+        {
+          query: ASSERT_EXPECTED_HOME_OPENING_PLATE_POOL_SQL,
+          values: [
+            options.expectedCommissionIds.join(','),
+          ],
+        },
+      ]
+
+  if (options.expectedCommissionIds !== undefined || commissionIds.length > 0) {
+    await ensureSourceImagesTable(db)
+  }
+
+  if (commissionIds.length === 0) {
+    try {
+      await runStatementsAtomically(db, [
+        ...expectedGuardOperations,
+        { query: 'DELETE FROM home_opening_plate_pool' },
+        { query: 'DELETE FROM home_opening_plate WHERE singleton_id = 1' },
+      ])
+      return {
+        commissionId: null,
+        commissionIds: [],
+        updatedAt: null,
+      }
+    }
+    catch (error) {
+      if (options.expectedCommissionIds !== undefined && /CHECK constraint failed/i.test(getErrorText(error))) {
+        throw new HomeOpeningPlateConflictError(await loadCurrentHomeOpeningPlate(db))
+      }
+      throw error
     }
   }
 
-  await ensureSourceImagesTable(db)
   const updatedAt = new Date().toISOString()
 
-  // Validate existence, visibility (hidden = 0), and D1 source_images presence inside the upsert itself
-  // so concurrent hide/delete mutations cannot slip a hidden or image-less commission into home_opening_plate.
-  const written = await queryRows<{ commissionId: number, updatedAt: string }>(
-    db,
-    `
-      INSERT INTO home_opening_plate (singleton_id, commission_id, updated_at)
-      SELECT 1, c.id, ?
-      FROM commissions c
-      LEFT JOIN source_images si_id ON si_id.commission_id = c.id
-      LEFT JOIN source_images si_fn ON si_id.commission_id IS NULL AND si_fn.commission_id IS NULL AND si_fn.commission_file_name = c.file_name
-      WHERE c.id = ?
-        AND c.hidden = 0
-        AND COALESCE(si_id.object_key, si_fn.object_key) IS NOT NULL
-      ON CONFLICT(singleton_id) DO UPDATE SET
-        commission_id = excluded.commission_id,
-        updated_at = excluded.updated_at
-      RETURNING commission_id AS commissionId, updated_at AS updatedAt
-    `,
-    [updatedAt, commissionId],
-  )
+  // Validate optimistic concurrency (optional CHECK guard) and existence/visibility/source_images
+  // (NOT NULL on commission_id) inside the atomic batch so stale or ineligible writes roll back completely.
+  try {
+    await runStatementsAtomically(db, [
+      ...expectedGuardOperations,
+      { query: 'DELETE FROM home_opening_plate_pool' },
+      ...commissionIds.map((commissionId, sortOrder) => ({
+        query: `
+          INSERT INTO home_opening_plate_pool (sort_order, commission_id, updated_at)
+          VALUES (
+            ?,
+            (
+              SELECT c.id
+              FROM commissions c
+              LEFT JOIN source_images si_id ON si_id.commission_id = c.id
+              LEFT JOIN source_images si_fn ON si_id.commission_id IS NULL AND si_fn.commission_id IS NULL AND si_fn.commission_file_name = c.file_name
+              WHERE c.id = ?
+                AND c.hidden = 0
+                AND COALESCE(si_id.object_key, si_fn.object_key) IS NOT NULL
+              LIMIT 1
+            ),
+            ?
+          )
+        `,
+        values: [sortOrder, commissionId, updatedAt],
+      })),
+      {
+        query: `
+          INSERT INTO home_opening_plate (singleton_id, commission_id, updated_at)
+          VALUES (1, ?, ?)
+          ON CONFLICT(singleton_id) DO UPDATE SET
+            commission_id = excluded.commission_id,
+            updated_at = excluded.updated_at
+        `,
+        values: [commissionIds[0], updatedAt],
+      },
+    ])
 
-  if (written.length > 0) {
     return {
-      commissionId: Number(written[0]!.commissionId),
-      updatedAt: String(written[0]!.updatedAt),
+      commissionId: commissionIds[0]!,
+      commissionIds: [...commissionIds],
+      updatedAt,
     }
   }
+  catch (error) {
+    const errorText = getErrorText(error)
+    if (options.expectedCommissionIds !== undefined && /CHECK constraint failed/i.test(errorText)) {
+      throw new HomeOpeningPlateConflictError(await loadCurrentHomeOpeningPlate(db))
+    }
+    if (!/NOT NULL constraint failed/i.test(errorText)) {
+      throw error
+    }
 
-  const candidate = await queryFirstRow<{ hidden: number, objectKey: string | null }>(
-    db,
-    `
-      SELECT
-        c.hidden AS hidden,
-        COALESCE(si_id.object_key, si_fn.object_key) AS objectKey
-      FROM commissions c
-      LEFT JOIN source_images si_id ON si_id.commission_id = c.id
-      LEFT JOIN source_images si_fn ON si_id.commission_id IS NULL AND si_fn.commission_id IS NULL AND si_fn.commission_file_name = c.file_name
-      WHERE c.id = ?
-      LIMIT 1
-    `,
-    [commissionId],
-  )
+    const placeholders = commissionIds.map(() => '?').join(', ')
+    const candidateRows = await queryRows<{ id: number, hidden: number, objectKey: string | null }>(
+      db,
+      `
+        SELECT
+          c.id AS id,
+          c.hidden AS hidden,
+          COALESCE(si_id.object_key, si_fn.object_key) AS objectKey
+        FROM commissions c
+        LEFT JOIN source_images si_id ON si_id.commission_id = c.id
+        LEFT JOIN source_images si_fn ON si_id.commission_id IS NULL AND si_fn.commission_id IS NULL AND si_fn.commission_file_name = c.file_name
+        WHERE c.id IN (${placeholders})
+      `,
+      commissionIds,
+    )
+    const candidateById = new Map<number, { id: number, hidden: number, objectKey: string | null }>()
+    for (const row of candidateRows) {
+      candidateById.set(Number(row.id), row)
+    }
 
-  if (!candidate) {
-    throw new Error('Commission not found.')
-  }
-  if (Number(candidate.hidden) !== 0) {
-    throw new Error('Hidden commissions cannot be set as the opening plate.')
-  }
-  if (!candidate.objectKey) {
-    throw new Error('Opening plate commission must have a source image.')
-  }
+    for (const commissionId of commissionIds) {
+      const candidate = candidateById.get(commissionId)
+      if (!candidate) {
+        throw new Error('Commission not found.')
+      }
+      if (Number(candidate.hidden) !== 0) {
+        throw new Error('Hidden commissions cannot be set as the opening plate.')
+      }
+      if (!candidate.objectKey) {
+        throw new Error('Opening plate commission must have a source image.')
+      }
+    }
 
-  throw new Error('Failed to save home opening plate.')
+    throw new Error('Failed to save home opening plate.')
+  }
 }

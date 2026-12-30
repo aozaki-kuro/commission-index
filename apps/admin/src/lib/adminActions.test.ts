@@ -215,18 +215,44 @@ describe('commission admin actions and API boundary', () => {
     expect(getCommissionSourceImageUrl(42, 999, 'abc123')).toBe(`${base}?v=999`)
   })
 
-  it('saves and resets home opening plate via PUT /api/admin/home-opening-plate', async () => {
+  it('saves and resets home opening plate pool via PUT /api/admin/home-opening-plate', async () => {
     const fetchMock = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(new Response(JSON.stringify({
         status: 'success',
         message: 'Home opening plate saved.',
-        homeOpeningPlate: { commissionId: 12, updatedAt: '2026-10-01T00:00:00.000Z' },
+        commissionId: 12,
+        commissionIds: [12, 7],
+        updatedAt: '2026-10-01T00:00:00.000Z',
+        homeOpeningPlate: {
+          commissionId: 12,
+          commissionIds: [12, 7],
+          updatedAt: '2026-10-01T00:00:00.000Z',
+        },
+      }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        status: 'updated',
+        commissionId: 12,
+        commissionIds: [12],
+        updatedAt: '2026-10-02T00:00:00.000Z',
       }), { status: 200 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({
         status: 'success',
         message: 'Home opening plate reset to automatic.',
-        homeOpeningPlate: { commissionId: null, updatedAt: null },
+        homeOpeningPlate: {
+          commissionId: null,
+          commissionIds: [],
+          updatedAt: null,
+        },
       }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        status: 'error',
+        error: 'Opening plate pool was updated elsewhere. Loaded the latest pool.',
+        homeOpeningPlate: {
+          commissionId: 5,
+          commissionIds: [5, 8],
+          updatedAt: '2026-10-03T00:00:00.000Z',
+        },
+      }), { status: 409 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({
         status: 'error',
         message: 'Hidden commissions cannot be set as the opening plate.',
@@ -234,33 +260,70 @@ describe('commission admin actions and API boundary', () => {
       .mockRejectedValueOnce(new Error('Network down'))
     vi.stubGlobal('fetch', fetchMock)
 
-    await expect(saveHomeOpeningPlate(12)).resolves.toEqual({
+    await expect(saveHomeOpeningPlate([12, 7], {
+      expectedCommissionIds: [12],
+    })).resolves.toEqual({
       status: 'success',
       message: 'Home opening plate saved.',
-      homeOpeningPlate: { commissionId: 12, updatedAt: '2026-10-01T00:00:00.000Z' },
+      homeOpeningPlate: {
+        commissionId: 12,
+        commissionIds: [12, 7],
+        updatedAt: '2026-10-01T00:00:00.000Z',
+      },
     })
     expect(fetchMock.mock.calls[0]![1]).toMatchObject({
       method: 'PUT',
-      body: JSON.stringify({ commissionId: 12 }),
+      body: JSON.stringify({
+        commissionIds: [12, 7],
+        expectedCommissionIds: [12],
+      }),
     })
 
-    await expect(saveHomeOpeningPlate(null)).resolves.toEqual({
+    // Also tolerates compact { status: "updated", commissionId, commissionIds, updatedAt } responses.
+    await expect(saveHomeOpeningPlate([12])).resolves.toEqual({
+      status: 'success',
+      message: 'Home opening plate saved.',
+      homeOpeningPlate: {
+        commissionId: 12,
+        commissionIds: [12],
+        updatedAt: '2026-10-02T00:00:00.000Z',
+      },
+    })
+
+    await expect(saveHomeOpeningPlate([])).resolves.toEqual({
       status: 'success',
       message: 'Home opening plate reset to automatic.',
-      homeOpeningPlate: { commissionId: null, updatedAt: null },
+      homeOpeningPlate: {
+        commissionId: null,
+        commissionIds: [],
+        updatedAt: null,
+      },
     })
-    expect(fetchMock.mock.calls[1]![1]).toMatchObject({
+    expect(fetchMock.mock.calls[2]![1]).toMatchObject({
       method: 'PUT',
-      body: JSON.stringify({ commissionId: null }),
+      body: JSON.stringify({ commissionIds: [] }),
     })
 
-    await expect(saveHomeOpeningPlate(99)).resolves.toEqual({
+    // Surfaces 409 optimistic-concurrency conflicts with the authoritative remote pool.
+    await expect(saveHomeOpeningPlate([12, 7], {
+      expectedCommissionIds: [12],
+    })).resolves.toEqual({
+      status: 'error',
+      conflict: true,
+      message: 'Opening plate pool was updated elsewhere. Loaded the latest pool.',
+      homeOpeningPlate: {
+        commissionId: 5,
+        commissionIds: [5, 8],
+        updatedAt: '2026-10-03T00:00:00.000Z',
+      },
+    })
+
+    await expect(saveHomeOpeningPlate([99])).resolves.toEqual({
       status: 'error',
       message: 'Hidden commissions cannot be set as the opening plate.',
-      homeOpeningPlate: undefined,
     })
 
-    await expect(saveHomeOpeningPlate(12)).resolves.toEqual({
+    await expect(saveHomeOpeningPlate([12])).resolves.toEqual({
       status: 'error',
       message: 'Network down',
     })

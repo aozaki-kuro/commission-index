@@ -5,7 +5,11 @@ import type {
 import fs from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
-import { CANONICAL_UUID_PATTERN, GENERATED_FACT_SOURCE_SCHEMA_VERSION } from '@commission-index/domain'
+import {
+  CANONICAL_UUID_PATTERN,
+  GENERATED_FACT_SOURCE_SCHEMA_VERSION,
+  MAX_OPENING_PLATE_POOL_SIZE,
+} from '@commission-index/domain'
 
 const isDevelopment = process.env.NODE_ENV === 'development'
 const generatedDirectoryName = 'generated'
@@ -124,6 +128,27 @@ export function validateGeneratedFactSourceSnapshot(
     && (typeof content.openingPlatePublicId !== 'string' || !CANONICAL_UUID_PATTERN.test(content.openingPlatePublicId))
   ) {
     throw new Error(`Invalid openingPlatePublicId in generated fact source: ${String(content.openingPlatePublicId)}`)
+  }
+  if (
+    Object.hasOwn(content, 'openingPlatePublicIds')
+    && content.openingPlatePublicIds !== undefined
+  ) {
+    if (!Array.isArray(content.openingPlatePublicIds) || content.openingPlatePublicIds.length > MAX_OPENING_PLATE_POOL_SIZE) {
+      throw new Error(
+        `Invalid openingPlatePublicIds in generated fact source: expected an array of up to ${MAX_OPENING_PLATE_POOL_SIZE} UUIDs.`,
+      )
+    }
+    const seenOpeningPlateIds = new Set<string>()
+    for (const entry of content.openingPlatePublicIds) {
+      if (
+        typeof entry !== 'string'
+        || !CANONICAL_UUID_PATTERN.test(entry)
+        || seenOpeningPlateIds.has(entry)
+      ) {
+        throw new Error(`Invalid or duplicate openingPlatePublicIds entry in generated fact source: ${String(entry)}`)
+      }
+      seenOpeningPlateIds.add(entry)
+    }
   }
 
   const ids = new Set<number>()

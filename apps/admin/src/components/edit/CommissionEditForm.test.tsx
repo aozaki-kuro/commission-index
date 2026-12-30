@@ -3,6 +3,8 @@ import type { CharacterRow, CommissionRow } from '@commission-index/domain'
 import type { DiscardGuard } from './CommissionSheetDrawer'
 import { act, useRef } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { buildHomeOpeningPlateAdminData } from '../../lib/openingPlate'
+import { markPendingRebuild } from '../../lib/pendingRebuildSignal'
 import { tryDirectPassthroughSourceImage } from '../../lib/sourceImagePassthrough'
 import { createDomHarness, setInputValue } from '../../test/domHarness'
 import { FloatingNoticeProvider } from '../FloatingNotice'
@@ -392,7 +394,7 @@ describe('commission edit form and drawer lifecycle', () => {
     expect(document.body.textContent).not.toContain('Confirm crop')
   })
 
-  it('supports quick Set as opening plate for eligible works and warns when hiding the curated opening plate', async () => {
+  it('supports pool-aware opening plate quick action for eligible works and warns when hiding a curated work', async () => {
     const eligibleCommission: CommissionRow = {
       ...commission,
       sourceImageHash: 'sha256-valid',
@@ -401,11 +403,11 @@ describe('commission edit form and drawer lifecycle', () => {
     // Ineligible (no sourceImageHash) hides the quick opening-plate strip.
     expect(dom.container.querySelector('[data-opening-plate-control]')).toBeNull()
 
-    // Eligible non-curated work shows "Set as opening plate".
+    // Empty pool shows "Set as opening plate" and sends [id].
     api.saveOpeningPlate.mockResolvedValueOnce({
       status: 'success',
       message: 'Home opening plate saved.',
-      homeOpeningPlate: { commissionId: eligibleCommission.id, updatedAt: '2026-10-02T00:00:00.000Z' },
+      homeOpeningPlate: buildHomeOpeningPlateAdminData([eligibleCommission.id], '2026-10-02T00:00:00.000Z'),
     })
     await dom.render(
       <FloatingNoticeProvider>
@@ -413,7 +415,7 @@ describe('commission edit form and drawer lifecycle', () => {
           characters={characters}
           commission={eligibleCommission}
           commissionSearchRows={[]}
-          openingPlateCommissionId={null}
+          openingPlateCommissionIds={[]}
           onOpeningPlateChange={api.openingPlateChanged}
           onSaveSuccess={api.saved}
           onDelete={api.deleted}
@@ -424,12 +426,15 @@ describe('commission edit form and drawer lifecycle', () => {
 
     expect(btn('Set as opening plate')).toBeTruthy()
     await act(async () => btn('Set as opening plate').click())
-    await vi.waitFor(() => expect(api.saveOpeningPlate).toHaveBeenCalledWith(eligibleCommission.id))
-    expect(api.openingPlateChanged).toHaveBeenCalledWith(eligibleCommission.id)
+    await vi.waitFor(() => expect(api.saveOpeningPlate).toHaveBeenCalledWith(
+      [eligibleCommission.id],
+      { expectedCommissionIds: [] },
+    ))
+    expect(api.openingPlateChanged).toHaveBeenCalledWith([eligibleCommission.id])
     expect(dom.container.textContent).toContain('Curated as the home opening plate.')
     expect(dom.container.querySelector('[data-opening-plate-hidden-warning]')).toBeNull()
 
-    // Toggling Hidden ON for the currently curated opening plate shows the inline warning notice.
+    // Toggling Hidden ON for the sole curated opening plate shows the reset-to-Auto warning.
     const hiddenSwitch = dom.container.querySelector<HTMLElement>('[role="switch"][aria-label="Hide commission from public list"]')!
     await act(async () => hiddenSwitch.click())
     const warning = dom.container.querySelector('[data-opening-plate-hidden-warning]')
@@ -438,7 +443,100 @@ describe('commission edit form and drawer lifecycle', () => {
 
     // Saving as Hidden clears curated opening-plate state.
     await submit()
-    await vi.waitFor(() => expect(api.openingPlateChanged).toHaveBeenLastCalledWith(null))
+    await vi.waitFor(() => expect(api.openingPlateChanged).toHaveBeenLastCalledWith([]))
     expect(dom.container.querySelector('[data-opening-plate-hidden-warning]')).toBeNull()
+
+    // Non-empty pool (< 5) offers "Add to opening plate pool" without clobbering existing entries.
+    api.saveOpeningPlate.mockResolvedValueOnce({
+      status: 'success',
+      message: 'Home opening plate saved.',
+      homeOpeningPlate: buildHomeOpeningPlateAdminData([9, eligibleCommission.id], '2026-10-03T00:00:00.000Z'),
+    })
+    await dom.render(
+      <FloatingNoticeProvider>
+        <CommissionEditForm
+          key="pool-add"
+          characters={characters}
+          commission={eligibleCommission}
+          commissionSearchRows={[]}
+          openingPlateCommissionIds={[9]}
+          onOpeningPlateChange={api.openingPlateChanged}
+          onSaveSuccess={api.saved}
+          onDelete={api.deleted}
+          onDirtyChange={api.dirty}
+        />
+      </FloatingNoticeProvider>,
+    )
+
+    expect(btn('Add to opening plate pool')).toBeTruthy()
+    await act(async () => btn('Add to opening plate pool').click())
+    await vi.waitFor(() => expect(api.saveOpeningPlate).toHaveBeenLastCalledWith(
+      [9, eligibleCommission.id],
+      {
+        expectedCommissionIds: [9],
+      },
+    ))
+    expect(dom.container.textContent).toContain('In opening plate pool (slot 2 of 2).')
+
+    // Toggling Hidden ON for a multi-item pool warns about pool removal and retains the remaining entry.
+    const poolHiddenSwitch = dom.container.querySelector<HTMLElement>('[role="switch"][aria-label="Hide commission from public list"]')!
+    await act(async () => poolHiddenSwitch.click())
+    expect(dom.container.querySelector('[data-opening-plate-hidden-warning]')?.textContent)
+      .toContain('automatically remove it from the pool')
+    await submit()
+    await vi.waitFor(() => expect(api.openingPlateChanged).toHaveBeenLastCalledWith([9]))
+
+    // Full 5-item pool does not offer an overwrite button.
+    await dom.render(
+      <FloatingNoticeProvider>
+        <CommissionEditForm
+          key="pool-full"
+          characters={characters}
+          commission={eligibleCommission}
+          commissionSearchRows={[]}
+          openingPlateCommissionIds={[10, 11, 12, 13, 14]}
+          onOpeningPlateChange={api.openingPlateChanged}
+          onSaveSuccess={api.saved}
+          onDelete={api.deleted}
+          onDirtyChange={api.dirty}
+        />
+      </FloatingNoticeProvider>,
+    )
+    expect(dom.container.textContent).toContain('Opening plate pool is full (5 / 5).')
+    expect(btn('Add to opening plate pool')).toBeUndefined()
+
+    // 409 conflict refreshes local pool state from the authoritative response without marking rebuild.
+    vi.mocked(markPendingRebuild).mockClear()
+    api.saveOpeningPlate.mockResolvedValueOnce({
+      status: 'error',
+      conflict: true,
+      message: 'Opening plate pool was updated elsewhere. Loaded the latest pool.',
+      homeOpeningPlate: buildHomeOpeningPlateAdminData(
+        [10, 11, 12, 13, 14],
+        '2026-10-04T00:00:00.000Z',
+      ),
+    })
+    await dom.render(
+      <FloatingNoticeProvider>
+        <CommissionEditForm
+          key="pool-conflict"
+          characters={characters}
+          commission={eligibleCommission}
+          commissionSearchRows={[]}
+          openingPlateCommissionIds={[9]}
+          onOpeningPlateChange={api.openingPlateChanged}
+          onSaveSuccess={api.saved}
+          onDelete={api.deleted}
+          onDirtyChange={api.dirty}
+        />
+      </FloatingNoticeProvider>,
+    )
+    await act(async () => btn('Add to opening plate pool').click())
+    await vi.waitFor(() => {
+      expect(dom.container.textContent).toContain('Opening plate pool was updated elsewhere. Loaded the latest pool.')
+    })
+    expect(dom.container.textContent).toContain('Opening plate pool is full (5 / 5).')
+    expect(api.openingPlateChanged).toHaveBeenLastCalledWith([10, 11, 12, 13, 14])
+    expect(markPendingRebuild).not.toHaveBeenCalled()
   })
 })
