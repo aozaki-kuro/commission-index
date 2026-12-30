@@ -58,6 +58,7 @@ export function mountFloatingButtonsAutoHide({
   let lastY = clampY()
   let active = false
   let directoryObserver: IntersectionObserver | null = null
+  let transitionEnableRafId: number | null = null
 
   const setScrolled = (scrolled: boolean) => {
     for (const el of corners) {
@@ -75,19 +76,27 @@ export function mountFloatingButtonsAutoHide({
     cornerLeft?.classList.toggle(DIRECTORY_VISIBLE_CLASS, visible)
   }
 
-  const detachDirectoryObserver = () => {
+  const disconnectDirectoryObserver = () => {
     directoryObserver?.disconnect()
     directoryObserver = null
+  }
+
+  const detachDirectoryObserver = () => {
+    disconnectDirectoryObserver()
     setDirectoryVisible(false)
   }
 
   const attachDirectoryObserver = () => {
-    detachDirectoryObserver()
+    // Disconnect any previous observer WITHOUT stripping `is-directory-visible` before
+    // `getBoundingClientRect()` (which forces a style recalc and would otherwise flash `Index`).
+    disconnectDirectoryObserver()
     if (!cornerLeft)
       return
     const directoryEl = doc.querySelector<HTMLElement>(DIRECTORY_SELECTOR)
-    if (!directoryEl)
+    if (!directoryEl) {
+      setDirectoryVisible(false)
       return
+    }
 
     const rect = directoryEl.getBoundingClientRect()
     const hasLayoutBox = rect.height > 0 || rect.top !== 0 || rect.bottom !== 0
@@ -177,9 +186,24 @@ export function mountFloatingButtonsAutoHide({
 
   if (!isDesktop())
     attachMobile()
+  delete doc.documentElement.dataset.cornerBoot
+  if (typeof win.requestAnimationFrame === 'function') {
+    transitionEnableRafId = win.requestAnimationFrame(() => {
+      transitionEnableRafId = null
+      doc.documentElement.dataset.cornerTransitions = 'on'
+    })
+  }
+  else {
+    doc.documentElement.dataset.cornerTransitions = 'on'
+  }
   desktopMedia?.addEventListener?.('change', onDesktopMediaChange)
 
   return () => {
+    if (transitionEnableRafId !== null && typeof win.cancelAnimationFrame === 'function') {
+      win.cancelAnimationFrame(transitionEnableRafId)
+      transitionEnableRafId = null
+    }
+    delete doc.documentElement.dataset.cornerTransitions
     desktopMedia?.removeEventListener?.('change', onDesktopMediaChange)
     detachMobile()
     mountedDocs.delete(doc)

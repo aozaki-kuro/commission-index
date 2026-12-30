@@ -120,16 +120,14 @@ function CommissionImageBase({
   const frameStyle = useMemo<CSSProperties | undefined>(() => {
     if (!image)
       return undefined
-    return {
-      aspectRatio: `${image.width} / ${image.height}`,
+    const palette = image.frostPalette
+    if (!palette) {
+      return {
+        aspectRatio: `${image.width} / ${image.height}`,
+      }
     }
-  }, [image])
-
-  const veilStyle = useMemo<CSSProperties | undefined>(() => {
-    const palette = image?.frostPalette
-    if (!palette)
-      return undefined
     return {
+      'aspectRatio': `${image.width} / ${image.height}`,
       '--lq-a': palette[0],
       '--lq-b': palette[1],
       '--lq-c': palette[2],
@@ -188,7 +186,7 @@ function CommissionImageBase({
           sizes={resolvedSizes}
           alt={ageConfirmed ? imageAlt : lockedPreviewAlt}
           loading={loading}
-          decoding="async"
+          decoding={priority ? 'sync' : 'async'}
           fetchPriority={priority ? 'high' : 'low'}
           onLoad={handleLoad}
           onError={handleError}
@@ -196,7 +194,6 @@ function CommissionImageBase({
         <div
           data-commission-veil="true"
           aria-hidden="true"
-          style={veilStyle}
           className="veil"
         />
       </div>

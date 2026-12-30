@@ -45,6 +45,7 @@ import {
 import {
   attachDialogLightDismissFallback,
   closeDialogAnimated,
+  restoreFocusToOpener,
   supportsTopLayerExit,
 } from '@features/home/search/paperDialogTransition'
 import {
@@ -207,6 +208,8 @@ export function SearchSpotlightIsland({
   const searchIndexRequestSeqRef = useRef(0)
   const lastAnnouncedStatusRef = useRef('')
   const lastOpenerRef = useRef<HTMLElement | null>(null)
+  const openedByPointerRef = useRef(false)
+  const lastInputModalityRef = useRef<'pointer' | 'keyboard'>('keyboard')
   const isComposingRef = useRef(false)
   const compositionJustEndedRef = useRef(false)
   const compositionEndTimerIdRef = useRef(0)
@@ -663,6 +666,8 @@ export function SearchSpotlightIsland({
     if (resolvedOpener) {
       lastOpenerRef.current = resolvedOpener
     }
+    const openedByPointer = detail.openedByPointer ?? (lastInputModalityRef.current === 'pointer')
+    openedByPointerRef.current = openedByPointer
 
     // Find dialog focuses the underline <input type="search"> by default (`focusInput !== false`).
     const shouldFocusInput = detail.focusInput !== false
@@ -673,6 +678,12 @@ export function SearchSpotlightIsland({
     prepareSearchInteraction()
     clearDialogEntering()
     dialog.dataset.entering = 'true'
+    if (openedByPointer) {
+      dialog.setAttribute('data-pointer-focus', 'true')
+    }
+    else {
+      dialog.removeAttribute('data-pointer-focus')
+    }
     openNativeModalDialog(dialog)
     enterTimerIdRef.current = window.setTimeout(() => {
       enterTimerIdRef.current = 0
@@ -681,6 +692,7 @@ export function SearchSpotlightIsland({
     setSearchOpen(true)
 
     if (shouldFocusInput) {
+      dialog.removeAttribute('data-pointer-focus')
       const input = inputRef.current
       if (input) {
         input.focus({ preventScroll: true })
@@ -694,7 +706,7 @@ export function SearchSpotlightIsland({
       }
     }
     else {
-      dialog.focus({ preventScroll: true })
+      restoreFocusToOpener(dialog, { suppressFocusRing: openedByPointer, doc: document })
     }
     scheduleRecompute({ immediate: true })
   }, [
@@ -1002,13 +1014,26 @@ export function SearchSpotlightIsland({
       prepareSearchInteraction()
     }
 
+    const onTrackPointerModality = () => {
+      lastInputModalityRef.current = 'pointer'
+    }
+    const onTrackKeyboardModality = (event: KeyboardEvent) => {
+      if (event.key === 'Shift' || event.key === 'Control' || event.key === 'Alt' || event.key === 'Meta')
+        return
+      lastInputModalityRef.current = 'keyboard'
+    }
+    document.addEventListener('pointerdown', onTrackPointerModality, { capture: true, passive: true })
+    document.addEventListener('keydown', onTrackKeyboardModality, true)
+
     const onDialogClose = () => {
       clearDialogEntering()
       setSearchOpen(false)
       const opener = lastOpenerRef.current
       lastOpenerRef.current = null
+      const suppressFocusRing = openedByPointerRef.current && lastInputModalityRef.current === 'pointer'
+      openedByPointerRef.current = false
       if (isFocusableVisible(opener, window)) {
-        opener.focus({ preventScroll: true })
+        restoreFocusToOpener(opener, { suppressFocusRing, doc: document })
       }
     }
 
@@ -1216,6 +1241,8 @@ export function SearchSpotlightIsland({
       detachLightDismiss()
       dialog?.removeEventListener('close', onDialogClose)
       dialog?.removeEventListener('cancel', onDialogCancel)
+      document.removeEventListener('pointerdown', onTrackPointerModality, true)
+      document.removeEventListener('keydown', onTrackKeyboardModality, true)
       window.removeEventListener(OPEN_COMMISSION_SEARCH_PANEL_EVENT, onOpenPanelEvent)
       document.removeEventListener('keydown', onGlobalKeyDown)
       window.removeEventListener('popstate', onPopState)

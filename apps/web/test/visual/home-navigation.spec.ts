@@ -1,5 +1,6 @@
 import type { Locator, Page } from '@playwright/test'
 import { Buffer } from 'node:buffer'
+import http from 'node:http'
 import { expect, test } from '@playwright/test'
 import { expectFixtureData } from './fixtureGuard'
 
@@ -866,12 +867,15 @@ test.describe('multi-slot opening plate rotation pool', () => {
       const fetchPriority = index === 0
         ? 'high'
         : 'low'
+      const decoding = index === 0
+        ? 'sync'
+        : 'async'
       return `
       <div class="opening-plate-slot" data-lead-slot="${index}">
         <figure class="exhibit-plate" data-opening-lead-plate="true" data-opening-lead-public-id="${slot.id}" data-side="left">
           <div class="art-stage">
-            <div data-commission-image="true" data-commission-alt="Slot ${index}" style="aspect-ratio:1280 / 525" class="art-surface">
-              <img data-img-k="${slot.k}" data-img-s="${slot.s}" data-img-a="Pool slot ${index}" width="1280" height="525" sizes="(min-width: 64rem) 640px, (min-width: 48rem) 768px, 100vw" alt="Age-restricted preview" loading="${loading}" decoding="async" fetchpriority="${fetchPriority}">
+            <div data-commission-image="true" data-commission-alt="Slot ${index}" style="aspect-ratio:1280 / 525;--lq-a:#345;--lq-b:#456;--lq-c:#567;--lq-d:#678" class="art-surface">
+              <img data-img-k="${slot.k}" data-img-s="${slot.s}" data-img-a="Pool slot ${index}" width="1280" height="525" sizes="(min-width: 64rem) 640px, (min-width: 48rem) 768px, 100vw" alt="Age-restricted preview" loading="${loading}" decoding="${decoding}" fetchpriority="${fetchPriority}">
               <div data-commission-veil="true" aria-hidden="true" class="veil"></div>
             </div>
           </div>
@@ -889,7 +893,7 @@ test.describe('multi-slot opening plate rotation pool', () => {
       'prioritySizes = "(min-width: 64rem) 640px, (min-width: 48rem) 768px, 100vw"',
     )
     html = html.replace(
-      /<div\s+id="opening-plate"[\s\S]*?<\/div>\s*(?=<section\s+class="directory-band")/,
+      /<div\s+id="opening-plate"[\s\S]*?<\/div>\s*(?=<script\s[^>]*data-opening-plate-promote|<section\s+class="directory-band")/,
       `<div id="opening-plate" data-opening-lead-public-id="${poolSlots[0]!.id}">${slotsMarkup}</div>\n`,
     )
     return { html, poolSlots }
@@ -958,6 +962,7 @@ test.describe('multi-slot opening plate rotation pool', () => {
               srcSet: img.getAttribute('srcset'),
               fetchPriority: img.getAttribute('fetchpriority'),
               loading: img.getAttribute('loading'),
+              decoding: img.getAttribute('decoding'),
             }
           })
           const preloads = Array.from(document.querySelectorAll<HTMLLinkElement>('link[rel="preload"][as="image"]'))
@@ -1011,6 +1016,7 @@ test.describe('multi-slot opening plate rotation pool', () => {
             expect(s.srcSet).toBe(expectedSrcSet)
             expect(s.fetchPriority).toBe('high')
             expect(s.loading).toBe('eager')
+            expect(s.decoding).toBe('sync')
           }
           else {
             expect(s.display).toBe('none')
@@ -1018,6 +1024,7 @@ test.describe('multi-slot opening plate rotation pool', () => {
             expect(s.srcSet).toBeNull()
             expect(s.fetchPriority).toBe('low')
             expect(s.loading).toBe('lazy')
+            expect(s.decoding).toBe('async')
           }
         }
         expect(requestedSlotImages.length).toBeGreaterThanOrEqual(1)
@@ -1115,6 +1122,249 @@ test.describe('multi-slot opening plate rotation pool', () => {
     }
     finally {
       await lockedContext.close()
+    }
+  })
+
+  test('mobile refresh hides top-left Index from Frame 0 and promotes opening plate before the listing streams', async ({ browser, baseURL }) => {
+    const context = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+    })
+    const page = await context.newPage()
+    const upstreamBase = baseURL!
+
+    // Fetch fixture HTML once and patch in a 3-slot pool so the opening plate has concrete WebP keys.
+    const rawHtmlResponse = await fetch(`${upstreamBase}/`)
+    const baseHtml = await rawHtmlResponse.text()
+    const { html: patchedHtml } = buildMultiSlotHtml(baseHtml)
+    const splitMarker = '<section class="directory-band"'
+    const splitIndex = patchedHtml.indexOf(splitMarker)
+    expect(splitIndex).toBeGreaterThan(0)
+    const chunk1 = patchedHtml.slice(0, splitIndex)
+    const chunk2 = patchedHtml.slice(splitIndex)
+
+    let releaseChunk2!: () => void
+    const chunk2Gate = new Promise<void>((resolve) => {
+      releaseChunk2 = resolve
+    })
+    let chunk1Flushed!: () => void
+    const chunk1Sent = new Promise<void>((resolve) => {
+      chunk1Flushed = resolve
+    })
+
+    const server = http.createServer(async (req, res) => {
+      const reqUrl = req.url ?? '/'
+      if (reqUrl === '/') {
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+        res.write(chunk1)
+        chunk1Flushed()
+        await chunk2Gate
+        res.end(chunk2)
+        return
+      }
+      if (/^\/_astro\/pool-slot-\d+(?:_768)?\.webp/.test(reqUrl)) {
+        res.writeHead(200, { 'content-type': 'image/webp' })
+        res.end(DUMMY_WEBP)
+        return
+      }
+      const upstream = await fetch(`${upstreamBase}${reqUrl}`)
+      const body = Buffer.from(await upstream.arrayBuffer())
+      const contentType = upstream.headers.get('content-type')
+      res.writeHead(
+        upstream.status,
+        contentType
+          ? { 'content-type': contentType }
+          : undefined,
+      )
+      res.end(body)
+    })
+
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+    const address = server.address()
+    const port = typeof address === 'object' && address
+      ? address.port
+      : 0
+
+    try {
+      await page.addInitScript(() => {
+        if (location.origin === 'null')
+          return
+        localStorage.setItem('hasConfirmedAge', String(Date.now()))
+      })
+
+      const gotoPromise = page.goto(`http://127.0.0.1:${port}/`, { waitUntil: 'domcontentloaded' })
+      await chunk1Sent
+      // Wait for chunk 1 (`#corner-left` + `#opening-plate` + its immediate promotion script) to parse
+      // while `#directory` and `#--------Commissions--------` have NOT arrived yet.
+      await page.waitForFunction(() => Boolean(document.querySelector('#opening-plate img[src]')))
+
+      const midStreamState = await page.evaluate(() => {
+        const cornerLeft = document.getElementById('corner-left')!
+        const cornerStyle = getComputedStyle(cornerLeft)
+        const leadSlot = document.documentElement.dataset.leadSlot ?? '0'
+        const activeImg = document.querySelector<HTMLImageElement>(
+          `#opening-plate .opening-plate-slot[data-lead-slot="${leadSlot}"] img`,
+        )
+        const artSurface = activeImg?.closest<HTMLElement>('.art-surface')
+        return {
+          hasDirectoryYet: Boolean(document.getElementById('directory')),
+          hasListYet: Boolean(document.getElementById('--------Commissions--------')),
+          cornerBoot: document.documentElement.dataset.cornerBoot ?? null,
+          cornerOpacity: cornerStyle.opacity,
+          cornerVisibility: cornerStyle.visibility,
+          cornerTransitionDuration: cornerStyle.transitionDuration,
+          artSurfaceBgImage: artSurface
+            ? getComputedStyle(artSurface).backgroundImage
+            : '',
+          activeImgSrc: activeImg?.getAttribute('src') ?? null,
+          activeImgSrcSet: activeImg?.getAttribute('srcset') ?? null,
+          activeImgDecoding: activeImg?.getAttribute('decoding') ?? null,
+          activeImgFetchPriority: activeImg?.getAttribute('fetchpriority') ?? null,
+          activeWrapperLoaded: activeImg?.parentElement?.hasAttribute('data-loaded') ?? false,
+        }
+      })
+
+      // Before #directory or #--------Commissions-------- even exist:
+      // 1. Top-left Index is ALREADY hidden with zero transition (no Frame-0 flash).
+      // 2. Active opening plate image is ALREADY promoted with src/srcset/decoding="sync"
+      //    over its 2x2 ambient gradient surface (zero flat gray bar).
+      expect(midStreamState.hasDirectoryYet).toBe(false)
+      expect(midStreamState.hasListYet).toBe(false)
+      expect(midStreamState.cornerBoot).toBe('hide-left')
+      expect(midStreamState.cornerOpacity).toBe('0')
+      expect(midStreamState.cornerVisibility).toBe('hidden')
+      expect(midStreamState.cornerTransitionDuration).toBe('0s')
+      expect(midStreamState.artSurfaceBgImage).toContain('radial-gradient')
+      expect(midStreamState.activeImgSrc).toMatch(/^\/_astro\/pool-slot-\d\.webp$/)
+      expect(midStreamState.activeImgSrcSet).toContain('_768.webp 768w')
+      expect(midStreamState.activeImgDecoding).toBe('sync')
+      expect(midStreamState.activeImgFetchPriority).toBe('high')
+      expect(midStreamState.activeWrapperLoaded).toBe(true)
+
+      releaseChunk2()
+      await gotoPromise
+
+      // After full load settles: cornerBoot cleared, is-directory-visible held continuously, transitions enabled.
+      await expect(page.locator('#corner-left')).toHaveClass(/is-directory-visible/)
+      await expect.poll(async () => page.evaluate(() => ({
+        cornerBoot: document.documentElement.dataset.cornerBoot ?? null,
+        cornerTransitions: document.documentElement.dataset.cornerTransitions ?? null,
+      }))).toEqual({
+        cornerBoot: null,
+        cornerTransitions: 'on',
+      })
+    }
+    finally {
+      releaseChunk2()
+      await context.close()
+      await new Promise<void>(resolve => server.close(() => resolve()))
+    }
+  })
+
+  test('slow scrolled reload (>220ms failsafe timeout) still syncs #directory visibility before revealing page', async ({ browser, baseURL }) => {
+    const context = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+    })
+    const page = await context.newPage()
+    const upstreamBase = baseURL!
+
+    const rawHtmlResponse = await fetch(`${upstreamBase}/`)
+    const baseHtml = await rawHtmlResponse.text()
+    // Split AFTER `#directory` parses but BEFORE `#--------Commissions--------` arrives.
+    const splitMarker = '<div data-home-scroll-restore-shell="true"'
+    const splitIndex = baseHtml.indexOf(splitMarker)
+    expect(splitIndex).toBeGreaterThan(0)
+    const chunk1 = baseHtml.slice(0, splitIndex)
+    const chunk2 = baseHtml.slice(splitIndex)
+
+    let releaseChunk2!: () => void
+    const chunk2Gate = new Promise<void>((resolve) => {
+      releaseChunk2 = resolve
+    })
+    let chunk1Flushed!: () => void
+    const chunk1Sent = new Promise<void>((resolve) => {
+      chunk1Flushed = resolve
+    })
+    let stallReload = false
+
+    const server = http.createServer(async (req, res) => {
+      const reqUrl = req.url ?? '/'
+      if (reqUrl === '/') {
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+        if (!stallReload) {
+          res.end(baseHtml)
+          return
+        }
+        res.write(chunk1)
+        chunk1Flushed()
+        await chunk2Gate
+        res.end(chunk2)
+        return
+      }
+      const upstream = await fetch(`${upstreamBase}${reqUrl}`)
+      const body = Buffer.from(await upstream.arrayBuffer())
+      const contentType = upstream.headers.get('content-type')
+      res.writeHead(
+        upstream.status,
+        contentType
+          ? { 'content-type': contentType }
+          : undefined,
+      )
+      res.end(body)
+    })
+
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+    const address = server.address()
+    const port = typeof address === 'object' && address
+      ? address.port
+      : 0
+
+    try {
+      await page.addInitScript(() => {
+        if (location.origin === 'null')
+          return
+        localStorage.setItem('hasConfirmedAge', String(Date.now()))
+      })
+
+      await page.goto(`http://127.0.0.1:${port}/`)
+      await page.evaluate(() => {
+        window.scrollTo(0, 600)
+      })
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve(undefined))))
+      expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0)
+
+      stallReload = true
+      const reloadPromise = page.reload({ waitUntil: 'domcontentloaded' })
+      await chunk1Sent
+      // Wait past the 220ms failsafe timeout while chunk 2 is still stalled and `#directory` is visible at y=0.
+      await page.waitForFunction(() => document.documentElement.dataset.homeScrollRestoreTimedOut === 'true')
+
+      const timedOutState = await page.evaluate(() => {
+        const cornerLeft = document.getElementById('corner-left')!
+        const cs = getComputedStyle(cornerLeft)
+        return {
+          hasDirectory: Boolean(document.getElementById('directory')),
+          hasListYet: Boolean(document.getElementById('--------Commissions--------')),
+          cornerBoot: document.documentElement.dataset.cornerBoot ?? null,
+          isDirectoryVisible: cornerLeft.classList.contains('is-directory-visible'),
+          opacity: cs.opacity,
+          visibility: cs.visibility,
+        }
+      })
+
+      expect(timedOutState.hasDirectory).toBe(true)
+      expect(timedOutState.hasListYet).toBe(false)
+      expect(timedOutState.cornerBoot).toBeNull()
+      expect(timedOutState.isDirectoryVisible).toBe(true)
+      expect(timedOutState.opacity).toBe('0')
+      expect(timedOutState.visibility).toBe('hidden')
+
+      releaseChunk2()
+      await reloadPromise
+    }
+    finally {
+      releaseChunk2()
+      await context.close()
+      await new Promise<void>(resolve => server.close(() => resolve()))
     }
   })
 })

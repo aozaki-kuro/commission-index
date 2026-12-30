@@ -196,11 +196,17 @@ const resolvedArchivedCount = archivedCharacters.length > 0
   const dirEl = document.getElementById('directory')
   if (!dirEl)
     return
-  if (window.scrollY <= 12 && window.innerWidth < 1024 && !window.location.hash) {
-    const rect = dirEl.getBoundingClientRect()
-    if (rect.height > 0 && rect.bottom > 0 && rect.top < window.innerHeight) {
-      document.getElementById('corner-left')?.classList.add('is-directory-visible')
+  if (document.documentElement.dataset.homeScrollRestoring !== 'true') {
+    const cornerLeft = document.getElementById('corner-left')
+    if (cornerLeft) {
+      let isDirVisible = false
+      if (window.scrollY <= 12 && window.innerWidth < 1024 && !window.location.hash) {
+        const rect = dirEl.getBoundingClientRect()
+        isDirVisible = rect.height > 0 && rect.bottom > 0 && rect.top < window.innerHeight
+      }
+      cornerLeft.classList.toggle('is-directory-visible', isDirVisible)
     }
+    delete document.documentElement.dataset.cornerBoot
   }
   dirEl.addEventListener('click', (event) => {
     if (

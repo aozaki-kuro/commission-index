@@ -355,7 +355,7 @@ describe('commissionListView SSR & zero-mismatch hydration', () => {
       const highPriorityImgs = imgs.filter(img => img.getAttribute('fetchpriority') === 'high')
       expect(highPriorityImgs).toHaveLength(1)
       expect(highPriorityImgs[0].getAttribute('loading')).toBe('eager')
-      expect(highPriorityImgs[0].getAttribute('decoding')).toBe('async')
+      expect(highPriorityImgs[0].getAttribute('decoding')).toBe('sync')
       expect(highPriorityImgs[0].closest('[data-commission-image]')?.hasAttribute('data-loaded')).toBe(false)
 
       const eagerOnlyImgs = imgs.filter(

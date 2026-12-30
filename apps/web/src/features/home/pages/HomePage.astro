@@ -409,6 +409,10 @@ try {
     document.documentElement.dataset.homeCvBypass = 'true'
   }
   else {
+    // Suppress top-left mobile `Index` before <body> streams even if sessionStorage is blocked
+    // or malformed; switched to `pending` below when a scrolled reload guards first paint.
+    document.documentElement.dataset.cornerBoot = 'hide-left'
+
     const navigationEntry = window.performance.getEntriesByType('navigation')[0]
     const navigationType
       = navigationEntry && 'type' in navigationEntry
@@ -455,6 +459,7 @@ try {
     }
 
     if (shouldGuardFirstPaint) {
+      document.documentElement.dataset.cornerBoot = 'pending'
       document.documentElement.dataset.homeScrollRestoring = 'true'
       document.documentElement.dataset.homeCvBypass = 'true'
 
@@ -483,6 +488,24 @@ try {
         if (document.documentElement.dataset.homeScrollRestoring !== 'true')
           return
         document.documentElement.dataset.homeScrollRestoreTimedOut = 'true'
+        const dirEl = document.getElementById('directory')
+        const cornerLeft = document.getElementById('corner-left')
+        if (dirEl) {
+          if (cornerLeft && window.innerWidth < 1024) {
+            const scrolled = (window.scrollY || 0) > 12
+            cornerLeft.classList.toggle('is-scrolled', scrolled)
+            document.getElementById('corner-right')?.classList.toggle('is-scrolled', scrolled)
+            const rect = dirEl.getBoundingClientRect()
+            const isDirVisible = rect.height > 0 && rect.bottom > 0 && rect.top < window.innerHeight
+            cornerLeft.classList.toggle('is-directory-visible', isDirVisible)
+          }
+          delete document.documentElement.dataset.cornerBoot
+        }
+        else {
+          // `#directory` has not streamed yet: keep `Index` hidden until `ExhibitionDirectory`'s
+          // inline script runs once `#directory` arrives so slow scrolled reloads never flash `Index`.
+          document.documentElement.dataset.cornerBoot = 'hide-left'
+        }
         delete document.documentElement.dataset.homeScrollRestoring
         expectLink?.remove()
         try {
@@ -525,6 +548,7 @@ catch {
     const next = {
       focusInput: Boolean(detail.focusInput),
       toggle: Boolean(detail.toggle),
+      openedByPointer: Boolean(detail.openedByPointer),
       triggerEl: detail.triggerEl instanceof HTMLElement
         ? detail.triggerEl
         : null,
@@ -532,6 +556,7 @@ catch {
     const serialized = {
       focusInput: next.focusInput,
       toggle: next.toggle,
+      openedByPointer: next.openedByPointer,
     }
     if (detail.focusCursor) {
       next.focusCursor = detail.focusCursor
@@ -582,7 +607,10 @@ catch {
       if (indexTrigger instanceof HTMLElement) {
         queue.searchOpen = null
         delete htmlDataset.searchPendingOpen
-        queue.indexOpen = { triggerEl: indexTrigger }
+        queue.indexOpen = {
+          triggerEl: indexTrigger,
+          openedByPointer: event.detail > 0,
+        }
         return
       }
     }
@@ -594,6 +622,7 @@ catch {
           focusInput: true,
           focusCursor: 'select',
           toggle: false,
+          openedByPointer: event.detail > 0,
           triggerEl: findTrigger,
         })
         return
@@ -672,6 +701,7 @@ catch {
         focusInput: true,
         focusCursor: 'select',
         toggle: false,
+        openedByPointer: false,
         triggerEl: document.activeElement,
       })
       return
@@ -687,6 +717,7 @@ catch {
         focusInput: true,
         focusCursor: 'select',
         toggle: false,
+        openedByPointer: false,
         triggerEl: document.activeElement,
       })
     }
@@ -742,6 +773,119 @@ catch {
     >
       <Fragment set:html={openingPlateHtml} />
     </div>
+
+    {/* Promote the active Opening Plate slot IMMEDIATELY after `#opening-plate` parses (ahead of
+        `ExhibitionDirectory`, dialogs, and the full 147-work listing) so the preloaded LCP WebP
+        binds to `<img src>` with `decoding="sync"` before Frame 0 with zero empty-bar flash. */}
+    <script is:inline data-opening-plate-promote="true">
+(() => {
+  const openingPlateEl = document.getElementById('opening-plate')
+  if (!openingPlateEl)
+    return
+
+  const openingSlots = openingPlateEl.querySelectorAll('.opening-plate-slot[data-lead-slot]')
+  const rawLeadSlot = document.documentElement.dataset.leadSlot
+  const parsedLeadSlot = rawLeadSlot !== undefined
+    ? Number.parseInt(rawLeadSlot, 10)
+    : 0
+  const activeLeadSlot = openingSlots.length >= 2
+    && Number.isInteger(parsedLeadSlot)
+    && parsedLeadSlot >= 0
+    && parsedLeadSlot < openingSlots.length
+    ? parsedLeadSlot
+    : 0
+
+  if (openingSlots.length >= 2) {
+    const activeSlotEl = openingPlateEl.querySelector(`.opening-plate-slot[data-lead-slot="${activeLeadSlot}"]`)
+    const activePublicId = activeSlotEl
+      ?.querySelector('[data-opening-lead-public-id]')
+      ?.getAttribute('data-opening-lead-public-id')
+    if (activePublicId) {
+      openingPlateEl.dataset.openingLeadPublicId = activePublicId
+    }
+  }
+
+  if (document.documentElement.dataset.ageConfirmed !== 'true')
+    return
+
+  const decodeKey = (encoded) => {
+    if (!encoded)
+      return ''
+    if (encoded.startsWith('a:'))
+      return `/_astro/${encoded.slice(2)}.webp`
+    if (encoded.startsWith('u:')) {
+      try {
+        const norm = encoded.slice(2).replace(/-/g, '+').replace(/_/g, '/')
+        const bin = atob(norm + '='.repeat((4 - (norm.length % 4)) % 4))
+        const bytes = new Uint8Array(bin.length)
+        for (let i = 0; i < bin.length; i += 1)
+          bytes[i] = bin.charCodeAt(i)
+        return new TextDecoder().decode(bytes)
+      }
+      catch {
+        return ''
+      }
+    }
+    return ''
+  }
+  const decodeSrcSet = (encoded) => {
+    if (!encoded)
+      return ''
+    if (encoded.startsWith('a:')) {
+      return encoded.slice(2).split('|').filter(Boolean).map((entry) => {
+        const at = entry.lastIndexOf('@')
+        return at > 0
+          ? `/_astro/${entry.slice(0, at)}.webp ${entry.slice(at + 1)}w`
+          : ''
+      }).filter(Boolean).join(', ')
+    }
+    return decodeKey(encoded)
+  }
+
+  const activeLeadSlotStr = String(activeLeadSlot)
+  for (const img of openingPlateEl.querySelectorAll('[data-commission-image="true"] img[data-img-k]')) {
+    const slotEl = img.closest('.opening-plate-slot[data-lead-slot]')
+    if (slotEl) {
+      if (slotEl.dataset.leadSlot !== activeLeadSlotStr) {
+        img.setAttribute('fetchpriority', 'low')
+        img.setAttribute('loading', 'lazy')
+        img.setAttribute('decoding', 'async')
+        continue
+      }
+      img.setAttribute('fetchpriority', 'high')
+      img.setAttribute('loading', 'eager')
+      img.setAttribute('decoding', 'sync')
+    }
+    else {
+      img.setAttribute('decoding', 'sync')
+    }
+    const src = decodeKey(img.dataset.imgK)
+    if (!src)
+      continue
+    const srcSet = decodeSrcSet(img.dataset.imgS)
+    if (srcSet && img.getAttribute('srcset') !== srcSet)
+      img.setAttribute('srcset', srcSet)
+    if (img.getAttribute('src') !== src)
+      img.setAttribute('src', src)
+    if (img.dataset.imgA !== undefined)
+      img.setAttribute('alt', img.dataset.imgA)
+    if (img.getAttribute('fetchpriority') === 'high')
+      img.parentElement?.setAttribute('data-loaded', '')
+  }
+
+  for (const link of openingPlateEl.querySelectorAll('a[data-locked-href]')) {
+    const slotEl = link.closest('.opening-plate-slot[data-lead-slot]')
+    if (slotEl && slotEl.dataset.leadSlot !== activeLeadSlotStr)
+      continue
+    const href = link.dataset.lockedHref
+    if (!href)
+      continue
+    link.setAttribute('href', href)
+    link.removeAttribute('aria-disabled')
+    link.removeAttribute('tabindex')
+  }
+})()
+</script>
 
     <ExhibitionDirectory
       locale={resolvedLocale}
@@ -870,11 +1014,15 @@ catch {
         if (slotEl.dataset.leadSlot !== activeLeadSlotStr) {
           img.setAttribute('fetchpriority', 'low')
           img.setAttribute('loading', 'lazy')
+          img.setAttribute('decoding', 'async')
           continue
         }
         img.setAttribute('fetchpriority', 'high')
         img.setAttribute('loading', 'eager')
+        img.setAttribute('decoding', 'sync')
       }
+      if (img.getAttribute('src'))
+        continue
       const src = decodeKey(img.dataset.imgK)
       if (!src)
         continue
@@ -890,6 +1038,8 @@ catch {
     for (const link of canvas.querySelectorAll('a[data-locked-href]')) {
       const slotEl = link.closest('.opening-plate-slot[data-lead-slot]')
       if (slotEl && slotEl.dataset.leadSlot !== activeLeadSlotStr)
+        continue
+      if (link.hasAttribute('href'))
         continue
       const href = link.dataset.lockedHref
       if (!href)
@@ -1033,6 +1183,23 @@ catch {
     }
   }
 
+  const syncMobileCornersPrePaint = () => {
+    const cornerLeft = document.getElementById('corner-left')
+    const cornerRight = document.getElementById('corner-right')
+    const dirEl = document.getElementById('directory')
+    if (window.innerWidth < 1024) {
+      const scrolled = (window.scrollY || 0) > 12
+      cornerLeft?.classList.toggle('is-scrolled', scrolled)
+      cornerRight?.classList.toggle('is-scrolled', scrolled)
+      if (cornerLeft && dirEl) {
+        const rect = dirEl.getBoundingClientRect()
+        const isDirVisible = rect.height > 0 && rect.bottom > 0 && rect.top < window.innerHeight
+        cornerLeft.classList.toggle('is-directory-visible', isDirVisible)
+      }
+    }
+    delete document.documentElement.dataset.cornerBoot
+  }
+
   const clearScrollRestoreExpectGuard = () => {
     if (window.__homeScrollRestoreExpectTimer != null) {
       window.clearTimeout(window.__homeScrollRestoreExpectTimer)
@@ -1092,6 +1259,7 @@ catch {
   finally {
     delete document.documentElement.dataset.homeViewSwitchIntent
     if (handledViewSwitchIntent || scrollRestoreTimedOut) {
+      syncMobileCornersPrePaint()
       clearScrollRestoreExpectGuard()
       delete document.documentElement.dataset.homeScrollRestoring
     }
@@ -1145,6 +1313,7 @@ catch {
       // Ignore malformed sessionStorage or scroll errors and reveal immediately.
     }
     finally {
+      syncMobileCornersPrePaint()
       clearScrollRestoreExpectGuard()
       delete document.documentElement.dataset.homeScrollRestoring
     }

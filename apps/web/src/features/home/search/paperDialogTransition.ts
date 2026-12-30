@@ -4,6 +4,50 @@
 // or `overlay` transitions are not yet supported.
 
 const CLOSE_FALLBACK_TIMEOUT_MS = 320
+const POINTER_FOCUS_ATTR = 'data-pointer-focus'
+
+/**
+ * Restores DOM focus back to a dialog opener without triggering a spurious `:focus-visible`
+ * outline ring when the dialog was opened and dismissed purely by pointer/touch (Safari & Chrome
+ * otherwise treat async programmatic `.focus()` after animated dialog close as keyboard focus).
+ * Clears immediately on `blur` or the next non-modifier `keydown` so keyboard rings stay intact.
+ */
+export function restoreFocusToOpener(
+  opener: HTMLElement | null | undefined,
+  options: {
+    suppressFocusRing?: boolean
+    doc?: Document
+  } = {},
+): void {
+  if (!opener || !opener.isConnected)
+    return
+
+  const targetEl = opener
+  const doc = options.doc ?? targetEl.ownerDocument ?? document
+  if (options.suppressFocusRing) {
+    targetEl.setAttribute(POINTER_FOCUS_ATTR, 'true')
+    targetEl.focus({ preventScroll: true })
+    if (doc.activeElement !== targetEl) {
+      targetEl.removeAttribute(POINTER_FOCUS_ATTR)
+      return
+    }
+    const controller = new AbortController()
+    const clear = () => {
+      targetEl.removeAttribute(POINTER_FOCUS_ATTR)
+      controller.abort()
+    }
+    targetEl.addEventListener('blur', clear, { once: true, signal: controller.signal })
+    doc.addEventListener('keydown', (event: KeyboardEvent) => {
+      if (event.key === 'Shift' || event.key === 'Control' || event.key === 'Alt' || event.key === 'Meta')
+        return
+      clear()
+    }, { capture: true, signal: controller.signal })
+    return
+  }
+
+  targetEl.removeAttribute(POINTER_FOCUS_ATTR)
+  targetEl.focus({ preventScroll: true })
+}
 
 type WindowWithCss = Window & { CSS?: typeof globalThis.CSS }
 

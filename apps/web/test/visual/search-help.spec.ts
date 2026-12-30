@@ -471,3 +471,76 @@ test('Index sheet Archived disclosure runs GPU-only WAAPI animation cleanly on b
     await expect(archivedList).not.toHaveAttribute('inert', '')
   }
 })
+
+test('Index sheet and pointer-restored opener never paint a light-blue focus outline on tap/click while keyboard focus rings stay intact', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/')
+  await expectFixtureData(page)
+
+  // Scroll past #directory and nudge upward so mobile top-left Index is visible.
+  await page.evaluate(() => window.scrollTo(0, 950))
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve(undefined))))
+  await page.evaluate(() => window.scrollTo(0, 880))
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve(undefined))))
+
+  const indexBtn = page.locator('#open-index-btn')
+  const indexDialog = page.locator('#index-dialog')
+  await expect(indexBtn).toBeVisible()
+
+  // 1. First pre-hydration pointer click on Find -> closing via pointer suppresses the focus ring on `#corner-find`.
+  const findBtn = page.locator('#corner-find')
+  const findDialog = page.locator('#find-dialog')
+  await findBtn.click()
+  await expect(findDialog).toBeVisible()
+  await page.locator('#close-find-btn').click()
+  await expect(findDialog).toBeHidden()
+  await expect(findBtn).toBeFocused()
+  const pointerClosedFindState = await findBtn.evaluate(el => ({
+    pointerFocus: el.dataset.pointerFocus ?? null,
+    outlineStyle: getComputedStyle(el).outlineStyle,
+  }))
+  expect(pointerClosedFindState.pointerFocus).toBe('true')
+  expect(pointerClosedFindState.outlineStyle).toBe('none')
+
+  // 2. Pointer click on Index -> #index-dialog itself NEVER shows an outer blue focus outline.
+  await indexBtn.click()
+  await expect(indexDialog).toBeVisible()
+  await expect(indexDialog).toBeFocused()
+  const pointerDialogState = await indexDialog.evaluate(el => ({
+    pointerFocus: el.dataset.pointerFocus ?? null,
+    outlineStyle: getComputedStyle(el).outlineStyle,
+  }))
+  expect(pointerDialogState.pointerFocus).toBe('true')
+  expect(pointerDialogState.outlineStyle).toBe('none')
+
+  // 3. Pointer click on Close -> restores DOM focus to Index WITHOUT a visible blue outline box.
+  await page.locator('#close-index-btn').click()
+  await expect(indexDialog).toBeHidden()
+  await expect(indexBtn).toBeFocused()
+  const pointerClosedBtnState = await indexBtn.evaluate(el => ({
+    pointerFocus: el.dataset.pointerFocus ?? null,
+    outlineStyle: getComputedStyle(el).outlineStyle,
+  }))
+  expect(pointerClosedBtnState.pointerFocus).toBe('true')
+  expect(pointerClosedBtnState.outlineStyle).toBe('none')
+
+  // 4. Keyboard open + Escape close -> preserves visible keyboard focus indicator on BOTH `#index-dialog` and `#open-index-btn`.
+  await page.keyboard.press('Enter')
+  await expect(indexDialog).toBeVisible()
+  const keyboardDialogState = await indexDialog.evaluate(el => ({
+    pointerFocus: el.dataset.pointerFocus ?? null,
+    outlineStyle: getComputedStyle(el).outlineStyle,
+  }))
+  expect(keyboardDialogState.pointerFocus).toBeNull()
+  expect(keyboardDialogState.outlineStyle).toBe('solid')
+
+  await page.keyboard.press('Escape')
+  await expect(indexDialog).toBeHidden()
+  await expect(indexBtn).toBeFocused()
+  const keyboardClosedBtnState = await indexBtn.evaluate(el => ({
+    pointerFocus: el.dataset.pointerFocus ?? null,
+    outlineStyle: getComputedStyle(el).outlineStyle,
+  }))
+  expect(keyboardClosedBtnState.pointerFocus).toBeNull()
+  expect(keyboardClosedBtnState.outlineStyle).toBe('solid')
+})

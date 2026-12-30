@@ -52,6 +52,7 @@ const {
       focusInput: Boolean(next.focusInput),
       focusCursor: next.focusCursor,
       toggle: Boolean(next.toggle),
+      openedByPointer: Boolean(next.openedByPointer),
       triggerEl: next.triggerEl instanceof HTMLElement
         ? next.triggerEl
         : null,
@@ -60,6 +61,7 @@ const {
       focusInput: Boolean(next.focusInput),
       focusCursor: next.focusCursor,
       toggle: Boolean(next.toggle),
+      openedByPointer: Boolean(next.openedByPointer),
     })
   }
 
@@ -94,6 +96,7 @@ const {
         focusInput: true,
         focusCursor: 'select',
         toggle: false,
+        openedByPointer: event.detail > 0,
         triggerEl: findBtn,
       })
     }
@@ -117,6 +120,7 @@ const {
         focusInput: true,
         focusCursor: 'select',
         toggle: false,
+        openedByPointer: false,
         triggerEl: document.activeElement,
       })
       return
@@ -133,6 +137,7 @@ const {
         focusInput: true,
         focusCursor: 'select',
         toggle: false,
+        openedByPointer: false,
         triggerEl: document.activeElement,
       })
     }
