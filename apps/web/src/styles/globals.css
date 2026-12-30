@@ -1150,13 +1150,11 @@ html[data-theme='dark'],
 
   .label-link-arrow {
     display: inline-block;
-    transition: transform 180ms var(--ease-tactile);
-  }
-
-  @media (prefers-reduced-motion: no-preference) and (hover: hover) {
-    .label-link:hover .label-link-arrow {
-      transform: translateX(2.5px);
-    }
+    width: calc(0.8em * 2 / 3);
+    height: 0.8em;
+    margin-inline-start: 0.16em;
+    vertical-align: calc(0.44cap - 0.4em);
+    pointer-events: none;
   }
 
   html:not([data-age-confirmed='true']) .label-link[data-locked-href],

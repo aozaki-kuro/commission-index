@@ -15,10 +15,6 @@ interface DisplayLinksSelection {
 
 export const COMMISSION_LINK_TEXT_CLASS = 'label-link'
 
-export function formatExternalLinkLabel(label: string): string {
-  return `${label} >`
-}
-
 const LINK_PRIORITY: Array<{ type: string, domains: string[] }> = [
   {
     type: 'Twitter',

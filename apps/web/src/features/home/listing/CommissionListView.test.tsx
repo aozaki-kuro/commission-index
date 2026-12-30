@@ -419,14 +419,16 @@ describe('commissionListView SSR & zero-mismatch hydration', () => {
         .toBe(false)
       expect(container.querySelector('#alice-20250501')?.classList.contains('sr-only')).toBe(true)
       expect(container.querySelector('#alice-20250501')?.getAttribute('aria-hidden')).toBe('true')
-      // Afterlight wall labels expose ALL links directly with `>` (never `↗`), zero middle dots, and zero `18+` badges on veils.
-      const aliceLinks = [
+      // Afterlight wall labels expose ALL links directly with a decorative inline SVG chevron (never `↗` or text `>`), zero middle dots, and zero `18+` badges on veils.
+      const aliceLinkEls = [
         ...container.querySelectorAll('#alice-1111111 .label-link'),
-      ].map(el => el.textContent)
-      expect(aliceLinks).toEqual([
-        `${messages.listing.designLink} >`,
-        'Twitter >',
+      ]
+      expect(aliceLinkEls.map(el => el.textContent)).toEqual([
+        messages.listing.designLink,
+        'Twitter',
       ])
+      expect(aliceLinkEls.every(el => el.querySelector('svg.label-link-arrow[aria-hidden="true"]') !== null))
+        .toBe(true)
       expect(container.querySelector('.commission-frost-badge')).toBeNull()
       expect(container.textContent).not.toMatch(/[·･]/)
     }
@@ -1657,10 +1659,12 @@ describe('commissionListView SSR & zero-mismatch hydration', () => {
     expect(container.querySelector('#alice-1111111')?.getAttribute('data-side')).toBe('left')
     expect(container.querySelector('#alice-2222222')?.getAttribute('data-side')).toBe('right')
 
-    const leadWallLinks = [
+    const leadWallLinkEls = [
       ...openingEl.querySelectorAll('.label-link'),
-    ].map(el => el.textContent)
-    expect(leadWallLinks).toEqual(['Design >', 'Twitter >'])
+    ]
+    expect(leadWallLinkEls.map(el => el.textContent)).toEqual(['Design', 'Twitter'])
+    expect(leadWallLinkEls.every(el => el.querySelector('svg.label-link-arrow[aria-hidden="true"]') !== null))
+      .toBe(true)
 
     const allIds = [
       ...document.querySelectorAll('[id]'),
