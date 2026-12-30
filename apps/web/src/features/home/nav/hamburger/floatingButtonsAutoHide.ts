@@ -2,6 +2,7 @@ import { AGE_GATE_STATE_EVENT } from '@features/home/warning/ageGate'
 
 const CORNER_LEFT_SELECTOR = '.corner-left'
 const CORNER_RIGHT_SELECTOR = '.corner-right'
+const MOBILE_TOP_LANG_SELECTOR = '.mobile-top-lang'
 const DIRECTORY_SELECTOR = '#directory'
 const SCROLLED_CLASS = 'is-scrolled'
 const SCROLL_HIDDEN_CLASS = 'is-scroll-hidden'
@@ -36,6 +37,7 @@ export function mountFloatingButtonsAutoHide({
 }: MountFloatingButtonsAutoHideOptions = {}): () => void {
   const cornerLeft = doc.querySelector<HTMLElement>(CORNER_LEFT_SELECTOR)
   const cornerRight = doc.querySelector<HTMLElement>(CORNER_RIGHT_SELECTOR)
+  const mobileTopLang = doc.querySelector<HTMLElement>(MOBILE_TOP_LANG_SELECTOR)
   const corners = [cornerLeft, cornerRight].filter((el): el is HTMLElement => el !== null)
   if (corners.length === 0 || mountedDocs.has(doc))
     return () => {}
@@ -57,6 +59,7 @@ export function mountFloatingButtonsAutoHide({
 
   let lastY = clampY()
   let active = false
+  let directoryVisible = false
   let directoryObserver: IntersectionObserver | null = null
   let transitionEnableRafId: number | null = null
 
@@ -72,8 +75,50 @@ export function mountFloatingButtonsAutoHide({
     }
   }
 
+  const hasCornerLeftKeyboardFocus = (): boolean => {
+    if (!cornerLeft)
+      return false
+    const activeEl = doc.activeElement
+    if (!(activeEl instanceof HTMLElement) || !cornerLeft.contains(activeEl))
+      return false
+    return activeEl.dataset.pointerFocus !== 'true'
+  }
+
+  const syncMobileTopLangVisibility = (visible: boolean) => {
+    if (!mobileTopLang)
+      return
+    const inert = !visible
+    mobileTopLang.inert = inert
+    if (inert) {
+      mobileTopLang.setAttribute('inert', '')
+      mobileTopLang.setAttribute('aria-hidden', 'true')
+    }
+    else {
+      mobileTopLang.removeAttribute('inert')
+      mobileTopLang.removeAttribute('aria-hidden')
+    }
+  }
+
   const setDirectoryVisible = (visible: boolean) => {
+    directoryVisible = visible
     cornerLeft?.classList.toggle(DIRECTORY_VISIBLE_CLASS, visible)
+    syncMobileTopLangVisibility(visible && !hasCornerLeftKeyboardFocus())
+  }
+
+  const onCornerLeftFocusIn = () => {
+    if (!active)
+      return
+    syncMobileTopLangVisibility(directoryVisible && !hasCornerLeftKeyboardFocus())
+  }
+
+  const onCornerLeftFocusOut = (event: FocusEvent) => {
+    if (!active)
+      return
+    const nextTarget = event.relatedTarget
+    const staysFocusedWithKeyboard = nextTarget instanceof HTMLElement
+      && Boolean(cornerLeft?.contains(nextTarget))
+      && nextTarget.dataset.pointerFocus !== 'true'
+    syncMobileTopLangVisibility(directoryVisible && !staysFocusedWithKeyboard)
   }
 
   const disconnectDirectoryObserver = () => {
@@ -164,6 +209,8 @@ export function mountFloatingButtonsAutoHide({
     attachDirectoryObserver()
     win.addEventListener('scroll', onScroll, { passive: true })
     win.addEventListener(AGE_GATE_STATE_EVENT, onAgeGateStateChange)
+    cornerLeft?.addEventListener('focusin', onCornerLeftFocusIn)
+    cornerLeft?.addEventListener('focusout', onCornerLeftFocusOut)
   }
 
   const detachMobile = () => {
@@ -172,9 +219,12 @@ export function mountFloatingButtonsAutoHide({
     active = false
     win.removeEventListener('scroll', onScroll)
     win.removeEventListener(AGE_GATE_STATE_EVENT, onAgeGateStateChange)
+    cornerLeft?.removeEventListener('focusin', onCornerLeftFocusIn)
+    cornerLeft?.removeEventListener('focusout', onCornerLeftFocusOut)
     detachDirectoryObserver()
     setScrolled(false)
     setHidden(false)
+    syncMobileTopLangVisibility(true)
   }
 
   const onDesktopMediaChange = (event: MediaQueryListEvent) => {

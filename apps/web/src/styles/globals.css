@@ -328,6 +328,39 @@ html[data-theme='dark'],
     inset-inline-start: max(0.875rem, env(safe-area-inset-left, 0px));
   }
 
+  /* Static top-left compact language strip on mobile (`EN / 繁 / 日`), scrolling away naturally
+     with the opening hero and yielding to `#corner-left` (`Index`) whenever `#directory` leaves view. */
+  .mobile-top-lang {
+    position: absolute;
+    inset-block-start: max(0.75rem, var(--safe-t));
+    inset-inline-start: max(1.25rem, env(safe-area-inset-left, 0px));
+    z-index: 25;
+    font-size: var(--text-sm);
+    color: var(--mist);
+    min-block-size: var(--target);
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+  }
+
+  .mobile-top-lang a {
+    color: var(--mist);
+    font-weight: 400;
+  }
+
+  .mobile-top-lang a:first-child {
+    justify-content: flex-start;
+  }
+
+  .mobile-top-lang a:hover {
+    color: var(--water);
+  }
+
+  .mobile-top-lang a[aria-current='page'] {
+    color: var(--ink);
+    font-weight: 500;
+  }
+
   .corner-right {
     inset-inline-end: max(0.875rem, env(safe-area-inset-right, 0px));
   }
@@ -337,6 +370,24 @@ html[data-theme='dark'],
       opacity: 0;
       visibility: hidden;
       pointer-events: none;
+    }
+
+    html:not([data-corner-boot='hide-left']) .corner-left:not(.is-directory-visible) ~ .mobile-top-lang,
+    .corner-left:focus-within:not(:has(> [data-pointer-focus='true'])) ~ .mobile-top-lang {
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+    }
+
+    .corner-right:not(.is-scrolled) {
+      inset-inline-end: max(1.25rem, env(safe-area-inset-right, 0px));
+      padding-inline: 0;
+    }
+
+    .corner-right:not(.is-scrolled) #theme-corner-btn {
+      justify-content: flex-end;
+      padding-inline-end: 0.375rem;
+      margin-inline-end: -0.375rem;
     }
 
     .corner-left.is-scrolled,
@@ -422,6 +473,21 @@ html[data-theme='dark'],
   @media (pointer: coarse) {
     .corner-right {
       gap: 0.25rem;
+    }
+
+    .mobile-top-lang {
+      gap: 0;
+    }
+
+    .mobile-top-lang a:first-child {
+      padding-inline: 0.875rem 0.25rem;
+      margin-inline-start: -0.875rem;
+      justify-content: flex-start;
+    }
+
+    .corner-right:not(.is-scrolled) #theme-corner-btn {
+      padding-inline-end: 0.75rem;
+      margin-inline-end: -0.75rem;
     }
   }
 
@@ -566,6 +632,7 @@ html[data-theme='dark'],
     color: var(--water);
     min-inline-size: var(--target);
     min-block-size: var(--target);
+    margin-block: min(0px, calc((1.35em - var(--target)) / 2));
     display: inline-flex;
     align-items: center;
     transition:
@@ -739,10 +806,10 @@ html[data-theme='dark'],
 
   /* Inline borderless exhibition directory beneath opening artwork.
      The single bottom hairline lives on `.dir-floor` so GPU FLIP slides only the floor and
-     gallery below while `.dir-tools` and `.dir-modes` remain completely motionless. */
+     gallery below while `.dir-modes` remains completely motionless. */
   .directory-band {
     --dir-row-h: max(var(--target), 2.5rem);
-    padding: 0.75rem 1.25rem 0;
+    padding: 1.375rem 1.25rem 0;
     display: flex;
     flex-direction: column;
     overflow-anchor: none;
@@ -751,17 +818,6 @@ html[data-theme='dark'],
   .directory-band a,
   .index-sheet a {
     overflow-wrap: break-word;
-  }
-
-  .dir-tools {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: 0.25rem 0.75rem;
-    font-family: var(--font-sans);
-    font-size: var(--text-sm);
-    color: var(--mist);
   }
 
   .dir-modes {
@@ -773,10 +829,9 @@ html[data-theme='dark'],
   }
 
   .directory-band .dir-modes {
-    margin-block-start: 0.25rem;
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    column-gap: 1.25rem;
+    column-gap: 1.5rem;
     align-items: center;
     justify-items: start;
   }
@@ -849,7 +904,7 @@ html[data-theme='dark'],
   /* Shared 1x1 grid stage so the taller strip always sizes `#directory` at every viewport width
      and root font-size (guaranteed 0px `.dir-floor` / Room 1 shift on Character <-> Date toggle). */
   .dir-names-stage {
-    margin-block-start: 0.25rem;
+    margin-block-start: 0.375rem;
     display: grid;
     align-items: start;
   }
@@ -861,7 +916,7 @@ html[data-theme='dark'],
     grid-template-columns: repeat(2, minmax(0, 1fr));
     grid-auto-rows: minmax(var(--dir-row-h), auto);
     align-content: start;
-    column-gap: 1.25rem;
+    column-gap: 1.5rem;
     row-gap: 0;
   }
 
@@ -942,13 +997,11 @@ html[data-theme='dark'],
       transform 140ms var(--ease-tactile);
   }
 
-  .directory-band .dir-archived-toggle {
-    justify-content: flex-start;
-    gap: 0.375rem;
-  }
-
-  .directory-band .dir-archived-toggle > span:first-child {
-    margin-inline-end: auto;
+  .dir-archived-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3125rem;
+    min-inline-size: 0;
   }
 
   .dir-archived-toggle:hover,
@@ -973,7 +1026,7 @@ html[data-theme='dark'],
   .directory-band .dir-archived-names {
     margin-block-start: 0.5rem;
     grid-auto-rows: minmax(var(--dir-row-h), auto);
-    column-gap: 1.25rem;
+    column-gap: 1.5rem;
     row-gap: 0;
   }
 
@@ -1062,34 +1115,6 @@ html[data-theme='dark'],
 
   .dir-info-links a:hover {
     color: var(--water);
-  }
-
-  @media (pointer: coarse) {
-    .directory-band .dir-tools .lang-links,
-    .directory-band .dir-tools .dir-info-links {
-      gap: 0;
-    }
-
-    .directory-band .dir-tools .lang-links a {
-      padding-inline: 0.375rem;
-    }
-
-    .directory-band .dir-tools .lang-links a:first-child {
-      padding-inline: 0.875rem 0.375rem;
-      margin-inline-start: -0.875rem;
-      justify-content: flex-start;
-    }
-
-    .directory-band .dir-tools .dir-info-links a {
-      padding-inline: 0.375rem;
-      justify-content: flex-end;
-    }
-
-    .directory-band .dir-tools .dir-info-links a:last-child {
-      padding-inline: 0.375rem 0.75rem;
-      margin-inline-end: -0.75rem;
-      justify-content: flex-end;
-    }
   }
 
   @media (min-width: 42rem) and (max-width: 63.99rem) {
@@ -1316,6 +1341,10 @@ html[data-theme='dark'],
     font-size: var(--text-base);
     font-weight: 400;
     color: var(--mist);
+  }
+
+  .label-right > :last-child {
+    justify-content: flex-end;
   }
 
   .label-date {
@@ -1996,7 +2025,7 @@ html[data-theme='dark'],
     color: var(--ink);
   }
 
-  .index-archived-toggle[data-contains-current='true'][aria-expanded='false'] > span:first-child {
+  .index-archived-toggle[data-contains-current='true'][aria-expanded='false'] [data-i18n-control='archivedCharacters'] {
     text-decoration: underline;
     text-underline-offset: 4px;
     text-decoration-color: var(--rose);
@@ -2385,19 +2414,27 @@ html[data-theme='dark'],
 
   /* Desktop: fixed 60px vertical Japanese book spine + exact 640px (2.0x Retina) exhibition plates */
   @media (min-width: 64rem) {
-    .corner-left {
+    .corner-left,
+    .mobile-top-lang {
       display: none;
     }
 
     .corner-right {
+      --gutter: clamp(2.5rem, 1rem + 3vw, 4.5rem);
       position: absolute;
-      inset-inline-end: 2.25rem;
+      inset-inline-end: max(var(--gutter), calc((100% - 3.75rem - 48rem) / 2));
       inset-block-start: 1.5rem;
       gap: 1.25rem;
       padding-inline: 0;
       background: transparent;
       -webkit-backdrop-filter: none;
       backdrop-filter: none;
+    }
+
+    .corner-right #theme-corner-btn {
+      justify-content: flex-end;
+      padding-inline-end: 0.375rem;
+      margin-inline-end: -0.375rem;
     }
 
     .desktop-corner-lang {
@@ -2548,20 +2585,15 @@ html[data-theme='dark'],
 
     .directory-band {
       --dir-row-h: max(var(--target), 2.25rem);
-      padding: 0.875rem 0 0;
+      padding: 1.25rem 0 0;
     }
 
-    .directory-band .dir-modes,
-    .directory-band .dir-tools .lang-links {
+    .directory-band .dir-modes {
       display: none;
     }
 
-    .directory-band .dir-tools {
-      justify-content: flex-end;
-    }
-
     .directory-band .dir-names-stage {
-      margin-block-start: 0.375rem;
+      margin-block-start: 0;
     }
 
     .directory-band .dir-names {
@@ -2579,10 +2611,6 @@ html[data-theme='dark'],
       justify-content: flex-start;
       gap: 0.375rem;
       padding-block: 0;
-    }
-
-    .directory-band .dir-archived-toggle > span:first-child {
-      margin-inline-end: 0;
     }
 
     .directory-band .dir-archived-names {
@@ -2670,13 +2698,9 @@ html[data-theme='dark'],
     .index-archived-toggle {
       inline-size: 100%;
       min-block-size: max(var(--target), 2.375rem);
-      justify-content: flex-start;
-      gap: 0.5rem;
+      justify-content: space-between;
+      gap: 0.75rem;
       padding-inline: 0.125rem;
-    }
-
-    .index-archived-toggle > span:first-child {
-      margin-inline-end: auto;
     }
 
     .index-sheet-archived-names {

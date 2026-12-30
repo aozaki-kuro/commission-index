@@ -22,6 +22,11 @@ describe('floatingButtonsAutoHide (Afterlight corner triggers)', () => {
       <div class="corner-left" id="corner-left">
         <button type="button" class="bare-trigger" id="open-index-btn">Index</button>
       </div>
+      <nav class="mobile-top-lang" id="mobile-top-lang">
+        <a href="/" data-locale="en" aria-current="page">EN</a>
+        <a href="/zh-tw/" data-locale="zh-tw">繁</a>
+        <a href="/ja/" data-locale="ja">日</a>
+      </nav>
       <div class="corner-right" id="corner-right">
         <button type="button" class="bare-trigger" id="corner-find">Find</button>
         <button type="button" class="bare-trigger" id="theme-corner-btn">◐</button>
@@ -183,13 +188,16 @@ describe('floatingButtonsAutoHide (Afterlight corner triggers)', () => {
     vi.stubGlobal('IntersectionObserver', MockIntersectionObserver)
 
     const left = document.getElementById('corner-left')!
+    const topLang = document.getElementById('mobile-top-lang')!
     const dispose = mountFloatingButtonsAutoHide()
 
-    // Initial synchronous rect check marks Index hidden on Screen 1.
+    // Initial synchronous rect check marks Index hidden on Screen 1 and keeps top-left language interactive.
     expect(observeSpy).toHaveBeenCalledWith(dir)
     expect(left.classList.contains('is-directory-visible')).toBe(true)
+    expect(topLang.hasAttribute('inert')).toBe(false)
+    expect(topLang.getAttribute('aria-hidden')).toBeNull()
 
-    // Scrolling past #directory clears is-directory-visible so Index can appear.
+    // Scrolling past #directory clears is-directory-visible so Index can appear and top-left language yields.
     callbacks[0]?.(
       [
         { isIntersecting: false } as IntersectionObserverEntry,
@@ -197,8 +205,10 @@ describe('floatingButtonsAutoHide (Afterlight corner triggers)', () => {
       {} as IntersectionObserver,
     )
     expect(left.classList.contains('is-directory-visible')).toBe(false)
+    expect(topLang.hasAttribute('inert')).toBe(true)
+    expect(topLang.getAttribute('aria-hidden')).toBe('true')
 
-    // Scrolling back up into #directory hides Index again.
+    // Scrolling back up into #directory hides Index again and restores top-left language.
     callbacks[0]?.(
       [
         { isIntersecting: true } as IntersectionObserverEntry,
@@ -206,6 +216,32 @@ describe('floatingButtonsAutoHide (Afterlight corner triggers)', () => {
       {} as IntersectionObserver,
     )
     expect(left.classList.contains('is-directory-visible')).toBe(true)
+    expect(topLang.hasAttribute('inert')).toBe(false)
+    expect(topLang.getAttribute('aria-hidden')).toBeNull()
+
+    // While Index retains keyboard focus when scrolling back to the top, top-left language stays
+    // inert/hidden to prevent overlap, then restores as soon as Index loses focus.
+    const indexBtn = document.getElementById('open-index-btn')!
+    callbacks[0]?.(
+      [
+        { isIntersecting: false } as IntersectionObserverEntry,
+      ],
+      {} as IntersectionObserver,
+    )
+    indexBtn.focus()
+    callbacks[0]?.(
+      [
+        { isIntersecting: true } as IntersectionObserverEntry,
+      ],
+      {} as IntersectionObserver,
+    )
+    expect(left.classList.contains('is-directory-visible')).toBe(true)
+    expect(topLang.hasAttribute('inert')).toBe(true)
+    expect(topLang.getAttribute('aria-hidden')).toBe('true')
+
+    indexBtn.blur()
+    expect(topLang.hasAttribute('inert')).toBe(false)
+    expect(topLang.getAttribute('aria-hidden')).toBeNull()
 
     dispose()
     expect(disconnectSpy).toHaveBeenCalled()

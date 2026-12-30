@@ -34,8 +34,9 @@ type Mount = () => Cleanup
 
 const EARLY_DEFERRED_TRIGGER_SELECTOR = [
   '#home-controls',
+  '#mobile-top-lang [data-locale]',
+  '#corner-right [data-locale]',
   '#directory [data-view-mode]',
-  '#directory [data-locale]',
   '#index-dialog [data-view-mode]',
   '#index-dialog [data-locale]',
   '#commission-search',

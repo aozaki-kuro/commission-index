@@ -43,6 +43,35 @@ function resolveShortLabel(option: HomeLocaleOption): string {
     {controls.index}
   </button>
 </div>
+<nav
+  class="mobile-top-lang"
+  id="mobile-top-lang"
+  aria-label={localeSwitcherLabel}
+  data-i18n-aria-locale-switcher="true"
+>
+  {localeOptions.map((option, index) => {
+    const isCurrent = option.locale === normalizedLocale
+    return (
+      <>
+        {index > 0 && <span aria-hidden="true">/</span>}
+        <a
+          href={option.href}
+          class="bare-trigger"
+          data-locale={option.locale}
+          lang={option.locale === 'zh-tw'
+            ? 'zh-Hant-TW'
+            : option.locale}
+          aria-label={option.locale === 'en'
+            ? 'English'
+            : option.label}
+          aria-current={isCurrent ? 'page' : undefined}
+        >
+          {resolveShortLabel(option)}
+        </a>
+      </>
+    )
+  })}
+</nav>
 <div class="corner-right" id="corner-right">
   <button
     type="button"

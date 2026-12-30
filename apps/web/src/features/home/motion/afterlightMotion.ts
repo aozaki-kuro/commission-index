@@ -577,8 +577,8 @@ export interface ArchivedDirectoryFlipController {
  * Pure GPU compositor FLIP controller for the inline `Archived N` directory list (`#dir-archived-list`).
  * Animates only `transform` and `opacity` (zero `height` / `grid-template-rows` layout animation),
  * gliding `.dir-floor` (the single bottom hairline anchor), the commission listing, and the
- * colophon footer smoothly into place on both expand and collapse while `.dir-tools` and
- * `.dir-modes` remain motionless, with safe mid-flight reversal.
+ * colophon footer smoothly into place on both expand and collapse while `.dir-modes` remains
+ * motionless, with safe mid-flight reversal.
  */
 export function createArchivedDirectoryFlipController({
   win = window,

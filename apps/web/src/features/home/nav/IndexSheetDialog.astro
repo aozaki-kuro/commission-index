@@ -170,9 +170,11 @@ const resolvedArchivedCount = archivedCharacters.length > 0
             aria-expanded="false"
             aria-controls="index-archived-list"
           >
-            <span data-i18n-control="archivedCharacters">{controls.archivedCharacters}</span>
+            <span class="dir-archived-label">
+              <span data-i18n-control="archivedCharacters">{controls.archivedCharacters}</span>
+              <span class="disclosure-cue" aria-hidden="true"></span>
+            </span>
             <span class="num">{resolvedArchivedCount}</span>
-            <span class="disclosure-cue" aria-hidden="true"></span>
           </button>
 
           {archivedCharacters.length > 0 && (
