@@ -451,6 +451,20 @@ describe('homeNavigationTransaction', () => {
       archivedVisible: true,
       anchorPublicId: 'pub-active',
     })
+
+    // 5. Archived-only search expanded, scrolled back to scrollY === 0 with first archived entry
+    // completely below the viewport (`rect.top >= innerHeight`) and focus outside archived -> archivedVisible: false.
+    activeEntry.classList.add('hidden')
+    archivedLink.blur()
+    vi.stubGlobal('innerHeight', 800)
+    vi.stubGlobal('scrollY', 0)
+    vi.spyOn(archivedBox, 'getBoundingClientRect').mockReturnValue({ top: 920, bottom: 3920, height: 3000 } as DOMRect)
+    vi.spyOn(archivedEntry, 'getBoundingClientRect').mockReturnValue({ top: 960, bottom: 1260, height: 300 } as DOMRect)
+    expect(captureHomeScrollSnapshot(window, document)).toMatchObject({
+      archivedVisible: false,
+      anchorPublicId: 'pub-arch',
+      anchorOffset: 960,
+    })
   })
 
   it('strips stale __homeNavScroll on search-input/search-clear and rejects mismatched history snapshots on popstate', () => {

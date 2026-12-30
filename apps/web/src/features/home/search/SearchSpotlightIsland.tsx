@@ -240,7 +240,6 @@ export function SearchSpotlightIsland({
   const initialSearchNotifiedRef = useRef(true)
   const indexStatusRef = useRef<SearchIndexStatus>('idle')
   const fuseStatusRef = useRef<FuseHydrationStatus>('idle')
-  const autoShownArchivedQueryRef = useRef<string | null>(null)
   const lastScheduledAddressQueryRef = useRef('')
   const hasPendingUnverifiedFallbackRef = useRef(false)
   const searchIndexRequestSeqRef = useRef(0)
@@ -496,15 +495,10 @@ export function SearchSpotlightIsland({
       fuseStatus: fuseStatusRef.current,
       shouldWarmFuse: shouldWarmFuseRef.current,
       isSuggestionPanelDismissed: false,
-      autoShownArchivedQuery: autoShownArchivedQueryRef.current,
       controls,
       suggestionAliasGroups,
       querySource: querySourceRef.current,
     })
-
-    if (model.shouldResetAutoShownArchived) {
-      autoShownArchivedQueryRef.current = null
-    }
 
     if (model.shouldHydrateFuse && fuseStatusRef.current === 'idle') {
       fuseStatusRef.current = 'loading'

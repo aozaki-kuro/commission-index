@@ -112,13 +112,14 @@ function extractEntryPublicId(entry: HTMLElement): string | null {
   return publicId || null
 }
 
-function findViewportAnchor(doc: Document): {
+function findViewportAnchor(doc: Document, win: Window): {
   anchorPublicId: string | null
   anchorOffset: number | null
   anchorInArchived: boolean
 } {
   const root: ParentNode = doc.querySelector<HTMLElement>(ACTIVE_VIEW_PANEL_SELECTOR) ?? doc
   const entries = root.querySelectorAll<HTMLElement>(COMMISSION_ENTRY_SELECTOR)
+  const viewportHeight = win.innerHeight || doc.documentElement?.clientHeight || 0
 
   for (const entry of entries) {
     if (!isEntryVisibleForAnchoring(entry))
@@ -128,10 +129,14 @@ function findViewportAnchor(doc: Document): {
       continue
     const publicId = extractEntryPublicId(entry)
     if (publicId) {
+      const intersectsViewport = viewportHeight > 0
+        ? rect.top < viewportHeight
+        : rect.top <= 0
       return {
         anchorPublicId: publicId,
         anchorOffset: Math.round(rect.top),
-        anchorInArchived: Boolean(entry.closest('[data-archived-sections-container="true"]')),
+        anchorInArchived: intersectsViewport
+          && Boolean(entry.closest('[data-archived-sections-container="true"]')),
       }
     }
   }
@@ -169,7 +174,7 @@ export function captureHomeScrollSnapshot(
   const archivedContainer = characterPanel?.querySelector<HTMLElement>('[data-archived-sections-container="true"]') ?? null
   const domArchivedVisible = parsed.viewMode === 'character'
     && characterPanel?.dataset.archivedVisibility === 'visible'
-  const { anchorPublicId, anchorOffset, anchorInArchived } = findViewportAnchor(doc)
+  const { anchorPublicId, anchorOffset, anchorInArchived } = findViewportAnchor(doc, win)
   const focusInArchived = domArchivedVisible && isFocusInsideArchivedContainer(doc, archivedContainer)
   const viewportInArchived = domArchivedVisible && (
     anchorInArchived

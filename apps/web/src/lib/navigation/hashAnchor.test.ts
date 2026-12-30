@@ -8,6 +8,7 @@ import {
   getHashTarget,
   isHashTargetHiddenByFilter,
   resetHashAnchorState,
+  resetHomeContentVisibilityBypass,
   scrollToHashTargetFromHrefWithoutHash,
   setHashAnchorState,
   subscribeHashAnchorLifecycle,
@@ -20,7 +21,7 @@ import {
 describe('hashAnchor', () => {
   beforeEach(() => {
     document.body.innerHTML = ''
-    delete document.documentElement.dataset.homeCvBypass
+    resetHomeContentVisibilityBypass(document)
     resetHashAnchorState()
     resetHomeNavigationTransaction()
     history.replaceState(null, '', '/')
@@ -303,6 +304,48 @@ describe('hashAnchor', () => {
       expect(document.documentElement.dataset.homeCvBypass).toBeUndefined()
     }
     finally {
+      resetHomeContentVisibilityBypass(document)
+      resetHashAnchorState()
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps cv-bypass cleanup alive when clearHashIfTargetOffscreen resets hash state on scroll and clears via no-scroll fallback', () => {
+    vi.useFakeTimers()
+    try {
+      document.body.innerHTML = `
+        <div data-commission-view-panel="character" data-commission-view-active="true">
+          <article id="studio-k-8962418" data-commission-entry="true"></article>
+        </div>
+      `
+      const target = document.getElementById('studio-k-8962418')!
+      history.replaceState(null, '', '/#studio-k-8962418')
+      setHashAnchorState('#studio-k-8962418', 'resolved')
+      bypassHomeContentVisibility(document)
+      expect(document.documentElement.dataset.homeCvBypass).toBe('true')
+
+      // Wait for settle, then scroll target offscreen so `clearHashIfTargetOffscreen()` calls
+      // `clearLocationHash()` -> `resetHashAnchorState()`. CV bypass cleanup MUST still run.
+      vi.advanceTimersByTime(400)
+      vi.spyOn(target, 'getBoundingClientRect').mockReturnValue({ top: -120, bottom: 80 } as DOMRect)
+      expect(clearHashIfTargetOffscreen(window, document)).toBe(true)
+      expect(window.location.hash).toBe('')
+      expect(getHashAnchorLifecycle()).toBeNull()
+
+      window.dispatchEvent(new Event('scroll'))
+      vi.advanceTimersByTime(200)
+      expect(document.documentElement.dataset.homeCvBypass).toBeUndefined()
+
+      // Even if the user never scrolls after a deep link settles, the bounded fallback clears cv-bypass.
+      bypassHomeContentVisibility(document)
+      expect(document.documentElement.dataset.homeCvBypass).toBe('true')
+      vi.advanceTimersByTime(350 + 2400)
+      expect(document.documentElement.dataset.homeCvBypass).toBe('true')
+      vi.advanceTimersByTime(150)
+      expect(document.documentElement.dataset.homeCvBypass).toBeUndefined()
+    }
+    finally {
+      resetHomeContentVisibilityBypass(document)
       resetHashAnchorState()
       vi.useRealTimers()
     }

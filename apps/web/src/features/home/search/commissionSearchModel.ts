@@ -41,10 +41,6 @@ export function getUrlQuerySnapshot(): string {
   return new URLSearchParams(window.location.search).get('q') ?? ''
 }
 
-export function normalizeAutoShownArchivedQuery(query: string): string {
-  return normalizeQuery(query)
-}
-
 // ==================== Pure memo caches (keyed weakly by immutable inputs) ====================
 
 const MIN_TRACK_QUERY_LENGTH = 2
@@ -203,8 +199,6 @@ export interface SearchModelInput {
   fuseStatus?: FuseHydrationStatus
   shouldWarmFuse: boolean
   isSuggestionPanelDismissed: boolean
-  /** Normalized query for which archived auto-reveal already ran; kept in caller state. */
-  autoShownArchivedQuery?: string | null
   controls: SearchControls
   suggestionAliasGroups: SearchSuggestionAliasGroup[]
   /** What last set the query; reported once per mount via `createSearchUsageTracker`. */
@@ -230,8 +224,6 @@ export interface SearchModelOutput {
   readonly shouldHydrateFuse: boolean
   /** True when caller should invoke `searchUsageTracker.trackIfEligible(...)`. */
   readonly shouldTrackSearchUsage: boolean
-  /** True when caller should clear its recorded `autoShownArchivedQuery`. */
-  readonly shouldResetAutoShownArchived: boolean
   readonly suggestionViewModels: SuggestionViewModel[]
   readonly suggestionOperator: SuggestionTokenOperator
   readonly suggestionIsExclusion: boolean
@@ -263,7 +255,6 @@ export function computeSearchModel(input: SearchModelInput): SearchModelOutput {
     fuseStatus = 'idle',
     shouldWarmFuse,
     isSuggestionPanelDismissed,
-    autoShownArchivedQuery = null,
     controls,
     suggestionAliasGroups,
   } = input
@@ -298,7 +289,6 @@ export function computeSearchModel(input: SearchModelInput): SearchModelOutput {
       canRetryFuse: fuseStatus === 'error',
       shouldHydrateFuse: false,
       shouldTrackSearchUsage: false,
-      shouldResetAutoShownArchived: !hasQuery,
       suggestionViewModels: [],
       suggestionOperator,
       suggestionIsExclusion,
@@ -346,16 +336,6 @@ export function computeSearchModel(input: SearchModelInput): SearchModelOutput {
   const hiddenArchivedMatchedCount = isDegradedFuseResult
     ? 0
     : rawProjection.hiddenArchivedMatchedCount
-
-  const normalizedAutoShown = autoShownArchivedQuery
-    ? normalizeQuery(autoShownArchivedQuery)
-    : null
-  // Only reset the auto-show guard when search is cleared or the user changed to a different query.
-  // Never reset just because `visibleMatchedCount > 0`, otherwise auto-expanding archived immediately
-  // clears the guard and makes a subsequent manual collapse bounce back open.
-  const shouldResetAutoShownArchived
-    = !hasQuery
-      || (normalizedAutoShown !== null && normalizedQuery !== normalizedAutoShown)
 
   const suggestionContextMatchedIds = resolveSuggestionContextMatchedIds({
     rawQuery: query,
@@ -438,7 +418,6 @@ export function computeSearchModel(input: SearchModelInput): SearchModelOutput {
     canRetryFuse: effectiveFuseStatus === 'error',
     shouldHydrateFuse,
     shouldTrackSearchUsage,
-    shouldResetAutoShownArchived,
     suggestionViewModels,
     suggestionOperator,
     suggestionIsExclusion,

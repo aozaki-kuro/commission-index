@@ -22,9 +22,11 @@ const LEGACY_DATE_HASH_ID_PATTERN
 // Absorbs subpixel offsets left by the browser's own jump to the target.
 const HASH_TOP_TOLERANCE_PX = 2
 // Keep `data-home-cv-bypass` active long enough for programmatic anchor jumps + ResizeObserver
-// last-remembered-size recording to settle, then clear cleanly after the next user scroll settles.
+// last-remembered-size recording to settle, then clear cleanly after the next user scroll settles
+// (or after a bounded idle fallback if the user stays put without scrolling).
 const CV_BYPASS_MIN_SETTLE_MS = 350
 const CV_BYPASS_POST_SCROLL_IDLE_MS = 180
+const CV_BYPASS_NO_SCROLL_FALLBACK_MS = 2500
 
 interface CvBypassController {
   cleanup: () => void
@@ -143,13 +145,15 @@ export function setHashAnchorState(
 }
 
 export function resetHashAnchorState(): void {
-  if (typeof document !== 'undefined') {
-    cancelScheduledCvBypassClear(document)
-  }
   if (lifecycleSnapshot === null)
     return
   lifecycleSnapshot = null
   notifyLifecycleListeners()
+}
+
+export function resetHomeContentVisibilityBypass(doc: Document = document): void {
+  cancelScheduledCvBypassClear(doc)
+  delete doc.documentElement.dataset.homeCvBypass
 }
 
 export function subscribeHashAnchorLifecycle(listener: LifecycleListener): () => void {
@@ -260,6 +264,7 @@ export function bypassHomeContentVisibility(doc: Document = document): void {
   let settled = false
   let minSettleTimer: ReturnType<typeof setTimeout> | null = null
   let postScrollTimer: ReturnType<typeof setTimeout> | null = null
+  let fallbackTimer: ReturnType<typeof setTimeout> | null = null
   let listenersAttached = false
 
   const detachListeners = () => {
@@ -280,25 +285,37 @@ export function bypassHomeContentVisibility(doc: Document = document): void {
       clearTimeout(postScrollTimer)
       postScrollTimer = null
     }
+    if (fallbackTimer !== null) {
+      clearTimeout(fallbackTimer)
+      fallbackTimer = null
+    }
     detachListeners()
   }
 
   const controller: CvBypassController = { cleanup }
   cvBypassControllers.set(doc, controller)
 
+  const clearBypass = () => {
+    if (cvBypassControllers.get(doc) !== controller)
+      return
+    cvBypassControllers.delete(doc)
+    cleanup()
+    delete doc.documentElement.dataset.homeCvBypass
+  }
+
   function onUserScroll() {
     if (!settled)
       return
+    if (fallbackTimer !== null) {
+      clearTimeout(fallbackTimer)
+      fallbackTimer = null
+    }
     if (postScrollTimer !== null) {
       clearTimeout(postScrollTimer)
     }
     postScrollTimer = setTimeout(() => {
       postScrollTimer = null
-      if (cvBypassControllers.get(doc) !== controller)
-        return
-      cvBypassControllers.delete(doc)
-      detachListeners()
-      delete doc.documentElement.dataset.homeCvBypass
+      clearBypass()
     }, CV_BYPASS_POST_SCROLL_IDLE_MS)
   }
 
@@ -311,6 +328,10 @@ export function bypassHomeContentVisibility(doc: Document = document): void {
     win.addEventListener('wheel', onUserScroll, { passive: true })
     win.addEventListener('touchmove', onUserScroll, { passive: true })
     win.addEventListener('scroll', onUserScroll, { passive: true })
+    fallbackTimer = setTimeout(() => {
+      fallbackTimer = null
+      clearBypass()
+    }, CV_BYPASS_NO_SCROLL_FALLBACK_MS)
   }, CV_BYPASS_MIN_SETTLE_MS)
 }
 
