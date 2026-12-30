@@ -163,7 +163,7 @@ const HOME_LOCALE_MESSAGES: Record<HomeLocale, HomeLocaleMessages> = {
     listing: {
       toBeAnnounced: 'No works yet',
       sourceImageNotFound: 'Preview unavailable',
-      designLink: 'Character sheet',
+      designLink: 'Design',
       wantThis: 'Interested',
       wantThisTitle: 'I’d like to see the full illustration',
       wantThisRecorded: 'Noted',
@@ -280,7 +280,7 @@ const HOME_LOCALE_MESSAGES: Record<HomeLocale, HomeLocaleMessages> = {
     listing: {
       toBeAnnounced: '尚無作品',
       sourceImageNotFound: '無法顯示預覽',
-      designLink: '角色設定圖',
+      designLink: '設計稿',
       wantThis: '想看這張',
       wantThisTitle: '我想看這張作品的完整版本',
       wantThisRecorded: '已記下',
@@ -387,7 +387,7 @@ const HOME_LOCALE_MESSAGES: Record<HomeLocale, HomeLocaleMessages> = {
     listing: {
       toBeAnnounced: '作品はまだありません',
       sourceImageNotFound: 'プレビューを表示できません',
-      designLink: '設定画',
+      designLink: 'デザイン',
       wantThis: '見たい',
       wantThisTitle: 'この作品の全体を見たい',
       wantThisRecorded: '記録済み',

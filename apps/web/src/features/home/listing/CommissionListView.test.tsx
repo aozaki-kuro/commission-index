@@ -1660,7 +1660,7 @@ describe('commissionListView SSR & zero-mismatch hydration', () => {
     const leadWallLinks = [
       ...openingEl.querySelectorAll('.label-link'),
     ].map(el => el.textContent)
-    expect(leadWallLinks).toEqual(['Character sheet >', 'Twitter >'])
+    expect(leadWallLinks).toEqual(['Design >', 'Twitter >'])
 
     const allIds = [
       ...document.querySelectorAll('[id]'),
