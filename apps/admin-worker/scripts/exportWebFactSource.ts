@@ -450,8 +450,10 @@ export function buildSourceImageFileRecord(
   filePath: string,
   commissionId: number,
   storedMimeType?: string,
+  precomputed?: { byteSize: number, sha256: string },
 ): GeneratedSourceImageManifestFile {
-  const fileStats = statSync(filePath)
+  const byteSize = precomputed?.byteSize ?? statSync(filePath).size
+  const sha256 = precomputed?.sha256 ?? hashFile(filePath)
 
   return {
     commissionId,
@@ -459,8 +461,8 @@ export function buildSourceImageFileRecord(
     objectKey,
     relativePath: path.posix.join(imageOutputDirectoryName, getLocalImageName(commissionFileName, objectKey)),
     mimeType: resolveManifestMimeType(objectKey, storedMimeType),
-    byteSize: fileStats.size,
-    sha256: hashFile(filePath),
+    byteSize,
+    sha256,
   }
 }
 
@@ -672,7 +674,10 @@ async function stageSourceImages(
 
       const downloadResult = await downloadSourceImageObject(bucketName, objectKey, tempOutputPath)
       if (downloadResult.ok) {
-        const record = buildSourceImageFileRecord(commissionFileName, objectKey, tempOutputPath, commissionId, sourceImageRow.mimeType)
+        const precomputed = downloadResult.byteSize !== undefined && downloadResult.sha256 !== undefined
+          ? { byteSize: downloadResult.byteSize, sha256: downloadResult.sha256 }
+          : undefined
+        const record = buildSourceImageFileRecord(commissionFileName, objectKey, tempOutputPath, commissionId, sourceImageRow.mimeType, precomputed)
         if (sourceImageRow.sha256 === record.sha256 && sourceImageRow.byteSize === record.byteSize) {
           renameSync(tempOutputPath, outputPath)
           console.log(`  ✓ ${progressLabel} -> ${objectKey}`)
@@ -878,10 +883,6 @@ function loadRemoteFactSource({
         hasOpeningPlateTable = false
         snapshotRows = executeRemoteStatements([factSourceSnapshotSqlWithoutOpeningPlate], { databaseBinding, usePreview })
       }
-    }
-    else if (isMissingHomeOpeningPlateTableError(error)) {
-      hasOpeningPlateTable = false
-      snapshotRows = executeRemoteStatements([factSourceSnapshotSqlWithoutOpeningPlate], { databaseBinding, usePreview })
     }
     else {
       throw error

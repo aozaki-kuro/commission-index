@@ -97,12 +97,12 @@ export interface ListingResult {
   readonly availableNavSectionIds: ReadonlySet<string>
   readonly visibleActiveSectionCount: number
   readonly visibleArchivedSectionCount: number
+  readonly matchedArchivedCharacterCount: number
+  readonly matchedArchivedCommissionCount: number
   readonly visibleMatchedCount: number
   readonly hiddenArchivedMatchedCount: number
   readonly totalMatchedCount: number
   readonly shouldAutoShowArchived: boolean
-  readonly showArchivedPlaceholder: boolean
-  readonly showArchivedDivider: boolean
 }
 
 export interface HomeDisplayCatalog {
@@ -619,17 +619,19 @@ export function deriveListingResult({
       availableNavSectionIds,
       visibleActiveSectionCount: visibleSectionIds.size,
       visibleArchivedSectionCount: 0,
+      matchedArchivedCharacterCount: 0,
+      matchedArchivedCommissionCount: 0,
       visibleMatchedCount,
       hiddenArchivedMatchedCount: 0,
       totalMatchedCount: visibleMatchedCount,
       shouldAutoShowArchived: false,
-      showArchivedPlaceholder: false,
-      showArchivedDivider: false,
     }
   }
 
   let visibleActiveSectionCount = 0
   let visibleArchivedSectionCount = 0
+  let matchedArchivedCharacterCount = 0
+  let matchedArchivedCommissionCount = 0
   let visibleMatchedCount = 0
   let hiddenArchivedMatchedCount = 0
   let totalMatchedCount = 0
@@ -667,6 +669,8 @@ export function deriveListingResult({
       matchedSectionIds.add(section.sectionId)
       // Clicking an archived character nav link expands archived, so idle links stay available.
       availableNavSectionIds.add(section.sectionId)
+      matchedArchivedCharacterCount += 1
+      matchedArchivedCommissionCount += section.totalCommissions
       totalMatchedCount += section.totalCommissions
       if (archivedVisible) {
         visibleSectionIds.add(section.sectionId)
@@ -686,6 +690,8 @@ export function deriveListingResult({
     if (sectionMatches > 0) {
       matchedSectionIds.add(section.sectionId)
       availableNavSectionIds.add(section.sectionId)
+      matchedArchivedCharacterCount += 1
+      matchedArchivedCommissionCount += sectionMatches
       totalMatchedCount += sectionMatches
       if (archivedVisible) {
         visibleSectionIds.add(section.sectionId)
@@ -698,15 +704,6 @@ export function deriveListingResult({
     }
   }
 
-  const hasArchived = projection.archivedCharacterCount > 0
-  const shouldAutoShowArchived = false
-  const showArchivedPlaceholder = hasArchived
-    && !archivedVisible
-    && (!effectiveSearch || hiddenArchivedMatchedCount > 0)
-  const showArchivedDivider = hasArchived
-    && archivedVisible
-    && (!effectiveSearch || (visibleActiveSectionCount > 0 && visibleArchivedSectionCount > 0))
-
   return {
     viewMode,
     hasActiveSearch: effectiveSearch,
@@ -718,12 +715,12 @@ export function deriveListingResult({
     availableNavSectionIds,
     visibleActiveSectionCount,
     visibleArchivedSectionCount,
+    matchedArchivedCharacterCount,
+    matchedArchivedCommissionCount,
     visibleMatchedCount,
     hiddenArchivedMatchedCount,
     totalMatchedCount,
-    shouldAutoShowArchived,
-    showArchivedPlaceholder,
-    showArchivedDivider,
+    shouldAutoShowArchived: false,
   }
 }
 

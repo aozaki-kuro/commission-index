@@ -3,8 +3,6 @@ import { SiteMeta } from '@config/siteMeta'
 import AnalyticsScript from '@layouts/AnalyticsScript.astro'
 import { Font } from 'astro:assets'
 
-import '@styles/globals.css'
-
 interface Props {
   title?: string
   // Complete page title with no site suffix; also used for og:title/twitter:title.
@@ -14,6 +12,8 @@ interface Props {
   lang?: string
   // When true, the page renders its own top-level landmarks (spine, corner triggers, <main>, <footer>).
   bareShell?: boolean
+  // Only Home routes preload exhibition fonts; standalone routes like /404 stay zero-preload.
+  loadHomeFonts?: boolean
 }
 
 const {
@@ -23,6 +23,7 @@ const {
   canonicalPath = '/',
   lang = 'en',
   bareShell = false,
+  loadHomeFonts = false,
 } = Astro.props as Props
 const pageTitle = fullTitle ?? (title
   ? `${title} | ${SiteMeta.site}`
@@ -43,17 +44,21 @@ const socialImageUrl = new URL(SiteMeta.socialImage, SiteMeta.canonicalUrl).toSt
         layout-discovery RTT while keeping the remaining two weights lazy instead of bloating
         the preload queue or stalling cold-start paint. Astro's <Font> still emits
         metric-adjusted fallback @font-face rules with `font-display: swap` for near-zero CLS. */}
-    <Font
-      cssVariable="--font-shippori-mincho"
-      preload={[
-        { weight: 500, style: 'normal', subset: 'latin' },
-      ]}
-    />
+    {loadHomeFonts && (
+      <Font
+        cssVariable="--font-shippori-mincho"
+        preload={[
+          { weight: 500, style: 'normal', subset: 'latin' },
+        ]}
+      />
+    )}
     <Font
       cssVariable="--font-zen-kaku-gothic-new"
-      preload={[
-        { weight: 400, style: 'normal', subset: 'latin' },
-      ]}
+      preload={loadHomeFonts
+        ? [
+{ weight: 400, style: 'normal', subset: 'latin' },
+]
+        : false}
     />
     <meta name="robots" content="noindex" />
     <meta name="application-name" content={SiteMeta.site} />

@@ -5,17 +5,6 @@ export interface NoticeState {
   transformOrigin?: string
 }
 
-export interface NoticeViewSnapshot {
-  notice: NoticeState | null
-  visible: boolean
-}
-
-export interface NoticeViewStore {
-  getSnapshot: () => NoticeViewSnapshot
-  getServerSnapshot: () => NoticeViewSnapshot
-  subscribe: (listener: () => void) => () => void
-}
-
 const NOTICE_OFFSET = 14
 const NOTICE_MIN_OFFSET = 12
 const NOTICE_WIDTH = 356

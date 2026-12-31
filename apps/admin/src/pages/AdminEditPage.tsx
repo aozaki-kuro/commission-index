@@ -4,7 +4,7 @@ import type {
   CharacterRow,
   CreatorAliasRow,
 } from '@commission-index/domain'
-import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { normalizeAdminPath } from '../app/sections'
 import { AdminBootstrapStatus } from '../components/AdminBootstrapStatus'
 import { CommissionManager } from '../components/edit/CommissionManager'
@@ -107,16 +107,50 @@ function readStoredScrollState(): StoredScrollState | null {
   }
 }
 
-function writeStoredScrollTop(onQuotaExceeded?: () => void) {
-  const visibleAnchor = (selector: string) => [
-    ...document.querySelectorAll<HTMLElement>(selector),
-  ]
-    .map((element) => {
-      const rect = element.getBoundingClientRect()
+function findFirstVisibleElement(root: ParentNode, selector: string) {
+  const viewportHeight = window.innerHeight
+  for (const element of root.querySelectorAll<HTMLElement>(selector)) {
+    const rect = element.getBoundingClientRect()
+    if (rect.height > 0 && rect.bottom > 0 && rect.top < viewportHeight) {
       return { element, rect }
-    })
-    .find(({ rect }) => rect.height > 0 && rect.bottom > 0 && rect.top < window.innerHeight)
-  const anchor = visibleAnchor('[data-commission-id]') ?? visibleAnchor('[data-character-id]')
+    }
+  }
+  return null
+}
+
+function writeStoredScrollTop(onQuotaExceeded?: () => void) {
+  let firstVisibleCharacter: { element: HTMLElement, rect: DOMRect } | null = null
+  let anchor: { element: HTMLElement, rect: DOMRect } | null = null
+  const sections = document.querySelectorAll<HTMLElement>('[data-character-id]')
+
+  if (sections.length > 0) {
+    const viewportHeight = window.innerHeight
+    for (const section of sections) {
+      const rect = section.getBoundingClientRect()
+      if (rect.height <= 0 || rect.bottom <= 0) {
+        continue
+      }
+      if (rect.top >= viewportHeight) {
+        break
+      }
+      if (!firstVisibleCharacter) {
+        firstVisibleCharacter = { element: section, rect }
+      }
+      const visibleCommission = findFirstVisibleElement(section, '[data-commission-id]')
+      if (visibleCommission) {
+        anchor = visibleCommission
+        break
+      }
+    }
+  }
+
+  if (!anchor) {
+    anchor = (sections.length === 0
+      ? findFirstVisibleElement(document, '[data-commission-id]')
+      : null)
+    ?? firstVisibleCharacter
+  }
+
   const state: StoredScrollState = {
     anchor: anchor
       ? {
@@ -375,6 +409,11 @@ export function AdminEditPage({ onReady }: { onReady?: () => void }) {
     state.payload,
   ])
 
+  const openingPlateCommissionIds = useMemo(
+    () => extractOpeningPlateCommissionIds(state.payload?.homeOpeningPlate),
+    [state.payload?.homeOpeningPlate],
+  )
+
   return (
     <>
       <AdminBootstrapStatus
@@ -399,7 +438,7 @@ export function AdminEditPage({ onReady }: { onReady?: () => void }) {
         isCharacterDataStale={isCharacterDataStale}
         isRefreshing={state.isLoading && state.payload !== null}
         onRefresh={refreshData}
-        openingPlateCommissionIds={extractOpeningPlateCommissionIds(state.payload?.homeOpeningPlate)}
+        openingPlateCommissionIds={openingPlateCommissionIds}
       />
     </>
   )

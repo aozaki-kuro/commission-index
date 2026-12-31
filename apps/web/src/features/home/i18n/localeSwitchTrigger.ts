@@ -2,7 +2,7 @@ import type { WebLocale } from '@config/locales'
 import { normalizeWebLocale } from '@config/locales'
 import { COMMISSION_LIST_ROOT_ID } from '@features/home/listing/listingConstants'
 import { persistOpeningPlateSlotForNavigation } from '@features/home/listing/openingPlateSlot'
-import { runAfterlightViewTransition } from '@features/home/motion/afterlightMotion'
+import { runAfterlightViewTransition } from '@features/home/motion/afterlightCoreMotion'
 import { homeUiStore } from '@features/home/store/homeUiStoreCore'
 import { buildHomeLocaleSwitchUrl, parseHomeLocation } from '@lib/navigation/homeLocation'
 import {

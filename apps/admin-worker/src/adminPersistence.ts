@@ -47,10 +47,6 @@ interface CharacterIdRow {
   name: string
 }
 
-interface CommissionFileNameRow {
-  fileName: string
-}
-
 interface SourceImageObjectKeyRow {
   objectKey: string
 }
@@ -172,7 +168,7 @@ export class HomeOpeningPlateConflictError extends Error {
   }
 }
 
-const HOME_OPENING_PLATE_POOL_ELIGIBLE_ROWS_QUERY = `
+export const HOME_OPENING_PLATE_POOL_ELIGIBLE_ROWS_QUERY = `
   SELECT
     home_opening_plate_pool.commission_id as commissionId,
     home_opening_plate_pool.updated_at as updatedAt
@@ -185,6 +181,39 @@ const HOME_OPENING_PLATE_POOL_ELIGIBLE_ROWS_QUERY = `
   ORDER BY home_opening_plate_pool.sort_order ASC
   LIMIT ${MAX_OPENING_PLATE_POOL_SIZE}
 `
+
+export interface HomeOpeningPlatePoolRow {
+  commissionId: number
+  updatedAt: string
+}
+
+export function mapHomeOpeningPlateRows(rows: HomeOpeningPlatePoolRow[]): ResolvedHomeOpeningPlateAdminData {
+  const commissionIds: number[] = []
+  let updatedAt: string | null = null
+
+  for (const row of rows) {
+    const id = Number(row.commissionId)
+    if (!Number.isSafeInteger(id) || id <= 0 || commissionIds.includes(id)) {
+      continue
+    }
+    commissionIds.push(id)
+    const rowUpdatedAt = String(row.updatedAt)
+    if (updatedAt === null || rowUpdatedAt > updatedAt) {
+      updatedAt = rowUpdatedAt
+    }
+    if (commissionIds.length >= MAX_OPENING_PLATE_POOL_SIZE) {
+      break
+    }
+  }
+
+  return {
+    commissionId: commissionIds[0] ?? null,
+    commissionIds,
+    updatedAt: commissionIds.length > 0
+      ? updatedAt
+      : null,
+  }
+}
 
 // Aborts the batch with CHECK constraint failed before any write if the current ordered eligible pool
 // no longer matches the caller's expectedCommissionIds (serialized as comma-separated IDs).
@@ -393,33 +422,87 @@ export async function queryBatch(
   }))
 }
 
-async function ensureCreatorAliasesTable(db: D1DatabaseLike) {
-  await runStatement(db, CREATE_CREATOR_ALIASES_TABLE_SQL)
+const SOURCE_IMAGES_DDL: ReadonlyArray<{ query: string }> = [
+  { query: CREATE_SOURCE_IMAGES_TABLE_SQL },
+  { query: CREATE_SOURCE_IMAGES_COMMISSION_ID_INDEX_SQL },
+]
+
+const HOME_OPENING_PLATE_DDL: ReadonlyArray<{ query: string }> = [
+  { query: CREATE_HOME_OPENING_PLATE_TABLE_SQL },
+  { query: CREATE_HOME_OPENING_PLATE_POOL_TABLE_SQL },
+  { query: SEED_HOME_OPENING_PLATE_POOL_SQL },
+]
+
+const CREATE_TABLE_NAME_PATTERN = /CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?["`[]?(\w+)["`\]]?/i
+const MISSING_TABLE_NAME_PATTERN = /no such table:\s*(?:main\.)?["`[]?(\w+)["`\]]?/i
+
+function extractCreatedTableNames(
+  ddlStatements: ReadonlyArray<{ query: string, values?: unknown[] }>,
+) {
+  const tableNames = new Set<string>()
+  for (const statement of ddlStatements) {
+    const match = statement.query.match(CREATE_TABLE_NAME_PATTERN)
+    if (match?.[1]) {
+      tableNames.add(match[1].toLowerCase())
+    }
+  }
+  return tableNames
 }
 
-async function ensureCharacterAliasesTable(db: D1DatabaseLike) {
-  await runStatement(db, CREATE_CHARACTER_ALIASES_TABLE_SQL)
+function isMissingEnsuredTableError(
+  error: unknown,
+  ensuredTableNames: ReadonlySet<string>,
+) {
+  if (ensuredTableNames.size === 0) {
+    return false
+  }
+  const match = getErrorText(error).match(MISSING_TABLE_NAME_PATTERN)
+  return Boolean(match?.[1] && ensuredTableNames.has(match[1].toLowerCase()))
 }
 
-async function ensureKeywordAliasesTable(db: D1DatabaseLike) {
-  await runStatement(db, CREATE_KEYWORD_ALIASES_TABLE_SQL)
+async function runDdlStatements(
+  db: D1DatabaseLike,
+  ddlStatements: ReadonlyArray<{ query: string, values?: unknown[] }>,
+) {
+  if (ddlStatements.length === 0) {
+    return
+  }
+  if (ddlStatements.length === 1) {
+    const first = ddlStatements[0]!
+    await runStatement(db, first.query, first.values)
+    return
+  }
+  if (db.batch) {
+    await runStatementsAtomically(db, [...ddlStatements])
+    return
+  }
+  for (const statement of ddlStatements) {
+    await runStatement(db, statement.query, statement.values)
+  }
 }
 
-async function ensureHomeFeaturedSearchKeywordsTable(db: D1DatabaseLike) {
-  await runStatement(db, CREATE_HOME_FEATURED_SEARCH_KEYWORDS_TABLE_SQL)
+async function withEnsuredTables<T>(
+  db: D1DatabaseLike,
+  ddlStatements: ReadonlyArray<{ query: string, values?: unknown[] }>,
+  operation: () => Promise<T>,
+): Promise<T> {
+  if (ddlStatements.length === 0) {
+    return operation()
+  }
+  try {
+    return await operation()
+  }
+  catch (error) {
+    if (!isMissingEnsuredTableError(error, extractCreatedTableNames(ddlStatements))) {
+      throw error
+    }
+    await runDdlStatements(db, ddlStatements)
+    return operation()
+  }
 }
 
 export async function ensureHomeOpeningPlateTable(db: D1DatabaseLike) {
-  await runStatementsAtomically(db, [
-    { query: CREATE_HOME_OPENING_PLATE_TABLE_SQL },
-    { query: CREATE_HOME_OPENING_PLATE_POOL_TABLE_SQL },
-    { query: SEED_HOME_OPENING_PLATE_POOL_SQL },
-  ])
-}
-
-async function ensureSourceImagesTable(db: D1DatabaseLike) {
-  await runStatement(db, CREATE_SOURCE_IMAGES_TABLE_SQL)
-  await runStatement(db, CREATE_SOURCE_IMAGES_COMMISSION_ID_INDEX_SQL)
+  await runDdlStatements(db, HOME_OPENING_PLATE_DDL)
 }
 
 export async function createCharacter(
@@ -470,12 +553,17 @@ export async function updateCharacter(
   // character_aliases is keyed by the exact name, so a rename must re-home its row in the same batch or the
   // aliases silently stop applying.
   if (existing.name !== name) {
-    await ensureCharacterAliasesTable(db)
     const oldKey = normalizeCharacterAliasKey(existing.name)
     const newKey = normalizeCharacterAliasKey(name)
-    const results = await queryRows<{ character_name: string, aliases: string }>(
+    const results = await withEnsuredTables(
       db,
-      'SELECT character_name, aliases FROM character_aliases',
+      [
+        { query: CREATE_CHARACTER_ALIASES_TABLE_SQL },
+      ],
+      () => queryRows<{ character_name: string, aliases: string }>(
+        db,
+        'SELECT character_name, aliases FROM character_aliases',
+      ),
     )
     const matchingRows = results.filter((row) => {
       const rowKey = normalizeCharacterAliasKey(row.character_name)
@@ -570,30 +658,36 @@ const CHARACTER_SOURCE_IMAGE_PREDICATE = `(
 )`
 
 export async function deleteCharacter(db: D1DatabaseLike, id: number) {
-  await ensureSourceImagesTable(db)
-  await ensureHomeOpeningPlateTable(db)
   // Delete source_images with RETURNING inside the same atomic D1 batch as the commission/character deletes:
   // only object_keys actually removed by this transaction are returned for R2 cleanup, so a concurrent
   // commission transfer to another character can never cause a surviving image to be deleted from R2.
-  const [deletedImagesResult, , , deletedCharactersResult] = await runStatementsAtomically(db, [
-    {
-      query: `DELETE FROM source_images WHERE ${CHARACTER_SOURCE_IMAGE_PREDICATE} RETURNING object_key AS objectKey`,
-      values: [id, id],
-    },
-    {
-      query: 'DELETE FROM home_opening_plate_pool WHERE commission_id IN (SELECT id FROM commissions WHERE character_id = ?)',
-      values: [id],
-    },
-    {
-      query: 'DELETE FROM commissions WHERE character_id = ?',
-      values: [id],
-    },
-    {
-      query: 'DELETE FROM characters WHERE id = ? RETURNING id',
-      values: [id],
-    },
-    ...MIRROR_LEGACY_HOME_OPENING_PLATE_OPERATIONS,
-  ])
+  const [, deletedImagesResult, , , deletedCharactersResult] = await withEnsuredTables(
+    db,
+    [
+      ...SOURCE_IMAGES_DDL,
+      ...HOME_OPENING_PLATE_DDL,
+    ],
+    () => runStatementsAtomically(db, [
+      { query: SEED_HOME_OPENING_PLATE_POOL_SQL },
+      {
+        query: `DELETE FROM source_images WHERE ${CHARACTER_SOURCE_IMAGE_PREDICATE} RETURNING object_key AS objectKey`,
+        values: [id, id],
+      },
+      {
+        query: 'DELETE FROM home_opening_plate_pool WHERE commission_id IN (SELECT id FROM commissions WHERE character_id = ?)',
+        values: [id],
+      },
+      {
+        query: 'DELETE FROM commissions WHERE character_id = ?',
+        values: [id],
+      },
+      {
+        query: 'DELETE FROM characters WHERE id = ? RETURNING id',
+        values: [id],
+      },
+      ...MIRROR_LEGACY_HOME_OPENING_PLATE_OPERATIONS,
+    ]),
+  )
 
   const deletedCharacters = Array.isArray(deletedCharactersResult?.results)
     ? deletedCharactersResult.results
@@ -640,9 +734,8 @@ export async function createCommission(
     throw new Error('Selected character does not exist.')
   }
 
-  await ensureSourceImagesTable(db)
   const publicId = crypto.randomUUID().toLowerCase()
-  await runStatementsAtomically(db, [
+  await withEnsuredTables(db, SOURCE_IMAGES_DDL, () => runStatementsAtomically(db, [
     ...(normalizedInput.workGroupId
       ? [
           {
@@ -704,7 +797,7 @@ export async function createCommission(
         sourceImage.sha256,
       ],
     },
-  ])
+  ]))
 
   return {
     characterName: characterRecord.name,
@@ -813,85 +906,101 @@ export async function updateCommission(
     ],
   }
 
-  if (normalizedInput.hidden === 1) {
-    await ensureHomeOpeningPlateTable(db)
-    await ensureSourceImagesTable(db)
-  }
-
-  await runStatementsAtomically(db, [
-    ...(normalizedInput.workGroupId
+  await withEnsuredTables(
+    db,
+    normalizedInput.hidden === 1
       ? [
-          {
-            query: 'INSERT OR IGNORE INTO commission_groups (id) VALUES (?)',
-            values: [normalizedInput.workGroupId],
-          },
+          ...HOME_OPENING_PLATE_DDL,
+          ...SOURCE_IMAGES_DDL,
         ]
-      : []),
-    updateOperation,
-    // Atomically remove a hidden commission from the opening-plate pool and mirror the next remaining
-    // slot (or Auto) to legacy home_opening_plate so hidden works never leak or resurrect on un-hide.
-    ...(normalizedInput.hidden === 1
-      ? [
-          {
-            query: 'DELETE FROM home_opening_plate_pool WHERE commission_id = ?',
-            values: [input.id],
-          },
-          ...MIRROR_LEGACY_HOME_OPENING_PLATE_OPERATIONS,
-        ]
-      : []),
-  ])
+      : [],
+    () => runStatementsAtomically(db, [
+      ...(normalizedInput.workGroupId
+        ? [
+            {
+              query: 'INSERT OR IGNORE INTO commission_groups (id) VALUES (?)',
+              values: [normalizedInput.workGroupId],
+            },
+          ]
+        : []),
+      updateOperation,
+      // Atomically seed any legacy-only opening plate, remove a hidden commission from the pool,
+      // and mirror the next remaining slot (or Auto) to legacy home_opening_plate so hidden works
+      // never leak or resurrect on un-hide and unrelated legacy plates are never wiped.
+      ...(normalizedInput.hidden === 1
+        ? [
+            { query: SEED_HOME_OPENING_PLATE_POOL_SQL },
+            {
+              query: 'DELETE FROM home_opening_plate_pool WHERE commission_id = ?',
+              values: [input.id],
+            },
+            ...MIRROR_LEGACY_HOME_OPENING_PLATE_OPERATIONS,
+          ]
+        : []),
+    ]),
+  )
 
   return true
 }
 
 export async function deleteCommission(db: D1DatabaseLike, id: number) {
-  const existing = await queryFirstRow<CommissionFileNameRow>(
+  // Check existence first so deleting a non-existent commission is a zero-side-effect no-op and
+  // never clears legacy-only `home_opening_plate` rows when `home_opening_plate_pool` is empty.
+  const existing = await queryFirstRow<{ id: number }>(
     db,
-    'SELECT file_name as fileName FROM commissions WHERE id = ? LIMIT 1',
+    'SELECT id FROM commissions WHERE id = ? LIMIT 1',
     [id],
   )
-
   if (!existing) {
     return
   }
 
-  await ensureSourceImagesTable(db)
-  await ensureHomeOpeningPlateTable(db)
-  await runStatementsAtomically(db, [
-    {
-      query: 'DELETE FROM source_images WHERE commission_id = ? OR (commission_id IS NULL AND commission_file_name = ?)',
-      values: [id, existing.fileName],
-    },
-    {
-      query: 'DELETE FROM home_opening_plate_pool WHERE commission_id = ?',
-      values: [id],
-    },
-    {
-      query: 'DELETE FROM commissions WHERE id = ?',
-      values: [id],
-    },
-    ...MIRROR_LEGACY_HOME_OPENING_PLATE_OPERATIONS,
-  ])
+  await withEnsuredTables(
+    db,
+    [
+      ...SOURCE_IMAGES_DDL,
+      ...HOME_OPENING_PLATE_DDL,
+    ],
+    () => runStatementsAtomically(db, [
+      { query: SEED_HOME_OPENING_PLATE_POOL_SQL },
+      {
+        query: 'DELETE FROM source_images WHERE commission_id = ? OR (commission_id IS NULL AND commission_file_name = (SELECT file_name FROM commissions WHERE id = ?))',
+        values: [id, id],
+      },
+      {
+        query: 'DELETE FROM home_opening_plate_pool WHERE commission_id = ?',
+        values: [id],
+      },
+      {
+        query: 'DELETE FROM commissions WHERE id = ?',
+        values: [id],
+      },
+      ...MIRROR_LEGACY_HOME_OPENING_PLATE_OPERATIONS,
+    ]),
+  )
 }
 
 export async function getCommissionSourceImageTarget(db: D1DatabaseLike, id: number) {
-  await ensureSourceImagesTable(db)
-  const row = await queryFirstRow<{
-    fileName: string
-    previousObjectKey: string | null
-  }>(
+  const row = await withEnsuredTables(
     db,
-    `
-      SELECT
-        c.file_name AS fileName,
-        COALESCE(si_id.object_key, si_fn.object_key) AS previousObjectKey
-      FROM commissions c
-      LEFT JOIN source_images si_id ON si_id.commission_id = c.id
-      LEFT JOIN source_images si_fn ON si_id.commission_id IS NULL AND si_fn.commission_id IS NULL AND si_fn.commission_file_name = c.file_name
-      WHERE c.id = ?
-      LIMIT 1
-    `,
-    [id],
+    SOURCE_IMAGES_DDL,
+    () => queryFirstRow<{
+      fileName: string
+      previousObjectKey: string | null
+    }>(
+      db,
+      `
+        SELECT
+          c.file_name AS fileName,
+          COALESCE(si_id.object_key, si_fn.object_key) AS previousObjectKey
+        FROM commissions c
+        LEFT JOIN source_images si_id ON si_id.commission_id = c.id
+        LEFT JOIN source_images si_fn ON si_id.commission_id IS NULL AND si_fn.commission_id IS NULL AND si_fn.commission_file_name = c.file_name
+        WHERE c.id = ?
+        LIMIT 1
+      `,
+      [id],
+    ),
   )
 
   if (!row?.fileName) {
@@ -956,7 +1065,7 @@ export async function saveSourceImageMetadata(
 interface AliasTableConfig {
   name: 'creator_aliases' | 'character_aliases' | 'keyword_aliases'
   keyColumn: 'creator_name' | 'character_name' | 'base_keyword'
-  ensureTable: (db: D1DatabaseLike) => Promise<void>
+  createTableSql: string
   normalizeName: (value: string) => string | null
   // Key that merges submitted rows; `normalizeKey(storedName)` must produce the same key for a stored row.
   mergeKey: (normalizedName: string) => string | null
@@ -968,7 +1077,7 @@ interface AliasTableConfig {
 const CREATOR_ALIAS_TABLE: AliasTableConfig = {
   name: 'creator_aliases',
   keyColumn: 'creator_name',
-  ensureTable: ensureCreatorAliasesTable,
+  createTableSql: CREATE_CREATOR_ALIASES_TABLE_SQL,
   normalizeName: normalizeCreatorName,
   // Creator keys stay case-sensitive; only the `(part N)` suffix that reads strip is folded.
   mergeKey: name => name,
@@ -979,7 +1088,7 @@ const CREATOR_ALIAS_TABLE: AliasTableConfig = {
 const CHARACTER_ALIAS_TABLE: AliasTableConfig = {
   name: 'character_aliases',
   keyColumn: 'character_name',
-  ensureTable: ensureCharacterAliasesTable,
+  createTableSql: CREATE_CHARACTER_ALIASES_TABLE_SQL,
   normalizeName: normalizeCharacterAliasName,
   mergeKey: normalizeCharacterAliasKey,
   normalizeKey: normalizeCharacterAliasKey,
@@ -989,7 +1098,7 @@ const CHARACTER_ALIAS_TABLE: AliasTableConfig = {
 const KEYWORD_ALIAS_TABLE: AliasTableConfig = {
   name: 'keyword_aliases',
   keyColumn: 'base_keyword',
-  ensureTable: ensureKeywordAliasesTable,
+  createTableSql: CREATE_KEYWORD_ALIASES_TABLE_SQL,
   normalizeName: normalizeKeywordBaseTerm,
   mergeKey: normalizeKeywordAliasKey,
   normalizeKey: normalizeKeywordAliasKey,
@@ -1078,8 +1187,13 @@ async function saveAliasRowsBatch(
     })
   })
 
-  await table.ensureTable(db)
-  await replaceAliasRowsAtomically(db, table, mergedRows)
+  await withEnsuredTables(
+    db,
+    [
+      { query: table.createTableSql },
+    ],
+    () => replaceAliasRowsAtomically(db, table, mergedRows),
+  )
 }
 
 export async function saveCreatorAliasesBatch(
@@ -1106,7 +1220,6 @@ export async function saveKeywordAliasesBatch(
 export async function saveHomeFeaturedSearchKeywords(db: D1DatabaseLike, keywords: string[]) {
   const normalizedKeywords = dedupeKeywords(keywords, MAX_FEATURED_KEYWORDS)
 
-  await ensureHomeFeaturedSearchKeywordsTable(db)
   const operations: Array<{ query: string, values?: unknown[] }> = [
     { query: 'DELETE FROM home_featured_search_keywords' },
   ]
@@ -1118,7 +1231,13 @@ export async function saveHomeFeaturedSearchKeywords(db: D1DatabaseLike, keyword
       values,
     })
   }
-  await runStatementsAtomically(db, operations)
+  await withEnsuredTables(
+    db,
+    [
+      { query: CREATE_HOME_FEATURED_SEARCH_KEYWORDS_TABLE_SQL },
+    ],
+    () => runStatementsAtomically(db, operations),
+  )
 }
 
 function getErrorText(error: unknown) {
@@ -1147,35 +1266,21 @@ function validateHomeOpeningPlateCommissionIds(commissionIds: number[], fieldNam
 }
 
 async function loadCurrentHomeOpeningPlate(db: D1DatabaseLike): Promise<ResolvedHomeOpeningPlateAdminData> {
-  const rows = await queryRows<{ commissionId: number, updatedAt: string }>(
+  const [, rowsResult] = await withEnsuredTables(
     db,
-    HOME_OPENING_PLATE_POOL_ELIGIBLE_ROWS_QUERY,
+    [
+      ...HOME_OPENING_PLATE_DDL,
+      ...SOURCE_IMAGES_DDL,
+    ],
+    () => runStatementsAtomically(db, [
+      { query: SEED_HOME_OPENING_PLATE_POOL_SQL },
+      { query: HOME_OPENING_PLATE_POOL_ELIGIBLE_ROWS_QUERY },
+    ]),
   )
-  const commissionIds: number[] = []
-  let updatedAt: string | null = null
-
-  for (const row of rows) {
-    const id = Number(row.commissionId)
-    if (!Number.isSafeInteger(id) || id <= 0 || commissionIds.includes(id)) {
-      continue
-    }
-    commissionIds.push(id)
-    const rowUpdatedAt = String(row.updatedAt)
-    if (updatedAt === null || rowUpdatedAt > updatedAt) {
-      updatedAt = rowUpdatedAt
-    }
-    if (commissionIds.length >= MAX_OPENING_PLATE_POOL_SIZE) {
-      break
-    }
-  }
-
-  return {
-    commissionId: commissionIds[0] ?? null,
-    commissionIds,
-    updatedAt: commissionIds.length > 0
-      ? updatedAt
-      : null,
-  }
+  const rows = Array.isArray(rowsResult?.results)
+    ? (rowsResult.results as unknown as HomeOpeningPlatePoolRow[])
+    : []
+  return mapHomeOpeningPlateRows(rows)
 }
 
 export interface SaveHomeOpeningPlateOptions {
@@ -1198,11 +1303,10 @@ export async function saveHomeOpeningPlate(
     validateHomeOpeningPlateCommissionIds(options.expectedCommissionIds, 'expectedCommissionIds')
   }
 
-  await ensureHomeOpeningPlateTable(db)
-
   const expectedGuardOperations: Array<{ query: string, values?: unknown[] }> = options.expectedCommissionIds === undefined
     ? []
     : [
+        { query: SEED_HOME_OPENING_PLATE_POOL_SQL },
         {
           query: ASSERT_EXPECTED_HOME_OPENING_PLATE_POOL_SQL,
           values: [
@@ -1211,17 +1315,20 @@ export async function saveHomeOpeningPlate(
         },
       ]
 
-  if (options.expectedCommissionIds !== undefined || commissionIds.length > 0) {
-    await ensureSourceImagesTable(db)
-  }
+  const requiredDdl = options.expectedCommissionIds !== undefined || commissionIds.length > 0
+    ? [
+        ...HOME_OPENING_PLATE_DDL,
+        ...SOURCE_IMAGES_DDL,
+      ]
+    : HOME_OPENING_PLATE_DDL
 
   if (commissionIds.length === 0) {
     try {
-      await runStatementsAtomically(db, [
+      await withEnsuredTables(db, requiredDdl, () => runStatementsAtomically(db, [
         ...expectedGuardOperations,
         { query: 'DELETE FROM home_opening_plate_pool' },
         { query: 'DELETE FROM home_opening_plate WHERE singleton_id = 1' },
-      ])
+      ]))
       return {
         commissionId: null,
         commissionIds: [],
@@ -1241,7 +1348,7 @@ export async function saveHomeOpeningPlate(
   // Validate optimistic concurrency (optional CHECK guard) and existence/visibility/source_images
   // (NOT NULL on commission_id) inside the atomic batch so stale or ineligible writes roll back completely.
   try {
-    await runStatementsAtomically(db, [
+    await withEnsuredTables(db, requiredDdl, () => runStatementsAtomically(db, [
       ...expectedGuardOperations,
       { query: 'DELETE FROM home_opening_plate_pool' },
       ...commissionIds.map((commissionId, sortOrder) => ({
@@ -1274,7 +1381,7 @@ export async function saveHomeOpeningPlate(
         `,
         values: [commissionIds[0], updatedAt],
       },
-    ])
+    ]))
 
     return {
       commissionId: commissionIds[0]!,

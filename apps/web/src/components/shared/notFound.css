@@ -1,3 +1,94 @@
-@reference '../../styles/globals.css';
-@import 'tailwindcss/utilities' layer(utilities) source(none);
+@import 'tailwindcss' source(none);
+@import '@commission-index/ui/styles/theme.css';
 @source './NotFoundPage.astro';
+
+:root {
+  color-scheme: light dark;
+  --font-sans: var(--font-zen-kaku-gothic-new), 'Hiragino Sans', 'PingFang TC', 'Noto Sans CJK JP', sans-serif;
+  --paper: #f7f8fb;
+  --ink: #262c3a;
+  --water: #1e5b94;
+  --rose: #9d3757;
+  --thumb: #b6bccb;
+  --text-sm: 0.8125rem;
+  --text-base: 0.9375rem;
+  --safe-b: env(safe-area-inset-bottom, 0px);
+  accent-color: var(--rose);
+  scrollbar-color: var(--thumb) transparent;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #141720;
+    --ink: #e9ecf4;
+    --water: #8abcf0;
+    --rose: #d46689;
+    --thumb: #3f475b;
+  }
+}
+
+html[data-theme='light'],
+:root:has(> head > meta[name='color-scheme'][content='light']) {
+  color-scheme: light;
+  --paper: #f7f8fb;
+  --ink: #262c3a;
+  --water: #1e5b94;
+  --rose: #9d3757;
+  --thumb: #b6bccb;
+}
+
+html[data-theme='dark'],
+:root:has(> head > meta[name='color-scheme'][content='dark']) {
+  color-scheme: dark;
+  --paper: #141720;
+  --ink: #e9ecf4;
+  --water: #8abcf0;
+  --rose: #d46689;
+  --thumb: #3f475b;
+}
+
+@layer base {
+  html {
+    min-height: 100%;
+    background: var(--paper);
+    color: var(--ink);
+    font-family: var(--font-sans);
+    font-weight: 400;
+    line-height: 1.75;
+    letter-spacing: 0.015em;
+    -webkit-font-smoothing: antialiased;
+    scrollbar-gutter: stable;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100%;
+    background: var(--paper);
+    color: var(--ink);
+    font-family: var(--font-sans);
+    overflow-wrap: break-word;
+    padding-bottom: calc(4rem + var(--safe-b));
+  }
+
+  ::selection {
+    background: color-mix(in oklab, var(--water) 22%, transparent);
+    color: var(--ink);
+  }
+}
+
+.gallery-canvas {
+  max-inline-size: 48rem;
+  margin-inline: auto;
+}
+
+@media (min-width: 64rem) {
+  body {
+    padding-inline-start: 3.75rem;
+  }
+
+  .gallery-canvas {
+    --gutter: clamp(2.5rem, 1rem + 3vw, 4.5rem);
+    max-inline-size: calc(48rem + 2 * var(--gutter));
+    padding-inline: var(--gutter);
+  }
+}

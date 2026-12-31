@@ -50,11 +50,13 @@ export function mountFloatingButtonsAutoHide({
   const isDesktop = () => desktopMedia?.matches ?? false
 
   const clampY = () => {
-    const maxY = Math.max(0, doc.documentElement.scrollHeight - win.innerHeight)
     const rawY = Number.isFinite(win.scrollY)
       ? win.scrollY
       : 0
-    return Math.max(0, Math.min(rawY, maxY))
+    if (rawY <= 0)
+      return 0
+    const maxY = Math.max(0, doc.documentElement.scrollHeight - win.innerHeight)
+    return Math.min(rawY, maxY)
   }
 
   let lastY = clampY()
@@ -62,14 +64,23 @@ export function mountFloatingButtonsAutoHide({
   let directoryVisible = false
   let directoryObserver: IntersectionObserver | null = null
   let transitionEnableRafId: number | null = null
+  let scrollRafId: number | null = null
+  let lastScrolled: boolean | null = null
+  let lastHidden: boolean | null = null
 
   const setScrolled = (scrolled: boolean) => {
+    if (lastScrolled === scrolled)
+      return
+    lastScrolled = scrolled
     for (const el of corners) {
       el.classList.toggle(SCROLLED_CLASS, scrolled)
     }
   }
 
   const setHidden = (hidden: boolean) => {
+    if (lastHidden === hidden)
+      return
+    lastHidden = hidden
     for (const el of corners) {
       el.classList.toggle(SCROLL_HIDDEN_CLASS, hidden)
     }
@@ -169,13 +180,21 @@ export function mountFloatingButtonsAutoHide({
     observer.observe(directoryEl)
   }
 
+  const cancelPendingScrollRaf = () => {
+    if (scrollRafId !== null && typeof win.cancelAnimationFrame === 'function') {
+      win.cancelAnimationFrame(scrollRafId)
+      scrollRafId = null
+    }
+  }
+
   const showNow = () => {
+    cancelPendingScrollRaf()
     lastY = clampY()
     setScrolled(lastY > SCROLLED_WASH_THRESHOLD_PX)
     setHidden(false)
   }
 
-  const onScroll = () => {
+  const processScroll = () => {
     if (!active)
       return
     const y = clampY()
@@ -194,6 +213,21 @@ export function mountFloatingButtonsAutoHide({
     lastY = y
   }
 
+  const onScroll = () => {
+    if (!active)
+      return
+    if (typeof win.requestAnimationFrame !== 'function') {
+      processScroll()
+      return
+    }
+    if (scrollRafId !== null)
+      return
+    scrollRafId = win.requestAnimationFrame(() => {
+      scrollRafId = null
+      processScroll()
+    })
+  }
+
   const onAgeGateStateChange = (event: Event) => {
     const detail = (event as CustomEvent<{ open?: boolean } | undefined>).detail
     if (detail?.open === false) {
@@ -205,8 +239,9 @@ export function mountFloatingButtonsAutoHide({
     if (active)
       return
     active = true
-    showNow()
+    // Read `#directory` geometry BEFORE mutating corner `classList` in `showNow()` to avoid forced layout.
     attachDirectoryObserver()
+    showNow()
     win.addEventListener('scroll', onScroll, { passive: true })
     win.addEventListener(AGE_GATE_STATE_EVENT, onAgeGateStateChange)
     cornerLeft?.addEventListener('focusin', onCornerLeftFocusIn)
@@ -217,6 +252,7 @@ export function mountFloatingButtonsAutoHide({
     if (!active)
       return
     active = false
+    cancelPendingScrollRaf()
     win.removeEventListener('scroll', onScroll)
     win.removeEventListener(AGE_GATE_STATE_EVENT, onAgeGateStateChange)
     cornerLeft?.removeEventListener('focusin', onCornerLeftFocusIn)

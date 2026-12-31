@@ -1,18 +1,13 @@
 import type { CommissionSearchEntrySource, SearchEntryStatus } from '@features/home/search/commissionSearchIndex'
-import {
-  buildPopularKeywordPoolFromSuggestTexts,
-  CANONICAL_UUID_PATTERN,
-} from '@commission-index/domain'
+import { CANONICAL_UUID_PATTERN } from '@commission-index/domain'
 import { COMMISSION_LIST_ROOT_ID } from '@features/home/listing/listingConstants'
 
-const DEFAULT_MAX_POPULAR_KEYWORDS = 36
 const HOME_SEARCH_VERSION_URL = '/search/home-search-version.json'
 const PUBLIC_ID_PATTERN = CANONICAL_UUID_PATTERN
 const YEAR_KEY_PATTERN = /^\d{4}$/
 
 export interface HomeSearchEntryPayload {
   publicId: string
-  domKey: string
   sectionId: string
   status: SearchEntryStatus
   yearKey: string | null
@@ -145,7 +140,6 @@ export function parseHomeSearchEntries(value: unknown): CommissionSearchEntrySou
       || !PUBLIC_ID_PATTERN.test(payload.publicId)
       || Object.hasOwn(payload, 'id')
       || Object.hasOwn(payload, 'fileName')
-      || typeof payload.domKey !== 'string'
       || typeof payload.sectionId !== 'string'
       || payload.sectionId.length === 0
       || !isValidStatus(payload.status)
@@ -159,7 +153,6 @@ export function parseHomeSearchEntries(value: unknown): CommissionSearchEntrySou
     return {
       id,
       publicId: payload.publicId,
-      domKey: payload.domKey,
       sectionId: payload.sectionId,
       status: payload.status,
       yearKey: payload.yearKey,
@@ -395,13 +388,4 @@ export function retryHomeSearchEntries(
   clearSearchEntriesCacheAndInFlight()
   lastHomeSearchIndexError = null
   return loadHomeSearchEntriesSafe(options)
-}
-
-export function buildPopularKeywordPoolFromEntries(entries: readonly CommissionSearchEntrySource[]): string[] {
-  return buildPopularKeywordPoolFromSuggestTexts(
-    entries
-      .map(entry => entry.searchSuggest ?? '')
-      .filter((suggestText): suggestText is string => Boolean(suggestText)),
-    DEFAULT_MAX_POPULAR_KEYWORDS,
-  )
 }

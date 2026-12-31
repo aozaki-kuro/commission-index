@@ -1,22 +1,16 @@
 import { describe, expect, it } from 'vitest'
-import { COMMISSION_LINK_TEXT_CLASS, selectDisplayLinks } from './linkDisplay'
+import { selectDisplayLinks } from './linkDisplay'
 
 describe('linkDisplay', () => {
-  it('exports the Afterlight link class', () => {
-    expect(COMMISSION_LINK_TEXT_CLASS).toBe('label-link')
-  })
-
   it('orders links by platform priority and numbers duplicate hosts', () => {
-    const result = selectDisplayLinks({
+    expect(selectDisplayLinks({
       links: [
         'https://www.pixiv.net/artworks/1',
         'https://x.com/user/status/1',
         'https://twitter.com/user/status/2',
         'https://www.other.example/work/1',
       ],
-    })
-
-    expect(result).toEqual({
+    })).toEqual({
       designLink: null,
       mainLinks: [
         { type: 'Twitter 1', url: 'https://x.com/user/status/1' },
@@ -27,30 +21,22 @@ describe('linkDisplay', () => {
   })
 
   it('caps mainLinks to 2 when a valid design link is present', () => {
-    const result = selectDisplayLinks({
+    expect(selectDisplayLinks({
       designLink: 'https://example.com/design',
-      links: [
-        'https://x.com/a',
-        'https://www.pixiv.net/artworks/1',
-        'https://www.fantia.jp/posts/1',
+      links: ['https://x.com/a', 'https://www.pixiv.net/artworks/1', 'https://www.fantia.jp/posts/1'],
+    })).toEqual({
+      designLink: 'https://example.com/design',
+      mainLinks: [
+        { type: 'Twitter', url: 'https://x.com/a' },
+        { type: 'Pixiv', url: 'https://www.pixiv.net/artworks/1' },
       ],
     })
-
-    expect(result.designLink).toBe('https://example.com/design')
-    expect(result.mainLinks).toEqual([
-      { type: 'Twitter', url: 'https://x.com/a' },
-      { type: 'Pixiv', url: 'https://www.pixiv.net/artworks/1' },
-    ])
   })
 
   it('drops non-http(s) links and design free text', () => {
-    const invalid = {
+    expect(selectDisplayLinks({
       designLink: 'Skeb outfit sheet (not a URL)',
       links: ['javascript:alert(1)', '/relative/path', 'mailto:test@example.com'],
-    }
-    expect(selectDisplayLinks(invalid)).toEqual({
-      designLink: null,
-      mainLinks: [],
-    })
+    })).toEqual({ designLink: null, mainLinks: [] })
   })
 })

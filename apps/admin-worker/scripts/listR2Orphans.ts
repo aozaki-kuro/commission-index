@@ -1,6 +1,7 @@
 import path from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
+import { mapWithConcurrency, resolveDownloadConcurrency } from './lib/concurrency'
 import {
   adminWorkerRoot,
   buildRemoteD1ExecuteArgs,
@@ -236,7 +237,7 @@ export async function main(argv: string[] = process.argv.slice(2)) {
   }
 
   let failed = 0
-  for (const key of deletable) {
+  await mapWithConcurrency(deletable, resolveDownloadConcurrency(), async (key) => {
     try {
       await deleteR2Object(options.bucketName, key, accountId, token)
       console.log(`deleted ${key}`)
@@ -247,7 +248,7 @@ export async function main(argv: string[] = process.argv.slice(2)) {
         ? error.message
         : String(error))
     }
-  }
+  })
 
   if (failed > 0) {
     process.exitCode = 1

@@ -1,15 +1,9 @@
 // @vitest-environment jsdom
 import { homeUiStore } from '@features/home/store/homeUiStoreCore'
-import {
-  getHomeNavigationTransaction,
-  resetHomeNavigationTransaction,
-} from '@lib/navigation/homeNavigationTransaction'
+import { createDeferred } from '@features/home/testUtils'
+import { getHomeNavigationTransaction, resetHomeNavigationTransaction } from '@lib/navigation/homeNavigationTransaction'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import {
-  canUseInPlaceLocaleSwitch,
-  mountHomeLocalePopstate,
-  switchHomeLocale,
-} from './localeSwitchTrigger'
+import { canUseInPlaceLocaleSwitch, mountHomeLocalePopstate, switchHomeLocale } from './localeSwitchTrigger'
 
 function createMockWindow(href: string) {
   const assign = vi.fn()
@@ -50,178 +44,124 @@ describe('localeSwitchTrigger hydration-failure fallback', () => {
     vi.restoreAllMocks()
   })
 
-  it('bails out of in-place locale switching when list hydration DOM attribute is failed', async () => {
-    document.body.innerHTML = '<div id="--------Commissions--------" data-commission-list-hydrated="failed"></div>'
-    expect(canUseInPlaceLocaleSwitch(document)).toBe(false)
-
-    const { fakeWin, assign } = createMockWindow('https://crystallize.cc/timeline/?q=rain#alice-8962418')
-    const loadModule = vi.fn()
-
-    const switched = await switchHomeLocale('ja', {
-      historyMode: 'push',
-      win: fakeWin,
-      doc: document,
-      loadModule,
-    })
-
-    expect(switched).toBe(false)
-    expect(loadModule).not.toHaveBeenCalled()
-    expect(assign).toHaveBeenCalledWith('/ja/timeline/?q=rain#alice-8962418')
-  })
-
-  it('bails out when store listHydrationStatus is failed or flips to failed while locale chunk is loading', async () => {
-    document.body.innerHTML = '<div id="--------Commissions--------"></div>'
-    expect(canUseInPlaceLocaleSwitch(document)).toBe(true)
-
-    // Store status failed check (aligned with @search-core P1-5).
-    homeUiStore.patch({ listHydrationStatus: 'failed' } as Record<string, unknown>)
-    expect(canUseInPlaceLocaleSwitch(document)).toBe(false)
-
-    homeUiStore.patch({ listHydrationStatus: 'idle' } as Record<string, unknown>)
-    homeUiStore.reset()
-    expect(canUseInPlaceLocaleSwitch(document)).toBe(true)
-
-    // Hydration fails mid-flight while locale chunk is loading.
-    const { fakeWin, assign } = createMockWindow('https://crystallize.cc/?q=alice')
-    const applySpy = vi.fn()
-    let resolveLoad!: () => void
-    const loadModule = vi.fn(() => new Promise<{ applyHomeLocaleToDocument: typeof applySpy }>((resolve) => {
-      resolveLoad = () => resolve({ applyHomeLocaleToDocument: applySpy })
-    }))
-
-    const pending = switchHomeLocale('zh-tw', {
-      historyMode: 'push',
-      win: fakeWin,
-      doc: document,
-      loadModule,
-    })
-
-    document.getElementById('--------Commissions--------')!.dataset.commissionListHydrated = 'failed'
-    resolveLoad()
-
-    expect(await pending).toBe(false)
-    expect(applySpy).not.toHaveBeenCalled()
-    expect(assign).toHaveBeenCalledWith('/zh-tw/?q=alice')
-  })
-
-  it('allows in-place locale switching on catalog-backed pages ONLY when listHydrationStatus is ready', async () => {
-    document.body.innerHTML = '<div id="--------Commissions--------" data-catalog-version="v1"></div>'
-
-    for (const status of ['idle', 'loading', 'failed'] as const) {
+  it.each(['idle', 'loading', 'failed'] as const)(
+    'falls back to location.assign on catalog-backed pages when listHydrationStatus is %s',
+    async (status) => {
+      document.body.innerHTML = '<div id="--------Commissions--------" data-catalog-version="v1"></div>'
       homeUiStore.setListHydrationStatus(status)
       expect(canUseInPlaceLocaleSwitch(document)).toBe(false)
 
-      const { fakeWin, assign } = createMockWindow('https://crystallize.cc/?q=rain')
+      const { fakeWin, assign } = createMockWindow('https://crystallize.cc/timeline/?q=rain#alice-8962418')
       const loadModule = vi.fn()
-      const switched = await switchHomeLocale('ja', {
+      expect(await switchHomeLocale('ja', {
         historyMode: 'push',
         win: fakeWin,
         doc: document,
         loadModule,
-      })
-      expect(switched).toBe(false)
+      })).toBe(false)
       expect(loadModule).not.toHaveBeenCalled()
-      expect(assign).toHaveBeenCalledWith('/ja/?q=rain')
-    }
+      expect(assign).toHaveBeenCalledWith('/ja/timeline/?q=rain#alice-8962418')
+    },
+  )
 
-    // Strictly ready -> in-place switch runs cleanly without full page navigation.
+  it('switches in place when ready, and falls back if hydration fails mid-flight or DOM patch throws inside View Transition', async () => {
+    document.body.innerHTML = '<div id="--------Commissions--------" data-catalog-version="v1"></div>'
     homeUiStore.setListHydrationStatus('ready')
     expect(canUseInPlaceLocaleSwitch(document)).toBe(true)
 
-    const { fakeWin, assign } = createMockWindow('https://crystallize.cc/?q=rain')
+    const ok = createMockWindow('https://crystallize.cc/?q=rain')
     const applySpy = vi.fn()
-    const switched = await switchHomeLocale('ja', {
+    expect(await switchHomeLocale('ja', {
       historyMode: 'push',
-      win: fakeWin,
+      win: ok.fakeWin,
       doc: document,
       loadModule: () => Promise.resolve({ applyHomeLocaleToDocument: applySpy }),
-    })
-    expect(switched).toBe(true)
+    })).toBe(true)
     expect(applySpy).toHaveBeenCalledWith('ja', document)
-    expect(assign).not.toHaveBeenCalled()
-  })
+    expect(ok.assign).not.toHaveBeenCalled()
 
-  it('preserves homeNavigationTransaction popstate sequence while still cancelling stale async locale loads', async () => {
-    document.body.innerHTML = '<div id="--------Commissions--------"></div>'
-    window.history.replaceState(null, '', '/')
-
-    const tx = getHomeNavigationTransaction()
-    const unmountTx = tx.mount()
-    const seenPopstateSeqs: number[] = []
-    const unsub = tx.subscribe((event) => {
-      if (event.reason === 'popstate') {
-        seenPopstateSeqs.push(event.seq)
-      }
-    })
-    const unmountLocalePopstate = mountHomeLocalePopstate(window, document)
-
-    // Start an in-flight locale switch before popstate fires.
-    const applySpy = vi.fn()
-    let resolveStaleLoad!: () => void
-    const staleSwitch = switchHomeLocale('ja', {
+    // Mid-flight hydration failure bails cleanly.
+    const mid = createMockWindow('https://crystallize.cc/?q=alice')
+    const deferred = createDeferred<{ applyHomeLocaleToDocument: typeof applySpy }>()
+    const pending = switchHomeLocale('zh-tw', {
       historyMode: 'push',
-      win: window,
+      win: mid.fakeWin,
       doc: document,
-      loadModule: () => new Promise<{ applyHomeLocaleToDocument: typeof applySpy }>((resolve) => {
-        resolveStaleLoad = () => resolve({ applyHomeLocaleToDocument: applySpy })
-      }),
+      loadModule: () => deferred.promise,
     })
+    document.getElementById('--------Commissions--------')!.dataset.commissionListHydrated = 'failed'
+    deferred.resolve({
+      applyHomeLocaleToDocument: vi.fn(),
+    })
+    expect(await pending).toBe(false)
+    expect(mid.assign).toHaveBeenCalledWith('/zh-tw/?q=alice')
 
-    // Same-locale popstate (e.g. Back to `/` with saved scroll snapshot) must NOT bump tx sequence.
-    window.history.replaceState(null, '', '/timeline/')
-    window.dispatchEvent(new PopStateEvent('popstate'))
-    const sameLocalePopSeq = seenPopstateSeqs.at(-1)!
-    expect(tx.getSequence()).toBe(sameLocalePopSeq)
-
-    // Resolving the stale locale switch after popstate must be ignored.
-    resolveStaleLoad()
-    expect(await staleSwitch).toBe(false)
-    expect(applySpy).not.toHaveBeenCalled()
-
-    // Cross-locale popstate must ALSO preserve the popstate sequence for scroll restoration.
-    window.history.replaceState(null, '', '/ja/')
-    window.dispatchEvent(new PopStateEvent('popstate'))
-    const crossLocalePopSeq = seenPopstateSeqs.at(-1)!
-    expect(tx.getSequence()).toBe(crossLocalePopSeq)
-
-    unmountLocalePopstate()
-    unsub()
-    unmountTx()
-    window.history.replaceState(null, '', '/')
-  })
-
-  it('propagates applyHomeLocaleToDocument errors out of View Transition and falls back to location.assign', async () => {
+    // Error thrown inside startViewTransition propagates and falls back to location.assign.
     document.body.innerHTML = '<div id="--------Commissions--------"></div>'
     Object.defineProperty(document, 'startViewTransition', {
       configurable: true,
-      value: vi.fn((cb: () => void | Promise<void>) => {
-        const updateCallbackDone = Promise.resolve().then(() => cb())
-        return {
-          ready: Promise.resolve(),
-          finished: Promise.resolve(),
-          updateCallbackDone,
-          skipTransition: vi.fn(),
-        }
-      }),
+      value: vi.fn((cb: () => void) => ({
+        ready: Promise.resolve(),
+        finished: Promise.resolve(),
+        updateCallbackDone: Promise.resolve().then(cb),
+        skipTransition: vi.fn(),
+      })),
     })
-
     try {
-      const { fakeWin, assign } = createMockWindow('https://crystallize.cc/?q=rain')
-      const switched = await switchHomeLocale('ja', {
+      const vtFail = createMockWindow('https://crystallize.cc/?q=rain')
+      expect(await switchHomeLocale('ja', {
         historyMode: 'push',
-        win: fakeWin,
+        win: vtFail.fakeWin,
         doc: document,
         loadModule: () => Promise.resolve({
           applyHomeLocaleToDocument: () => {
             throw new Error('DOM patch failed')
           },
         }),
-      })
-      expect(switched).toBe(false)
-      expect(assign).toHaveBeenCalledWith('/ja/?q=rain')
+      })).toBe(false)
+      expect(vtFail.assign).toHaveBeenCalledWith('/ja/?q=rain')
     }
     finally {
       Reflect.deleteProperty(document, 'startViewTransition')
     }
+  })
+
+  it('preserves homeNavigationTransaction popstate sequence while cancelling stale async locale loads', async () => {
+    document.body.innerHTML = '<div id="--------Commissions--------"></div>'
+    window.history.replaceState(null, '', '/')
+    const tx = getHomeNavigationTransaction()
+    const unmountTx = tx.mount()
+    const seenPopSeqs: number[] = []
+    const unsub = tx.subscribe((e) => {
+      if (e.reason === 'popstate')
+        seenPopSeqs.push(e.seq)
+    })
+    const unmountPop = mountHomeLocalePopstate(window, document)
+
+    const applySpy = vi.fn()
+    const stale = createDeferred<{ applyHomeLocaleToDocument: typeof applySpy }>()
+    const staleSwitch = switchHomeLocale('ja', {
+      historyMode: 'push',
+      win: window,
+      doc: document,
+      loadModule: () => stale.promise,
+    })
+
+    window.history.replaceState(null, '', '/timeline/')
+    window.dispatchEvent(new PopStateEvent('popstate'))
+    expect(tx.getSequence()).toBe(seenPopSeqs.at(-1))
+
+    stale.resolve({ applyHomeLocaleToDocument: applySpy })
+    expect(await staleSwitch).toBe(false)
+    expect(applySpy).not.toHaveBeenCalled()
+
+    window.history.replaceState(null, '', '/ja/')
+    window.dispatchEvent(new PopStateEvent('popstate'))
+    expect(tx.getSequence()).toBe(seenPopSeqs.at(-1))
+
+    unmountPop()
+    unsub()
+    unmountTx()
+    window.history.replaceState(null, '', '/')
   })
 })

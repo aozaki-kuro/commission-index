@@ -1,16 +1,8 @@
 /**
- * Scopes Tailwind v4 `@layer utilities { ... }` rules emitted in lazy/route-only stylesheets
- * (`lazyUi.css`, `notFound.css`) to their explicit root selector(s) using zero-specificity
- * `:where(...)`, so dynamically injected utilities (e.g. `.hidden`, `.flex`, `.md:hidden`) can
- * never override `globals.css`'s responsive utilities (such as desktop sidebars' `lg:block` or
- * mobile nav's `lg:hidden`) while preserving exact Tailwind cascade order and specificity inside
- * every lazy overlay or standalone route container.
+ * Scopes Tailwind v4 `@layer utilities { ... }` rules emitted in standalone route stylesheets
+ * (`notFound.css`) to their explicit root selector(s) using zero-specificity `:where(...)`,
+ * preserving exact Tailwind cascade order and specificity inside the standalone container.
  */
-
-// Matches all lazy overlay roots (`alert-dialog-backdrop`, `alert-dialog-viewport`,
-// `dialog-backdrop`, `dialog-viewport` which wraps `#search-browse-popover` and
-// `#mobile-character-menu`, plus the lazy right-click copyright notice host) in a compact selector.
-export const LAZY_UI_SCOPE_SELECTOR = '[data-slot*="dialog-"],[data-commission-image-notice-host]'
 
 export const NOT_FOUND_SCOPE_SELECTOR = '[data-not-found-page]'
 

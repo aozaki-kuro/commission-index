@@ -15,7 +15,9 @@ import { IconAlertTriangle, IconPhotoUp, IconStar, IconTrash } from '@tabler/ico
 import {
   useActionState,
   useEffect,
+  useLayoutEffect,
   useMemo,
+  useRef,
   useState,
   useTransition,
 } from 'react'
@@ -135,7 +137,7 @@ export function CommissionEditForm({
   const [descriptionValue, setDescriptionValue] = useState(commission.description ?? '')
   const [keywordValue, setKeywordValue] = useState(commission.keyword ?? '')
   const [errorSrc, setErrorSrc] = useState<string | null>(null)
-  const [imageVersion, setImageVersion] = useState(() => readPreviewImageVersion(commission.id))
+  const [imageVersion, setImageVersion] = useState(() => readPreviewImageVersion(commission.id, commission.sourceImageHash))
   const {
     inspectPickedFile,
     isInspectingImage,
@@ -197,6 +199,43 @@ export function CommissionEditForm({
     ],
   )
 
+  const latestOpeningPlatePoolIdsRef = useRef(openingPlatePoolIds)
+  useLayoutEffect(() => {
+    latestOpeningPlatePoolIdsRef.current = openingPlatePoolIds
+  }, [openingPlatePoolIds])
+
+  const patchCachedOpeningPlateRemoval = () => {
+    const cached = readCachedAdminJson<AdminBootstrapData>('/api/admin/bootstrap')
+    const cachedIds = cached?.homeOpeningPlate
+      ? extractOpeningPlateCommissionIds(cached.homeOpeningPlate)
+      : null
+    const localIds = latestOpeningPlatePoolIdsRef.current
+    const nextIds = (cachedIds ?? localIds).filter(id => id !== commission.id)
+
+    if (cached && cachedIds?.includes(commission.id)) {
+      writeCachedAdminJson<AdminBootstrapData>('/api/admin/bootstrap', {
+        ...cached,
+        homeOpeningPlate: buildHomeOpeningPlateAdminData(
+          nextIds,
+          nextIds.length > 0
+            ? (cached.homeOpeningPlate?.updatedAt ?? new Date().toISOString())
+            : null,
+        ),
+      })
+    }
+
+    const didLocalPoolContainCommission = localIds.includes(commission.id)
+    const didIdsChange = nextIds.length !== localIds.length
+      || nextIds.some((id, index) => id !== localIds[index])
+    if (didLocalPoolContainCommission || didIdsChange) {
+      setOpeningPlateState(previous => ({
+        ...previous,
+        currentIds: (cachedIds ?? previous.currentIds).filter(id => id !== commission.id),
+      }))
+      onOpeningPlateChange?.(nextIds)
+    }
+  }
+
   async function saveCommission(previous: FormState, payload: FormData): Promise<FormState> {
     if (isDeleting || isUploading || isInspectingImage || isSettingOpeningPlate) {
       return previous
@@ -236,22 +275,8 @@ export function CommissionEditForm({
       setWorkGroupId(current => current === requestedGroupId
         ? savedGroupId
         : current)
-      if (updated.hidden && isCuratedOpeningPlate) {
-        const remainingIds = openingPlatePoolIds.filter(id => id !== commission.id)
-        const cached = readCachedAdminJson<AdminBootstrapData>('/api/admin/bootstrap')
-        if (cached) {
-          writeCachedAdminJson<AdminBootstrapData>('/api/admin/bootstrap', {
-            ...cached,
-            homeOpeningPlate: buildHomeOpeningPlateAdminData(
-              remainingIds,
-              remainingIds.length > 0
-                ? (cached.homeOpeningPlate?.updatedAt ?? new Date().toISOString())
-                : null,
-            ),
-          })
-        }
-        setOpeningPlateState(previous => ({ ...previous, currentIds: remainingIds }))
-        onOpeningPlateChange?.(remainingIds)
+      if (updated.hidden) {
+        patchCachedOpeningPlateRemoval()
       }
       notifyDataUpdate()
       markPendingRebuild()
@@ -278,6 +303,7 @@ export function CommissionEditForm({
       return deleteCommissionAction(commission.id)
         .then((result) => {
           if (result.status === 'success') {
+            patchCachedOpeningPlateRemoval()
             notifyDataUpdate()
             markPendingRebuild()
             toast.push({
@@ -326,7 +352,7 @@ export function CommissionEditForm({
             })
             setErrorSrc(null)
             setImageVersion(nextVersion)
-            publishPreviewImageVersion(commission.id, nextVersion)
+            publishPreviewImageVersion(commission.id, nextVersion, commission.sourceImageHash ?? null)
             return
           }
 

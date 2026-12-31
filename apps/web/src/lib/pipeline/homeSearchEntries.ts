@@ -83,7 +83,7 @@ function buildHomeSearchEntries(): HomeSearchEntry[] {
         sectionId,
         status: record.status,
         yearKey: extractYearKey(commission.commissionDate),
-        searchText: metadata.searchText,
+        searchText: metadata.searchText.trim(),
         searchSuggest: metadata.searchSuggestionText,
       })
     }

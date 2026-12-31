@@ -87,18 +87,10 @@ export function mountAgeGateController(
     delete bar.dataset.nudge
   }
 
-  const syncPreHydrationCapsuleInert = (locked: boolean) => {
-    const hamburger = doc.querySelector<HTMLElement>('[data-mobile-hamburger="true"]')
-    if (!hamburger || hamburger.dataset.mobileHamburgerIslandReady === 'true')
-      return
-    hamburger.querySelector<HTMLElement>('[data-mobile-floating-capsule="true"]')?.toggleAttribute('inert', locked)
-  }
-
   const publishOpenState = (open: boolean) => {
     doc.documentElement.dataset.ageGateOpen = open ? 'true' : 'false'
     doc.documentElement.dataset[AGE_GATE_ATTR] = open ? 'locked' : 'open'
     homeUiStore.setAgeGateOpen(open)
-    syncPreHydrationCapsuleInert(open)
     if (lastPublishedOpen === open)
       return
     lastPublishedOpen = open
@@ -314,5 +306,3 @@ export function mountAgeGateController(
     win.removeEventListener(AGE_CONFIRM_EVENT, onConfirmEvent)
   }
 }
-
-export const mountAgeGatePreHydrationShield = mountAgeGateController

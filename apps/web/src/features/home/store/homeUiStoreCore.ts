@@ -328,13 +328,6 @@ export function mountHomeUiStoreBridge({
     }
   }
 
-  const onHamburgerOpenChange = (event: Event) => {
-    const detail = (event as CustomEvent<{ open?: boolean }>).detail
-    if (typeof detail?.open === 'boolean') {
-      store.setMobileMenuOpen(detail.open)
-    }
-  }
-
   const onAgeGateStateChange = (event: Event) => {
     const detail = (event as CustomEvent<{ open?: boolean }>).detail
     if (typeof detail?.open === 'boolean') {
@@ -360,7 +353,6 @@ export function mountHomeUiStoreBridge({
   win.addEventListener('popstate', syncViewModeFromAddress)
   win.addEventListener('commission-view-mode-change', syncViewModeFromAddress)
   win.addEventListener('home:archived-state-change', onArchivedStateChange)
-  win.addEventListener('hamburger-menu-open-change', onHamburgerOpenChange)
   win.addEventListener('age-gate-state-change', onAgeGateStateChange)
 
   return () => {
@@ -368,7 +360,6 @@ export function mountHomeUiStoreBridge({
     win.removeEventListener('popstate', syncViewModeFromAddress)
     win.removeEventListener('commission-view-mode-change', syncViewModeFromAddress)
     win.removeEventListener('home:archived-state-change', onArchivedStateChange)
-    win.removeEventListener('hamburger-menu-open-change', onHamburgerOpenChange)
     win.removeEventListener('age-gate-state-change', onAgeGateStateChange)
   }
 }

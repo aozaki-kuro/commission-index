@@ -1,5 +1,5 @@
 import type { CharacterNavItem, SearchSuggestionAliasGroup } from '@commission-index/domain'
-import type { BrowseTermCount, KeywordBrowseGroup } from '@lib/home/keywordBrowseGroups'
+import type { BrowseTermCount } from '@lib/home/keywordBrowseGroups'
 import type { HomeUpdateSummary } from '@lib/home/updateSummary'
 import type { SitePayload } from '@lib/sitePayload'
 import { buildCommissionTimeline } from '@commission-index/domain'
@@ -10,14 +10,9 @@ import { getCharacterRecords } from '@data/commissionRecords'
 import { buildCharacterStatus } from '@data/commissionStatus'
 import { getCreatorAliases } from '@data/creatorAliases'
 import { getGeneratedFactSourceContent } from '@data/generatedFactSource'
-import { getHomeFeaturedSearchKeywords } from '@data/homeFeaturedSearchKeywords'
 import { getKeywordAliases } from '@data/keywordAliases'
 import { buildCharacterNavItems } from '@lib/characters/nav'
-import {
-  buildCreatorBrowseTerms,
-  buildKeywordBrowseGroups,
-  buildTagBrowseTerms,
-} from '@lib/home/keywordBrowseGroups'
+import { buildTagBrowseTerms } from '@lib/home/keywordBrowseGroups'
 import { normalizeOpeningPlatePublicIds } from '@lib/home/listingDisplayModel'
 import { buildHomeUpdateSummary } from '@lib/home/updateSummary'
 import { listMissingSourceImages } from '@lib/images/sourceImageRegistry'
@@ -27,12 +22,8 @@ export interface HomePageSharedData {
   activeCharacterNavItems: CharacterNavItem[]
   archivedCharacterNavItems: CharacterNavItem[]
   homeUpdateSummary: HomeUpdateSummary
-  featuredSearchKeywords: string[]
   suggestionAliasGroups: SearchSuggestionAliasGroup[]
-  keywordBrowseGroups: KeywordBrowseGroup[]
   tagBrowseItems: BrowseTermCount[]
-  activeCharacterNameSet: Set<string>
-  keywordBrowseCreators: string[]
   missingSourceImages: string[]
 }
 
@@ -68,7 +59,6 @@ function loadHomePageSharedData(): HomePageSharedData {
   const payload = buildSitePayload()
   const { commissionMap } = payload
   const homeUpdateSummary = buildHomeUpdateSummary(payload.commissionData, payload.activeCharacterNames)
-  const featuredSearchKeywords = getHomeFeaturedSearchKeywords()
   const characterAliases = getCharacterAliases()
   const keywordAliases = getKeywordAliases()
   const suggestionAliasGroups: SearchSuggestionAliasGroup[] = [
@@ -86,8 +76,6 @@ function loadHomePageSharedData(): HomePageSharedData {
     })),
   ]
 
-  // Sidebar order and sections: active characters first, then archived. Built in one pass so a co-appearance tag
-  // can name a character from either section.
   const orderedCharacters = [
     ...payload.characterStatus.active,
     ...payload.characterStatus.archived,
@@ -97,18 +85,11 @@ function loadHomePageSharedData(): HomePageSharedData {
       ? [character]
       : []
   })
-  const keywordBrowseGroups = buildKeywordBrowseGroups(
-    orderedCharacters,
-    keywordAliases,
-    characterAliases,
-  )
   const tagBrowseItems = buildTagBrowseTerms(
     orderedCharacters,
     keywordAliases,
     characterAliases,
   )
-  const activeCharacterNameSet = new Set(payload.activeCharacterNames)
-  const keywordBrowseCreators = buildCreatorBrowseTerms(payload.commissionData)
   const commissions = payload.commissionData.flatMap(character => character.Commissions)
   const missingSourceImages = listMissingSourceImages(commissions)
 
@@ -117,12 +98,8 @@ function loadHomePageSharedData(): HomePageSharedData {
     activeCharacterNavItems: buildCharacterNavItems(payload.characterStatus.active),
     archivedCharacterNavItems: buildCharacterNavItems(payload.characterStatus.archived),
     homeUpdateSummary,
-    featuredSearchKeywords,
     suggestionAliasGroups,
-    keywordBrowseGroups,
     tagBrowseItems,
-    activeCharacterNameSet,
-    keywordBrowseCreators,
     missingSourceImages,
   }
 }

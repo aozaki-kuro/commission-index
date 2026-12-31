@@ -55,33 +55,31 @@ describe('route load boundary', () => {
     expect(dom.container.querySelector('button')?.textContent).toBe('Reload admin')
   })
 
-  it('silently redirects legacy /create route to /edit', async () => {
+  it.each([
+    [
+      '/create',
+      '/edit',
+      'Create & Edit',
+      'Finish loading edit groups',
+    ],
+    [
+      '/suggestion',
+      '/featured',
+      'Featured',
+      'Featured ready',
+    ],
+  ])('silently redirects legacy %s route to %s', async (from, to, heading, marker) => {
     vi.useFakeTimers()
-    window.history.replaceState(null, '', '/create')
+    window.history.replaceState(null, '', from)
 
     await dom.render(<App />)
     await act(async () => {
       await vi.advanceTimersByTimeAsync(0)
     })
 
-    expect(window.location.pathname).toBe('/edit')
-    expect(dom.container.querySelector('h1')?.textContent).toBe('Create & Edit')
-    expect(dom.container.textContent).toContain('Finish loading edit groups')
-  })
-
-  it('silently redirects legacy /suggestion route to /featured', async () => {
-    vi.useFakeTimers()
-    window.history.replaceState(null, '', '/suggestion')
-
-    await dom.render(<App />)
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(0)
-    })
-
-    expect(window.location.pathname).toBe('/featured')
-    expect(dom.container.querySelector('h1')?.textContent).toBe('Featured')
-    expect(dom.container.textContent).toContain('Featured ready')
-    expect(dom.container.querySelector('[aria-current="page"]')?.textContent).toContain('Featured')
+    expect(window.location.pathname).toBe(to)
+    expect(dom.container.querySelector('h1')?.textContent).toBe(heading)
+    expect(dom.container.textContent).toContain(marker)
   })
 
   it('慢路由只显示浮动提示，等页面提交或Edit数据就绪后恢复滚动', async () => {

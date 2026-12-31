@@ -174,9 +174,11 @@ async function waitForFile(filePath: string) {
 }
 
 interface R2DownloadResult {
+  byteSize?: number
   message: string
   missing: boolean
   ok: boolean
+  sha256?: string
 }
 
 async function downloadR2ObjectViaRestApi({
@@ -223,8 +225,15 @@ async function downloadR2ObjectViaRestApi({
         continue
       }
 
-      await writeFile(outputPath, Buffer.from(await response.arrayBuffer()))
-      return { message: '', missing: false, ok: true }
+      const buffer = Buffer.from(await response.arrayBuffer())
+      await writeFile(outputPath, buffer)
+      return {
+        byteSize: buffer.byteLength,
+        message: '',
+        missing: false,
+        ok: true,
+        sha256: createHash('sha256').update(buffer).digest('hex'),
+      }
     }
     catch (error) {
       rmSync(outputPath, { force: true })

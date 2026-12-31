@@ -8,7 +8,7 @@ import type {
   ListHydrationStatus,
   SearchIndexStatus,
 } from './homeUiStoreCore'
-import { createContext, createElement, use, useSyncExternalStore } from 'react'
+import { createContext, createElement, use, useRef, useSyncExternalStore } from 'react'
 import { homeUiStore } from './homeUiStoreCore'
 
 export type {
@@ -109,5 +109,55 @@ export function useHomeUiState<T>(
     resolvedStore.subscribe,
     () => selector(resolvedStore.getSnapshot()),
     () => selector(resolvedServerSnapshot ?? resolvedStore.getServerSnapshot()),
+  )
+}
+
+function shallowEqualRecord<T extends Record<string, unknown>>(a: T, b: T): boolean {
+  const keys = Object.keys(a) as Array<keyof T>
+  if (keys.length !== Object.keys(b).length)
+    return false
+  for (const key of keys) {
+    if (!Object.is(a[key], b[key]))
+      return false
+  }
+  return true
+}
+
+/**
+ * Shallow-equal selective subscription over `HomeUiStore`, avoiding unnecessary React renders
+ * when unrelated store keys (`searchOpen`, `mobileMenuOpen`, raw `searchQuery`, status flags) flip.
+ */
+export function useHomeUiSelector<T extends Record<string, unknown>>(
+  selector: (state: HomeUiState) => T,
+  store?: HomeUiStore,
+  serverSnapshot?: HomeUiState,
+): T {
+  const contextStore = use(HomeUiStoreContext)
+  const contextServerSnapshot = use(HomeUiServerSnapshotContext)
+  const resolvedStore = store ?? contextStore
+  const resolvedServerSnapshot = serverSnapshot ?? contextServerSnapshot
+  const cachedClientRef = useRef<{ source: HomeUiState, selector: (state: HomeUiState) => T, slice: T } | null>(null)
+  const cachedServerRef = useRef<{ source: HomeUiState, selector: (state: HomeUiState) => T, slice: T } | null>(null)
+
+  const selectCached = (
+    source: HomeUiState,
+    cacheRef: { current: { source: HomeUiState, selector: (state: HomeUiState) => T, slice: T } | null },
+  ): T => {
+    const cached = cacheRef.current
+    if (cached && cached.source === source && cached.selector === selector)
+      return cached.slice
+    const next = selector(source)
+    if (cached && shallowEqualRecord(cached.slice, next)) {
+      cacheRef.current = { source, selector, slice: cached.slice }
+      return cached.slice
+    }
+    cacheRef.current = { source, selector, slice: next }
+    return next
+  }
+
+  return useSyncExternalStore(
+    resolvedStore.subscribe,
+    () => selectCached(resolvedStore.getSnapshot(), cachedClientRef),
+    () => selectCached(resolvedServerSnapshot ?? resolvedStore.getServerSnapshot(), cachedServerRef),
   )
 }

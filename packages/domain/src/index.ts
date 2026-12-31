@@ -36,9 +36,11 @@ export {
   buildCharacterAliasesMap,
   buildCommissionSearchDomKey,
   buildCommissionSearchMetadata,
+  buildCommissionSuggestionRows,
   buildCreatorAliasesMap,
   buildKeywordAliasesMap,
 } from './commissionSearchMetadata'
+export type { BuildCommissionSuggestionRowsInput } from './commissionSearchMetadata'
 export type {
   CharacterCommissions,
   CharacterRecord,

@@ -114,7 +114,7 @@ const ASCII_WORD_START_PATTERN = /^\w/
 const ASCII_WORD_END_PATTERN = /\w$/
 const MAX_QUERY_CACHE_SIZE = 300
 const MAX_PARSED_QUERY_CACHE_SIZE = 300
-const MAX_PARSED_SUGGESTION_ROWS_CACHE_SIZE = 500
+const MAX_PARSED_SUGGESTION_ROWS_CACHE_SIZE = 2000
 const BASE_SEARCH_FUSE_OPTIONS = {
   threshold: 0.33,
   ignoreLocation: true,
@@ -1140,15 +1140,8 @@ export function parseSuggestionRows(suggestText: string): SuggestionRows {
       : row.slice(0, tabIndex)
     const rawTerm = tabIndex === -1
       ? ''
-      : row.slice(tabIndex + 1).trim()
-    const term = normalizeSuggestionTerm(rawTerm)
-    const normalizedTerm = normalize(term)
-    if (!normalizedTerm || rows.has(normalizedTerm))
-      continue
-    rows.set(normalizedTerm, {
-      source: toSuggestionSource(rawSource),
-      term: term || normalizedTerm,
-    })
+      : row.slice(tabIndex + 1)
+    appendNormalizedSuggestionRow(rows, toSuggestionSource(rawSource), rawTerm)
   }
 
   return setLruCacheEntry(parsedSuggestionRowsCache, suggestText, rows, MAX_PARSED_SUGGESTION_ROWS_CACHE_SIZE)
@@ -1157,9 +1150,11 @@ export function parseSuggestionRows(suggestText: string): SuggestionRows {
 export function buildStrictTermIndex<T extends SearchEntryLike>(entries: T[]) {
   const index = new Map<string, Set<number>>()
   const maskedIndex = new Map<string, Set<number>>()
+  const { lowerTextById } = getEntryLookup(entries)
 
   for (const entry of entries) {
-    const terms = entry.searchText.toLowerCase().match(SEARCH_TEXT_TOKEN_PATTERN)
+    const lowerText = lowerTextById.get(entry.id) ?? entry.searchText.toLowerCase()
+    const terms = lowerText.match(SEARCH_TEXT_TOKEN_PATTERN)
     if (!terms)
       continue
 
@@ -1446,7 +1441,22 @@ function toFuseQueryToken(token: string) {
 }
 
 export function normalizeSuggestionTerm(term: string) {
-  return term.replace(PREVIEW_PART_SUFFIX_PATTERN, '').trim()
+  return term.trim().replace(PREVIEW_PART_SUFFIX_PATTERN, '').trim()
+}
+
+export function appendNormalizedSuggestionRow(
+  rows: SuggestionRows,
+  source: SuggestionSource,
+  rawTerm: string,
+) {
+  const term = normalizeSuggestionTerm(rawTerm)
+  const normalizedTerm = normalize(term)
+  if (!normalizedTerm || rows.has(normalizedTerm))
+    return
+  rows.set(normalizedTerm, {
+    source,
+    term: term || normalizedTerm,
+  })
 }
 
 export function normalizeQuotedTokenBoundary(rawQuery: string) {
@@ -1736,6 +1746,12 @@ export function filterSuggestions({
     if (excludedSuggestionTerms.has(normalizedMatchToken))
       continue
 
+    const contextCount = useGlobalCounts
+      ? suggestion.count
+      : (contextTermCounts?.get(normalizedTerm) ?? 0)
+    if (!useGlobalCounts && contextCount === 0)
+      continue
+
     const matchType = matchesPreparedSuggestion(
       preparedSuggestion,
       normalizedSuggestionQuery,
@@ -1757,11 +1773,6 @@ export function filterSuggestions({
     if (topMatches.length === limit && rank > topMatches[limit - 1].rank)
       continue
 
-    const contextCount = useGlobalCounts
-      ? suggestion.count
-      : (contextTermCounts?.get(normalizedTerm) ?? 0)
-    if (!useGlobalCounts && contextCount === 0)
-      continue
     insertTopSuggestionMatch(
       topMatches,
       {

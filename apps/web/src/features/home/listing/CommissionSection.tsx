@@ -169,4 +169,31 @@ function CommissionSectionBase({
   )
 }
 
-export const CommissionSection = memo(CommissionSectionBase)
+function areSectionPropsEqual(
+  prev: CommissionSectionProps,
+  next: CommissionSectionProps,
+): boolean {
+  if (
+    prev.section !== next.section
+    || prev.locale !== next.locale
+    || prev.commissionsById !== next.commissionsById
+    || prev.listingMessages !== next.listingMessages
+    || prev.lockedPreviewAlt !== next.lockedPreviewAlt
+    || prev.ageConfirmed !== next.ageConfirmed
+    || prev.hidden !== next.hidden
+    || prev.priorityPublicId !== next.priorityPublicId
+    || prev.eagerPublicId !== next.eagerPublicId
+    || prev.startSide !== next.startSide
+    || prev.isImageInitiallyLoaded !== next.isImageInitiallyLoaded
+    || prev.onImageLoaded !== next.onImageLoaded
+  ) {
+    return false
+  }
+  // Hidden sections stay off-screen; skip re-reconciling cards when only `matchedPublicIds` changes.
+  if (prev.hidden && next.hidden)
+    return true
+  return prev.hasActiveSearch === next.hasActiveSearch
+    && prev.matchedPublicIds === next.matchedPublicIds
+}
+
+export const CommissionSection = memo(CommissionSectionBase, areSectionPropsEqual)

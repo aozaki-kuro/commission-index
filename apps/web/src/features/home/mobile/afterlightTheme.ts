@@ -1,4 +1,4 @@
-import { animateThemeGlyphFlip, runAfterlightViewTransition } from '@features/home/motion/afterlightMotion'
+import { animateThemeGlyphFlip, runAfterlightViewTransition } from '@features/home/motion/afterlightCoreMotion'
 
 export type AfterlightTheme = 'light' | 'dark'
 

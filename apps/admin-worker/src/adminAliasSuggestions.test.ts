@@ -270,4 +270,45 @@ describe('admin alias suggestions engine', () => {
     }))
       .toEqual({ ok: false, message: 'Could not reach alias LLM API.' })
   })
+
+  it('matches creator links across full-width spaces, tabs, and repeated part suffixes', async () => {
+    const { database, db } = createSQLiteD1()
+    database.exec(`
+      INSERT INTO characters (id, name, status, sort_order) VALUES (1, 'Alice', 'active', 1);
+      INSERT INTO commissions (id, character_id, file_name, commission_date, creator_name, links, hidden) VALUES
+        (1, 1, 'c-1', '2026-10-01', '\u3000Q\u3000', '["https://twitter.com/QFullWidth/status/1"]', 0),
+        (2, 1, 'c-2', '2026-10-02', '\tTabArtist\t', '["https://x.com/TabArtistHandle/status/2"]', 0),
+        (3, 1, 'c-3', '2026-10-03', 'Series (part 1) (part 2)', '["https://twitter.com/SeriesPartOne/status/3"]', 0),
+        (4, 1, 'c-4', '2026-10-04', 'OtherCreator', '["https://twitter.com/Unrelated/status/4"]', 0);
+    `)
+
+    const result = await suggestAliases(db, {}, {
+      kind: 'creator',
+      items: ['Q', 'TabArtist', 'Series (part 1)'],
+    })
+
+    expect(result).toMatchObject({
+      ok: true,
+      data: {
+        mode: 'deterministic_only',
+        suggestions: [
+          {
+            term: 'Q',
+            aliases: ['QFullWidth'],
+            source: 'link_handle',
+          },
+          {
+            term: 'TabArtist',
+            aliases: ['TabArtistHandle'],
+            source: 'link_handle',
+          },
+          {
+            term: 'Series (part 1)',
+            aliases: ['SeriesPartOne'],
+            source: 'link_handle',
+          },
+        ],
+      },
+    })
+  })
 })

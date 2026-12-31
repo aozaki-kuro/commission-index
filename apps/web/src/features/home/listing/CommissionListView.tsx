@@ -17,8 +17,8 @@ import { getHomeLocaleMessages } from '@features/home/i18n/homeLocale'
 import {
   animateSearchPanelTransition,
   suppressNextOpeningPlateFlip,
-} from '@features/home/motion/afterlightMotion'
-import { homeUiStore, useIsHydrated } from '@features/home/store/homeUiStore'
+} from '@features/home/motion/afterlightSearchMotion'
+import { homeUiStore, useHomeUiSelector, useIsHydrated } from '@features/home/store/homeUiStore'
 import { bypassHomeContentVisibility } from '@lib/navigation/hashAnchor'
 import { getHomeNavigationTransaction } from '@lib/navigation/homeNavigationTransaction'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
@@ -134,10 +134,20 @@ export function CommissionListView({
     ],
   )
 
-  const storeState = useSyncExternalStore(
-    store.subscribe,
-    store.getSnapshot,
-    () => serverSnapshot,
+  const storeSlice = useHomeUiSelector(
+    state => ({
+      locale: state.locale,
+      localeMessages: state.localeMessages,
+      viewMode: state.viewMode,
+      archivedVisible: state.archivedVisible,
+      ageGateOpen: state.ageGateOpen,
+      hasActiveSearch: state.hasActiveSearch,
+      matchedPublicIds: state.matchedPublicIds,
+      visibleSectionIds: state.visibleSectionIds,
+      hiddenArchivedMatchedCount: state.hiddenArchivedMatchedCount,
+    }),
+    store,
+    serverSnapshot,
   )
 
   // Match the exact SSR/pre-hydration DOM snapshot during SSR & initial hydrateRoot pass via
@@ -216,14 +226,14 @@ export function CommissionListView({
     interestStore.hydrateFromStorageAndAdoptPending(unpublishedPublicIds)
   }, [interestStore, unpublishedPublicIds])
 
-  const liveSlice = readHomeUiListingSlice(storeState)
+  const liveSlice = readHomeUiListingSlice(storeSlice as HomeUiState)
 
   const effectiveLocale = hasHydrated ? liveSlice.locale : initialLocale
   const effectiveViewMode = hasHydrated ? liveSlice.viewMode : initialViewMode
   const effectiveArchivedVisible = hasHydrated ? liveSlice.archivedVisible : initialArchivedVisible
   const shouldMountArchivedSections = effectiveArchivedVisible
   const effectiveAgeConfirmed = hasHydrated
-    ? !storeState.ageGateOpen
+    ? !storeSlice.ageGateOpen
     : initialAgeConfirmed
   const effectiveHasActiveSearch = hasHydrated ? liveSlice.hasActiveSearch : false
   const effectiveMatchedPublicIds = hasHydrated ? liveSlice.matchedPublicIds : null
@@ -668,26 +678,12 @@ export function CommissionListView({
   const hideArchivedSummary = effectiveHasActiveSearch && effectiveArchivedVisible
   const showArchivedTopDivider = !effectiveHasActiveSearch || listingResult.visibleActiveSectionCount > 0
 
-  let displayedArchivedCharacterCount = catalog.projection.archivedCharacterCount
-  let displayedArchivedCommissionCount = catalog.projection.archivedCommissionCount
-  if (effectiveHasActiveSearch && effectiveMatchedPublicIds !== null) {
-    let matchedArchivedCharacters = 0
-    let matchedArchivedWorks = 0
-    for (const section of catalog.projection.archivedCharacterSections) {
-      let sectionMatches = 0
-      for (const publicId of section.commissionPublicIds) {
-        if (effectiveMatchedPublicIds.has(publicId)) {
-          sectionMatches += 1
-        }
-      }
-      if (sectionMatches > 0) {
-        matchedArchivedCharacters += 1
-        matchedArchivedWorks += sectionMatches
-      }
-    }
-    displayedArchivedCharacterCount = matchedArchivedCharacters
-    displayedArchivedCommissionCount = matchedArchivedWorks
-  }
+  const displayedArchivedCharacterCount = effectiveHasActiveSearch && effectiveMatchedPublicIds !== null
+    ? listingResult.matchedArchivedCharacterCount
+    : catalog.projection.archivedCharacterCount
+  const displayedArchivedCommissionCount = effectiveHasActiveSearch && effectiveMatchedPublicIds !== null
+    ? listingResult.matchedArchivedCommissionCount
+    : catalog.projection.archivedCommissionCount
 
   return (
     <UnpublishedInterestContext value={interestStore}>

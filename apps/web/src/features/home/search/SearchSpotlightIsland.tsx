@@ -1089,16 +1089,28 @@ export function SearchSpotlightIsland({
     }
 
     const unsubNav = getHomeNavigationTransaction().subscribe((navEvent) => {
+      const prev = lastObservedUrlRef.current
+      const nextPathname = window.location.pathname
+      const nextSearch = window.location.search
       lastObservedUrlRef.current = {
-        pathname: window.location.pathname,
-        search: window.location.search,
+        pathname: nextPathname,
+        search: nextSearch,
       }
       if (navEvent.reason === 'hash-only' || navEvent.preserveUncommittedInput) {
         return
       }
       if (navEvent.reason === 'popstate') {
-        modeRef.current = navEvent.location.viewMode
         const nextUrlQuery = navEvent.location.query
+        // Skip duplicate recompute if the standalone `onPopState` fallback already applied this exact URL.
+        if (
+          prev.pathname === nextPathname
+          && prev.search === nextSearch
+          && modeRef.current === navEvent.location.viewMode
+          && queryRef.current === nextUrlQuery
+        ) {
+          return
+        }
+        modeRef.current = navEvent.location.viewMode
         if (navEvent.queryChanged || nextUrlQuery !== queryRef.current) {
           querySourceRef.current = 'url_query'
           setInputQuery(nextUrlQuery)
@@ -1117,7 +1129,7 @@ export function SearchSpotlightIsland({
         pathname: nextPathname,
         search: nextSearch,
       }
-      // Pure hash-only popstate (same pathname & search): preserve uncommitted search drafts.
+      // Skip hash-only popstate or URLs already applied by `homeNavigationTransaction`.
       if (nextPathname === prev.pathname && nextSearch === prev.search) {
         return
       }
@@ -1302,13 +1314,14 @@ export function SearchSpotlightIsland({
 
     if (showFilterBand) {
       rootEl.style.removeProperty('--filter-band-exit-offset')
+      // Measure only on visibility / structural row transitions (never per keystroke while typing).
       const measuredHeight = rootEl.getBoundingClientRect().height
       if (measuredHeight > 0) {
         lastBandHeightRef.current = measuredHeight
       }
-      if (closingBandSnapshot !== null) {
-        setClosingBandSnapshot(null)
-      }
+      setClosingBandSnapshot(prev => (prev !== null
+        ? null
+        : prev))
       return
     }
 
@@ -1326,9 +1339,9 @@ export function SearchSpotlightIsland({
     if (!canAnimateExit) {
       rootEl.style.removeProperty('--filter-band-exit-offset')
       lastBandHeightRef.current = 0
-      if (closingBandSnapshot !== null) {
-        setClosingBandSnapshot(null)
-      }
+      setClosingBandSnapshot(prev => (prev !== null
+        ? null
+        : prev))
       return
     }
 
@@ -1338,11 +1351,26 @@ export function SearchSpotlightIsland({
     setClosingBandSnapshot(lastBandSnapshotRef.current)
   }, [
     showFilterBand,
-    closingBandSnapshot,
-    activeQuery,
-    filterCountLabel,
     showHiddenArchivedInBand,
+    panelView.hasIndexError,
+    isListHydrationFailed,
   ])
+
+  useEffect(() => {
+    if (!showFilterBand)
+      return
+    const rootEl = rootRef.current
+    if (!rootEl || typeof ResizeObserver !== 'function')
+      return
+    const observer = new ResizeObserver(() => {
+      const measuredHeight = rootEl.getBoundingClientRect().height
+      if (measuredHeight > 0) {
+        lastBandHeightRef.current = measuredHeight
+      }
+    })
+    observer.observe(rootEl)
+    return () => observer.disconnect()
+  }, [showFilterBand])
 
   useEffect(() => {
     if (closingBandSnapshot === null)

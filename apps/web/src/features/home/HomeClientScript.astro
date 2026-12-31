@@ -66,6 +66,7 @@
   // transaction, lazy locale popstate handler, and lazy image-notice trigger in the pure vanilla TS
   // home entry bundle (zero React/Base UI, Fuse, list hydration, or full locale dictionary static imports).
   function bootHomeClient() {
+    delete (window as Window & { __homeImgDecode?: unknown }).__homeImgDecode
     const cleanups: Array<() => void> = []
     const cleanupAgeGate = mountAgeGateController()
     if (cleanupAgeGate)

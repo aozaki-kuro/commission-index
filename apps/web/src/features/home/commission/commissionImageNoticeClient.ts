@@ -1,41 +1,10 @@
-import type { NoticeState, NoticeViewSnapshot, NoticeViewStore } from './commissionImageNoticeShared'
+import type { NoticeState } from './commissionImageNoticeShared'
 import { AGE_GATE_STATE_EVENT } from '@features/home/warning/ageGate'
-import { ensureLazyUiStyle } from '@styles/injectLazyUiStyle'
-import { createElement } from 'react'
-import { createRoot } from 'react-dom/client'
 import { buildNoticeFromContextMenu } from './commissionImageNoticeShared'
-import { ImageCopyrightNotice } from './ImageCopyrightNotice'
-
-ensureLazyUiStyle()
 
 const NOTICE_FADE_MS = 180
 const NOTICE_HIDE_MS = 2200
 const NOTICE_HOST_SELECTOR = '[data-commission-image-notice-host="true"]'
-const SERVER_SNAPSHOT: NoticeViewSnapshot = Object.freeze({ notice: null, visible: false })
-
-function createNoticeViewStore(): NoticeViewStore & {
-  setSnapshot: (next: NoticeViewSnapshot) => void
-} {
-  let snapshot: NoticeViewSnapshot = SERVER_SNAPSHOT
-  const listeners = new Set<() => void>()
-
-  return {
-    getSnapshot: () => snapshot,
-    getServerSnapshot: () => SERVER_SNAPSHOT,
-    subscribe: (listener) => {
-      listeners.add(listener)
-      return () => {
-        listeners.delete(listener)
-      }
-    },
-    setSnapshot: (next) => {
-      snapshot = Object.freeze(next)
-      for (const listener of [...listeners]) {
-        listener()
-      }
-    },
-  }
-}
 
 export function mountCommissionImageNoticeClient(
   initialNotice: NoticeState | null = null,
@@ -48,16 +17,42 @@ export function mountCommissionImageNoticeClient(
     doc.body.appendChild(host)
   }
 
-  const noticeStore = createNoticeViewStore()
-  const root = createRoot(host)
-  root.render(createElement(ImageCopyrightNotice, { store: noticeStore }))
-
+  let noticeEl: HTMLDivElement | null = null
   let hideTimerId: number | null = null
   let removeTimerId: number | null = null
   let animationFrameIds: number[] = []
   let activeNotice: NoticeState | null = null
   let isVisible = false
   let disposed = false
+
+  const renderNotice = (notice: NoticeState | null, visible: boolean) => {
+    if (!notice) {
+      noticeEl?.remove()
+      noticeEl = null
+      return
+    }
+    if (!noticeEl) {
+      const el = doc.createElement('div')
+      el.setAttribute('role', 'status')
+      el.setAttribute('aria-live', 'polite')
+      el.dataset.commissionImageNotice = 'true'
+      host.appendChild(el)
+      noticeEl = el
+    }
+    noticeEl.dataset.state = visible ? 'open' : 'closed'
+    noticeEl.className = visible ? 'copyright-notice is-open' : 'copyright-notice'
+    noticeEl.style.left = `${notice.left}px`
+    noticeEl.style.top = `${notice.top}px`
+    if (notice.transformOrigin) {
+      noticeEl.style.transformOrigin = notice.transformOrigin
+    }
+    else {
+      noticeEl.style.removeProperty('transform-origin')
+    }
+    if (noticeEl.textContent !== notice.text) {
+      noticeEl.textContent = notice.text
+    }
+  }
 
   const cancelPendingOpenFrames = () => {
     if (animationFrameIds.length === 0)
@@ -89,7 +84,7 @@ export function mountCommissionImageNoticeClient(
       return
 
     isVisible = false
-    noticeStore.setSnapshot({ notice: activeNotice, visible: false })
+    renderNotice(activeNotice, false)
 
     if (removeTimerId !== null) {
       win.clearTimeout(removeTimerId)
@@ -97,7 +92,7 @@ export function mountCommissionImageNoticeClient(
     removeTimerId = win.setTimeout(() => {
       removeTimerId = null
       activeNotice = null
-      noticeStore.setSnapshot({ notice: null, visible: false })
+      renderNotice(null, false)
     }, NOTICE_FADE_MS)
   }
 
@@ -110,9 +105,9 @@ export function mountCommissionImageNoticeClient(
 
     activeNotice = notice
     isVisible = false
-    noticeStore.setSnapshot({ notice, visible: false })
+    renderNotice(notice, false)
 
-    // Two frames ensure the mounted `opacity-0` state commits before transitioning to `opacity-100`.
+    // Two frames ensure the mounted closed state commits before transitioning to `.is-open`.
     const firstId = win.requestAnimationFrame(() => {
       const secondId = win.requestAnimationFrame(() => {
         animationFrameIds = []
@@ -122,7 +117,7 @@ export function mountCommissionImageNoticeClient(
           return
         }
         isVisible = true
-        noticeStore.setSnapshot({ notice, visible: true })
+        renderNotice(notice, true)
       })
       animationFrameIds = [secondId]
     })
@@ -183,7 +178,7 @@ export function mountCommissionImageNoticeClient(
     win.removeEventListener('scroll', onScrollOrWheel)
     win.removeEventListener(AGE_GATE_STATE_EVENT, onAgeGateStateChange)
     clearTimers()
-    root.unmount()
+    renderNotice(null, false)
     host.remove()
   }
 }

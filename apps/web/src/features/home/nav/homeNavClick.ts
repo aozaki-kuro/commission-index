@@ -1,28 +1,17 @@
 import type { WebLocale } from '@config/locales'
-import type { ArchivedCharactersVisibility } from '@features/home/commission/archivedCharactersState'
 import type { CommissionViewMode } from '@features/home/commission/viewModeState'
-import type { trackRybbitEvent } from '@lib/analytics/track'
-import type { scrollToHashTargetFromHrefWithoutHash } from '@lib/navigation/hashAnchor'
 import type { ViewSwitchScrollPlan, ViewSwitchTriggerSource } from '@lib/navigation/viewSwitchScroll'
-import { isArchivedCharactersVisible } from '@features/home/commission/archivedCharactersState'
 import { readCommissionViewMode } from '@features/home/commission/viewModeState'
 import { COMMISSION_VIEW_MODE_CHANGE_EVENT } from '@features/home/events'
-import {
-  COMMISSION_LIST_RETRY_EVENT,
-  COMMISSION_LIST_ROOT_ID,
-} from '@features/home/listing/listingConstants'
+import { COMMISSION_LIST_ROOT_ID } from '@features/home/listing/listingConstants'
 import { persistOpeningPlateSlotForNavigation } from '@features/home/listing/openingPlateSlot'
 import {
   animateCommissionPanelEnter,
   runAfterlightViewTransition,
   waitForCommissionListCommit,
-} from '@features/home/motion/afterlightMotion'
+} from '@features/home/motion/afterlightCoreMotion'
 import { homeUiStore, toStoreViewMode } from '@features/home/store/homeUiStoreCore'
-import { ANALYTICS_EVENTS } from '@lib/analytics/events'
-import {
-  bypassHomeContentVisibility,
-  isUnmodifiedPrimaryClick,
-} from '@lib/navigation/hashAnchor'
+import { isUnmodifiedPrimaryClick } from '@lib/navigation/hashAnchor'
 import {
   buildHomeLocaleSwitchUrl,
   buildHomeLocation,
@@ -34,15 +23,6 @@ import {
   persistPreHydrationViewSwitchIntent,
   resolveViewSwitchScrollPlan,
 } from '@lib/navigation/viewSwitchScroll'
-import { revealArchivedHomeNavTarget } from './homeNavTargetClient'
-
-// Shared by the desktop sidebar, mobile hamburger, and mobile view tabs; each call site keeps its own
-// follow-up (the sidebar clears the hash a frame later, the hamburger closes the menu).
-
-type HomeNavLayout = 'desktop' | 'mobile'
-
-export const DISABLED_SECTION_LINK_CLASS
-  = 'pointer-events-none opacity-70 aria-disabled:text-gray-500 dark:aria-disabled:text-gray-400'
 
 /**
  * In-place view switching is enabled once React `<CommissionListView />` has hydrated the catalog
@@ -163,19 +143,6 @@ export function buildNavLocaleSwitchHref({
   })
 }
 
-export function trackHomeNavUsed(
-  win: Window,
-  trackEvent: typeof trackRybbitEvent,
-  source: 'character_link' | 'search_link',
-  layout: HomeNavLayout,
-) {
-  trackEvent(ANALYTICS_EVENTS.sidebarNavUsed, {
-    source,
-    layout,
-    view_mode: readCommissionViewMode(win),
-  })
-}
-
 interface HandleViewModeLinkClickOptions {
   event: MouseEvent
   nextMode: CommissionViewMode
@@ -244,123 +211,4 @@ export function handleViewModeLinkClick({
   })
   onSwitched?.()
   return 'switched'
-}
-
-interface HomeNavCharacterLinkClickOptions {
-  event: MouseEvent
-  link: HTMLAnchorElement
-  isArchivedLink: boolean
-  layout: HomeNavLayout
-  win: Window
-  doc: Document
-  deps: {
-    trackEvent: typeof trackRybbitEvent
-    scrollToHashWithoutWrite: typeof scrollToHashTargetFromHrefWithoutHash
-    requestArchivedVisibility: (win: Window, visibility: ArchivedCharactersVisibility) => void
-  }
-  /** Runs after the revealed archived target has been scrolled to. */
-  onArchivedVisible: () => void
-  signal?: AbortSignal
-}
-
-/**
- * Character link click (already filtered to unmodified primary clicks). An archived link while archived is collapsed
- * reveals it and then scrolls without writing the hash; a disabled link does nothing; in the timeline view the link is
- * intercepted and scrolled to, otherwise the browser follows the hash.
- */
-export function handleHomeNavCharacterLinkClick({
-  event,
-  link,
-  isArchivedLink,
-  layout,
-  win,
-  doc,
-  deps,
-  onArchivedVisible,
-  signal,
-}: HomeNavCharacterLinkClickOptions): 'revealed' | 'disabled' | 'navigated' {
-  const href = link.getAttribute('href')
-  const trackClick = () => {
-    trackHomeNavUsed(win, deps.trackEvent, 'character_link', layout)
-  }
-
-  if (link.getAttribute('aria-disabled') === 'true') {
-    event.preventDefault()
-    return 'disabled'
-  }
-
-  bypassHomeContentVisibility(doc)
-
-  const listRoot = doc.getElementById(COMMISSION_LIST_ROOT_ID)
-  const isListHydrated = listRoot?.dataset.commissionListHydrated === 'true'
-  const isHydrationFailed = listRoot?.dataset.commissionListHydrated === 'failed'
-  const archivedContainer = doc.querySelector<HTMLElement>('[data-archived-sections-container="true"]')
-  const hasArchivedSectionsInDom = Boolean(archivedContainer && archivedContainer.children.length > 0)
-  const needsArchivedMount = Boolean(archivedContainer) && !hasArchivedSectionsInDom
-  const shouldRevealArchived
-    = isArchivedLink
-      && (
-        needsArchivedMount
-        || (!isArchivedCharactersVisible(doc) && (!homeUiStore.getSnapshot().archivedVisible || isHydrationFailed))
-      )
-
-  if (shouldRevealArchived) {
-    event.preventDefault()
-    if (isListHydrated || !hasArchivedSectionsInDom) {
-      revealArchivedHomeNavTarget({
-        onVisible: () => {
-          deps.scrollToHashWithoutWrite(href)
-          onArchivedVisible()
-        },
-        requestArchivedVisibility: (targetWin, visibility) => {
-          homeUiStore.setArchivedVisible(visibility === 'visible')
-          if (listRoot && !isListHydrated && visibility === 'visible') {
-            listRoot.dataset.archivedPendingExpand = 'true'
-          }
-          deps.requestArchivedVisibility(targetWin, visibility)
-          if (listRoot?.dataset.commissionListHydrated === 'failed' && visibility === 'visible') {
-            targetWin.dispatchEvent(new Event(COMMISSION_LIST_RETRY_EVENT))
-          }
-        },
-        win,
-        signal,
-      })
-    }
-    else {
-      // Pre-hydration or catalog-404 fallback: reveal the archived DOM container directly so
-      // clicking an archived nav link works even before React list hydration completes.
-      const characterPanel = doc.querySelector<HTMLElement>('[data-commission-view-panel="character"]')
-      const archivedContainer = characterPanel?.querySelector<HTMLElement>('[data-archived-sections-container="true"]')
-      if (characterPanel && archivedContainer) {
-        const archivedDetails = archivedContainer.closest<HTMLDetailsElement>('details')
-        if (archivedDetails) {
-          archivedDetails.open = true
-        }
-        archivedContainer.classList.remove('hidden')
-        characterPanel.querySelector('[data-archived-divider="true"]')?.classList.remove('hidden')
-        characterPanel.querySelector('[data-archived-sections-placeholder="true"]')?.classList.add('hidden')
-        characterPanel.dataset.archivedVisibility = 'visible'
-      }
-      homeUiStore.setArchivedVisible(true)
-      deps.requestArchivedVisibility(win, 'visible')
-      if (!signal?.aborted) {
-        win.requestAnimationFrame(() => {
-          if (signal?.aborted)
-            return
-          deps.scrollToHashWithoutWrite(href)
-          onArchivedVisible()
-        })
-      }
-    }
-    trackClick()
-    return 'revealed'
-  }
-
-  if (readCommissionViewMode(win) === 'timeline') {
-    event.preventDefault()
-    deps.scrollToHashWithoutWrite(href)
-  }
-
-  trackClick()
-  return 'navigated'
 }

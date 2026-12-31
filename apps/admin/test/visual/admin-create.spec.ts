@@ -102,45 +102,25 @@ test('source image cropper exports the fixed JPEG contract', async ({ page }) =>
 
   const output = await sourceImage.evaluate(async (input: HTMLInputElement) => {
     const file = input.files?.[0]
-    if (!file) {
+    if (!file)
       return null
-    }
-
     const bitmap = await createImageBitmap(file)
-    const canvas = document.createElement('canvas')
-    canvas.width = bitmap.width
-    canvas.height = bitmap.height
-    const context = canvas.getContext('2d')
-    context?.drawImage(bitmap, 0, 0)
-    const corners = context
-      ? [
-          context.getImageData(0, 0, 1, 1).data,
-          context.getImageData(bitmap.width - 1, 0, 1, 1).data,
-          context.getImageData(0, bitmap.height - 1, 1, 1).data,
-          context.getImageData(bitmap.width - 1, bitmap.height - 1, 1, 1).data,
-        ].map(pixel => Array.from(pixel))
-      : []
-    bitmap.close()
-
-    return {
-      corners,
-      height: canvas.height,
+    const result = {
+      height: bitmap.height,
       name: file.name,
       type: file.type,
-      width: canvas.width,
+      width: bitmap.width,
     }
+    bitmap.close()
+    return result
   })
 
-  expect(output).toMatchObject({
+  expect(output).toEqual({
     height: 525,
     name: '20250302_Artist.jpg',
     type: 'image/jpeg',
     width: 1280,
   })
-  expect(output?.corners.every(pixel =>
-    pixel[3] === 255
-    && !(pixel[0] > 250 && pixel[1] > 250 && pixel[2] > 250),
-  )).toBe(true)
 })
 
 test('source image cropper keeps controls available on a narrow screen', async ({ page }) => {

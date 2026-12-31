@@ -23,6 +23,7 @@ import {
   updateCommission as persistCommissionUpdate,
   saveHomeOpeningPlate as persistHomeOpeningPlate,
   saveSourceImageMetadata as persistSourceImageMetadata,
+  queryRows,
   resolveD1Database,
   saveCharacterAliasesBatch,
   saveCreatorAliasesBatch,
@@ -596,6 +597,22 @@ async function handleCrudRequest(request: Request, env: Env, pathname: string) {
     }
     if (!db || !imagesBucket) {
       return missingDbAndImages(Boolean(db), Boolean(imagesBucket))
+    }
+
+    // Verify target character before hashing/uploading to R2 so an invalid or deleted characterId
+    // never leaves an immediate R2 orphan. persistCommissionCreate still re-checks atomically.
+    try {
+      const existingCharacters = await queryRows<{ id: number }>(
+        db,
+        'SELECT id FROM characters WHERE id = ? LIMIT 1',
+        [fields.characterId],
+      )
+      if (existingCharacters.length === 0) {
+        return failure('Selected character does not exist.')
+      }
+    }
+    catch (error) {
+      return failureFrom(error, 'Failed to add commission.')
     }
 
     const assetKey = `commission-${crypto.randomUUID()}`

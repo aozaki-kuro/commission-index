@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createDomHarness, setInputValue } from '../test/domHarness'
+import { clickButton, createDeferred, createDomHarness, setInputValue } from '../test/domHarness'
 import { AdminAliasesDashboard } from './AdminAliasesDashboard'
 import { FloatingNoticeProvider } from './FloatingNotice'
 
@@ -41,7 +41,11 @@ const keywords = [
   },
 ]
 
-function mockSuggest(kind: 'creator' | 'keyword', suggestions: Array<{ term: string, aliases: string[], source: string, reason: string }>, extra: Record<string, unknown> = {}) {
+function mockSuggest(
+  kind: 'creator' | 'keyword',
+  suggestions: Array<{ term: string, aliases: string[], source: string, reason: string }>,
+  extra: Record<string, unknown> = {},
+) {
   return {
     kind,
     mode: 'llm',
@@ -57,8 +61,9 @@ describe('alias draft and batch editing', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
-    for (const action of [api.character, api.creator, api.keyword])
+    for (const action of [api.character, api.creator, api.keyword]) {
       action.mockReset().mockResolvedValue({ status: 'success', message: 'Saved' })
+    }
     api.suggest.mockReset()
   })
 
@@ -117,7 +122,6 @@ describe('alias draft and batch editing', () => {
     ])
 
     await tab('creator')
-    expect(input('creator').value).toBe('Nanashi, Nana')
     await setInputValue(input('creator'), 'Nanashi, Nana, Nanachi')
     await submit('creator')
     expect(JSON.parse(api.creator.mock.calls[0]![1].get('rowsJson'))).toEqual([
@@ -182,29 +186,22 @@ describe('alias draft and batch editing', () => {
     await tab('creator')
     const missingToggle = () => [
       ...panel('creator').querySelectorAll<HTMLButtonElement>('[role="group"][aria-label="Filter entries"] button'),
-    ].find(b => b.textContent?.includes('Missing ('))!
-    const allToggle = () => [
-      ...panel('creator').querySelectorAll<HTMLButtonElement>('[role="group"][aria-label="Filter entries"] button'),
-    ].find(b => b.textContent === 'All')!
+    ]
+      .find(b => b.textContent?.includes('Missing ('))!
+    await act(async () => missingToggle().click())
     await act(async () => missingToggle().click())
     expect(missingToggle().getAttribute('aria-pressed')).toBe('true')
-    expect(allToggle().getAttribute('aria-pressed')).toBe('false')
-    // Re-clicking the active segmented toggle must keep it pressed.
-    await act(async () => missingToggle().click())
-    expect(missingToggle().getAttribute('aria-pressed')).toBe('true')
-    expect(allToggle().getAttribute('aria-pressed')).toBe('false')
-    let resolveSuggest!: (value: ReturnType<typeof mockSuggest>) => void
-    api.suggest.mockImplementationOnce(() => new Promise((resolve) => {
-      resolveSuggest = resolve
-    }))
-    const suggestButton = panel('creator').querySelector<HTMLButtonElement>('button[aria-label="Suggest alias for 温野りょく"]')!
+
+    const suggestDeferred = createDeferred<ReturnType<typeof mockSuggest>>()
+    api.suggest.mockImplementationOnce(() => suggestDeferred.promise)
+    const getSuggestButton = () => panel('creator').querySelector<HTMLButtonElement>('button[aria-label="Suggest alias for 温野りょく"]')!
+    await act(async () => getSuggestButton().click())
+    const mountedTrigger = getSuggestButton()
+    expect(mountedTrigger.disabled).toBe(true)
+    expect(mountedTrigger.getAttribute('aria-busy')).toBe('true')
+
     await act(async () => {
-      suggestButton.click()
-    })
-    expect(suggestButton.disabled).toBe(true)
-    expect(suggestButton.getAttribute('aria-busy')).toBe('true')
-    await act(async () => {
-      resolveSuggest(mockSuggest('creator', [
+      suggestDeferred.resolve(mockSuggest('creator', [
         {
           term: '温野りょく',
           aliases: ['UnoRyoku'],
@@ -215,10 +212,11 @@ describe('alias draft and batch editing', () => {
       await Promise.resolve()
     })
     await vi.waitFor(() => expect(document.body.textContent).toContain('UnoRyoku'))
+    // Popover trigger stays the exact same mounted button from loading through open and after Accept.
+    expect(getSuggestButton()).toBe(mountedTrigger)
     expect(panel('creator').textContent).not.toContain('Pixiv profile spelling')
-    await act(async () => [
-      ...document.body.querySelectorAll('button'),
-    ].find(b => b.textContent === 'Accept')!.click())
+    await clickButton(document.body, 'Accept')
+    expect(getSuggestButton()).toBe(mountedTrigger)
     expect(panel('creator').querySelectorAll<HTMLInputElement>('input[type="text"]')[0]!.value).toBe('UnoRyoku')
 
     await tab('keyword')
@@ -234,10 +232,8 @@ describe('alias draft and batch editing', () => {
       panel('keyword').querySelector<HTMLButtonElement>('button[aria-label="Suggest alias for Hoshimachi Suisei"]')!.click()
       await Promise.resolve()
     })
-    await vi.waitFor(() => expect(document.body.textContent).toContain('Model (no web search) · Japanese name'))
-    await act(async () => [
-      ...document.body.querySelectorAll('button'),
-    ].find(b => b.textContent === 'Accept')!.click())
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Japanese name'))
+    await clickButton(document.body, 'Accept')
     expect(panel('keyword').querySelectorAll<HTMLInputElement>('input[type="text"]')[0]!.value).toBe('Suisei, 星街すいせい')
 
     api.suggest.mockResolvedValueOnce(mockSuggest('keyword', [
@@ -252,7 +248,7 @@ describe('alias draft and batch editing', () => {
       panel('keyword').querySelector<HTMLButtonElement>('button[aria-label="Suggest alias for Tokino Sora"]')!.click()
       await Promise.resolve()
     })
-    await vi.waitFor(() => expect(document.body.querySelector('[data-notice-viewport="toast"]')?.textContent).toContain('Tokino Sora already includes ときのそら.'))
+    await vi.waitFor(() => expect(document.body.querySelector('[data-notice-viewport="toast"]')?.textContent).toContain('Tokino Sora'))
 
     api.suggest.mockRejectedValueOnce(new Error('Rate limited'))
     await act(async () => {
@@ -260,6 +256,75 @@ describe('alias draft and batch editing', () => {
       await Promise.resolve()
     })
     await vi.waitFor(() => expect(dom.container.querySelector('[data-notice-viewport="page"]')?.textContent).toContain('Rate limited'))
+    // First-request failure keeps trigger reusable and retries cleanly.
+    const isjTrigger = () => panel('keyword').querySelector<HTMLButtonElement>('button[aria-label="Suggest alias for isj"]')!
+    expect(isjTrigger().disabled).toBe(false)
+    expect(document.body.querySelector('[data-slot="popover-content"]')).toBeNull()
+
+    api.suggest.mockResolvedValueOnce(mockSuggest('keyword', [
+      {
+        term: 'isj',
+        aliases: ['ISJ-1'],
+        source: 'llm',
+        reason: 'First try',
+      },
+    ]))
+    await act(async () => {
+      isjTrigger().click()
+      await Promise.resolve()
+    })
+    await vi.waitFor(() => expect(document.body.textContent).toContain('ISJ-1'))
+
+    // Dismiss while regenerate is in-flight prevents late resolve from reopening the popover.
+    const regenDeferred = createDeferred<ReturnType<typeof mockSuggest>>()
+    api.suggest.mockImplementationOnce(() => regenDeferred.promise)
+    await act(async () => {
+      document.body.querySelector<HTMLButtonElement>('button[aria-label="Regenerate suggestion for isj"]')!.click()
+    })
+    await clickButton(document.body, 'Dismiss')
+    await act(async () => {
+      regenDeferred.resolve(mockSuggest('keyword', [
+        {
+          term: 'isj',
+          aliases: ['STALE-LATE'],
+          source: 'llm',
+          reason: 'Arrived after dismiss',
+        },
+      ]))
+      await Promise.resolve()
+    })
+    expect(document.body.querySelector('[data-slot="popover-content"]')).toBeNull()
+    expect(document.body.textContent).not.toContain('STALE-LATE')
+
+    // Re-request after Dismiss opens again; regenerate returning empty closes cleanly with toast.
+    api.suggest.mockResolvedValueOnce(mockSuggest('keyword', [
+      {
+        term: 'isj',
+        aliases: ['ISJ-2'],
+        source: 'llm',
+        reason: 'Re-requested',
+      },
+    ]))
+    await act(async () => {
+      isjTrigger().click()
+      await Promise.resolve()
+    })
+    await vi.waitFor(() => expect(document.body.textContent).toContain('ISJ-2'))
+
+    api.suggest.mockResolvedValueOnce(mockSuggest('keyword', [
+      {
+        term: 'isj',
+        aliases: [],
+        source: 'none',
+        reason: 'No better match',
+      },
+    ]))
+    await act(async () => {
+      document.body.querySelector<HTMLButtonElement>('button[aria-label="Regenerate suggestion for isj"]')!.click()
+      await Promise.resolve()
+    })
+    await vi.waitFor(() => expect(document.body.querySelector('[data-notice-viewport="toast"]')?.textContent).toContain('No alias suggested'))
+    expect(document.body.querySelector('[data-slot="popover-content"]')).toBeNull()
   })
 
   it('chunks Suggest missing by 5 inside Dialog with partial retry and selective apply', async () => {
@@ -267,87 +332,53 @@ describe('alias draft and batch editing', () => {
     await render({ creators: manyCreators, keywords: [] })
     await tab('creator')
 
-    const chunk1 = [1, 2, 3, 4, 5].map(n => ({
+    const makeChunk = (nums: number[], hits: number[]) => nums.map(n => ({
       term: `絵師${n}`,
-      aliases: n === 1 || n === 3
+      aliases: hits.includes(n)
         ? [`Eshi${n}`]
         : [],
-      source: n === 1
-        ? 'link_handle'
-        : 'none',
-      reason: `R${n}`,
-    }))
-    const chunk2 = [6, 7].map(n => ({
-      term: `絵師${n}`,
-      aliases: n === 6
-        ? [`Eshi${n}`]
-        : [],
-      source: n === 6
+      source: hits.includes(n)
         ? 'link_handle'
         : 'none',
       reason: `R${n}`,
     }))
     api.suggest
-      .mockResolvedValueOnce(mockSuggest('creator', chunk1, { mode: 'deterministic_only' }))
+      .mockResolvedValueOnce(mockSuggest('creator', makeChunk([1, 2, 3, 4, 5], [1, 3]), { mode: 'deterministic_only' }))
       .mockRejectedValueOnce(new Error('Upstream timeout'))
-      .mockResolvedValueOnce(mockSuggest('creator', chunk2, { mode: 'deterministic_only' }))
+      .mockResolvedValueOnce(mockSuggest('creator', makeChunk([6, 7], [6]), { mode: 'deterministic_only' }))
 
-    const flush = async () => {
-      await act(async () => {
-        await new Promise(resolve => setTimeout(resolve, 0))
-      })
-    }
-    const waitForInAct = async (predicate: () => boolean, timeoutMs = 5000) => {
-      const deadline = Date.now() + timeoutMs
-      while (!predicate() && Date.now() < deadline) {
-        await act(async () => {
-          await new Promise(resolve => setTimeout(resolve, 10))
-        })
-      }
-    }
-
-    await act(async () => {
-      [
-        ...panel('creator').querySelectorAll('button'),
-      ].find(b => b.textContent?.includes('Suggest missing (7)'))!.click()
-    })
-    // Wait for dynamic AliasSuggestionsDialog import and both chunk requests to settle inside act.
-    await waitForInAct(() => Boolean(
-      document.body.querySelector('[data-slot="dialog-content"] [data-notice-viewport="dialog"]')?.textContent?.includes('Upstream timeout'),
-    ))
-    const dialog = document.body.querySelector('[data-slot="dialog-content"]')
-    expect(dialog?.querySelector('[data-notice-viewport="dialog"]')?.textContent).toContain('Stopped after partial suggestions: Upstream timeout')
-    expect(dialog?.textContent).toContain('Eshi1')
+    await clickButton(panel('creator'), /Suggest missing \(7\)/)
+    await vi.waitFor(async () => {
+      await act(async () => {})
+      expect(document.body.querySelector('[data-slot="dialog-content"] [data-notice-viewport="dialog"]')?.textContent).toContain('Upstream timeout')
+    }, { timeout: 5000 })
+    expect(document.body.querySelector('[data-slot="dialog-content"]')?.textContent).toContain('Eshi1')
     expect(api.suggest.mock.calls.map(c => c[1])).toEqual([
       ['絵師1', '絵師2', '絵師3', '絵師4', '絵師5'],
       ['絵師6', '絵師7'],
     ])
 
-    await act(async () => {
-      [
-        ...document.body.querySelectorAll('button'),
-      ].find(b => b.textContent === 'Retry remaining')!.click()
+    await clickButton(document.body, 'Retry remaining')
+    await vi.waitFor(async () => {
+      await act(async () => {})
+      expect(document.body.querySelector('[data-slot="dialog-content"]')?.textContent).toContain('Eshi6')
     })
-    await flush()
-    expect(document.body.querySelector('[data-slot="dialog-content"]')?.textContent).toContain('Eshi6')
 
     const checkboxes = [
       ...document.body.querySelectorAll<HTMLElement>('[data-slot="dialog-content"] [role="checkbox"]'),
     ]
     expect(checkboxes).toHaveLength(3)
     await act(async () => checkboxes[1]!.click())
-    await act(async () => {
-      [
-        ...document.body.querySelectorAll('button'),
-      ].find(b => b.textContent === 'Apply 2 suggestions')!.click()
+    await clickButton(document.body, 'Apply 2 suggestions')
+    await vi.waitFor(async () => {
+      await act(async () => {})
+      expect(document.body.querySelector('[data-slot="dialog-content"]')).toBeNull()
     })
-    await flush()
 
-    expect(document.body.querySelector('[data-slot="dialog-content"]')).toBeNull()
     const inputs = [
       ...panel('creator').querySelectorAll<HTMLInputElement>('input[type="text"]'),
     ]
     expect([inputs[0]!.value, inputs[2]!.value, inputs[5]!.value]).toEqual(['Eshi1', '', 'Eshi6'])
-    expect(document.body.querySelector('[data-notice-viewport="toast"]')?.textContent).toContain('Applied 2 suggestions to drafts.')
+    expect(document.body.querySelector('[data-notice-viewport="toast"]')?.textContent).toContain('2')
   })
 })

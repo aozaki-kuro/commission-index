@@ -145,12 +145,15 @@ describe('事实源快照导出', () => {
     expect(second.content.meta.revision).toBe(first.content.meta.revision)
     expect(second.content.meta.exportedAt).not.toBe(first.content.meta.exportedAt)
 
-    content.featuredSearchKeywords = ['new']
-    expect(createSnapshot(content, manifest).content.meta.revision).not.toBe(first.content.meta.revision)
-    content.featuredSearchKeywords = ['old']
-    content.openingPlatePublicId = 'a0ed1441-77c3-4f23-9f81-6d7c3ac95431'
-    content.openingPlatePublicIds = ['a0ed1441-77c3-4f23-9f81-6d7c3ac95431']
-    expect(createSnapshot(content, manifest).content.meta.revision).not.toBe(first.content.meta.revision)
+    const revA = createSnapshot({
+      ...content,
+      featuredSearchKeywords: ['new'],
+    }, manifest).content.meta.revision
+    const revB = createSnapshot({
+      ...content,
+      openingPlatePublicId: 'a0ed1441-77c3-4f23-9f81-6d7c3ac95431',
+      openingPlatePublicIds: ['a0ed1441-77c3-4f23-9f81-6d7c3ac95431'],
+    }, manifest).content.meta.revision
     const poolOrderA = createSnapshot({
       ...content,
       openingPlatePublicId: 'a0ed1441-77c3-4f23-9f81-6d7c3ac95431',
@@ -161,21 +164,24 @@ describe('事实源快照导出', () => {
       openingPlatePublicId: 'b1ed1441-77c3-4f23-9f81-6d7c3ac95432',
       openingPlatePublicIds: ['b1ed1441-77c3-4f23-9f81-6d7c3ac95432', 'a0ed1441-77c3-4f23-9f81-6d7c3ac95431'],
     }, manifest).content.meta.revision
+    const revImg = createSnapshot(content, {
+      ...manifest,
+      files: [
+        {
+          commissionId: 1,
+          commissionFileName: '20260101',
+          objectKey: 'k.png',
+          relativePath: 'source-images/20260101.png',
+          mimeType: 'image/png',
+          byteSize: 1,
+          sha256: 'changed',
+        },
+      ],
+    }).content.meta.revision
+    expect(revA).not.toBe(first.content.meta.revision)
+    expect(revB).not.toBe(first.content.meta.revision)
     expect(poolOrderA).not.toBe(poolOrderB)
-    content.openingPlatePublicId = null
-    content.openingPlatePublicIds = []
-    manifest.files = [
-      {
-        commissionId: 1,
-        commissionFileName: '20260101',
-        objectKey: 'k.png',
-        relativePath: 'source-images/20260101.png',
-        mimeType: 'image/png',
-        byteSize: 1,
-        sha256: 'changed',
-      },
-    ]
-    expect(createSnapshot(content, manifest).content.meta.revision).not.toBe(first.content.meta.revision)
+    expect(revImg).not.toBe(first.content.meta.revision)
 
     // Downloaded and reused snapshots agree on D1 mimeType regardless of extension.
     const directory = temporaryDirectory()
@@ -262,10 +268,12 @@ describe('事实源快照导出', () => {
 
   it('单个 SQLite SELECT 读取完整快照并按 D1 object_key 下载图片，无 D1 写回', async () => {
     const { database } = createSQLiteD1()
+    const objectKey = 'source-images/20260929/hash.png'
+    const imageHash = createHash('sha256').update('image').digest('hex')
     database.exec(`
       INSERT INTO characters(id, name, status, sort_order) VALUES (1, 'fixture', 'active', 1);
       INSERT INTO commissions(id, character_id, file_name, links, commission_date, creator_name) VALUES (1, 1, '20260929_artist_fixture', '[]', '2026-09-29', 'artist fixture');
-      INSERT INTO source_images(commission_file_name, object_key, mime_type, byte_size, sha256, commission_id) VALUES ('20260929_artist_fixture', 'source-images/20260929/hash.png', 'image/png', 5, 'sha256', 1);
+      INSERT INTO source_images(commission_file_name, object_key, mime_type, byte_size, sha256, commission_id) VALUES ('20260929_artist_fixture', '${objectKey}', 'image/png', 5, '${imageHash}', 1);
       INSERT INTO home_featured_search_keywords(keyword, sort_order) VALUES ('new remote content', 1);
     `)
     const sqlRow = database.prepare(factSourceSnapshotSql).get() as Record<string, string>
@@ -288,38 +296,14 @@ describe('事实源快照导出', () => {
       {
         commissionId: 1,
         commissionFileName: '20260929_artist_fixture',
-        objectKey: 'source-images/20260929/hash.png',
+        objectKey,
         mimeType: 'image/png',
         byteSize: 5,
-        sha256: 'sha256',
+        sha256: imageHash,
       },
     ])
 
-    const objectKey = 'source-images/20260101/hash-uuid.jpg'
-    const spawnSyncSpy = mockD1Snapshot({
-      ...sqlRow,
-      table1: JSON.stringify([
-        {
-          id: 1,
-          characterId: 1,
-          commissionDate: '2026-01-01',
-          creatorName: 'creator',
-          fileName: '20260101',
-          links: '[]',
-          hidden: 0,
-        },
-      ]),
-      table6: JSON.stringify([
-        {
-          commissionId: 1,
-          commissionFileName: '20260101',
-          objectKey,
-          mimeType: 'image/jpeg',
-          byteSize: 5,
-          sha256: createHash('sha256').update('image').digest('hex'),
-        },
-      ]),
-    })
+    const spawnSyncSpy = mockD1Snapshot(sqlRow)
     const spawnSpy = mockWranglerSpawn((args, child) => {
       writeFileSync(args[args.indexOf('--file') + 1]!, 'image')
       child.emit('close', 0)
@@ -364,7 +348,7 @@ describe('事实源快照导出', () => {
     // 1. Auto (0 rows) -> []
     expect(JSON.parse((database.prepare(factSourceSnapshotSql).get() as Record<string, string>).table7)).toEqual([])
 
-    // 2. Hidden commission and image-less commission -> excluded, while visible items stay ordered by sort_order ASC
+    // 2. Hidden & image-less commissions excluded; visible items stay ordered by sort_order ASC; updated_at ignored.
     database.exec(`
       INSERT INTO home_opening_plate_pool(sort_order, commission_id, updated_at) VALUES
         (0, 2, '2026-01-01T00:00:00.000Z'),
@@ -377,66 +361,18 @@ describe('事实源快照导出', () => {
       { publicId: secondVisiblePublicId },
       { publicId: visiblePublicId },
     ])
-
-    // 3. Updating updated_at never changes exported table7 or revision.
     database.exec('UPDATE home_opening_plate_pool SET updated_at = \'2026-09-09T12:34:56.000Z\'')
-    const sqlRowB = database.prepare(factSourceSnapshotSql).get() as Record<string, string>
-    expect(sqlRowB.table7).toBe(sqlRowA.table7)
+    expect((database.prepare(factSourceSnapshotSql).get() as Record<string, string>).table7).toBe(sqlRowA.table7)
 
-    // End-to-end export emits ordered openingPlatePublicIds and openingPlatePublicId (slot 0).
-    const directory = temporaryDirectory()
-    const baseRow = buildSnapshotRow({
-      commissions: [
-        {
-          id: 1,
-          publicId: visiblePublicId,
-          characterId: 1,
-          commissionDate: '2026-09-29',
-          creatorName: 'artist',
-          fileName: '20260929_visible',
-          links: '[]',
-          hidden: 0,
-        },
-        {
-          id: 4,
-          publicId: secondVisiblePublicId,
-          characterId: 1,
-          commissionDate: '2026-10-02',
-          creatorName: 'artist',
-          fileName: '20261002_visible2',
-          links: '[]',
-          hidden: 0,
-        },
-      ],
-      imageRows: [
-        {
-          commissionId: 1,
-          commissionFileName: '20260929_visible',
-          objectKey: 'source-images/visible.png',
-          mimeType: 'image/png',
-          byteSize: 5,
-          sha256: imageHash,
-        },
-        {
-          commissionId: 4,
-          commissionFileName: '20261002_visible2',
-          objectKey: 'source-images/visible2.png',
-          mimeType: 'image/png',
-          byteSize: 5,
-          sha256: imageHash,
-        },
-      ],
-      openingPlateRows: [
-        { publicId: secondVisiblePublicId },
-        { publicId: visiblePublicId },
-      ],
-    })
-    mockD1Snapshot(baseRow)
+    // 3. End-to-end export directly from SQLite snapshot (delete image-less #3 so manifest is complete).
+    database.exec('DELETE FROM commissions WHERE id = 3')
+    mockD1Snapshot(database.prepare(factSourceSnapshotSql).get() as Record<string, string>)
     mockWranglerSpawn((args, child) => {
       writeFileSync(args[args.indexOf('--file') + 1]!, 'image')
       child.emit('close', 0)
     })
 
+    const directory = temporaryDirectory()
     await main(['--output-root', directory])
     const exported = JSON.parse(readFileSync(path.join(directory, 'fact-source/content.json'), 'utf8')) as GeneratedFactSourceContent
     expect(exported.openingPlatePublicIds).toEqual([secondVisiblePublicId, visiblePublicId])
@@ -527,64 +463,34 @@ describe('事实源快照导出', () => {
       INSERT INTO home_opening_plate(singleton_id, commission_id, updated_at) VALUES
         (1, 1, '2026-01-01T00:00:00.000Z');
     `)
-    // Case A: home_opening_plate_pool missing, legacy home_opening_plate exists -> preserves curated work.
-    const legacyRow = database.prepare(factSourceSnapshotSqlWithLegacyOpeningPlate).get() as Record<string, string>
-    spyOnWranglerSpawnSync()
-      .mockReset()
-      .mockReturnValueOnce({
-        status: 1,
-        stdout: '',
-        stderr: 'no such table: home_opening_plate_pool: SQLITE_ERROR',
-      } as never)
-      .mockReturnValueOnce({
-        status: 0,
-        stdout: JSON.stringify([
-          {
-            results: [legacyRow],
-          },
-        ]),
-        stderr: '',
-      } as never)
+    const errRes = (table: string) => ({ status: 1, stdout: '', stderr: `no such table: ${table}: SQLITE_ERROR` }) as never
+    const okRes = (row: Record<string, string>) => ({
+      status: 0,
+      stdout: JSON.stringify([
+        {
+          results: [row],
+        },
+      ]),
+      stderr: '',
+    }) as never
     mockWranglerSpawn((args, child) => {
       writeFileSync(args[args.indexOf('--file') + 1]!, imageBytes)
       child.emit('close', 0)
     })
 
+    // Case A: home_opening_plate_pool missing, legacy home_opening_plate exists -> preserves curated work.
+    const legacyRow = database.prepare(factSourceSnapshotSqlWithLegacyOpeningPlate).get() as Record<string, string>
+    spyOnWranglerSpawnSync().mockReset().mockReturnValueOnce(errRes('home_opening_plate_pool')).mockReturnValueOnce(okRes(legacyRow))
     const legacyDir = temporaryDirectory()
     await main(['--output-root', legacyDir])
     const exportedLegacy = JSON.parse(readFileSync(path.join(legacyDir, 'fact-source/content.json'), 'utf8')) as GeneratedFactSourceContent
     expect(exportedLegacy.openingPlatePublicIds).toEqual([curatedPublicId])
     expect(exportedLegacy.openingPlatePublicId).toBe(curatedPublicId)
 
-    // Case B: neither home_opening_plate_pool nor home_opening_plate exists -> 7-table fallback emits Auto.
+    // Case B: neither table exists -> 7-table fallback emits Auto.
     database.exec('DROP TABLE home_opening_plate')
     const fallbackRow = database.prepare(factSourceSnapshotSqlWithoutOpeningPlate).get() as Record<string, string>
-    spyOnWranglerSpawnSync()
-      .mockReset()
-      .mockReturnValueOnce({
-        status: 1,
-        stdout: '',
-        stderr: 'no such table: home_opening_plate_pool: SQLITE_ERROR',
-      } as never)
-      .mockReturnValueOnce({
-        status: 1,
-        stdout: '',
-        stderr: 'no such table: home_opening_plate: SQLITE_ERROR',
-      } as never)
-      .mockReturnValueOnce({
-        status: 0,
-        stdout: JSON.stringify([
-          {
-            results: [fallbackRow],
-          },
-        ]),
-        stderr: '',
-      } as never)
-    mockWranglerSpawn((args, child) => {
-      writeFileSync(args[args.indexOf('--file') + 1]!, imageBytes)
-      child.emit('close', 0)
-    })
-
+    spyOnWranglerSpawnSync().mockReset().mockReturnValueOnce(errRes('home_opening_plate_pool')).mockReturnValueOnce(errRes('home_opening_plate')).mockReturnValueOnce(okRes(fallbackRow))
     const directory = temporaryDirectory()
     await main(['--output-root', directory])
     const exported = JSON.parse(readFileSync(path.join(directory, 'fact-source/content.json'), 'utf8')) as GeneratedFactSourceContent
