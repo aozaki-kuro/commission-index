@@ -9,7 +9,6 @@ import {
   getGeneratedSourceImageManifest,
 } from '../data/generatedFactSource'
 import { collectStaticModuleImports, injectModulePreloadsIntoHtml } from './modulePreload'
-import { NOT_FOUND_SCOPE_SELECTOR, scopeUtilitiesLayerCss } from './scopeLazyCss'
 
 const GENERATED_SOURCE_IMAGE_PATH_PATTERN = /(?:^|\/)(generated\/source-images\/.+\.(?:jpe?g|png))$/
 const GENERATED_FACT_SOURCE_PATH_PATTERN = /(?:^|\/)generated\/fact-source\/.+\.json$/
@@ -99,25 +98,8 @@ async function collectFilesByExtension(rootDir: string, extension: string): Prom
   return matchedFiles
 }
 
-function scopeLazyCssPlugin(): VitePlugin {
-  return {
-    name: 'scope-lazy-css-utilities',
-    transform(code, id) {
-      const normalized = id.replaceAll('\\', '/').split('?', 1)[0] ?? ''
-      if (!normalized.endsWith('/apps/web/src/components/shared/notFound.css') || !code.includes('@layer utilities'))
-        return null
-
-      const scoped = scopeUtilitiesLayerCss(code, NOT_FOUND_SCOPE_SELECTOR)
-      if (scoped === code)
-        return null
-      return { code: scoped, map: null }
-    },
-  }
-}
-
 export function assetsPipelineIntegration(): AstroIntegration {
   const hiddenImages = hiddenSourceImagePlugin()
-  const scopeLazyCss = scopeLazyCssPlugin()
 
   return {
     name: 'assets-pipeline',
@@ -131,7 +113,6 @@ export function assetsPipelineIntegration(): AstroIntegration {
           vite: {
             plugins: [
               hiddenImages.plugin,
-              scopeLazyCss,
             ],
           },
         })

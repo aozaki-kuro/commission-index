@@ -5,9 +5,11 @@ import { describe, expect, it } from 'vitest'
 
 const stylesDir = path.dirname(fileURLToPath(import.meta.url))
 const webSrcDir = path.resolve(stylesDir, '..')
+const webRootDir = path.resolve(webSrcDir, '..')
 const globalsCssPath = path.join(stylesDir, 'globals.css')
 const notFoundCssPath = path.join(webSrcDir, 'components/shared/notFound.css')
 const baseLayoutPath = path.join(webSrcDir, 'layouts/BaseLayout.astro')
+const astroConfigPath = path.join(webRootDir, 'astro.config.ts')
 
 function collectSourceFiles(dir: string): string[] {
   const results: string[] = []
@@ -28,15 +30,19 @@ function collectSourceFiles(dir: string): string[] {
 }
 
 describe('apps/web critical CSS boundaries', () => {
-  it('keeps globals.css free of Tailwind/Admin UI bloat and isolated from /404', () => {
+  it('keeps apps/web completely free of Tailwind, Base UI, and Admin UI imports', () => {
     const globalsCss = fs.readFileSync(globalsCssPath, 'utf8')
     const notFoundCss = fs.readFileSync(notFoundCssPath, 'utf8')
     const baseLayout = fs.readFileSync(baseLayoutPath, 'utf8')
+    const astroConfig = fs.readFileSync(astroConfigPath, 'utf8')
 
-    // Home globals.css is pure Afterlight semantic CSS (zero Tailwind v4 scan or @commission-index/ui theme leak).
-    expect(globalsCss).not.toMatch(/@import\s+['"]tailwindcss/)
-    expect(globalsCss).not.toMatch(/@import\s+['"]@commission-index\/ui/)
-    expect(globalsCss).not.toMatch(/@source\s+['"][^'"]*packages\/ui\/src/)
+    // Both Home and /404 stylesheets are pure Afterlight semantic CSS (zero Tailwind v4 or @commission-index/ui).
+    for (const css of [globalsCss, notFoundCss]) {
+      expect(css).not.toMatch(/@import\s+['"]tailwindcss/)
+      expect(css).not.toMatch(/@import\s+['"]@commission-index\/ui/)
+      expect(css).not.toMatch(/@source\s+/)
+    }
+    expect(astroConfig).not.toContain('@tailwindcss/vite')
 
     // Preserves essential Preflight / utility primitives required by Home templates.
     expect(globalsCss).toContain('[hidden]:where(:not([hidden=\'until-found\']))')
@@ -49,9 +55,7 @@ describe('apps/web critical CSS boundaries', () => {
     expect(baseLayout).not.toContain('@styles/globals.css')
     expect(baseLayout).toContain('--font-zen-kaku-gothic-new')
 
-    // /404 Tailwind stylesheet scans ONLY NotFoundPage.astro and preserves typography, selection, scrollbar & desktop gutter parity.
-    expect(notFoundCss).toMatch(/@source\s+['"]\.\/NotFoundPage\.astro['"];/)
-    expect(notFoundCss).not.toMatch(/@source\s+['"][^'"]*packages\/ui\/src\/\*\*/)
+    // /404 preserves Afterlight typography, selection, scrollbar & desktop spine gutter parity.
     expect(notFoundCss).toContain('--font-sans:')
     expect(notFoundCss).toContain('--text-sm: 0.8125rem;')
     expect(notFoundCss).toContain('--text-base: 0.9375rem;')
@@ -61,18 +65,15 @@ describe('apps/web critical CSS boundaries', () => {
     expect(notFoundCss).toContain('padding-inline-start: 3.75rem;')
     expect(notFoundCss).toContain('max-inline-size: calc(48rem + 2 * var(--gutter));')
 
-    // Guard against re-introducing @commission-index/ui component imports without explicit CSS scoping.
-    const uiComponentImports: string[] = []
+    // Guard against re-introducing @commission-index/ui, @base-ui/react, or @tabler/icons-react in apps/web.
+    const forbiddenImports: string[] = []
     for (const filePath of collectSourceFiles(webSrcDir)) {
       const content = fs.readFileSync(filePath, 'utf8')
-      for (const match of content.matchAll(/@commission-index\/ui\/([a-z0-9/_-]+)/g)) {
-        const subpath = match[1]
-        if (subpath && !subpath.startsWith('styles/')) {
-          uiComponentImports.push(`${path.relative(webSrcDir, filePath)} -> ${subpath}`)
-        }
+      for (const match of content.matchAll(/(?:from|import)\s+['"](@commission-index\/ui[^'"]*|@base-ui\/[^'"]*|@tabler\/icons-react)['"]/g)) {
+        forbiddenImports.push(`${path.relative(webSrcDir, filePath)} -> ${match[1]}`)
       }
     }
-    expect(uiComponentImports).toEqual([])
+    expect(forbiddenImports).toEqual([])
   })
 
   it('keeps -webkit-backdrop-filter before backdrop-filter for Vite 8 LightningCSS', () => {
