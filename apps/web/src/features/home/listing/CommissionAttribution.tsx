@@ -6,10 +6,13 @@ import { memo } from 'react'
 import { InterestButton } from './InterestButton'
 import { buildCharacterSectionLinkHref } from './listingContracts'
 
+export type WallLabelDateMode = 'year' | 'month-day' | 'full'
+
 export interface CommissionAttributionProps {
   readonly publicId: string
   readonly locale?: WebLocale
   readonly viewMode?: ListingViewMode
+  readonly dateMode?: WallLabelDateMode
   readonly characterName?: string
   readonly characterSectionId?: string
   readonly showCharacterLink?: boolean
@@ -19,6 +22,19 @@ export interface CommissionAttributionProps {
   readonly presentation: CommissionPresentation
   readonly listingMessages: HomeLocaleMessages['listing']
   readonly ageConfirmed?: boolean
+}
+
+function formatWallLabelDate(
+  formattedDate: string,
+  dateMode: WallLabelDateMode,
+): string {
+  if (!formattedDate)
+    return ''
+  if (dateMode === 'year')
+    return formattedDate.slice(0, 4)
+  if (dateMode === 'month-day')
+    return formattedDate.slice(5, 10)
+  return formattedDate
 }
 
 function LinkChevronIcon() {
@@ -41,6 +57,7 @@ function CommissionAttributionBase({
   publicId,
   locale = 'en',
   viewMode = 'character',
+  dateMode = 'full',
   characterName,
   characterSectionId,
   showCharacterLink = false,
@@ -55,6 +72,13 @@ function CommissionAttributionBase({
   const characterHref = characterSectionId
     ? buildCharacterSectionLinkHref(locale, viewMode, characterSectionId)
     : ''
+  const displayedDate = formatWallLabelDate(presentation.formattedDate, dateMode)
+  const dateTitle = displayedDate && displayedDate !== presentation.formattedDate
+    ? presentation.formattedDate
+    : undefined
+  const hasLabelLinks = Boolean(links.designLink)
+    || links.mainLinks.length > 0
+    || !links.hasPublishedLinks
 
   return (
     <figcaption className="wall-label">
@@ -92,75 +116,81 @@ function CommissionAttributionBase({
           : null}
       </div>
 
-      <div className="label-right">
-        {presentation.formattedDate
-          ? (
-              <a
-                href={presentation.entryHash}
-                className="label-date num"
-              >
-                <time dateTime={presentation.isoDate}>{presentation.formattedDate}</time>
-              </a>
-            )
-          : null}
+      {displayedDate
+        ? (
+            <a
+              href={presentation.entryHash}
+              title={dateTitle}
+              aria-label={dateTitle}
+              className="label-date num"
+            >
+              <time dateTime={presentation.isoDate}>{displayedDate}</time>
+            </a>
+          )
+        : null}
 
-        {links.designLink
-          ? (
-              <a
-                href={ageConfirmed
-                  ? links.designLink
-                  : undefined}
-                data-locked-href={links.designLink}
-                aria-disabled={ageConfirmed ? undefined : 'true'}
-                tabIndex={ageConfirmed
-                  ? undefined
-                  : -1}
-                className={COMMISSION_LINK_TEXT_CLASS}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                <span>
-                  {listingMessages.designLink}
-                  <LinkChevronIcon />
-                </span>
-              </a>
-            )
-          : null}
+      {hasLabelLinks
+        ? (
+            <div className="label-links">
+              {links.designLink
+                ? (
+                    <a
+                      href={ageConfirmed
+                        ? links.designLink
+                        : undefined}
+                      data-locked-href={links.designLink}
+                      aria-disabled={ageConfirmed ? undefined : 'true'}
+                      tabIndex={ageConfirmed
+                        ? undefined
+                        : -1}
+                      className={COMMISSION_LINK_TEXT_CLASS}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      <span>
+                        {listingMessages.designLink}
+                        <LinkChevronIcon />
+                      </span>
+                    </a>
+                  )
+                : null}
 
-        {links.mainLinks.map(link => (
-          <a
-            key={`${link.type}:${link.url}`}
-            href={ageConfirmed
-              ? link.url
-              : undefined}
-            data-locked-href={link.url}
-            aria-disabled={ageConfirmed ? undefined : 'true'}
-            tabIndex={ageConfirmed
-              ? undefined
-              : -1}
-            className={COMMISSION_LINK_TEXT_CLASS}
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <span>
-              {link.type}
-              <LinkChevronIcon />
-            </span>
-          </a>
-        ))}
+              {links.mainLinks.map(link => (
+                <a
+                  key={`${link.type}:${link.url}`}
+                  href={ageConfirmed
+                    ? link.url
+                    : undefined}
+                  data-locked-href={link.url}
+                  aria-disabled={ageConfirmed ? undefined : 'true'}
+                  tabIndex={ageConfirmed
+                    ? undefined
+                    : -1}
+                  className={COMMISSION_LINK_TEXT_CLASS}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  <span>
+                    {link.type}
+                    <LinkChevronIcon />
+                  </span>
+                </a>
+              ))}
 
-        {!links.hasPublishedLinks
-          ? (
-              <InterestButton
-                publicId={publicId}
-                wantThisLabel={listingMessages.wantThis}
-                wantThisTitle={listingMessages.wantThisTitle}
-                wantThisRecordedLabel={listingMessages.wantThisRecorded}
-                wantThisRecordedTitle={listingMessages.wantThisRecordedTitle}
-              />
-            )
-          : null}
-      </div>
+              {!links.hasPublishedLinks
+                ? (
+                    <InterestButton
+                      publicId={publicId}
+                      wantThisLabel={listingMessages.wantThis}
+                      wantThisTitle={listingMessages.wantThisTitle}
+                      wantThisRecordedLabel={listingMessages.wantThisRecorded}
+                      wantThisRecordedTitle={listingMessages.wantThisRecordedTitle}
+                    />
+                  )
+                : null}
+            </div>
+          )
+        : null}
     </figcaption>
   )
 }

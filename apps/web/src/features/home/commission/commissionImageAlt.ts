@@ -2,7 +2,7 @@ interface CommissionImageAltInput {
   characterName: string
   /** Creator name, or the localised anonymous label. */
   creatorLabel: string
-  /** Display date as rendered beside the image; empty when unknown. */
+  /** Full formatted commission date (yyyy/MM/dd) for alt-text disambiguation; empty when unknown. */
   dateLabel: string
   partLabel: string | null
   locale?: string

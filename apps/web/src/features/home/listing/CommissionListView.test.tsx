@@ -989,4 +989,112 @@ describe('commissionListView SSR & zero-mismatch hydration', () => {
 
     await act(async () => pooledHandle.dispose())
   })
+
+  it('formats wall-label dates by view mode, keeps opening plate on YYYY, restores full dates during search, and uses the 3-part flex layout', async () => {
+    const catalog = createTestCatalog()
+    const openingEl = mountOpeningPlateContainer(catalog, ID_1)
+    const container = mountSsrContainer({
+      catalog,
+      locale: 'en',
+      viewMode: 'character',
+      hasExternalOpeningPlate: true,
+    })
+
+    // SSR Character view: 4-digit year with full-date title, ISO datetime, and 3-part wall-label structure.
+    const ssrCard = container.querySelector('#alice-1111111')!
+    expect(ssrCard.querySelector('.wall-label > .label-left')).not.toBeNull()
+    expect(ssrCard.querySelector('.wall-label > .label-date')).not.toBeNull()
+    expect(ssrCard.querySelector('.wall-label > .label-links')).not.toBeNull()
+    const ssrDateLink = ssrCard.querySelector<HTMLAnchorElement>('.label-date')!
+    expect(ssrDateLink.textContent).toBe('2025')
+    expect(ssrDateLink.getAttribute('href')).toBe('#alice-1111111')
+    expect(ssrDateLink.getAttribute('title')).toBe('2025/05/01')
+    expect(ssrDateLink.getAttribute('aria-label')).toBe('2025/05/01')
+    expect(ssrDateLink.querySelector('time')?.getAttribute('datetime')).toBe('2025-05-01')
+
+    // Undated entry omits .label-date without breaking .label-links.
+    const undatedCard = container.querySelector('#alice-3333333')!
+    expect(undatedCard.querySelector('.label-date')).toBeNull()
+    expect(undatedCard.querySelector('.wall-label > .label-links')).not.toBeNull()
+
+    // Opening plate stays on YYYY.
+    const openingDateLink = openingEl.querySelector<HTMLAnchorElement>('.label-date')!
+    expect(openingDateLink.textContent).toBe('2025')
+    expect(openingDateLink.getAttribute('title')).toBe('2025/05/01')
+
+    const store = createHomeUiStore({
+      locale: 'en',
+      viewMode: 'character',
+      ageGateOpen: false,
+    })
+    const onRecoverableError = vi.fn()
+    const handle = await hydrateInAct({
+      container,
+      openingPlateContainer: openingEl,
+      store,
+      fetchImpl: createCatalogFetchMock(catalog),
+      onRecoverableError,
+    })
+    expectZeroWarnings(onRecoverableError)
+
+    // Trilingual parity: zh-tw and ja keep bare 4-digit YYYY without trailing "年".
+    for (const locale of ['zh-tw', 'ja'] as const) {
+      await act(async () => store.setLocale(locale, getHomeLocaleMessages(locale)))
+      expect(container.querySelector('#alice-1111111 .label-date')?.textContent).toBe('2025')
+      expect(openingEl.querySelector('.label-date')?.textContent).toBe('2025')
+    }
+
+    // Active search in Character view restores full yyyy/MM/dd without redundant title.
+    await act(async () => {
+      store.patch({
+        searchQuery: '2025-05',
+        hasActiveSearch: true,
+        matchedPublicIds: new Set([ID_1]),
+        visibleSectionIds: new Set(['alice']),
+        hiddenArchivedMatchedCount: 0,
+      } as Partial<HomeUiState>)
+    })
+    const searchDateLink = container.querySelector<HTMLAnchorElement>('#alice-1111111 .label-date')!
+    expect(searchDateLink.textContent).toBe('2025/05/01')
+    expect(searchDateLink.getAttribute('title')).toBeNull()
+    expect(searchDateLink.getAttribute('aria-label')).toBeNull()
+    expect(searchDateLink.querySelector('time')?.getAttribute('datetime')).toBe('2025-05-01')
+
+    // Clearing search and switching to Timeline view shows MM/dd on gallery cards while opening plate stays YYYY.
+    await act(async () => {
+      store.patch({
+        searchQuery: '',
+        hasActiveSearch: false,
+        matchedPublicIds: null,
+        visibleSectionIds: null,
+        hiddenArchivedMatchedCount: 0,
+      } as Partial<HomeUiState>)
+      store.setViewMode('date')
+    })
+    const timelineDateLink = container.querySelector<HTMLAnchorElement>('#alice-1111111 .label-date')!
+    expect(timelineDateLink.textContent).toBe('05/01')
+    expect(timelineDateLink.getAttribute('title')).toBe('2025/05/01')
+    expect(timelineDateLink.getAttribute('aria-label')).toBe('2025/05/01')
+    expect(timelineDateLink.querySelector('time')?.getAttribute('datetime')).toBe('2025-05-01')
+    expect(openingEl.querySelector('.label-date')?.textContent).toBe('2025')
+
+    // Active search in Timeline view also restores full yyyy/MM/dd.
+    await act(async () => {
+      store.patch({
+        searchQuery: 'spring',
+        hasActiveSearch: true,
+        matchedPublicIds: new Set([ID_1]),
+        visibleSectionIds: new Set(['year-2025']),
+        hiddenArchivedMatchedCount: 0,
+      } as Partial<HomeUiState>)
+    })
+    const timelineSearchDateLink = container.querySelector<HTMLAnchorElement>('#alice-1111111 .label-date')!
+    expect(timelineSearchDateLink.textContent).toBe('2025/05/01')
+    expect(timelineSearchDateLink.getAttribute('title')).toBeNull()
+    expect(timelineSearchDateLink.getAttribute('aria-label')).toBeNull()
+
+    await act(async () => handle.dispose())
+    openingEl.remove()
+    container.remove()
+  })
 })

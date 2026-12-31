@@ -1,5 +1,6 @@
 import type { WebLocale } from '@config/locales'
 import type { HomeLocaleMessages } from '@features/home/i18n/homeLocale'
+import type { WallLabelDateMode } from './CommissionAttribution'
 import type { CommissionDisplayModel, ListingViewMode } from './listingContracts'
 import { COMMISSION_LEAD_IMAGE_SIZES } from '@features/home/commission/commissionImageConstants'
 import { memo, useMemo } from 'react'
@@ -12,6 +13,7 @@ export interface CommissionCardProps {
   readonly sectionId: string
   readonly locale?: WebLocale
   readonly viewMode?: ListingViewMode
+  readonly dateMode?: WallLabelDateMode
   readonly listingMessages: HomeLocaleMessages['listing']
   readonly lockedPreviewAlt: string
   readonly ageConfirmed: boolean
@@ -30,6 +32,7 @@ function CommissionCardBase({
   sectionId,
   locale = 'en',
   viewMode = 'character',
+  dateMode,
   listingMessages,
   lockedPreviewAlt,
   ageConfirmed,
@@ -45,6 +48,13 @@ function CommissionCardBase({
   const presentation = useMemo(
     () => deriveCommissionPresentation(entry, listingMessages, locale),
     [entry, listingMessages, locale],
+  )
+  const resolvedDateMode: WallLabelDateMode = dateMode ?? (
+    isOpeningLead
+      ? 'year'
+      : (viewMode === 'timeline'
+          ? 'month-day'
+          : 'year')
   )
 
   const shouldRenderLegacyAnchor
@@ -99,6 +109,7 @@ function CommissionCardBase({
           publicId={entry.publicId}
           locale={locale}
           viewMode={viewMode}
+          dateMode={resolvedDateMode}
           characterName={entry.characterName}
           characterSectionId={entry.characterSectionId}
           showCharacterLink={showCharacterLink}
