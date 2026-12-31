@@ -81,6 +81,9 @@ export function installJsdomDialogPolyfill(): void {
         this.removeAttribute('open')
     },
   })
+  HTMLDialogElement.prototype.show = function () {
+    this.setAttribute('open', '')
+  }
   HTMLDialogElement.prototype.showModal = function () {
     this.setAttribute('open', '')
   }

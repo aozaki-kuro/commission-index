@@ -41,7 +41,7 @@ Related docs:
 - **Zero Frame-0 React on `scrollY === 0`:**
   - Static Astro shell: `Description.astro`, `Update.astro`, `ExhibitionDirectory.astro`, `IndexSheetDialog.astro`, `CornerTriggers.astro`, `Footer.astro`, `AgeGateScript.astro`.
   - Pure vanilla TS critical runtime: `HomeClientScript.astro` → `homePageClient.ts`, `afterlightChromeClient.ts`, `afterlightMotion.ts`, `warning/ageGateMount.ts`, `commission/imageFadeIn.ts`. All vanilla entry scripts import **only** `homeUiStoreCore.ts` (zero React) so `vendor-react`/`vendor-ui` never enter critical `<link rel="modulepreload">`.
-  - Opening `#index-dialog` (mobile `Index` / desktop spine count) is 100% pure SSR + vanilla TS — it never hydrates React or fetches catalog/search JSON.
+  - Opening `#index-dialog` (mobile `Index` / desktop spine `Index`) is 100% pure SSR + vanilla TS — it never hydrates React or fetches catalog/search JSON.
 - **Deferred React islands & dynamic hydration:**
   - `SearchSpotlightIsland.tsx` (`client:home` directive in `src/lib/astro/homeClientDirective.ts`, registered in `server/assetsPipelineAstro.ts`): wakes strictly on Find click, `Cmd/Ctrl+K`, `/`, `?q=`, or pre-boot replay (`window.__homePreBootQueue` captured before the first interactive element).
   - `mountCommissionListHydration.ts`: loaded strictly via dynamic `import()` on user intent (view/locale switch, search, archived expand, unresolved archived hash, `popstate`, `?q=`, or early interest click — never automatic idle fetch on cold start).

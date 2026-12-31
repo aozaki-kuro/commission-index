@@ -26,16 +26,50 @@ test('desktop Index (pure SSR, zero React/catalog fetch) and Find workbench stay
   const filterBand = page.locator('#commission-search')
   const cornerFindCount = page.locator('#corner-find-count')
 
-  // 1. Desktop spine work count opens pure-SSR Index sheet WITHOUT hydrating React, list, catalog, or search.
-  await page.locator('#spine-count').click()
+  // 1. Desktop spine `Index` opens pure-SSR Index sheet beside live spine WITHOUT hydrating React, list, catalog, or search.
+  const spineIndex = page.locator('#spine-index')
+  await expect(spineIndex).toHaveText('Index')
+  await spineIndex.click()
   await expect(indexDialog).toBeVisible()
+  await expect(spineIndex).toHaveText('Close')
+  await expect(spineIndex).toHaveAttribute('aria-expanded', 'true')
+  await expect(page.locator('#close-index-btn')).toBeHidden()
+  await expect(indexDialog.locator('.index-sheet-modes')).toBeHidden()
   await expect(page.locator('#index-sheet-title')).toHaveText('Index')
   await expect(indexDialog).toBeFocused()
   await expect(indexDialog.locator('input')).toHaveCount(0)
   expect(lazyHydrationRequests).toEqual([])
   await expect(page.locator('#--------Commissions--------')).not.toHaveAttribute('data-commission-list-hydrated', 'true')
 
-  // 2. Pressing `/` while Index is open closes Index cleanly and opens Find (never stacks two modals).
+  // Clicking canvas scrim dismisses desktop Index without hydrating React; Escape also restores focus to spine Index.
+  await page.locator('#index-sheet-scrim').click({
+    position: { x: 600, y: 300 },
+  })
+  await expect(indexDialog).toBeHidden()
+  await expect(spineIndex).toHaveText('Index')
+  await spineIndex.click()
+  await expect(indexDialog).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(indexDialog).toBeHidden()
+  await expect(spineIndex).toBeFocused()
+  expect(lazyHydrationRequests).toEqual([])
+
+  // Reopen for `/` keyboard handoff test.
+  await spineIndex.click()
+  await expect(indexDialog).toBeVisible()
+
+  // 2. Pressing `/` while Index is open closes Index cleanly, opens Find (never stacks), and Escape returns focus to #spine-index.
+  await page.keyboard.press('/')
+  await expect(indexDialog).toBeHidden()
+  await expect(findDialog).toBeVisible()
+  await expect(input).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(findDialog).toBeHidden()
+  await expect(spineIndex).toBeFocused()
+
+  // Reopen Find via Index -> `/` to continue workbench assertions.
+  await spineIndex.click()
+  await expect(indexDialog).toBeVisible()
   await page.keyboard.press('/')
   await expect(indexDialog).toBeHidden()
   await expect(findDialog).toBeVisible()
@@ -70,10 +104,10 @@ test('desktop Index (pure SSR, zero React/catalog fetch) and Find workbench stay
   await expect(cornerFindCount).toHaveText('1')
   await expect(page).toHaveURL(/[?&]q=rooftop/)
 
-  await page.locator('#spine-count').click()
+  await page.locator('#spine-index').click()
   await expect(page.locator('#index-sheet-filter-q')).toHaveText('rooftop')
   await expect(page.locator('#index-sheet-filter-count')).toHaveText('1 work')
-  await page.locator('#close-index-btn').click()
+  await page.locator('#spine-index').click()
 
   // 0-archived-match query disables Archived toggle in place; Index Clear restores it.
   const archivedDirToggle = page.locator('#dir-names-character button[data-toggle-archived-dir="true"]')
@@ -82,12 +116,22 @@ test('desktop Index (pure SSR, zero React/catalog fetch) and Find workbench stay
   await page.keyboard.press('Enter')
   await expect(archivedDirToggle).toBeDisabled()
 
-  await page.locator('#spine-count').click()
+  await page.locator('#spine-index').click()
   await page.locator('#index-sheet-clear-btn').click()
   await expect(filterBand).toHaveAttribute('data-active', 'false')
   await expect(cornerFindCount).toBeHidden()
   await expect(archivedDirToggle).toBeEnabled()
-  await page.locator('#close-index-btn').click()
+
+  // Live spine stays interactive beside hydrated desktop Index: switching Chronology/Characters updates Index chapters in place.
+  await page.locator('#spine-date').click()
+  await expect(indexDialog).toBeVisible()
+  await expect(page.locator('#index-names-timeline')).toBeVisible()
+  await page.locator('#spine-char').click()
+  await expect(indexDialog).toBeVisible()
+  await expect(page.locator('#index-names-character')).toBeVisible()
+  await page.locator('#spine-index').click()
+  await expect(indexDialog).toBeHidden()
+  await expect(spineIndex).toHaveText('Index')
 
   // Mid-page Cmd+K opens Find without scrolling the page underneath.
   await page.evaluate(() => window.scrollTo(0, 700))
@@ -176,7 +220,7 @@ test('Index sheet Archived disclosure runs GPU-only WAAPI FLIP, evacuates focus 
     await expectFixtureData(page)
 
     if (mode === 'desktop') {
-      await page.locator('#spine-count').click()
+      await page.locator('#spine-index').click()
     }
     else {
       await page.evaluate(() => window.scrollTo(0, 950))
@@ -345,5 +389,42 @@ test('early pre-hydration and streaming-HTML (before <main> arrives) Find taps o
   finally {
     releaseStream()
     await new Promise<void>(resolve => proxyServer.close(() => resolve()))
+  }
+})
+
+test('unconfirmed desktop visitor opening Index hides AgeGate bar so bottom links stay clickable', async ({ browser }) => {
+  const context = await browser.newContext({
+    viewport: { width: 1280, height: 800 },
+  })
+  const page = await context.newPage()
+  try {
+    await page.goto('/')
+    await expectFixtureData(page)
+
+    const ageGateBar = page.locator('[data-age-gate-bar-anchor="true"]')
+    const spineIndex = page.locator('#spine-index')
+    const indexDialog = page.locator('#index-dialog')
+
+    await expect(ageGateBar).toBeVisible()
+    await spineIndex.click()
+    await expect(indexDialog).toBeVisible()
+    await expect(page.locator('html')).toHaveAttribute('data-mobile-menu-open', 'true')
+    await expect(ageGateBar).toBeHidden()
+
+    // Bottom Index footer link (`#index-about-link`) must be hit-testable (not covered by AgeGate bar).
+    const aboutHitsLink = await page.evaluate(() => {
+      const link = document.getElementById('index-about-link')!
+      const r = link.getBoundingClientRect()
+      const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+      return Boolean(hit && (hit === link || link.contains(hit)))
+    })
+    expect(aboutHitsLink).toBe(true)
+
+    await spineIndex.click()
+    await expect(indexDialog).toBeHidden()
+    await expect(ageGateBar).toBeVisible()
+  }
+  finally {
+    await context.close()
   }
 })

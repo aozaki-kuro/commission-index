@@ -90,14 +90,16 @@ test.describe('Afterlight desktop exhibition shell', () => {
     ])
 
     await page.evaluate(() => window.scrollTo(0, 0))
-    await page.locator('#spine-count').click()
+    await page.locator('#spine-index').click()
     await expect(page.locator('#index-dialog')).toBeVisible()
+    await expect(page.locator('#spine-index')).toHaveText('Close')
     await expect(page.locator('#index-dialog')).toHaveScreenshot('desktop-index-sheet.png', {
       animations: 'disabled',
       caret: 'hide',
     })
-    await page.locator('#close-index-btn').click()
+    await page.locator('#spine-index').click()
     await expect(page.locator('#index-dialog')).toBeHidden()
+    await expect(page.locator('#spine-index')).toHaveText('Index')
 
     await page.locator('#corner-find').click()
     await expect(page.locator('#find-dialog')).toBeVisible()

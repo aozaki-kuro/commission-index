@@ -8,7 +8,6 @@ import { getHomeRoutePathname } from '@lib/navigation/homeLocation'
 interface DesktopSidebarNavProps {
   locale: string
   viewMode?: CommissionViewMode
-  totalWorks?: number
   controls: HomeLocaleMessages['controls']
   knownSectionIds?: string[]
   // Legacy optional props kept for compatibility with existing callers
@@ -23,7 +22,6 @@ interface DesktopSidebarNavProps {
 const {
   locale,
   viewMode = 'character',
-  totalWorks = 0,
   controls,
   knownSectionIds = [],
 } = Astro.props as DesktopSidebarNavProps
@@ -71,13 +69,20 @@ const timelineHref = getHomeRoutePathname(normalizedLocale, 'timeline')
   </nav>
   <button
     type="button"
-    class="spine-count num"
-    id="spine-count"
+    class="spine-index-btn"
+    id="spine-index"
     data-open-index="true"
-    aria-label={controls.openDirectoryAndSearch}
-    data-i18n-aria-control="openDirectoryAndSearch"
+    aria-expanded="false"
+    aria-controls="index-dialog"
   >
-    {totalWorks}
+    <span
+      data-i18n-control="index"
+      data-spine-index-label="true"
+      data-label-index={controls.index}
+      data-label-close={controls.close}
+    >
+      {controls.index}
+    </span>
   </button>
 </aside>
 
