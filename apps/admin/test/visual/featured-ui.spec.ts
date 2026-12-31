@@ -58,15 +58,23 @@ test('legacy /suggestion redirects to /featured, Opening Plate renders 1280/525 
   await expect(veil).toHaveAttribute('data-veil-active', 'true')
   await expect.poll(async () => veil.getAttribute('data-frost-palette')).toMatch(/^#[\da-f]{3},#[\da-f]{3},#[\da-f]{3},#[\da-f]{3}$/)
 
-  // Concise save & reset smoke against PUT /api/admin/home-opening-plate.
+  // Select two works, drag the second to the top using the desktop drag handle, then save & reset.
   await plateSection.locator('[data-opening-plate-candidate="3"]').click()
   await plateSection.locator('[data-opening-plate-candidate="1"]').click()
+
+  const poolItems = plateSection.locator('[data-opening-plate-pool-item]')
+  await expect(poolItems).toHaveCount(2)
+  await plateSection.locator('[data-opening-plate-pool-item="1"] button[aria-label^="Drag "]').dragTo(poolItems.first(), {
+    targetPosition: { x: 24, y: 6 },
+  })
+  await expect.poll(async () => poolItems.evaluateAll(nodes => nodes.map(node => node.getAttribute('data-opening-plate-pool-item')))).toEqual(['1', '3'])
+
   await plateSection.getByRole('button', { name: 'Save', exact: true }).click()
   await expect.poll(() => capture.mutations.length).toBe(1)
   expect(capture.mutations[0]).toEqual({
     path: '/api/admin/home-opening-plate',
     body: {
-      commissionIds: [3, 1],
+      commissionIds: [1, 3],
       expectedCommissionIds: [],
     },
   })

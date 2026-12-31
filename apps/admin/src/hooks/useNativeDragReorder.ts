@@ -125,6 +125,21 @@ export function useNativeDragReorder({
         e.dataTransfer.effectAllowed = 'move'
         // Set minimal data so the drag is recognized
         e.dataTransfer.setData('text/plain', String(index))
+        const dragItem = e.currentTarget instanceof HTMLElement
+          ? e.currentTarget.closest<HTMLElement>(`[${DRAG_ITEM_ATTR}]`)
+          : null
+        if (dragItem && typeof e.dataTransfer.setDragImage === 'function') {
+          const rect = dragItem.getBoundingClientRect()
+          if (rect.width > 0 && rect.height > 0) {
+            const offsetX = e.clientX > 0
+              ? Math.max(0, Math.min(rect.width, e.clientX - rect.left))
+              : 16
+            const offsetY = e.clientY > 0
+              ? Math.max(0, Math.min(rect.height, e.clientY - rect.top))
+              : rect.height / 2
+            e.dataTransfer.setDragImage(dragItem, offsetX, offsetY)
+          }
+        }
         draggingIndexRef.current = index
         dropIndicatorIndexRef.current = null
         setDraggingIndex(index)

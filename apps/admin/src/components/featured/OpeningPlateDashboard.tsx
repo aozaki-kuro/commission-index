@@ -7,7 +7,6 @@ import type {
   HomeOpeningPlateAdminData,
 } from '@commission-index/domain'
 import { Alert, AlertDescription, AlertTitle } from '@commission-index/ui/alert'
-import { Badge } from '@commission-index/ui/badge'
 import { Button } from '@commission-index/ui/button'
 import { FieldSet } from '@commission-index/ui/field'
 import {
@@ -27,17 +26,19 @@ import {
   IconAlertTriangle,
   IconArrowDown,
   IconArrowUp,
+  IconCheck,
   IconDeviceDesktop,
   IconDeviceMobile,
   IconEye,
   IconEyeOff,
+  IconGripHorizontal,
   IconPhoto,
   IconRotate,
   IconX,
 } from '@tabler/icons-react'
 import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, useTransition } from 'react'
 import { useAdminCommissionSearch } from '../../hooks/useAdminCommissionSearch'
-import { arrayMove } from '../../hooks/useNativeDragReorder'
+import { arrayMove, useNativeDragReorder } from '../../hooks/useNativeDragReorder'
 import { useToast } from '../../hooks/useToast'
 import { saveHomeOpeningPlate } from '../../lib/adminActions'
 import { readCachedAdminJson, writeCachedAdminJson } from '../../lib/adminApi'
@@ -66,6 +67,7 @@ import {
   readPreviewImageVersion,
   subscribePreviewImageVersion,
 } from '../../lib/sourceImagePreview'
+import { DropIndicator } from '../DropIndicator'
 import { FloatingNotice } from '../FloatingNotice'
 import { SearchInput } from '../SearchInput'
 
@@ -83,14 +85,12 @@ type PreviewViewport = 'desktop' | 'mobile'
 type PreviewVisibility = 'unlocked' | 'veil'
 type MoveDirection = 'up' | 'down'
 
-const viewportSpecs: Record<PreviewViewport, { label: string, dimensions: string, maxWidthClass: string }> = {
+const viewportSpecs: Record<PreviewViewport, { dimensions: string, maxWidthClass: string }> = {
   desktop: {
-    label: 'Desktop',
     dimensions: '640×262.5',
     maxWidthClass: 'max-w-[640px]',
   },
   mobile: {
-    label: 'Mobile',
     dimensions: '390×160',
     maxWidthClass: 'max-w-[390px]',
   },
@@ -99,10 +99,8 @@ const viewportSpecs: Record<PreviewViewport, { label: string, dimensions: string
 interface PreviewStageProps {
   activeSlotIndex: number
   commission: AdminCommissionSearchRow | null
-  effectiveCommissions: readonly AdminCommissionSearchRow[]
   isLoading: boolean
   isReady: boolean
-  onSelectSlot: (commissionId: number) => void
   viewport: PreviewViewport
   visibility: PreviewVisibility
 }
@@ -126,10 +124,8 @@ function cacheFrostPalette(src: string, palette: FrostPalette) {
 function OpeningPlatePreviewStage({
   activeSlotIndex,
   commission,
-  effectiveCommissions,
   isLoading,
   isReady,
-  onSelectSlot,
   viewport,
   visibility,
 }: PreviewStageProps) {
@@ -291,9 +287,6 @@ function OpeningPlatePreviewStage({
     )
   }
 
-  const activeSlotKey = activeSlotIndex >= 0
-    ? String(activeSlotIndex)
-    : ''
   const previewSlotAttr = activeSlotIndex >= 0
     ? String(activeSlotIndex + 1)
     : undefined
@@ -304,79 +297,54 @@ function OpeningPlatePreviewStage({
       data-preview-viewport={viewport}
       data-preview-visibility={visibility}
       data-preview-slot={previewSlotAttr}
-      className="min-w-0 rounded-xl border border-gray-200/90 bg-gray-50/80 p-3 sm:p-4 dark:border-gray-800 dark:bg-white/3"
+      className="min-w-0"
     >
-      {effectiveCommissions.length >= 2 && (
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-gray-200/80 pb-2.5 dark:border-gray-800/80">
-          <span className="text-caption tabular-nums text-gray-600 dark:text-gray-300">
-            {`Slot ${activeSlotIndex + 1} of ${effectiveCommissions.length}`}
-            {activeSlotIndex === 0 && ' · Default'}
-          </span>
-          <ToggleGroup
-            variant="segmented"
-            size="sm"
-            aria-label="Preview pool slot"
-            value={[activeSlotKey]}
-            onValueChange={(next) => {
-              const selected = next[0]
-              if (selected === undefined) {
-                return
-              }
-              const index = Number(selected)
-              const target = effectiveCommissions[index]
-              if (target) {
-                onSelectSlot(target.id)
-              }
-            }}
-          >
-            {effectiveCommissions.map((item, index) => (
-              <Toggle
-                key={item.id}
-                value={String(index)}
-                data-opening-plate-preview-slot={index + 1}
-                aria-label={`Preview slot ${index + 1}: ${getCommissionTitle(item)}`}
-                className="min-w-7 tabular-nums"
-              >
-                {index + 1}
-              </Toggle>
-            ))}
-          </ToggleGroup>
-        </div>
-      )}
-
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-caption text-gray-500 dark:text-gray-400">
-        <span className="tabular-nums">
-          {spec.label}
-          {' · '}
-          {spec.dimensions}
-        </span>
-        <span className="tabular-nums">
-          {isVeil
-            ? frostPalette
-              ? `18+ ambient veil (${frostPalette.join(' ')})`
-              : '18+ ambient veil'
-            : 'Unlocked artwork'}
-        </span>
-      </div>
-
       <div className={cn('mx-auto w-full transition-[max-width] duration-200 motion-reduce:transition-none', spec.maxWidthClass)}>
-        <div className="relative aspect-1280/525 w-full overflow-hidden rounded-md border border-gray-200/80 bg-[#eef0f5] dark:border-gray-800 dark:bg-[#1c202c]">
+        <div className="relative aspect-1280/525 w-full overflow-hidden rounded-lg border border-gray-200/80 bg-[#eef0f5] dark:border-white/10 dark:bg-[#1c202c]">
           {renderPreviewContent()}
         </div>
 
-        {commission && (
-          <div className="mt-2.5 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-caption">
-            <span className="min-w-0 truncate font-medium text-gray-800 dark:text-gray-200">
-              {commission.characterName}
-              {' · '}
-              <span className="tabular-nums">{getCommissionTitle(commission)}</span>
-            </span>
-            <span className="shrink-0 tabular-nums text-gray-500 dark:text-gray-400">
-              #
-              {formatCommissionPublicId(commission.publicId)}
-            </span>
-          </div>
-        )}
+        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-caption text-gray-500 dark:text-gray-400">
+          {commission
+            ? (
+                <span className="flex min-w-0 items-baseline gap-1.5">
+                  <span className="min-w-0 truncate font-medium text-gray-800 dark:text-gray-200">
+                    {commission.characterName}
+                    {' · '}
+                    <span className="tabular-nums">{getCommissionTitle(commission)}</span>
+                  </span>
+                  <span className="shrink-0 tabular-nums">
+                    #
+                    {formatCommissionPublicId(commission.publicId)}
+                  </span>
+                </span>
+              )
+            : <span />}
+
+          <span className="flex shrink-0 items-center gap-2 tabular-nums">
+            {isVeil && frostPalette && (
+              <span
+                className="inline-flex items-center gap-1"
+                title={`18+ veil palette: ${frostPalette.join(' ')}`}
+                aria-hidden="true"
+              >
+                {([
+                  ['tl', frostPalette[0]],
+                  ['tr', frostPalette[1]],
+                  ['bl', frostPalette[2]],
+                  ['br', frostPalette[3]],
+                ] as const).map(([slot, color]) => (
+                  <span
+                    key={slot}
+                    className="size-2.5 rounded-full border border-black/10 dark:border-white/15"
+                    style={{ backgroundColor: color }}
+                  />
+                ))}
+              </span>
+            )}
+            <span>{spec.dimensions}</span>
+          </span>
+        </div>
       </div>
     </div>
   )
@@ -454,13 +422,14 @@ function OpeningPlateCandidateItemBase({
         disabled={disabled || isAddDisabled}
         onClick={() => onToggle(row.id)}
         className={cn(
-          'flex w-full min-w-0 items-center gap-3 overflow-hidden px-2.5 py-2 text-left transition-colors pointer-coarse:min-h-11',
+          'flex w-full min-w-0 items-center gap-3 overflow-hidden px-2 py-2 text-left transition-colors pointer-coarse:min-h-11',
           focusOutlineClass,
+          'focus-visible:-outline-offset-2',
           isSelected
-            ? 'bg-gray-900/6 text-gray-950 dark:bg-white/10 dark:text-gray-100'
+            ? 'bg-gray-900/5 text-gray-950 dark:bg-white/7 dark:text-gray-100'
             : isAddDisabled
-              ? 'cursor-not-allowed bg-transparent text-gray-500 opacity-50 dark:text-gray-500'
-              : 'bg-transparent text-gray-800 hover:bg-gray-900/4 dark:text-gray-200 dark:hover:bg-white/5',
+              ? 'cursor-not-allowed bg-transparent text-gray-500 opacity-45 dark:text-gray-500'
+              : 'bg-transparent text-gray-800 hover:bg-gray-900/3 dark:text-gray-200 dark:hover:bg-white/4',
         )}
       >
         <CandidateRowThumbnail commission={row} />
@@ -480,22 +449,22 @@ function OpeningPlateCandidateItemBase({
             </span>
           </span>
         </span>
-        <span className="flex shrink-0 items-center gap-1.5">
-          {isSelected && (
-            <Badge
-              variant="default"
-              data-opening-plate-candidate-slot={poolSlotIndex + 1}
-              className="min-w-6 justify-center text-2xs tabular-nums"
-            >
-              {poolSlotIndex + 1}
-            </Badge>
-          )}
-          {!isSelected && isAutoFallback && (
-            <Badge variant="secondary" className="text-2xs">
-              Auto
-            </Badge>
-          )}
-        </span>
+        {isSelected
+          ? (
+              <IconCheck
+                data-opening-plate-candidate-selected="true"
+                className="size-4 shrink-0 text-gray-900 dark:text-gray-100"
+                stroke={1.8}
+                aria-hidden="true"
+              />
+            )
+          : isAutoFallback
+            ? (
+                <span className="shrink-0 text-caption text-gray-500 dark:text-gray-400">
+                  Auto
+                </span>
+              )
+            : null}
       </button>
     </div>
   )
@@ -899,6 +868,42 @@ export function OpeningPlateDashboard({
     }))
   }, [])
 
+  const handleReorderPool = useCallback((fromIndex: number, toIndex: number) => {
+    const currentDraftIds = draftCommissionIdsRef.current
+    const movedId = currentDraftIds[fromIndex]
+    if (movedId === undefined || fromIndex === toIndex) {
+      return
+    }
+    const nextIds = arrayMove(currentDraftIds, fromIndex, toIndex)
+    const row = rowById.get(movedId)
+    const label = row
+      ? getCommissionTitle(row)
+      : `Artwork #${movedId}`
+    if (row && isEligibleOpeningPlate(row)) {
+      setPreviewCommissionId(movedId)
+    }
+    setSaveError(null)
+    setDraftState(previous => ({
+      ...previous,
+      commissionIds: nextIds,
+      dirty: !areCommissionIdListsEqual(nextIds, savedCommissionIdsRef.current),
+    }))
+    setOrderAnnouncement(`${label} moved to slot ${toIndex + 1} of ${currentDraftIds.length}.`)
+  }, [rowById])
+
+  const {
+    containerProps: poolDragContainerProps,
+    dragHandleProps: poolDragHandleProps,
+    dragItemAttr: poolDragItemAttr,
+    draggingIndex: poolDraggingIndex,
+    dropIndicatorIndex: poolDropIndicatorIndex,
+  } = useNativeDragReorder({
+    itemCount: draftCommissionIds.length,
+    onReorder: handleReorderPool,
+    disabled: disabled || draftCommissionIds.length < 2,
+    scrollContainerRef: poolListRef,
+  })
+
   const handleMovePoolItem = (
     commissionId: number,
     index: number,
@@ -914,13 +919,7 @@ export function OpeningPlateDashboard({
     if (button === document.activeElement) {
       pendingMoveFocusRef.current = { commissionId, direction }
     }
-    const row = rowById.get(commissionId)
-    const label = row
-      ? getCommissionTitle(row)
-      : `Artwork #${commissionId}`
-    setPreviewCommissionId(commissionId)
-    updateDraftIds(arrayMove(draftCommissionIds, index, toIndex))
-    setOrderAnnouncement(`${label} moved to slot ${toIndex + 1} of ${draftCommissionIds.length}.`)
+    handleReorderPool(index, toIndex)
   }
 
   const handleRemovePoolItem = (commissionId: number) => {
@@ -956,7 +955,7 @@ export function OpeningPlateDashboard({
   const canResetToAuto = !disabled && (savedCommissionIds.length > 0 || draftCommissionIds.length > 0)
   const canSave = !disabled && isDirty && !hasStaleDraft
 
-  const statusBadgeLabel = !isReady
+  const statusLabel = !isReady
     ? 'Loading…'
     : savedPlateState.mode === 'pool'
       ? `Pool (${savedPlateState.curatedCommissions.length} / ${MAX_OPENING_PLATE_POOL_SIZE})`
@@ -964,55 +963,29 @@ export function OpeningPlateDashboard({
         ? 'Fixed'
         : 'Auto'
 
-  const headerSubtitle = !isReady
-    ? `Choose up to ${MAX_OPENING_PLATE_POOL_SIZE} works for the public home page opening plate.`
-    : savedPlateState.mode === 'pool' && savedPlateState.curatedCommission
-      ? `Random pool (${savedPlateState.curatedCommissions.length} works) · Default slot 1: ${getCommissionTitle(savedPlateState.curatedCommission)} · ${savedPlateState.curatedCommission.characterName}`
-      : savedPlateState.mode === 'single' && savedPlateState.curatedCommission
-        ? `Fixed single: ${getCommissionTitle(savedPlateState.curatedCommission)} · ${savedPlateState.curatedCommission.characterName}`
-        : savedPlateState.autoCommission
-          ? `Auto fallback: ${getCommissionTitle(savedPlateState.autoCommission)} · ${savedPlateState.autoCommission.characterName}`
-          : 'Auto mode · No eligible works with a source image yet.'
-
-  const draftModeSummary = draftCommissionIds.length === 0
-    ? savedPlateState.autoCommission
-      ? `Auto (0 / ${MAX_OPENING_PLATE_POOL_SIZE}) — newest visible work with an image: ${getCommissionTitle(savedPlateState.autoCommission)} · ${savedPlateState.autoCommission.characterName}.`
-      : `Auto (0 / ${MAX_OPENING_PLATE_POOL_SIZE}) — newest visible work with an image when available.`
-    : draftCommissionIds.length === 1
-      ? `Fixed single (1 / ${MAX_OPENING_PLATE_POOL_SIZE}) — displays this work on every load.`
-      : `Random rotation pool (${draftCommissionIds.length} / ${MAX_OPENING_PLATE_POOL_SIZE}) — rotates across reloads without repeating consecutive visits. Slot 1 is the initial SSR default.`
-
   return (
     <section
       aria-labelledby="featured-opening-plate-title"
       className="min-w-0 space-y-6 rounded-xl border border-gray-200 bg-card p-4 text-sm text-card-foreground sm:p-6 dark:border-gray-800"
     >
-      <header className="flex flex-wrap items-start justify-between gap-3 border-b border-gray-200 pb-4 dark:border-gray-800">
-        <div className="min-w-0 space-y-1">
-          <h2 id="featured-opening-plate-title" className="text-base font-semibold text-gray-900 dark:text-gray-100">
-            Opening lead plate
-          </h2>
-          <p className="text-caption tabular-nums text-gray-500 dark:text-gray-400">
-            {headerSubtitle}
-          </p>
-        </div>
-        <Badge
+      <header className="flex flex-wrap items-baseline justify-between gap-3 border-b border-gray-200 pb-4 dark:border-gray-800">
+        <h2 id="featured-opening-plate-title" className="text-base font-semibold text-gray-900 dark:text-gray-100">
+          Opening lead plate
+        </h2>
+        <span
           data-opening-plate-status={isReady
             ? savedPlateState.mode
             : 'loading'}
-          variant={isReady && savedPlateState.mode !== 'auto'
-            ? 'default'
-            : 'secondary'}
-          className="text-caption font-medium tabular-nums"
+          className="text-caption font-medium tabular-nums text-gray-500 dark:text-gray-400"
         >
-          {statusBadgeLabel}
-        </Badge>
+          {statusLabel}
+        </span>
       </header>
 
       <FieldSet disabled={disabled} aria-busy={!isReady && isLoading} className="min-w-0 gap-6">
         <div className="grid min-w-0 gap-8 @min-[54rem]/workspace:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
-          <div className="min-w-0 space-y-5">
-            <div className="space-y-4">
+          <div className="min-w-0 space-y-6">
+            <div className="space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <ToggleGroup
                   variant="segmented"
@@ -1062,19 +1035,17 @@ export function OpeningPlateDashboard({
               <OpeningPlatePreviewStage
                 activeSlotIndex={activePreviewIndex}
                 commission={activePreviewCommission}
-                effectiveCommissions={effectiveCommissions}
                 isLoading={isLoading}
                 isReady={isReady}
-                onSelectSlot={setPreviewCommissionId}
                 viewport={previewViewport}
                 visibility={previewVisibility}
               />
             </div>
 
-            <div data-opening-plate-pool-queue="true" className="min-w-0 space-y-2.5">
+            <div data-opening-plate-pool-queue="true" className="flex min-w-0 flex-col gap-2.5" {...poolDragContainerProps}>
               <div className="flex flex-wrap items-baseline justify-between gap-2">
                 <h3 id="opening-plate-pool-title" className="text-sm font-semibold text-gray-900 dark:text-gray-100">
-                  Opening plate pool
+                  Pool
                 </h3>
                 <span
                   data-opening-plate-pool-count="true"
@@ -1085,15 +1056,6 @@ export function OpeningPlateDashboard({
                     : `— / ${MAX_OPENING_PLATE_POOL_SIZE}`}
                 </span>
               </div>
-
-              {isReady && (
-                <p
-                  data-opening-plate-mode-summary="true"
-                  className="text-caption tabular-nums text-gray-500 dark:text-gray-400"
-                >
-                  {draftModeSummary}
-                </p>
-              )}
 
               <div
                 ref={poolListRef}
@@ -1106,7 +1068,7 @@ export function OpeningPlateDashboard({
                           <span className="sr-only">Loading opening plate pool…</span>
                           {[0, 1].map(index => (
                             <div key={index} aria-hidden="true" className="flex items-center gap-2.5 py-2.5">
-                              <Skeleton animated className="size-5 shrink-0 rounded-full" />
+                              <Skeleton animated className="aspect-1280/525 w-14 shrink-0 rounded" />
                               <Skeleton animated className="h-4 flex-1 rounded" />
                               <Skeleton animated className="size-8 rounded-md" />
                             </div>
@@ -1121,7 +1083,9 @@ export function OpeningPlateDashboard({
                   : draftCommissionIds.length === 0
                     ? (
                         <p className="py-3 text-caption text-gray-500 dark:text-gray-400">
-                          No curated works selected. Pick 1 work for a fixed plate, or 2–5 works for a random rotation pool.
+                          {savedPlateState.autoCommission
+                            ? 'Automatic (newest eligible work).'
+                            : 'No eligible works yet.'}
                         </p>
                       )
                     : (
@@ -1134,6 +1098,7 @@ export function OpeningPlateDashboard({
                             const row = rowById.get(commissionId)
                             const isEligible = Boolean(row && isEligibleOpeningPlate(row))
                             const isPreviewing = activePreviewCommission?.id === commissionId
+                            const isDragging = poolDraggingIndex === index
                             const itemLabel = row
                               ? getCommissionTitle(row)
                               : `Artwork #${commissionId}`
@@ -1144,26 +1109,39 @@ export function OpeningPlateDashboard({
                                 role="listitem"
                                 data-opening-plate-pool-item={commissionId}
                                 data-pool-slot={index + 1}
+                                {...poolDragItemAttr(index)}
                                 className={cn(
-                                  'flex min-w-0 items-center gap-2 py-2',
-                                  isPreviewing && 'bg-gray-900/4 dark:bg-white/6',
+                                  'relative flex min-w-0 items-center gap-1.5 py-1.5 pr-1 pl-1.5 transition-colors',
+                                  isDragging && 'opacity-55',
+                                  isPreviewing
+                                    ? 'bg-gray-900/5 before:pointer-events-none before:absolute before:inset-y-1.5 before:left-0 before:w-0.5 before:rounded-full before:bg-gray-900 dark:bg-white/7 dark:before:bg-gray-100'
+                                    : 'hover:bg-gray-900/3 dark:hover:bg-white/4',
                                 )}
                               >
-                                <span
-                                  aria-hidden="true"
-                                  className={cn(
-                                    'inline-flex size-5 shrink-0 items-center justify-center rounded-full text-2xs font-medium tabular-nums',
-                                    isEligible
-                                      ? 'bg-gray-900 text-white dark:bg-gray-100 dark:text-gray-950'
-                                      : 'bg-amber-600 text-white dark:bg-amber-400 dark:text-gray-950',
-                                  )}
+                                {poolDropIndicatorIndex === index && (
+                                  <DropIndicator offsetClass={index === 0
+                                    ? 'top-0.5'
+                                    : '-top-px'}
+                                  />
+                                )}
+
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="icon-sm"
+                                  tabIndex={-1}
+                                  disabled={disabled || draftCommissionIds.length < 2}
+                                  aria-label={`Drag ${itemLabel}`}
+                                  className="shrink-0 touch-none select-none text-gray-500 enabled:cursor-grab enabled:hover:text-gray-900 enabled:active:cursor-grabbing max-sm:hidden pointer-coarse:hidden dark:text-gray-400 dark:enabled:hover:text-gray-100"
+                                  {...poolDragHandleProps(index)}
                                 >
-                                  {index + 1}
-                                </span>
+                                  <IconGripHorizontal className="size-4" stroke={1.8} aria-hidden="true" />
+                                </Button>
 
                                 <button
                                   type="button"
                                   disabled={!isEligible}
+                                  data-pool-preview-id={commissionId}
                                   aria-current={isPreviewing ? 'true' : undefined}
                                   onClick={() => {
                                     if (isEligible) {
@@ -1171,24 +1149,33 @@ export function OpeningPlateDashboard({
                                     }
                                   }}
                                   className={cn(
-                                    'flex min-w-0 flex-1 items-center gap-2.5 overflow-hidden rounded-md px-1.5 py-1 text-left transition-colors pointer-coarse:min-h-11',
+                                    'flex min-w-0 flex-1 items-center gap-2.5 overflow-hidden rounded-md px-1 py-1 text-left pointer-coarse:min-h-11',
                                     focusOutlineClass,
-                                    isEligible
-                                      ? 'hover:bg-gray-900/4 dark:hover:bg-white/6'
-                                      : 'cursor-not-allowed opacity-75',
+                                    !isEligible && 'cursor-not-allowed opacity-75',
                                   )}
                                 >
-                                  {row && isEligible && (
-                                    <CandidateRowThumbnail commission={row} compact />
-                                  )}
+                                  {row && isEligible
+                                    ? <CandidateRowThumbnail commission={row} compact />
+                                    : (
+                                        <IconAlertTriangle
+                                          className="size-4 shrink-0 text-amber-600 dark:text-amber-400"
+                                          stroke={1.8}
+                                          aria-hidden="true"
+                                        />
+                                      )}
                                   <span className="min-w-0 flex-1 space-y-0.5">
                                     <span className="block truncate text-sm font-medium tabular-nums text-gray-900 dark:text-gray-100">
                                       {itemLabel}
                                     </span>
                                     <span className="block truncate text-caption text-gray-500 dark:text-gray-400">
                                       {row && isEligible
-                                        ? row.characterName
-                                        : 'Unavailable (hidden, deleted, or missing image)'}
+                                        ? (
+                                            <>
+                                              {row.characterName}
+                                              {draftCommissionIds.length >= 2 && index === 0 && ' · Default'}
+                                            </>
+                                          )
+                                        : 'Unavailable'}
                                     </span>
                                   </span>
                                 </button>
@@ -1202,7 +1189,7 @@ export function OpeningPlateDashboard({
                                     aria-label={`Move ${itemLabel} up`}
                                     data-pool-move-id={commissionId}
                                     data-pool-move-direction="up"
-                                    className="text-gray-500 dark:text-gray-400"
+                                    className="text-gray-500 enabled:hover:text-gray-900 dark:text-gray-400 dark:enabled:hover:text-gray-100"
                                     onClick={event => handleMovePoolItem(commissionId, index, 'up', event.currentTarget)}
                                   >
                                     <IconArrowUp className="size-4" stroke={1.8} aria-hidden="true" />
@@ -1215,7 +1202,7 @@ export function OpeningPlateDashboard({
                                     aria-label={`Move ${itemLabel} down`}
                                     data-pool-move-id={commissionId}
                                     data-pool-move-direction="down"
-                                    className="text-gray-500 dark:text-gray-400"
+                                    className="text-gray-500 enabled:hover:text-gray-900 dark:text-gray-400 dark:enabled:hover:text-gray-100"
                                     onClick={event => handleMovePoolItem(commissionId, index, 'down', event.currentTarget)}
                                   >
                                     <IconArrowDown className="size-4" stroke={1.8} aria-hidden="true" />
@@ -1227,12 +1214,16 @@ export function OpeningPlateDashboard({
                                     disabled={disabled}
                                     aria-label={`Remove ${itemLabel} from pool`}
                                     data-pool-remove-id={commissionId}
-                                    className="text-gray-500 dark:text-gray-400"
+                                    className="text-gray-500 enabled:hover:text-gray-900 dark:text-gray-400 dark:enabled:hover:text-gray-100"
                                     onClick={() => handleRemovePoolItem(commissionId)}
                                   >
                                     <IconX className="size-4" stroke={1.8} aria-hidden="true" />
                                   </Button>
                                 </div>
+
+                                {index === draftCommissionIds.length - 1 && poolDropIndicatorIndex === draftCommissionIds.length && (
+                                  <DropIndicator offsetClass="bottom-0.5" />
+                                )}
                               </div>
                             )
                           })}
@@ -1246,23 +1237,21 @@ export function OpeningPlateDashboard({
             </div>
           </div>
 
-          <div className="min-w-0 space-y-3 @min-[54rem]/workspace:border-l @min-[54rem]/workspace:border-gray-200 @min-[54rem]/workspace:pl-8 @min-[54rem]/workspace:dark:border-gray-800">
-            <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <div className="flex min-w-0 flex-col gap-3 @min-[54rem]/workspace:border-l @min-[54rem]/workspace:border-gray-200 @min-[54rem]/workspace:pl-8 @min-[54rem]/workspace:dark:border-gray-800">
+            <div className="flex shrink-0 flex-wrap items-baseline justify-between gap-2">
               <h3 id="opening-plate-picker-title" className="text-sm font-semibold text-gray-900 dark:text-gray-100">
-                Select artwork
+                Library
               </h3>
               {isReady && (
                 <span className="text-caption tabular-nums text-gray-500 dark:text-gray-400">
-                  {eligibleRows.length}
-                  {' '}
-                  {eligibleRows.length === 1
-                    ? 'eligible work'
-                    : 'eligible works'}
+                  {excludedCount > 0
+                    ? `${eligibleRows.length} · ${excludedCount} excluded`
+                    : `${eligibleRows.length}`}
                 </span>
               )}
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex shrink-0 flex-wrap items-center gap-2">
               <SearchInput
                 value={searchQuery}
                 onFocus={() => setIsSearchActive(true)}
@@ -1340,69 +1329,58 @@ export function OpeningPlateDashboard({
               </Select>
             </div>
 
-            <div
-              role="list"
-              aria-labelledby="opening-plate-picker-title"
-              className="h-72 overflow-y-auto rounded-lg border border-gray-200 divide-y divide-gray-200 @min-[54rem]/workspace:h-120 dark:border-gray-800 dark:divide-gray-800"
-            >
-              {!isReady
-                ? isLoading
-                  ? (
-                      <div className="divide-y divide-gray-200 dark:divide-gray-800">
-                        <span className="sr-only">Loading eligible commissions…</span>
-                        {[0, 1, 2, 3].map(index => (
-                          <div key={index} aria-hidden="true" className="flex items-center gap-3 p-2.5">
-                            <Skeleton animated className="aspect-1280/525 w-20 shrink-0 rounded" />
-                            <div className="min-w-0 flex-1 space-y-1.5">
-                              <Skeleton animated className="h-4 w-3/4 rounded" />
-                              <Skeleton animated className="h-3.5 w-1/2 rounded" />
+            <div className="relative h-72 min-w-0 @min-[54rem]/workspace:h-auto @min-[54rem]/workspace:min-h-96 @min-[54rem]/workspace:flex-1">
+              <div
+                role="list"
+                aria-labelledby="opening-plate-picker-title"
+                className="h-full overflow-y-auto border-y border-gray-200 divide-y divide-gray-200 @min-[54rem]/workspace:absolute @min-[54rem]/workspace:inset-0 dark:border-gray-800 dark:divide-gray-800"
+              >
+                {!isReady
+                  ? isLoading
+                    ? (
+                        <div className="divide-y divide-gray-200 dark:divide-gray-800">
+                          <span className="sr-only">Loading eligible commissions…</span>
+                          {[0, 1, 2, 3].map(index => (
+                            <div key={index} aria-hidden="true" className="flex items-center gap-3 p-2">
+                              <Skeleton animated className="aspect-1280/525 w-20 shrink-0 rounded" />
+                              <div className="min-w-0 flex-1 space-y-1.5">
+                                <Skeleton animated className="h-4 w-3/4 rounded" />
+                                <Skeleton animated className="h-3.5 w-1/2 rounded" />
+                              </div>
                             </div>
-                          </div>
-                        ))}
-                      </div>
-                    )
-                  : (
-                      <p className="p-3 text-sm text-gray-500 dark:text-gray-400">
-                        Commissions are unavailable.
-                      </p>
-                    )
-                : filteredCandidates.length === 0
-                  ? (
-                      <p className="p-3 text-sm text-gray-500 dark:text-gray-400">
-                        {searchQuery || effectiveCharacterFilter !== 'all'
-                          ? 'No eligible works match this filter.'
-                          : 'No visible works with a source image yet.'}
-                      </p>
-                    )
-                  : filteredCandidates.map((row) => {
-                      const poolSlotIndex = draftSlotById.get(row.id)
-                      const isSelected = poolSlotIndex !== undefined
-                      return (
-                        <OpeningPlateCandidateItem
-                          key={row.id}
-                          row={row}
-                          poolSlotIndex={poolSlotIndex}
-                          isAddDisabled={!isSelected && isPoolFull}
-                          isAutoFallback={savedPlateState.autoCommission?.id === row.id}
-                          isArchived={characterStatusById.get(row.characterId) === 'archived'}
-                          disabled={disabled}
-                          onToggle={handleToggleCandidate}
-                        />
+                          ))}
+                        </div>
                       )
-                    })}
-            </div>
-
-            <div className="space-y-1 text-caption text-gray-500 dark:text-gray-400">
-              <p>
-                {isPoolFull
-                  ? `Pool limit reached (${MAX_OPENING_PLATE_POOL_SIZE} / ${MAX_OPENING_PLATE_POOL_SIZE}). Remove a work from the pool to add another.`
-                  : 'Click a work to add it to the pool; click again to remove.'}
-              </p>
-              <p>
-                {excludedCount > 0
-                  ? `Hidden works and works without a source image are excluded (${excludedCount} excluded).`
-                  : 'Only visible works with a source image can be selected.'}
-              </p>
+                    : (
+                        <p className="py-3 text-sm text-gray-500 dark:text-gray-400">
+                          Commissions are unavailable.
+                        </p>
+                      )
+                  : filteredCandidates.length === 0
+                    ? (
+                        <p className="py-3 text-sm text-gray-500 dark:text-gray-400">
+                          {searchQuery || effectiveCharacterFilter !== 'all'
+                            ? 'No matching works.'
+                            : 'No eligible works yet.'}
+                        </p>
+                      )
+                    : filteredCandidates.map((row) => {
+                        const poolSlotIndex = draftSlotById.get(row.id)
+                        const isSelected = poolSlotIndex !== undefined
+                        return (
+                          <OpeningPlateCandidateItem
+                            key={row.id}
+                            row={row}
+                            poolSlotIndex={poolSlotIndex}
+                            isAddDisabled={!isSelected && isPoolFull}
+                            isAutoFallback={savedPlateState.autoCommission?.id === row.id}
+                            isArchived={characterStatusById.get(row.characterId) === 'archived'}
+                            disabled={disabled}
+                            onToggle={handleToggleCandidate}
+                          />
+                        )
+                      })}
+              </div>
             </div>
           </div>
         </div>
@@ -1414,11 +1392,11 @@ export function OpeningPlateDashboard({
           <div className="min-w-0 space-y-0.5">
             <AlertTitle>
               {draftPlateState.ineligibleIds.length === 1
-                ? 'Selected artwork is no longer eligible'
-                : 'Some selected artworks are no longer eligible'}
+                ? 'Selected artwork is unavailable'
+                : 'Some selected artworks are unavailable'}
             </AlertTitle>
             <AlertDescription>
-              One or more works in the drafted pool were hidden, deleted, or lost their source image. Remove unavailable entries or reset to auto.
+              Remove unavailable entries or reset to auto before saving.
             </AlertDescription>
           </div>
         </Alert>
@@ -1431,20 +1409,21 @@ export function OpeningPlateDashboard({
       )}
 
       <footer className="flex flex-wrap items-center justify-between gap-4 border-t border-gray-200 pt-5 dark:border-gray-800">
-        <div className="space-y-1">
-          <p className="text-sm font-medium tabular-nums text-gray-700 dark:text-gray-200" aria-live="polite">
-            {isDirty
-              ? 'Unsaved changes'
-              : savedPlateState.mode === 'pool'
-                ? `Saved rotation pool (${savedPlateState.curatedCommissions.length} works)`
-                : savedPlateState.mode === 'single'
-                  ? 'Saved fixed plate'
-                  : 'Automatic selection active'}
-          </p>
-          <p className="text-caption text-gray-500 dark:text-gray-400">
-            Save, then publish to update the home page.
-          </p>
-        </div>
+        <p
+          className={cn(
+            'text-caption font-medium tabular-nums',
+            isDirty
+              ? 'text-gray-800 dark:text-gray-200'
+              : 'text-gray-500 dark:text-gray-400',
+          )}
+          aria-live="polite"
+        >
+          {isDirty
+            ? 'Unsaved changes'
+            : savedPlateState.mode === 'auto'
+              ? 'Automatic'
+              : 'Saved'}
+        </p>
 
         <div className="flex flex-wrap items-center gap-2">
           <Button
