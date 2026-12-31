@@ -92,6 +92,9 @@ function CommissionSectionBase({
   const showCharacterLink = section.kind === 'timeline'
   const isCharacterSection = section.kind === 'character'
   const isTimelineSection = section.kind === 'timeline'
+  const cardDateMode = hasActiveSearch
+    ? 'full'
+    : (isTimelineSection ? 'month-day' : 'year')
 
   let visiblePlateIndex = 0
   const cards = section.commissionPublicIds.map((publicId) => {
@@ -115,6 +118,7 @@ function CommissionSectionBase({
         sectionId={section.sectionId}
         locale={locale}
         viewMode={section.kind}
+        dateMode={cardDateMode}
         listingMessages={listingMessages}
         lockedPreviewAlt={lockedPreviewAlt}
         ageConfirmed={ageConfirmed}

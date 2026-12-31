@@ -271,6 +271,7 @@ export function OpeningLeadPlate({
           sectionId={leadEntry.characterSectionId}
           locale={effectiveLocale}
           viewMode={effectiveViewMode}
+          dateMode="year"
           listingMessages={localeMessages.listing}
           lockedPreviewAlt={localeMessages.warning.lockedPreviewAlt}
           ageConfirmed={effectiveAgeConfirmed}
@@ -301,6 +302,7 @@ export function OpeningLeadPlate({
               sectionId={entry.characterSectionId}
               locale={effectiveLocale}
               viewMode={effectiveViewMode}
+              dateMode="year"
               listingMessages={localeMessages.listing}
               lockedPreviewAlt={localeMessages.warning.lockedPreviewAlt}
               ageConfirmed={effectiveAgeConfirmed && isActiveSlot}

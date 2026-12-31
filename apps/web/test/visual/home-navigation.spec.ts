@@ -531,7 +531,8 @@ test.describe('mobile bare corners, narrow-viewport layout guards, scroll restor
           indexBtn: measure('#open-index-btn'),
           findBtn: measure('#corner-find'),
           themeBtn: measure('#theme-corner-btn'),
-          dateLink: measure('.label-date'),
+          galleryDateLink: measure('[data-commission-entry="true"] .label-date'),
+          galleryActionControl: measure('[data-commission-entry="true"] .label-links > *'),
         }
       })
       for (const [name, box] of Object.entries(boxes)) {
@@ -539,6 +540,116 @@ test.describe('mobile bare corners, narrow-viewport layout guards, scroll restor
         expect(box!.width, `${name} width`).toBeGreaterThanOrEqual(44)
         expect(box!.height, `${name} height`).toBeGreaterThanOrEqual(44)
       }
+
+      // Character view renders 4-digit YYYY with full-date title/aria-label; Timeline renders MM/dd; Search restores YYYY/MM/DD.
+      const charDate = await page.evaluate(() => {
+        const el = document.querySelector<HTMLAnchorElement>('[data-commission-entry="true"] .label-date')
+        return {
+          text: el?.textContent?.trim() ?? '',
+          title: el?.getAttribute('title'),
+          ariaLabel: el?.getAttribute('aria-label'),
+          datetime: el?.querySelector('time')?.getAttribute('datetime'),
+        }
+      })
+      expect(charDate.text).toMatch(/^\d{4}$/)
+      expect(charDate.title).toMatch(/^\d{4}\/\d{2}\/\d{2}$/)
+      expect(charDate.ariaLabel).toBe(charDate.title)
+      expect(charDate.datetime).toMatch(/^\d{4}-\d{2}-\d{2}$/)
+
+      // Verify wrapped 3-part wall-label geometry on 390px mobile in Character view:
+      // when title + multiple links overflow 1 row, date stays flush-right on row 1,
+      // .label-links wraps left-aligned to row 2 beneath .label-left, and touch boxes do not overlap.
+      const charWrappedGeometry = await page.evaluate(() => {
+        const card = document.querySelector<HTMLElement>('[data-commission-entry="true"]')
+        if (!card)
+          return null
+        const label = card.querySelector<HTMLElement>('.wall-label')
+        const left = card.querySelector<HTMLElement>('.label-left')
+        const date = card.querySelector<HTMLElement>('.label-date')
+        const links = card.querySelector<HTMLElement>('.label-links')
+        if (!label || !left || !date || !links)
+          return null
+        const work = document.createElement('span')
+        work.className = 'label-work'
+        work.textContent = 'Summer Vacation'
+        left.appendChild(work)
+        const extraLink = document.createElement('a')
+        extraLink.className = 'label-link'
+        extraLink.textContent = 'Design'
+        links.prepend(extraLink)
+        const labelRect = label.getBoundingClientRect()
+        const paddingRight = Number.parseFloat(getComputedStyle(label).paddingRight) || 0
+        const contentRight = labelRect.right - paddingRight
+        const leftRect = left.getBoundingClientRect()
+        const dateRect = date.getBoundingClientRect()
+        const linksRect = links.getBoundingClientRect()
+        const firstLinkRect = extraLink.getBoundingClientRect()
+        work.remove()
+        extraLink.remove()
+        return {
+          sameFirstRow: Math.abs(leftRect.top - dateRect.top) < 16,
+          dateFlushRight: Math.abs(dateRect.right - contentRight) <= 2,
+          linksWrappedBelow: linksRect.top > dateRect.top + 16,
+          linksLeftAligned: Math.abs(linksRect.left - leftRect.left) <= 2,
+          noVerticalTapOverlap: firstLinkRect.top >= dateRect.bottom - 1,
+        }
+      })
+      expect(charWrappedGeometry).not.toBeNull()
+      expect(charWrappedGeometry!.sameFirstRow).toBe(true)
+      expect(charWrappedGeometry!.dateFlushRight).toBe(true)
+      expect(charWrappedGeometry!.linksWrappedBelow).toBe(true)
+      expect(charWrappedGeometry!.linksLeftAligned).toBe(true)
+      expect(charWrappedGeometry!.noVerticalTapOverlap).toBe(true)
+
+      await page.locator('#directory .dir-modes a[href*="/timeline"]').click()
+      await expect(page.locator('[data-commission-view-panel="timeline"]')).toBeVisible()
+      const timelineDate = await page.evaluate(() => {
+        const el = document.querySelector<HTMLAnchorElement>('[data-commission-entry="true"] .label-date')
+        return {
+          text: el?.textContent?.trim() ?? '',
+          title: el?.getAttribute('title'),
+          ariaLabel: el?.getAttribute('aria-label'),
+          datetime: el?.querySelector('time')?.getAttribute('datetime'),
+        }
+      })
+      expect(timelineDate.text).toMatch(/^\d{2}\/\d{2}$/)
+      expect(timelineDate.title).toMatch(/^\d{4}\/\d{2}\/\d{2}$/)
+      expect(timelineDate.ariaLabel).toBe(timelineDate.title)
+      expect(timelineDate.datetime).toMatch(/^\d{4}-\d{2}-\d{2}$/)
+
+      // Extreme-overflow guard in Timeline view: when character + artist + title already fill row 1,
+      // date + links wrap together left-aligned onto row 2 without overlapping row 1's character touch target.
+      const extremeWrapGeometry = await page.evaluate(() => {
+        const card = document.querySelector<HTMLElement>('[data-commission-entry="true"]')
+        if (!card)
+          return null
+        const left = card.querySelector<HTMLElement>('.label-left')
+        const charLink = card.querySelector<HTMLElement>('.label-char')
+        const date = card.querySelector<HTMLElement>('.label-date')
+        const links = card.querySelector<HTMLElement>('.label-links')
+        if (!left || !charLink || !date || !links)
+          return null
+        const work = document.createElement('span')
+        work.className = 'label-work'
+        work.textContent = 'Summer Vacation'
+        left.appendChild(work)
+        const leftRect = left.getBoundingClientRect()
+        const charRect = charLink.getBoundingClientRect()
+        const dateRect = date.getBoundingClientRect()
+        const linksRect = links.getBoundingClientRect()
+        work.remove()
+        return {
+          dateWrappedBelow: dateRect.top > leftRect.top + 16,
+          dateLeftAligned: Math.abs(dateRect.left - leftRect.left) <= 2,
+          linksSameSecondRow: Math.abs(linksRect.top - dateRect.top) < 16,
+          noVerticalTapOverlap: dateRect.top >= charRect.bottom - 1,
+        }
+      })
+      expect(extremeWrapGeometry).not.toBeNull()
+      expect(extremeWrapGeometry!.dateWrappedBelow).toBe(true)
+      expect(extremeWrapGeometry!.dateLeftAligned).toBe(true)
+      expect(extremeWrapGeometry!.linksSameSecondRow).toBe(true)
+      expect(extremeWrapGeometry!.noVerticalTapOverlap).toBe(true)
     }
     finally {
       await context.close()
