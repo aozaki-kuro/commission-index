@@ -1,6 +1,7 @@
 import type { WebLocale } from '@config/locales'
 import type { HomeLocaleMessages } from '@features/home/i18n/homeLocale'
 import type { CommissionDisplayModel, ListingSectionProjection } from './listingContracts'
+import { resolveCharacterDisplayName } from '@commission-index/domain'
 import { memo, useMemo } from 'react'
 import { CommissionCard } from './CommissionCard'
 
@@ -92,6 +93,12 @@ function CommissionSectionBase({
   const showCharacterLink = section.kind === 'timeline'
   const isCharacterSection = section.kind === 'character'
   const isTimelineSection = section.kind === 'timeline'
+  const resolvedSectionName = isCharacterSection
+    ? resolveCharacterDisplayName(
+        section.characterNames ?? { name: section.displayName },
+        locale,
+      )
+    : null
   const cardDateMode = hasActiveSearch
     ? 'full'
     : (isTimelineSection ? 'month-day' : 'year')
@@ -147,8 +154,13 @@ function CommissionSectionBase({
         <h2
           id={section.titleId}
           className={isTimelineSection ? 'room-title num' : 'room-title'}
+          lang={resolvedSectionName && locale !== 'en' && resolvedSectionName.lang === 'en'
+            ? 'en'
+            : undefined}
         >
-          {section.displayName}
+          {resolvedSectionName
+            ? resolvedSectionName.text
+            : section.displayName}
         </h2>
         <div className="room-meta">
           <span>{displayCount}</span>

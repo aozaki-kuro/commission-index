@@ -3,11 +3,13 @@ import { createDeferred } from '@features/home/testUtils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   ensureHomeSearchEntriesPromise,
+  getCachedHomeSearchCharacters,
   getCachedHomeSearchEntries,
   getHomeSearchIndexError,
   isHomeSearchEntriesUnverifiedFallback,
   loadHomeSearchEntriesSafe,
   parseHomeSearchEntries,
+  parseHomeSearchIndexPayload,
   resetHomeSearchEntriesCache,
   retryHomeSearchEntries,
   revalidateHomeSearchEntries,
@@ -37,11 +39,11 @@ function mountSearchRoot(version = 'v1') {
   document.body.innerHTML = `<div id="--------Commissions--------" data-search-index-version="${version}"></div>`
 }
 
-function stub404FallbackFetch(getEntries: () => unknown[], getVersion = () => 'v2') {
+function stub404FallbackFetch(getEntries: () => unknown, getVersion = () => 'v2') {
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
-    if (url.endsWith('v1.json'))
+    if (url.endsWith('home-search-entries-v2.v1.json'))
       return { ok: false, status: 404 }
-    if (url.endsWith('/home-search-version.json')) {
+    if (url.endsWith('/home-search-version-v2.json')) {
       return {
         ok: true,
         json: async () => ({
@@ -63,11 +65,46 @@ describe('commissionSearchDeferred', () => {
     vi.unstubAllGlobals()
   })
 
-  it('parses valid public search entries without domKey', () => {
+  it('parses valid public search entries without domKey and parses v2 { entries, characters } payload', () => {
     expect(parseHomeSearchEntries([entry1, entry2])).toEqual([
       { id: 0, ...entry1 },
       { id: 1, ...entry2, searchSuggest: undefined },
     ])
+
+    const v2Payload = {
+      entries: [
+        { ...entry1, characterId: 1 },
+      ],
+      characters: [
+        {
+          id: 1,
+          sectionId: 'alpha',
+          name: 'Alpha',
+          nameJa: 'アルファ',
+          nameZhTw: null,
+          searchAliases: ['アル'],
+        },
+      ],
+    }
+    expect(parseHomeSearchIndexPayload(v2Payload)).toEqual({
+      entries: [
+        { id: 0, ...entry1, characterId: 1 },
+      ],
+      characters: v2Payload.characters,
+    })
+    expect(() => parseHomeSearchIndexPayload({
+      entries: [entry1],
+      characters: [
+        {
+          id: 0,
+          sectionId: 'alpha',
+          name: 'Alpha',
+          nameJa: null,
+          nameZhTw: null,
+          searchAliases: [],
+        },
+      ],
+    })).toThrow(TypeError)
   })
 
   it.each([
@@ -102,13 +139,13 @@ describe('commissionSearchDeferred', () => {
       attempt += 1
       if (attempt === 1)
         throw new TypeError('Failed to fetch')
-      if (attempt === 2 && url.endsWith('v1.json'))
+      if (attempt === 2 && url.endsWith('home-search-entries-v2.v1.json'))
         return { ok: false, status: 404 }
-      if (attempt === 3 && url.endsWith('/home-search-version.json'))
+      if (attempt === 3 && url.endsWith('/home-search-version-v2.json'))
         return { ok: false, status: 503 }
-      if (url.endsWith('v1.json'))
+      if (url.endsWith('home-search-entries-v2.v1.json'))
         return { ok: false, status: 404 }
-      if (url.endsWith('/home-search-version.json')) {
+      if (url.endsWith('/home-search-version-v2.json')) {
         return {
           ok: true,
           json: async () => ({ v: 'v2' }),
@@ -135,8 +172,14 @@ describe('commissionSearchDeferred', () => {
     expect(a).toHaveLength(1)
     expect(b).toBe(a)
     expect(getCachedHomeSearchEntries()).toBe(a)
+    expect(getCachedHomeSearchCharacters()).toEqual([])
     expect(getHomeSearchIndexError()).toBeNull()
-    expect(await loadHomeSearchEntriesSafe()).toEqual({ status: 'ready', entries: a, isUnverifiedFallback: true })
+    expect(await loadHomeSearchEntriesSafe()).toEqual({
+      status: 'ready',
+      entries: a,
+      characters: [],
+      isUnverifiedFallback: true,
+    })
   })
 
   it('rejects mismatched 404 fallbacks, revalidates unverified caches, and clears non-empty cache on retry', async () => {

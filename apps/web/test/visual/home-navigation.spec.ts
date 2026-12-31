@@ -1246,4 +1246,74 @@ test.describe('multi-slot opening plate rotation & streaming boot invariants', (
       await slowProxy.close()
     }
   })
+
+  test('renders strictly monolingual character names across /, /ja/, /zh-tw/ with stable #slugs and in-place SSR locale switching', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+
+    // 1. Default English (/): English names only, zero Japanese/Traditional Chinese leaks.
+    await page.goto('/')
+    await expectFixtureData(page)
+    await expect(page.locator('#dir-names-character a[data-dir-section-id="lumi-verde"] > span').first()).toHaveText('Lumi Verde')
+    await expect(page.locator('#title-lumi-verde')).toHaveText('Lumi Verde')
+    await expect(page.locator('#title-kaede')).toHaveText('枫霜 Kaede')
+    await expect(page.locator('#dir-archived-list a[data-section-id="orion-vale"] > span').first()).not.toHaveAttribute('data-char-name-en', /.+/)
+    expect(await page.locator('#title-lumi-verde').textContent()).not.toContain('ルミ')
+
+    // 2. Japanese (/ja/): localized JA names on translated chars, English fallback with lang="en" on Orion Vale, stable #slugs.
+    await page.goto('/ja/')
+    await expectFixtureData(page)
+    await expect(page.locator('#dir-names-character a[data-dir-section-id="lumi-verde"] > span').first()).toHaveText('ルミ・ヴェルデ')
+    await expect(page.locator('#dir-names-character a[data-dir-section-id="kaede"] > span').first()).toHaveText('楓霜カエデ')
+    await expect(page.locator('#title-lumi-verde')).toHaveText('ルミ・ヴェルデ')
+    await expect(page.locator('#title-kaede')).toHaveText('楓霜カエデ')
+    await expect(page.locator('#dir-archived-list a[data-section-id="orion-vale"] > span').first()).toHaveText('Orion Vale')
+    await expect(page.locator('#dir-archived-list a[data-section-id="orion-vale"] > span').first()).toHaveAttribute('lang', 'en')
+    await expect(page.locator('#dir-archived-list a[data-section-id="orion-vale"] > span').first()).not.toHaveAttribute('data-char-name-en', /.+/)
+    await expect(page.locator('#updates-list a').first()).toHaveText(/ルミ・ヴェルデ|楓霜カエデ/)
+    expect(await page.locator('#title-lumi-verde').textContent()).not.toContain('Lumi')
+
+    // 3. Traditional Chinese (/zh-tw/): Lumi Verde -> 露米・維爾德; Kaede (nameZhTw: null) -> English fallback with lang="en" (NEVER JA).
+    await page.goto('/zh-tw/')
+    await expectFixtureData(page)
+    await expect(page.locator('#dir-names-character a[data-dir-section-id="lumi-verde"] > span').first()).toHaveText('露米・維爾德')
+    const zhKaedeDirSpan = page.locator('#dir-names-character a[data-dir-section-id="kaede"] > span').first()
+    await expect(zhKaedeDirSpan).toHaveText('枫霜 Kaede')
+    await expect(zhKaedeDirSpan).toHaveAttribute('lang', 'en')
+    await expect(page.locator('#title-lumi-verde')).toHaveText('露米・維爾德')
+    await expect(page.locator('#title-kaede')).toHaveText('枫霜 Kaede')
+    await expect(page.locator('#title-kaede')).toHaveAttribute('lang', 'en')
+
+    // 4. In-place locale switch (en -> ja -> zh-tw -> en) updates #directory, #index-dialog, #updates-pop, and chapter <h2> without full reload.
+    await page.goto('/')
+    await expectFixtureData(page)
+    // Warm list hydration before clicking locale switch so in-place switching activates.
+    await page.locator('#spine-date').hover()
+    await expect(page.locator('#--------Commissions--------')).toHaveAttribute('data-commission-list-hydrated', 'true')
+    await page.evaluate(() => {
+      ;(window as unknown as { __stayInPlaceMarker?: boolean }).__stayInPlaceMarker = true
+    })
+
+    await page.locator('.desktop-corner-lang a[data-locale="ja"]').click()
+    await expect(page).toHaveURL(/\/ja\/$/)
+    expect(await page.evaluate(() => (window as unknown as { __stayInPlaceMarker?: boolean }).__stayInPlaceMarker)).toBe(true)
+    await expect(page.locator('#dir-names-character a[data-dir-section-id="lumi-verde"] > span').first()).toHaveText('ルミ・ヴェルデ')
+    await expect(page.locator('#dir-archived-list a[data-section-id="orion-vale"] > span').first()).toHaveAttribute('lang', 'en')
+    await expect(page.locator('#index-names-character a[data-index-section-id="lumi-verde"] > span').first()).toHaveText('ルミ・ヴェルデ')
+    await expect(page.locator('#updates-list a').first()).toContainText('ルミ・ヴェルデ')
+    await expect(page.locator('#title-lumi-verde')).toHaveText('ルミ・ヴェルデ')
+
+    await page.locator('.desktop-corner-lang a[data-locale="zh-tw"]').click()
+    await expect(page).toHaveURL(/\/zh-tw\/$/)
+    await expect(page.locator('#dir-names-character a[data-dir-section-id="lumi-verde"] > span').first()).toHaveText('露米・維爾德')
+    await expect(page.locator('#dir-names-character a[data-dir-section-id="kaede"] > span').first()).toHaveText('枫霜 Kaede')
+    await expect(page.locator('#dir-names-character a[data-dir-section-id="kaede"] > span').first()).toHaveAttribute('lang', 'en')
+    await expect(page.locator('#dir-archived-list a[data-section-id="orion-vale"] > span').first()).toHaveAttribute('lang', 'en')
+    await expect(page.locator('#index-names-character a[data-index-section-id="lumi-verde"] > span').first()).toHaveText('露米・維爾德')
+    await expect(page.locator('#title-kaede')).toHaveText('枫霜 Kaede')
+    await expect(page.locator('#title-kaede')).toHaveAttribute('lang', 'en')
+
+    await page.locator('.desktop-corner-lang a[data-locale="en"]').click()
+    await expect(page).toHaveURL(/\/$/)
+    await expect(page.locator('#dir-archived-list a[data-section-id="orion-vale"] > span').first()).not.toHaveAttribute('lang', /.+/)
+  })
 })

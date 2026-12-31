@@ -13,6 +13,7 @@ import {
   createSearchFuse,
   createSearchIndex,
   filterSuggestions,
+  foldJapaneseKana,
   getMatchedEntryIds,
   hydrateSearchIndexFuse,
   isExactSuggestionMatch,
@@ -125,6 +126,66 @@ describe('search strict and fuzzy matching', () => {
     } as unknown as Fuse<Entry>
     expect(sortedIds(getMatchedEntryIds('"kanaut nishe" !七市', buildStrictIndex(cjkEntries, fuse)))).toEqual([2, 3, 4])
     expect(fuse.search).not.toHaveBeenCalled()
+  })
+
+  it('folds katakana to hiragana bidirectionally in search and suggestions while preserving ASCII boundaries', () => {
+    expect(foldJapaneseKana('ァアィイヴヵヶヽヾ')).toBe('ぁあぃいう゛ゕゖゝゞ'.replace('う゛', 'ゔ'))
+    expect(foldJapaneseKana('セイバー・オルタ')).toBe('せいばー・おるた')
+    expect(foldJapaneseKana('ヷヸヹヺ・ー')).toBe('ヷヸヹヺ・ー')
+    const ascii = 'Hoshimachi Suisei 2026'
+    expect(foldJapaneseKana(ascii)).toBe(ascii)
+    const hiraganaAndKanji = '星街すいせい'
+    expect(foldJapaneseKana(hiraganaAndKanji)).toBe(hiraganaAndKanji)
+
+    const kanaEntries: Entry[] = [
+      { id: 1, searchText: 'kanaut nishe カナウト・ニーシェ' },
+      { id: 2, searchText: 'hoshimachi suisei 星街すいせい' },
+      { id: 3, searchText: 'vtuberナナシ' },
+      { id: 4, searchText: 'myvtuberナナシ' },
+      { id: 5, searchText: 'saber セイバー' },
+    ]
+    const kanaIndex = buildStrictIndex(kanaEntries)
+
+    // Bidirectional katakana <-> hiragana matching without Fuse
+    expect(sortedIds(getMatchedEntryIds('かなうと', kanaIndex))).toEqual([1])
+    expect(sortedIds(getMatchedEntryIds('カナウト', kanaIndex))).toEqual([1])
+    expect(sortedIds(getMatchedEntryIds('星街スイセイ', kanaIndex))).toEqual([2])
+    expect(sortedIds(getMatchedEntryIds('スイセイ', kanaIndex))).toEqual([2])
+    expect(sortedIds(getMatchedEntryIds('せいばー', kanaIndex))).toEqual([5])
+    expect(sortedIds(getMatchedEntryIds('セ', kanaIndex))).toEqual([2, 5])
+    expect(sortedIds(getMatchedEntryIds('せ', kanaIndex))).toEqual([2, 5])
+    expect(sortedIds(getMatchedEntryIds('ば', kanaIndex))).toEqual([5])
+    expect(sortedIds(getMatchedEntryIds('!ななし', kanaIndex))).toEqual([1, 2, 5])
+
+    // Mixed ASCII + kana preserves ASCII leading word boundary
+    expect(sortedIds(getMatchedEntryIds('vtuberななし', kanaIndex))).toEqual([3])
+    expect(sortedIds(getMatchedEntryIds('vtuberナナシ', kanaIndex))).toEqual([3])
+    expect(sortedIds(getMatchedEntryIds('tuberななし', kanaIndex))).toEqual([])
+
+    // Suggestion matching folds kana bidirectionally while keeping display spelling intact
+    const suggestionEntries: SuggestionEntryLike[] = [
+      {
+        id: 1,
+        suggestionRows: parseSuggestionRows('Character\tカナウト\nCharacter\t星街すいせい\nCharacter\tセイバー'),
+      },
+    ]
+    const suggestions = collectSuggestions(suggestionEntries)
+    const allIds = new Set([1])
+    const termsFor = (q: string) =>
+      filterSuggestions({
+        entries: suggestionEntries,
+        suggestions,
+        suggestionQuery: q,
+        suggestionContextMatchedIds: allIds,
+      }).map(s => s.term)
+
+    expect(termsFor('かなうと')).toEqual(['カナウト'])
+    expect(termsFor('スイセイ')).toEqual(['星街すいせい'])
+    expect(termsFor('せいばー')).toEqual(['セイバー'])
+    expect(termsFor('星街スセイ')).toEqual(['星街すいせい'])
+    expect(isExactSuggestionMatch('カナウト', 'かなうと')).toBe(true)
+    expect(isExactSuggestionMatch('星街すいせい', '星街スイセイ')).toBe(true)
+    expect(applySuggestionToQuery('かなう', 'カナウト')).toBe('カナウト ')
   })
 
   it('treats ! and | literally inside quotes or trailing tokens and escapes | for Fuse', () => {

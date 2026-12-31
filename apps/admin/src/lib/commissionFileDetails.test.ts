@@ -99,4 +99,71 @@ describe('commissionFileDetails', () => {
       { id: 9, name: 'Project K' },
     ])).toBeNull()
   })
+
+  it('applies Japanese kana folding and strict 3-tier resolution across localized names and searchAliases', () => {
+    const characters = [
+      {
+        id: 1,
+        name: 'Hanabasami Kyo',
+        nameJa: '花鋏キョウ',
+        nameZhTw: '花鋏鏡',
+        searchAliases: ['キョウちゃん', 'Kyo K'],
+      },
+      {
+        id: 2,
+        name: 'Ak*shi Myu',
+        nameJa: '明石 ミュウ',
+        nameZhTw: '明石繆',
+        searchAliases: ['Myuu', 'Kyo'],
+      },
+      {
+        id: 3,
+        name: 'Lucia',
+        nameJa: null,
+        nameZhTw: null,
+        searchAliases: ['Luci'],
+      },
+    ]
+
+    // Tier 1: exact full match against [name, nameJa, nameZhTw] with kana folding.
+    expect(resolveCharacterToken('花鋏キョウ', characters)?.id).toBe(1)
+    expect(resolveCharacterToken('花鋏きょう', characters)?.id).toBe(1)
+    expect(resolveCharacterToken('花鋏鏡', characters)?.id).toBe(1)
+    expect(resolveCharacterToken('明石みゅう', characters)?.id).toBe(2)
+    expect(resolveCharacterToken('明石繆', characters)?.id).toBe(2)
+
+    // Tier 2: exact full match against searchAliases beats Tier 3 whitespace token match.
+    // "Kyo" is a word in Hanabasami Kyo (Tier 3) AND an exact searchAlias of Ak*shi Myu (Tier 2).
+    expect(resolveCharacterToken('Kyo', characters)?.id).toBe(2)
+    expect(resolveCharacterToken('きょうちゃん', characters)?.id).toBe(1)
+    expect(resolveCharacterToken('Luci', characters)?.id).toBe(3)
+
+    // Tier 3: whitespace token match across all names and aliases (including kana folding).
+    expect(resolveCharacterToken('みゅう', characters)?.id).toBe(2)
+    expect(resolveCharacterToken('K', characters)?.id).toBe(1)
+
+    // Ambiguous Tier 1 does not fall through to Tier 2/3.
+    expect(resolveCharacterToken('花鋏キョウ', [
+      ...characters,
+      {
+        id: 9,
+        name: 'Other',
+        nameJa: '花鋏きょう',
+        nameZhTw: null,
+        searchAliases: [],
+      },
+    ])).toBeNull()
+
+    // Ambiguous Tier 2 does not fall through to Tier 3.
+    expect(resolveCharacterToken('Luci', [
+      ...characters,
+      {
+        id: 10,
+        name: 'Another',
+        nameJa: null,
+        nameZhTw: null,
+        searchAliases: ['luci'],
+      },
+    ])).toBeNull()
+  })
 })

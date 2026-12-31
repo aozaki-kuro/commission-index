@@ -225,6 +225,11 @@ function listReducer(state: CharacterListItem[], action: ListAction): CharacterL
   )
 }
 
+export interface CreateCharacterOptions {
+  nameJa?: string
+  nameZhTw?: string
+}
+
 interface UseCharacterManagerParams {
   characters: CharacterRow[]
   isDataStale?: boolean
@@ -354,6 +359,7 @@ export function useCharacterManager({
   const createCharacter = useCallback(async (
     name: string,
     status: CharacterStatus,
+    options?: CreateCharacterOptions,
   ): Promise<boolean> => {
     const trimmed = name.trim()
     if (!trimmed || isDataStale || activeCreateRequestIdRef.current !== null) {
@@ -370,6 +376,14 @@ export function useCharacterManager({
     const formData = new FormData()
     formData.set('name', trimmed)
     formData.set('status', status)
+    const trimmedNameJa = options?.nameJa?.trim()
+    const trimmedNameZhTw = options?.nameZhTw?.trim()
+    if (trimmedNameJa) {
+      formData.set('nameJa', trimmedNameJa)
+    }
+    if (trimmedNameZhTw) {
+      formData.set('nameZhTw', trimmedNameZhTw)
+    }
 
     try {
       const result = await getWriteQueue().enqueueMutation(

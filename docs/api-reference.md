@@ -36,16 +36,16 @@ directly. All JSON responses send `Cache-Control: no-store`, except `200 OK` on
 
 **Status codes.**
 
-| Status | Meaning                                                                                                                                                                                                   |
-| ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `400`  | Validation failure, **and** any failure inside a mutation (including D1 errors and missing rows)                                                                                                          |
-| `403`  | Non-GET request whose `Origin` header is not the worker's own origin (see below)                                                                                                                          |
-| `404`  | Unmatched route; unresolved source image                                                                                                                                                                  |
-| `409`  | Optimistic-concurrency conflict on `PUT /api/admin/home-opening-plate` when `expectedCommissionIds` does not match the current pool                                                                       |
-| `413`  | JSON request body exceeds 1 MiB (`Request JSON body must be 1 MiB or smaller.`)                                                                                                                           |
-| `500`  | Failure while loading a `GET` payload (bootstrap, aliases, suggestion, character commissions, source image); uncaught worker fault                                                                        |
-| `502`  | `POST /rebuild` could not reach or was rejected by GitHub; `GET /interest` / `GET /link-clicks` could not get a valid Rybbit answer; `POST /aliases/suggest` failed reaching or parsing the alias LLM API |
-| `503`  | Missing `DB` / `IMAGES` binding, or missing `GITHUB_DISPATCH_TOKEN` / `RYBBIT_API_KEY`                                                                                                                    |
+| Status | Meaning                                                                                                                                                                                                                  |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `400`  | Validation failure, **and** any failure inside a mutation (including D1 errors and missing rows)                                                                                                                         |
+| `403`  | Non-GET request whose `Origin` header is not the worker's own origin (see below)                                                                                                                                         |
+| `404`  | Unmatched route; unresolved source image; missing/deleted character on `PATCH /api/admin/characters/:id`                                                                                                                 |
+| `409`  | Optimistic-concurrency conflict on `PUT /api/admin/home-opening-plate` (`expectedCommissionIds` mismatch) or concurrent character edit/delete on `PATCH /api/admin/characters/:id` / `PATCH /api/admin/characters/names` |
+| `413`  | JSON request body exceeds 1 MiB (`Request JSON body must be 1 MiB or smaller.`)                                                                                                                                          |
+| `500`  | Failure while loading a `GET` payload (bootstrap, aliases, suggestion, character commissions, source image); uncaught worker fault                                                                                       |
+| `502`  | `POST /rebuild` could not reach or was rejected by GitHub; `GET /interest` / `GET /link-clicks` could not get a valid Rybbit answer; `POST /aliases/suggest` failed reaching or parsing the alias LLM API                |
+| `503`  | Missing `DB` / `IMAGES` binding, or missing `GITHUB_DISPATCH_TOKEN` / `RYBBIT_API_KEY`                                                                                                                                   |
 
 Mutation wrappers convert every thrown error into `400` with the error message (for example a D1
 `UNIQUE` violation or `D1 write operation failed.`). A body that is not valid JSON returns `400`
@@ -147,6 +147,9 @@ All characters, a flat commission row list for admin search, and creator alias d
   characters: Array<{
     id: number
     name: string
+    nameJa: string | null
+    nameZhTw: string | null
+    searchAliases: string[]
     status: 'active' | 'archived'
     sortOrder: number
     commissionCount: number
@@ -183,20 +186,31 @@ curl https://admin.crystallize.cc/api/admin/bootstrap
 
 ### `GET /api/admin/aliases/bootstrap`
 
-Alias data for all three alias types.
+Character localized names/search aliases alongside creator and keyword alias data.
 
 ```typescript
 {
-  characterAliases: Array<{ characterName: string; aliases: string[]; commissionCount: number }>
+  characterAliases: Array<{
+    id: number
+    name: string
+    nameJa: string | null
+    nameZhTw: string | null
+    searchAliases: string[]
+    status: 'active' | 'archived'
+    sortOrder: number
+    commissionCount: number
+  }> // ordered by sortOrder, then id
   creatorAliases: Array<{ creatorName: string; aliases: string[]; commissionCount: number }>
   keywordAliases: Array<{ baseKeyword: string; aliases: string[]; commissionCount: number }>
 }
 ```
 
-Each list is sorted by name (`ja` locale collation). To avoid priority conflicts, creator rows
-whose normalized key equals a character name, and keyword rows whose key equals a character or
-creator name, are dropped (priority: character > creator > keyword). This differs from the
-`creatorAliases` returned by `/bootstrap`, which is not filtered.
+`characterAliases` is ordered by `sortOrder`, then `id`. `creatorAliases` and `keywordAliases` are
+sorted by name (`ja` locale collation). To avoid priority conflicts, creator rows whose normalized
+key equals any character's `name`, `nameJa`, or `nameZhTw`, and keyword rows whose key equals any
+character's `name`, `nameJa`, `nameZhTw`, or a creator name, are dropped (priority: character >
+creator > keyword). This differs from the `creatorAliases` returned by `/bootstrap`, which is not
+filtered.
 
 ```bash
 curl https://admin.crystallize.cc/api/admin/aliases/bootstrap
@@ -211,8 +225,9 @@ curl https://admin.crystallize.cc/api/admin/aliases/bootstrap
 }
 ```
 
-`keywordOptions` is derived from **visible** (`hidden = 0`) commission search metadata (character, creator, keyword terms,
-including aliases). Dates are excluded and only a commission's primary creator is counted.
+`keywordOptions` is derived from **visible** (`hidden = 0`) commission search metadata (character
+`name`, `nameJa`, `nameZhTw`, `searchAliases`, creator, and keyword terms including aliases). Dates
+are excluded and only a commission's primary creator is counted.
 
 ```bash
 curl https://admin.crystallize.cc/api/admin/suggestion
@@ -314,8 +329,11 @@ All require `DB`. Request bodies are JSON. A body that is not a JSON object is t
 
 ```text
 {
-  name: string                 // required; trimmed; empty -> 400 "Character name is required."; max 200 chars
-  status?: 'active' | 'archived' // anything other than 'archived' becomes 'active'
+  name: string                   // required; trimmed; empty -> 400 "Character name is required."; max 200 chars; no control chars
+  status?: 'active' | 'archived' // omitted -> 'active'; any other explicit value -> 400
+  nameJa?: string | null         // optional; whitespace-collapsed; empty/null -> null; max 200 chars; no control chars; may equal `name`
+  nameZhTw?: string | null       // optional; same rules as `nameJa`
+  searchAliases?: string[] | string // optional; string split on `, \n ， 、 ; ；`; max 100 items, <= 200 chars each, no control chars; formal names stripped
 }
 ```
 
@@ -327,22 +345,69 @@ The new character gets `sortOrder = max(sort_order) + 1` regardless of status, c
 ```bash
 curl -X POST https://admin.crystallize.cc/api/admin/characters \
   -H 'Content-Type: application/json' \
-  -d '{"name":"Aria","status":"active"}'
+  -d '{"name":"Aria","status":"active","nameJa":"アリア"}'
 ```
 
 ### `PATCH /api/admin/characters/:id`
 
-Same body as `POST`. Both fields are written every time: an omitted or unrecognised `status`
-resets the character to `active`. `sortOrder` is not changed.
+**Partial update (`Object.hasOwn`).** Accepts any non-empty subset of `{ name, status, nameJa,
+nameZhTw, searchAliases }` and updates **only** the submitted columns (plus recomputed
+`search_aliases` when formal names or `searchAliases` change), so omitting `status` never overwrites
+a concurrent status change (including `'archived'`). Status-only updates execute a direct
+`UPDATE characters SET status = ? WHERE id = ?`. Name/alias updates use an optimistic
+`WHERE id = ? AND name = ? AND name_ja IS ? AND name_zh_tw IS ? AND search_aliases = ?` guard,
+returning `409` if concurrently modified or `404` if deleted. Sending an empty object `{}` or an
+explicit invalid `status` returns `400`. `""` or `null` clears `nameJa`/`nameZhTw` to `null`; `""`
+or `[]` clears `searchAliases` to `[]`. `sortOrder` is not changed.
 
 **`200`:** `{ "status": "success", "message": "Character \"Aria\" updated." }`
 
-**Errors:** `400` ID `0`; `400` empty name; `400 Character not found.`
+**Errors:** `400` ID `0`; `400 At least one character field must be provided.`; `400` invalid
+field/status; `404 Character not found.`; `409 Character was updated elsewhere. Reload and try again.`
 
 ```bash
 curl -X PATCH https://admin.crystallize.cc/api/admin/characters/3 \
   -H 'Content-Type: application/json' \
-  -d '{"name":"Aria","status":"archived"}'
+  -d '{"nameJa":"アリア","searchAliases":["アリアちゃん"]}'
+```
+
+### `PATCH /api/admin/characters/names`
+
+Batch partial update of localized character names and search aliases, keyed by character `id`
+(replaces the removed `POST /api/admin/character-aliases/batch`).
+
+```text
+{
+  rows: Array<{
+    id: number                        // required; positive safe integer; unique; must exist in `characters`
+    nameJa?: string | null            // optional (`Object.hasOwn`); "" / null clears to null
+    nameZhTw?: string | null          // optional (`Object.hasOwn`); "" / null clears to null
+    searchAliases?: string[] | string // optional (`Object.hasOwn`); "" / [] clears to []
+  }>
+  rowsJson?: string                   // JSON-string fallback when `rows` is not an array
+}
+```
+
+Semantics:
+
+- Validates `rows.length <= 1000`, rejects invalid/duplicate/unknown `id` and invalid field values
+  with `400` before writing anything.
+- Applies `Object.hasOwn` partial updates touching only the submitted columns per row (plus
+  re-normalized `search_aliases` when formal names collide) with optimistic per-row guards
+  (`WHERE id = ? AND name = ? AND name_ja IS ? AND name_zh_tw IS ? AND search_aliases = ?`).
+- Executes in one atomic D1 batch paired with per-row `changes() = 1` abort guards (<= 8 bound
+  parameters per statement, staying within D1's 100-parameter per-statement limit). Any concurrent
+  modification or deletion rolls back the entire batch and returns `409` instead of committing
+  partially. An empty `rows` array is a successful no-op.
+
+**`200`:** `{ "status": "success", "message": "Character names saved." }`
+
+**Errors:** `400` invalid/duplicate/unknown `id` or invalid field values; `409 One or more characters were modified or deleted elsewhere. Reload and try again.`
+
+```bash
+curl -X PATCH https://admin.crystallize.cc/api/admin/characters/names \
+  -H 'Content-Type: application/json' \
+  -d '{"rows":[{"id":3,"nameJa":"アリア","searchAliases":["アリアちゃん"]}]}'
 ```
 
 ### `PUT /api/admin/characters/order`
@@ -384,7 +449,8 @@ curl -X PUT https://admin.crystallize.cc/api/admin/characters/order \
 
 ### `DELETE /api/admin/characters/:id`
 
-Deletes the character **and all of its commissions and their `source_images` rows** in one atomic
+Deletes the character (including its stored `name_ja`, `name_zh_tw`, and `search_aliases`, leaving
+zero orphan character aliases) **and all of its commissions and their `source_images` rows** in one atomic
 D1 batch, removing any deleted commissions from `home_opening_plate_pool` and mirroring the
 remaining first eligible pool item (or deleting when empty) in legacy `home_opening_plate`. After
 the batch commits, the character's R2 image objects are deleted; a cleanup failure does not roll
@@ -582,10 +648,12 @@ curl -X POST https://admin.crystallize.cc/api/admin/commissions/12/source-image 
 
 ## Alias Mutations
 
-All four endpoints require `DB` and a JSON body. Malformed JSON is caught here and returned as
-`400`.
+All endpoints below require `DB` and a JSON body. Malformed JSON is caught here and returned as
+`400`. Character localized names and search aliases are updated via
+[`PATCH /api/admin/characters/names`](#patch-apiadmincharactersnames) (the legacy
+`POST /api/admin/character-aliases/batch` route was removed and returns `404`).
 
-**Alias row semantics** (the three `*/batch` endpoints):
+**Alias row semantics** (the two `*/batch` endpoints):
 
 - **Replace per row; not a full replace of the table.** For each submitted row, every stored row whose
   name has the same normalized key (table below) is deleted, then non-empty aliases are written as one
@@ -601,13 +669,12 @@ All four endpoints require `DB` and a JSON body. Malformed JSON is caught here a
   cannot send nested JSON. Bounds: at most 1000 rows per request, 100 aliases per row, and 200 characters per key or alias term.
 - Normalization per type:
 
-| Type      | Name key                                               | Alias normalization                                                |
-| --------- | ------------------------------------------------------ | ------------------------------------------------------------------ |
-| creator   | trimmed, trailing ` (part N)` stripped; case-sensitive | trim, drop empty, case-sensitive dedupe                            |
-| character | trim, collapse spaces, case-insensitive                | trim, collapse spaces, case-insensitive dedupe (first casing kept) |
-| keyword   | trim, collapse spaces, case-insensitive                | same as character                                                  |
+| Type    | Name key                                               | Alias normalization                                                |
+| ------- | ------------------------------------------------------ | ------------------------------------------------------------------ |
+| creator | trimmed, trailing ` (part N)` stripped; case-sensitive | trim, drop empty, case-sensitive dedupe                            |
+| keyword | trim, collapse spaces, case-insensitive                | trim, collapse spaces, case-insensitive dedupe (first casing kept) |
 
-**`200` messages:** `Creator aliases saved.`, `Character aliases saved.`, `Keyword aliases saved.`
+**`200` messages:** `Creator aliases saved.`, `Keyword aliases saved.`
 
 ### `POST /api/admin/aliases/batch`
 
@@ -622,16 +689,6 @@ curl -X POST https://admin.crystallize.cc/api/admin/aliases/batch \
       {"creatorName": "another_creator", "aliases": []}
     ]
   }'
-```
-
-### `POST /api/admin/character-aliases/batch`
-
-Row shape: `{ characterName: string, aliases: string[] | string }`.
-
-```bash
-curl -X POST https://admin.crystallize.cc/api/admin/character-aliases/batch \
-  -H 'Content-Type: application/json' \
-  -d '{"rows": [{"characterName": "Aria", "aliases": ["アリア", "Aria-chan"]}]}'
 ```
 
 ### `POST /api/admin/keyword-aliases/batch`
@@ -659,7 +716,7 @@ Suggests concise aliases for `creator` or `keyword` terms (requires `DB`; `chara
 - When `ALIAS_LLM_API_KEY` is configured on the worker, calls the OpenAI-compatible Responses API (`{ALIAS_LLM_BASE_URL}/responses`, `ALIAS_LLM_MODEL`, optional `web_search` tool when `ALIAS_LLM_WEB_SEARCH` is truthy), sending only `{ term }` (plus allowlisted creator link handles/platforms and pure-kana readings for `creator`) and up to 6 same-kind existing alias examples. Never sends images, character names, descriptions, or non-allowlisted URLs.
 - If `web_search` is enabled and rejected upstream (`400`/`404`/`422` mentioning `web_search`/`tool`/`unsupported`), retries once without `tools`, sets `webSearchFallback: true`, `mode: "llm"`, and returns an explanatory `notice`.
 - When `ALIAS_LLM_API_KEY` is unset, returns `200` with `mode: "deterministic_only"`, local link-handle / pure-kana hints for `creator` (`source: "link_handle" | "kana" | "none"`), and a `notice`.
-- Post-processing drops self-matches, URLs, control characters, terms over 200 chars, and collisions with higher-priority names/aliases (`character > creator > keyword`), capping each entry at 2 aliases.
+- Post-processing drops self-matches, URLs, control characters, terms over 200 chars, and collisions with higher-priority names/aliases (`character` `name`/`nameJa`/`nameZhTw`/`searchAliases` > `creator` > `keyword`), capping each entry at 2 aliases.
 
 **`200`:**
 
@@ -797,8 +854,12 @@ curl -X PUT https://admin.crystallize.cc/api/admin/home-opening-plate \
 
 ## Exported Fact-Source Contract
 
-`exportWebFactSource.ts` reads all tables in one D1 `SELECT` and writes `content.json` (`GeneratedFactSourceContent`), including:
+`exportWebFactSource.ts` reads all tables in one D1 `SELECT`, validates the generated v4 snapshot
+with `validateGeneratedFactSourceSnapshot`, and writes `content.json`
+(`GeneratedFactSourceContent`, `meta.schemaVersion = 4`), including:
 
+- `characters[]` — each character carries `nameJa: string | null`, `nameZhTw: string | null`, and
+  `searchAliases: string[]` directly from `characters` (top-level `characterAliases` is removed in v4).
 - `openingPlatePublicIds: string[]` — ordered `0..5` unique visible `publicId`s resolved by joining `home_opening_plate_pool` (`ORDER BY sort_order ASC LIMIT 5`) with `commissions` (`hidden = 0`) and `source_images` (ID-first with legacy `commission_file_name` fallback). Falls back read-only to legacy `home_opening_plate` (`singleton_id = 1`) on unmigrated remote D1 instances lacking `home_opening_plate_pool`, and to `[]` if neither table exists.
 - `openingPlatePublicId: string | null` — always emitted as a key (`openingPlatePublicIds[0] ?? null` for backwards compatibility). Never contains internal integer `id` or `updated_at` timestamps so `meta.revision` stays deterministic.
 

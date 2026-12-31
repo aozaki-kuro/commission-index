@@ -27,6 +27,7 @@ export {
 export type CommissionPresentation = DerivedCommissionPresentation
 
 export {
+  type CharacterNames,
   type CommissionDisplayLink,
   type CommissionDisplayLinks,
   type CommissionDisplayModel,

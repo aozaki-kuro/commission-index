@@ -4,9 +4,8 @@ import {
   MAX_FEATURED_KEYWORDS,
   MAX_OPENING_PLATE_POOL_SIZE,
   normalizeAliases,
-  normalizeCharacterAliases,
-  normalizeCharacterAliasKey,
-  normalizeCharacterAliasName,
+  normalizeCharacterLocalizedName,
+  normalizeCharacterSearchAliases,
   normalizeCreatorName,
   normalizeKeywordAliases,
   normalizeKeywordAliasKey,
@@ -47,6 +46,39 @@ interface CharacterIdRow {
   name: string
 }
 
+interface CharacterNamePersistenceRow {
+  id: number
+  name: string
+  status: CharacterStatus
+  nameJa: string | null
+  nameZhTw: string | null
+  searchAliasesJson: string | null
+}
+
+export interface CreateCharacterInput {
+  name: string
+  status?: CharacterStatus
+  nameJa?: string | null
+  nameZhTw?: string | null
+  searchAliases?: readonly string[] | string
+}
+
+export interface UpdateCharacterInput {
+  id: number
+  name?: string
+  status?: CharacterStatus
+  nameJa?: string | null
+  nameZhTw?: string | null
+  searchAliases?: readonly string[] | string
+}
+
+export interface CharacterNamesBatchRowInput {
+  id: number
+  nameJa?: string | null
+  nameZhTw?: string | null
+  searchAliases?: readonly string[] | string
+}
+
 interface SourceImageObjectKeyRow {
   objectKey: string
 }
@@ -81,13 +113,6 @@ interface SourceImageMetadataInput {
 const CREATE_CREATOR_ALIASES_TABLE_SQL = `
   CREATE TABLE IF NOT EXISTS creator_aliases (
     creator_name TEXT PRIMARY KEY,
-    aliases TEXT NOT NULL
-  )
-`
-
-const CREATE_CHARACTER_ALIASES_TABLE_SQL = `
-  CREATE TABLE IF NOT EXISTS character_aliases (
-    character_name TEXT PRIMARY KEY,
     aliases TEXT NOT NULL
   )
 `
@@ -505,20 +530,67 @@ export async function ensureHomeOpeningPlateTable(db: D1DatabaseLike) {
   await runDdlStatements(db, HOME_OPENING_PLATE_DDL)
 }
 
+export const CHARACTER_CONFLICT_MESSAGE = 'Character was updated elsewhere. Reload and try again.'
+export const CHARACTER_NAMES_BATCH_CONFLICT_MESSAGE = 'One or more characters were modified or deleted elsewhere. Reload and try again.'
+
+export class CharacterNotFoundError extends Error {
+  constructor() {
+    super('Character not found.')
+    this.name = 'CharacterNotFoundError'
+  }
+}
+
+export class CharacterConflictError extends Error {
+  constructor(message = CHARACTER_CONFLICT_MESSAGE) {
+    super(message)
+    this.name = 'CharacterConflictError'
+  }
+}
+
+const ASSERT_SINGLE_ROW_UPDATED_SQL = `SELECT CASE WHEN changes() != 1 THEN json('{') END`
+
+function assertCharacterStatus(value: unknown): CharacterStatus {
+  if (value === 'active' || value === 'archived') {
+    return value
+  }
+  throw new Error('Character status must be "active" or "archived".')
+}
+
 export async function createCharacter(
   db: D1DatabaseLike,
-  input: { name: string, status: CharacterStatus },
+  input: CreateCharacterInput,
 ) {
   const name = input.name.trim()
   if (!name) {
     throw new Error('Character name is required.')
   }
 
+  const status = input.status === undefined
+    ? 'active'
+    : assertCharacterStatus(input.status)
+  const nameJa = normalizeCharacterLocalizedName(input.nameJa)
+  const nameZhTw = normalizeCharacterLocalizedName(input.nameZhTw)
+  const searchAliases = normalizeCharacterSearchAliases(input.searchAliases ?? [], {
+    name,
+    nameJa,
+    nameZhTw,
+  })
+
   // One statement, so two concurrent creates cannot both read the same max and share a sort_order.
   await runStatement(
     db,
-    'INSERT INTO characters (name, status, sort_order) SELECT ?, ?, COALESCE(MAX(sort_order), 0) + 1 FROM characters',
-    [name, input.status],
+    `
+      INSERT INTO characters (name, status, sort_order, name_ja, name_zh_tw, search_aliases)
+      SELECT ?, ?, COALESCE(MAX(sort_order), 0) + 1, ?, ?, ?
+      FROM characters
+    `,
+    [
+      name,
+      status,
+      nameJa,
+      nameZhTw,
+      JSON.stringify(searchAliases),
+    ],
   )
 
   return name
@@ -526,82 +598,272 @@ export async function createCharacter(
 
 export async function updateCharacter(
   db: D1DatabaseLike,
-  input: { id: number, name: string, status: CharacterStatus },
+  input: UpdateCharacterInput,
 ) {
-  const name = input.name.trim()
-  if (!name) {
-    throw new Error('Character name is required.')
+  const hasName = Object.hasOwn(input, 'name') && input.name !== undefined
+  const hasStatus = Object.hasOwn(input, 'status') && input.status !== undefined
+  const hasNameJa = Object.hasOwn(input, 'nameJa') && input.nameJa !== undefined
+  const hasNameZhTw = Object.hasOwn(input, 'nameZhTw') && input.nameZhTw !== undefined
+  const hasSearchAliases = Object.hasOwn(input, 'searchAliases') && input.searchAliases !== undefined
+
+  if (!hasName && !hasStatus && !hasNameJa && !hasNameZhTw && !hasSearchAliases) {
+    throw new Error('At least one character field must be provided.')
   }
 
-  const existing = await queryFirstRow<CharacterIdRow>(
+  const trimmedName = hasName
+    ? input.name!.trim()
+    : null
+  if (hasName && !trimmedName) {
+    throw new Error('Character name is required.')
+  }
+  const nextStatusInput = hasStatus
+    ? assertCharacterStatus(input.status)
+    : null
+
+  // Status-only updates write directly without reading/rewriting name columns.
+  if (hasStatus && !hasName && !hasNameJa && !hasNameZhTw && !hasSearchAliases) {
+    const updated = await queryFirstRow<{ name: string }>(
+      db,
+      `
+        UPDATE characters
+        SET status = ?
+        WHERE id = ?
+        RETURNING name
+      `,
+      [nextStatusInput, input.id],
+    )
+    if (!updated) {
+      throw new CharacterNotFoundError()
+    }
+    return updated.name
+  }
+
+  const existing = await queryFirstRow<Omit<CharacterNamePersistenceRow, 'status'>>(
     db,
-    'SELECT id, name FROM characters WHERE id = ? LIMIT 1',
+    `
+      SELECT
+        id,
+        name,
+        name_ja as nameJa,
+        name_zh_tw as nameZhTw,
+        search_aliases as searchAliasesJson
+      FROM characters
+      WHERE id = ?
+      LIMIT 1
+    `,
     [input.id],
   )
 
   if (!existing) {
-    throw new Error('Character not found.')
+    throw new CharacterNotFoundError()
   }
 
-  const operations: Array<{ query: string, values?: unknown[] }> = [
-    {
-      query: 'UPDATE characters SET name = ?, status = ? WHERE id = ?',
-      values: [name, input.status, input.id],
-    },
-  ]
+  const existingNameJa = existing.nameJa ?? null
+  const existingNameZhTw = existing.nameZhTw ?? null
+  const existingSearchAliasesJson = existing.searchAliasesJson ?? '[]'
+  const nextName = trimmedName ?? existing.name
+  const nextNameJa = hasNameJa
+    ? normalizeCharacterLocalizedName(input.nameJa)
+    : normalizeCharacterLocalizedName(existingNameJa)
+  const nextNameZhTw = hasNameZhTw
+    ? normalizeCharacterLocalizedName(input.nameZhTw)
+    : normalizeCharacterLocalizedName(existingNameZhTw)
+  const rawSearchAliases = hasSearchAliases
+    ? input.searchAliases!
+    : parseCharacterAliasesJson(existingSearchAliasesJson)
+  const nextSearchAliases = normalizeCharacterSearchAliases(rawSearchAliases, {
+    name: nextName,
+    nameJa: nextNameJa,
+    nameZhTw: nextNameZhTw,
+  })
+  const nextSearchAliasesJson = JSON.stringify(nextSearchAliases)
 
-  // character_aliases is keyed by the exact name, so a rename must re-home its row in the same batch or the
-  // aliases silently stop applying.
-  if (existing.name !== name) {
-    const oldKey = normalizeCharacterAliasKey(existing.name)
-    const newKey = normalizeCharacterAliasKey(name)
-    const results = await withEnsuredTables(
+  const setClauses: string[] = []
+  const setValues: unknown[] = []
+  if (hasName) {
+    setClauses.push('name = ?')
+    setValues.push(nextName)
+  }
+  if (hasStatus) {
+    setClauses.push('status = ?')
+    setValues.push(nextStatusInput)
+  }
+  if (hasNameJa) {
+    setClauses.push('name_ja = ?')
+    setValues.push(nextNameJa)
+  }
+  if (hasNameZhTw) {
+    setClauses.push('name_zh_tw = ?')
+    setValues.push(nextNameZhTw)
+  }
+  if (hasSearchAliases || nextSearchAliasesJson !== existingSearchAliasesJson) {
+    setClauses.push('search_aliases = ?')
+    setValues.push(nextSearchAliasesJson)
+  }
+
+  const updated = await queryFirstRow<{ name: string }>(
+    db,
+    `
+      UPDATE characters
+      SET ${setClauses.join(', ')}
+      WHERE id = ?
+        AND name = ?
+        AND name_ja IS ?
+        AND name_zh_tw IS ?
+        AND search_aliases = ?
+      RETURNING name
+    `,
+    [
+      ...setValues,
+      input.id,
+      existing.name,
+      existingNameJa,
+      existingNameZhTw,
+      existingSearchAliasesJson,
+    ],
+  )
+
+  if (!updated) {
+    const stillExists = await queryFirstRow<{ id: number }>(
       db,
-      [
-        { query: CREATE_CHARACTER_ALIASES_TABLE_SQL },
-      ],
-      () => queryRows<{ character_name: string, aliases: string }>(
-        db,
-        'SELECT character_name, aliases FROM character_aliases',
-      ),
+      'SELECT id FROM characters WHERE id = ? LIMIT 1',
+      [input.id],
     )
-    const matchingRows = results.filter((row) => {
-      const rowKey = normalizeCharacterAliasKey(row.character_name)
-      return rowKey !== null && (rowKey === oldKey || rowKey === newKey)
-    })
+    if (!stillExists) {
+      throw new CharacterNotFoundError()
+    }
+    throw new CharacterConflictError()
+  }
 
-    if (matchingRows.length > 0) {
-      // Merge rather than replace so renaming back (A -> B -> A) recovers aliases left behind under the old name.
-      // Put target rows first so their spelling wins on dedupe, and avoid duplicating deletes on case-only renames.
-      const targetRows = matchingRows.filter(row => normalizeCharacterAliasKey(row.character_name) === newKey)
-      const oldOnlyRows = oldKey === newKey
-        ? []
-        : matchingRows.filter(row => normalizeCharacterAliasKey(row.character_name) === oldKey)
-      const aliases = normalizeCharacterAliases([
-        ...targetRows.flatMap(row => parseCharacterAliasesJson(row.aliases)),
-        ...oldOnlyRows.flatMap(row => parseCharacterAliasesJson(row.aliases)),
-      ])
-      for (const row of matchingRows) {
-        operations.push({
-          query: 'DELETE FROM character_aliases WHERE character_name = ?',
-          values: [row.character_name],
-        })
-      }
-      if (aliases.length > 0) {
-        operations.push({
-          query: 'INSERT INTO character_aliases (character_name, aliases) VALUES (?, ?)',
-          values: [
-            name,
-            JSON.stringify(aliases),
-          ],
-        })
-      }
+  return updated.name
+}
+
+export async function saveCharacterNamesBatch(
+  db: D1DatabaseLike,
+  rows: CharacterNamesBatchRowInput[],
+) {
+  if (!Array.isArray(rows)) {
+    throw new TypeError('Character names rows must be an array.')
+  }
+  if (rows.length > 1000) {
+    throw new Error('At most 1000 character name rows may be updated per request.')
+  }
+  if (rows.length === 0) {
+    return
+  }
+
+  const seenIds = new Set<number>()
+  for (const row of rows) {
+    if (typeof row.id !== 'number' || !Number.isSafeInteger(row.id) || row.id <= 0) {
+      throw new Error('Character identifier must be a positive integer.')
+    }
+    if (seenIds.has(row.id)) {
+      throw new Error('Character names payload contains duplicate character identifiers.')
+    }
+    seenIds.add(row.id)
+  }
+
+  // D1 caps a statement at 100 bound parameters, so load existing characters with zero bound params.
+  const existingRows = await queryRows<Omit<CharacterNamePersistenceRow, 'status'>>(
+    db,
+    `
+      SELECT
+        id,
+        name,
+        name_ja as nameJa,
+        name_zh_tw as nameZhTw,
+        search_aliases as searchAliasesJson
+      FROM characters
+    `,
+  )
+  const existingById = new Map<number, Omit<CharacterNamePersistenceRow, 'status'>>()
+  for (const existing of existingRows) {
+    existingById.set(Number(existing.id), existing)
+  }
+
+  for (const row of rows) {
+    if (!existingById.has(row.id)) {
+      throw new Error('Character names payload must include existing character identifiers only.')
     }
   }
 
-  await runStatementsAtomically(db, operations)
+  const operations: Array<{ query: string, values?: unknown[] }> = []
+  for (const row of rows) {
+    const hasNameJa = Object.hasOwn(row, 'nameJa') && row.nameJa !== undefined
+    const hasNameZhTw = Object.hasOwn(row, 'nameZhTw') && row.nameZhTw !== undefined
+    const hasSearchAliases = Object.hasOwn(row, 'searchAliases') && row.searchAliases !== undefined
+    if (!hasNameJa && !hasNameZhTw && !hasSearchAliases) {
+      continue
+    }
 
-  return name
+    const existing = existingById.get(row.id)!
+    const existingNameJa = existing.nameJa ?? null
+    const existingNameZhTw = existing.nameZhTw ?? null
+    const existingSearchAliasesJson = existing.searchAliasesJson ?? '[]'
+    const nextNameJa = hasNameJa
+      ? normalizeCharacterLocalizedName(row.nameJa)
+      : normalizeCharacterLocalizedName(existingNameJa)
+    const nextNameZhTw = hasNameZhTw
+      ? normalizeCharacterLocalizedName(row.nameZhTw)
+      : normalizeCharacterLocalizedName(existingNameZhTw)
+    const rawSearchAliases = hasSearchAliases
+      ? row.searchAliases!
+      : parseCharacterAliasesJson(existingSearchAliasesJson)
+    const nextSearchAliases = normalizeCharacterSearchAliases(rawSearchAliases, {
+      name: existing.name,
+      nameJa: nextNameJa,
+      nameZhTw: nextNameZhTw,
+    })
+    const nextSearchAliasesJson = JSON.stringify(nextSearchAliases)
+
+    const setClauses: string[] = []
+    const setValues: unknown[] = []
+    if (hasNameJa) {
+      setClauses.push('name_ja = ?')
+      setValues.push(nextNameJa)
+    }
+    if (hasNameZhTw) {
+      setClauses.push('name_zh_tw = ?')
+      setValues.push(nextNameZhTw)
+    }
+    if (hasSearchAliases || nextSearchAliasesJson !== existingSearchAliasesJson) {
+      setClauses.push('search_aliases = ?')
+      setValues.push(nextSearchAliasesJson)
+    }
+
+    operations.push(
+      {
+        query: `
+          UPDATE characters
+          SET ${setClauses.join(', ')}
+          WHERE id = ?
+            AND name = ?
+            AND name_ja IS ?
+            AND name_zh_tw IS ?
+            AND search_aliases = ?
+        `,
+        values: [
+          ...setValues,
+          row.id,
+          existing.name,
+          existingNameJa,
+          existingNameZhTw,
+          existingSearchAliasesJson,
+        ],
+      },
+      { query: ASSERT_SINGLE_ROW_UPDATED_SQL },
+    )
+  }
+
+  try {
+    await runStatementsAtomically(db, operations)
+  }
+  catch (error) {
+    if (/malformed JSON/i.test(getErrorText(error))) {
+      throw new CharacterConflictError(CHARACTER_NAMES_BATCH_CONFLICT_MESSAGE)
+    }
+    throw error
+  }
 }
 
 export async function updateCharacterOrder(
@@ -1063,8 +1325,8 @@ export async function saveSourceImageMetadata(
 }
 
 interface AliasTableConfig {
-  name: 'creator_aliases' | 'character_aliases' | 'keyword_aliases'
-  keyColumn: 'creator_name' | 'character_name' | 'base_keyword'
+  name: 'creator_aliases' | 'keyword_aliases'
+  keyColumn: 'creator_name' | 'base_keyword'
   createTableSql: string
   normalizeName: (value: string) => string | null
   // Key that merges submitted rows; `normalizeKey(storedName)` must produce the same key for a stored row.
@@ -1083,16 +1345,6 @@ const CREATOR_ALIAS_TABLE: AliasTableConfig = {
   mergeKey: name => name,
   normalizeKey: normalizeCreatorName,
   normalizeAliases,
-}
-
-const CHARACTER_ALIAS_TABLE: AliasTableConfig = {
-  name: 'character_aliases',
-  keyColumn: 'character_name',
-  createTableSql: CREATE_CHARACTER_ALIASES_TABLE_SQL,
-  normalizeName: normalizeCharacterAliasName,
-  mergeKey: normalizeCharacterAliasKey,
-  normalizeKey: normalizeCharacterAliasKey,
-  normalizeAliases: normalizeCharacterAliases,
 }
 
 const KEYWORD_ALIAS_TABLE: AliasTableConfig = {
@@ -1201,13 +1453,6 @@ export async function saveCreatorAliasesBatch(
   rows: Array<{ creatorName: string, aliases: string[] | string }>,
 ) {
   await saveAliasRowsBatch(db, CREATOR_ALIAS_TABLE, rows.map(row => ({ name: row.creatorName, aliases: row.aliases })))
-}
-
-export async function saveCharacterAliasesBatch(
-  db: D1DatabaseLike,
-  rows: Array<{ characterName: string, aliases: string[] | string }>,
-) {
-  await saveAliasRowsBatch(db, CHARACTER_ALIAS_TABLE, rows.map(row => ({ name: row.characterName, aliases: row.aliases })))
 }
 
 export async function saveKeywordAliasesBatch(

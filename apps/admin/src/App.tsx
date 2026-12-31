@@ -12,7 +12,7 @@ import { FloatingRebuildButton } from './components/FloatingRebuildButton'
 import { focusOutlineClass } from './lib/cn'
 import { useLazyComponent } from './lib/lazyComponent'
 import { fetchLiveBuildInfo } from './lib/liveBuildInfo'
-import { getWindowScrollTop } from './lib/navigation'
+import { AdminNavigationContext, getWindowScrollTop } from './lib/navigation'
 import { getPublicSiteUrl } from './lib/publicSiteUrl'
 
 function RouteLoadingNotice() {
@@ -286,19 +286,21 @@ export function App() {
   }
 
   return (
-    <AdminRootLayout>
-      <AdminPageShell
-        current={currentSection.key}
-        title={currentSection.title}
-        description={currentSection.description}
-        onNavigate={navigateTo}
-        publicSiteUrl={publicSiteUrl}
-      >
-        <RouteLoadBoundary key={currentPath}>
-          <ActiveAdminRoute sectionKey={currentSection.key} onReady={handlePageReady} />
-        </RouteLoadBoundary>
-      </AdminPageShell>
-      {currentSection.key !== 'overview' && <FloatingRebuildButton />}
-    </AdminRootLayout>
+    <AdminNavigationContext value={navigateTo}>
+      <AdminRootLayout>
+        <AdminPageShell
+          current={currentSection.key}
+          title={currentSection.title}
+          description={currentSection.description}
+          onNavigate={navigateTo}
+          publicSiteUrl={publicSiteUrl}
+        >
+          <RouteLoadBoundary key={currentPath}>
+            <ActiveAdminRoute sectionKey={currentSection.key} onReady={handlePageReady} />
+          </RouteLoadBoundary>
+        </AdminPageShell>
+        {currentSection.key !== 'overview' && <FloatingRebuildButton />}
+      </AdminRootLayout>
+    </AdminNavigationContext>
   )
 }

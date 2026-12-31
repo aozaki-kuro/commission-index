@@ -4,13 +4,16 @@ import type {
   SearchSuggestionAliasGroup,
   Suggestion,
   SuggestionEntryLike,
+  SuggestionRows,
 } from '@lib/search/index'
+import { collectCharacterSearchTerms } from '@commission-index/domain'
 import { getTimelineYearSectionId } from '@lib/home/listingDisplayModel'
 import {
   buildRelatedSuggestionTermsMap,
   collectSuggestions,
   computeFeaturedKeywordChips,
   createSearchIndex,
+  normalizeSuggestionTerm,
   parseSuggestionRows,
 } from '@lib/search/index'
 
@@ -19,10 +22,20 @@ export type { SearchSuggestionAliasGroup }
 
 export type SearchEntryStatus = 'active' | 'archived'
 
+export interface SearchCharacterMetadata {
+  readonly id: number
+  readonly sectionId: string
+  readonly name: string
+  readonly nameJa: string | null
+  readonly nameZhTw: string | null
+  readonly searchAliases: readonly string[]
+}
+
 export interface CommissionSearchEntrySource {
   readonly id: number
   readonly publicId: string
   readonly sectionId: string
+  readonly characterId?: number
   readonly status: SearchEntryStatus
   readonly yearKey: string | null
   readonly searchText: string
@@ -33,6 +46,7 @@ export type Entry = SearchEntryLike
   & SuggestionEntryLike & {
     readonly publicId: string
     readonly sectionId: string
+    readonly characterId?: number
     readonly status: SearchEntryStatus
     readonly yearKey: string | null
   }
@@ -44,6 +58,10 @@ export type SearchIndex = SearchIndexLike<Entry> & {
   readonly archivedEntryIds: ReadonlySet<number>
   readonly datedEntryIds: ReadonlySet<number>
   readonly suggestions: Suggestion[]
+  readonly characters: readonly SearchCharacterMetadata[]
+  readonly characterById: ReadonlyMap<number, SearchCharacterMetadata>
+  readonly characterEntryIdsById: ReadonlyMap<number, ReadonlySet<number>>
+  readonly characterIdsByNormalizedTerm: ReadonlyMap<string, readonly number[]>
 }
 
 export interface SearchDisplayProjection {
@@ -54,26 +72,37 @@ export interface SearchDisplayProjection {
   readonly hiddenArchivedMatchedCount: number
 }
 
-const externalEntryCache = new WeakMap<readonly CommissionSearchEntrySource[], Entry[]>()
-const searchIndexCache = new WeakMap<Entry[], SearchIndex>()
+const EMPTY_CHARACTERS: readonly SearchCharacterMetadata[] = Object.freeze([])
+const searchIndexByEntriesCache = new WeakMap<
+  readonly CommissionSearchEntrySource[],
+  WeakMap<readonly SearchCharacterMetadata[], SearchIndex>
+>()
 
-function getCachedEntries(externalEntries: readonly CommissionSearchEntrySource[]): Entry[] {
-  const cached = externalEntryCache.get(externalEntries)
-  if (cached)
-    return cached
+function buildSuggestionRowsForEntry(
+  rawSearchSuggest: string | undefined,
+  character: SearchCharacterMetadata | undefined,
+): SuggestionRows {
+  const parsed = parseSuggestionRows(rawSearchSuggest ?? '')
+  if (!character) {
+    return parsed
+  }
 
-  const nextEntries: Entry[] = externalEntries.map(entry => Object.freeze({
-    id: entry.id,
-    publicId: entry.publicId,
-    sectionId: entry.sectionId,
-    status: entry.status,
-    yearKey: entry.yearKey,
-    searchText: entry.searchText.toLowerCase(),
-    suggestionRows: parseSuggestionRows(entry.searchSuggest ?? ''),
-  }))
-
-  externalEntryCache.set(externalEntries, nextEntries)
-  return nextEntries
+  const rows: SuggestionRows = new Map()
+  // Insert character formal names + searchAliases first so character terms are always
+  // tagged `Character` and match silently across locales/aliases before collapsing to one display term.
+  for (const rawTerm of collectCharacterSearchTerms(character)) {
+    const term = normalizeSuggestionTerm(rawTerm)
+    const normalizedKey = term.toLowerCase()
+    if (!normalizedKey || rows.has(normalizedKey))
+      continue
+    rows.set(normalizedKey, { source: 'Character', term })
+  }
+  for (const [key, row] of parsed) {
+    if (row.source === 'Character' || rows.has(key))
+      continue
+    rows.set(key, row)
+  }
+  return rows
 }
 
 export function createEmptySearchIndex(): SearchIndex {
@@ -86,18 +115,80 @@ export function createEmptySearchIndex(): SearchIndex {
     datedEntryIds: new Set<number>(),
     allIds: new Set<number>(),
     suggestions: [],
+    characters: EMPTY_CHARACTERS,
+    characterById: new Map(),
+    characterEntryIdsById: new Map(),
+    characterIdsByNormalizedTerm: new Map(),
     fuse: null,
   }
 }
 
-export function buildSearchIndex(externalEntries?: readonly CommissionSearchEntrySource[]): SearchIndex {
+export function buildSearchIndex(
+  externalEntries?: readonly CommissionSearchEntrySource[],
+  characters: readonly SearchCharacterMetadata[] = EMPTY_CHARACTERS,
+): SearchIndex {
   if (!externalEntries || externalEntries.length === 0)
     return createEmptySearchIndex()
 
-  const entries = getCachedEntries(externalEntries)
-  const cached = searchIndexCache.get(entries)
+  const resolvedCharacters = characters.length > 0
+    ? characters
+    : EMPTY_CHARACTERS
+
+  let byCharacters = searchIndexByEntriesCache.get(externalEntries)
+  if (!byCharacters) {
+    byCharacters = new WeakMap()
+    searchIndexByEntriesCache.set(externalEntries, byCharacters)
+  }
+  const cached = byCharacters.get(resolvedCharacters)
   if (cached)
     return cached
+
+  const characterById = new Map<number, SearchCharacterMetadata>()
+  const characterBySectionId = new Map<string, SearchCharacterMetadata>()
+  const characterEntryIdsById = new Map<number, Set<number>>()
+  const characterIdsByNormalizedTerm = new Map<string, number[]>()
+
+  for (const character of resolvedCharacters) {
+    characterById.set(character.id, character)
+    characterBySectionId.set(character.sectionId, character)
+    characterEntryIdsById.set(character.id, new Set<number>())
+    for (const rawTerm of collectCharacterSearchTerms(character)) {
+      const term = normalizeSuggestionTerm(rawTerm)
+      const key = term.toLowerCase()
+      if (!key)
+        continue
+      const list = characterIdsByNormalizedTerm.get(key)
+      if (list) {
+        if (!list.includes(character.id))
+          list.push(character.id)
+      }
+      else {
+        characterIdsByNormalizedTerm.set(key, [character.id])
+      }
+    }
+  }
+
+  const entries: Entry[] = externalEntries.map((entry) => {
+    const matchedCharacter = resolvedCharacters.length > 0
+      ? (entry.characterId !== undefined
+          ? characterById.get(entry.characterId)
+          : characterBySectionId.get(entry.sectionId))
+      : undefined
+    if (matchedCharacter) {
+      characterEntryIdsById.get(matchedCharacter.id)?.add(entry.id)
+    }
+
+    return Object.freeze({
+      id: entry.id,
+      publicId: entry.publicId,
+      sectionId: entry.sectionId,
+      characterId: matchedCharacter?.id ?? entry.characterId,
+      status: entry.status,
+      yearKey: entry.yearKey,
+      searchText: entry.searchText.toLowerCase(),
+      suggestionRows: buildSuggestionRowsForEntry(entry.searchSuggest, matchedCharacter),
+    })
+  })
 
   const entryById = new Map<number, Entry>()
   const entryByPublicId = new Map<string, Entry>()
@@ -127,9 +218,13 @@ export function buildSearchIndex(externalEntries?: readonly CommissionSearchEntr
     archivedEntryIds,
     datedEntryIds,
     suggestions: collectSuggestions(entries),
+    characters: resolvedCharacters,
+    characterById,
+    characterEntryIdsById,
+    characterIdsByNormalizedTerm,
   }
 
-  searchIndexCache.set(entries, index)
+  byCharacters.set(resolvedCharacters, index)
   return index
 }
 

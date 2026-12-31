@@ -428,3 +428,48 @@ test('unconfirmed desktop visitor opening Index hides AgeGate bar so bottom link
     await context.close()
   }
 })
+
+test('Find shows strictly monolingual character suggestions with zero dual-language brackets and silent cross-language + kana-folded recall', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+
+  // 1. On English (/): typing hiragana `るみ` (folded to katakana `ルミ`) filters live and suggests ONLY `Lumi Verde` (zero parentheses / zero Japanese).
+  await page.goto('/')
+  await expectFixtureData(page)
+  await page.locator('#corner-find').click()
+  const input = page.locator('#commission-search-input')
+  const suggestions = page.locator('#search-suggestion-list')
+  await expect(input).toBeFocused()
+
+  await input.fill('るみ')
+  await expect(page.locator('#live-match-hint')).toHaveText('4 works')
+  const enItems = suggestions.locator('[data-suggestion-term]')
+  await expect(enItems).toHaveCount(1)
+  await expect(enItems.first()).toHaveAttribute('data-suggestion-term', 'Lumi Verde')
+  const enSuggestionText = (await enItems.first().textContent()) ?? ''
+  expect(enSuggestionText).toContain('Lumi Verde')
+  expect(enSuggestionText).not.toContain('(')
+  expect(enSuggestionText).not.toContain('ルミ')
+
+  // Silent alias search for untranslated archived character (`オリオン` -> `Orion Vale`).
+  await input.fill('オリオン')
+  await expect(enItems).toHaveCount(1)
+  await expect(enItems.first()).toHaveAttribute('data-suggestion-term', 'Orion Vale')
+  expect((await enItems.first().textContent()) ?? '').not.toContain('オリオン')
+
+  // 2. On Japanese (/ja/): #s-chars is monolingual JA (+ EN fallback) and typing English `lumi` suggests ONLY `ルミ・ヴェルデ`.
+  await page.goto('/ja/')
+  await expectFixtureData(page)
+  await page.locator('#corner-find').click()
+  await expect(input).toBeFocused()
+
+  await page.locator('#s-chars-details > summary').click()
+  const jaCharTerms = await page.locator('#s-chars button').evaluateAll(btns => btns.map(b => b.getAttribute('data-q')))
+  expect(jaCharTerms).toEqual(['ルミ・ヴェルデ', '楓霜カエデ', 'Orion Vale'])
+
+  await input.fill('lumi')
+  await expect(suggestions.locator('[data-suggestion-term]')).toHaveCount(1)
+  await expect(suggestions.locator('[data-suggestion-term]').first()).toHaveAttribute('data-suggestion-term', 'ルミ・ヴェルデ')
+  const jaSuggestionText = (await suggestions.locator('[data-suggestion-term]').first().textContent()) ?? ''
+  expect(jaSuggestionText).not.toContain('(')
+  expect(jaSuggestionText).not.toContain('Lumi')
+})

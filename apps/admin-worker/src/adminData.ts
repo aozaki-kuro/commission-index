@@ -15,13 +15,14 @@ import {
   buildPopularKeywordPoolFromSuggestionRows,
   dedupeKeywords,
   MAX_FEATURED_KEYWORDS,
-  mergeCharacterAliasRows,
   mergeCreatorAliasRows,
   mergeKeywordAliasRows,
   normalizeCharacterAliasKey,
-  normalizeCharacterAliasName,
+  normalizeCharacterLocalizedName,
+  normalizeCharacterSearchAliases,
   normalizeCreatorName,
   normalizeKeywordAliasKey,
+  parseCharacterAliasesJson,
   parseCommissionLinksJson,
   splitKeywordTerms,
 } from '@commission-index/domain'
@@ -40,12 +41,14 @@ interface ApiState {
   message: string
 }
 
-interface CharacterCountRow {
+interface CharacterQueryRow {
   id: number
   name: string
+  nameJa: string | null
+  nameZhTw: string | null
+  searchAliasesJson: string | null
   status: CharacterStatus
   sortOrder: number
-  commissionCount: number
 }
 
 interface BootstrapCommissionRow {
@@ -79,16 +82,15 @@ interface CreatorAliasJsonRow extends AliasJsonRow {
   creatorName: string
 }
 
-interface CharacterAliasJsonRow extends AliasJsonRow {
-  characterName: string
-}
-
 interface KeywordAliasJsonRow extends AliasJsonRow {
   baseKeyword: string
 }
 
 interface SuggestionCommissionRow {
   characterName: string
+  characterNameJa: string | null
+  characterNameZhTw: string | null
+  characterSearchAliasesJson: string | null
   commissionDate: string | null
   creatorName: string | null
   keyword?: string | null
@@ -256,6 +258,25 @@ async function withHomeOpeningPlateTable<T>(
   }
 }
 
+function mapCharacterRow(row: CharacterQueryRow, commissionCount: number): CharacterRow {
+  const nameJa = normalizeCharacterLocalizedName(row.nameJa)
+  const nameZhTw = normalizeCharacterLocalizedName(row.nameZhTw)
+  const searchAliases = normalizeCharacterSearchAliases(
+    parseCharacterAliasesJson(row.searchAliasesJson ?? '[]'),
+    { name: row.name, nameJa, nameZhTw },
+  )
+  return {
+    id: Number(row.id),
+    name: row.name,
+    nameJa,
+    nameZhTw,
+    searchAliases,
+    status: row.status,
+    sortOrder: Number(row.sortOrder),
+    commissionCount,
+  }
+}
+
 async function loadAdminBootstrapData(db: D1DatabaseLike): Promise<AdminBootstrapData> {
   const [characterRows, rawRows, creatorAliasRows, openingPlateRows] = await withHomeOpeningPlateTable(db, () => queryBatch(db, [
     {
@@ -263,6 +284,9 @@ async function loadAdminBootstrapData(db: D1DatabaseLike): Promise<AdminBootstra
         SELECT
           id,
           name,
+          name_ja as nameJa,
+          name_zh_tw as nameZhTw,
+          search_aliases as searchAliasesJson,
           status,
           sort_order as sortOrder
         FROM characters
@@ -307,7 +331,7 @@ async function loadAdminBootstrapData(db: D1DatabaseLike): Promise<AdminBootstra
       query: HOME_OPENING_PLATE_POOL_ELIGIBLE_ROWS_QUERY,
     },
   ])) as [
-    Array<Omit<CharacterCountRow, 'commissionCount'>>,
+    CharacterQueryRow[],
     BootstrapCommissionRow[],
     CreatorAliasJsonRow[],
     HomeOpeningPlatePoolRow[],
@@ -328,16 +352,9 @@ async function loadAdminBootstrapData(db: D1DatabaseLike): Promise<AdminBootstra
     }
   }
 
-  const characters: CharacterRow[] = characterRows.map((row) => {
-    const id = Number(row.id)
-    return {
-      id,
-      name: row.name,
-      status: row.status,
-      sortOrder: Number(row.sortOrder),
-      commissionCount: characterCommissionCounts.get(id) ?? 0,
-    }
-  })
+  const characters: CharacterRow[] = characterRows.map(row =>
+    mapCharacterRow(row, characterCommissionCounts.get(Number(row.id)) ?? 0),
+  )
 
   return {
     characters,
@@ -353,12 +370,17 @@ async function loadHomeOpeningPlateAdminData(db: D1DatabaseLike): Promise<Resolv
 }
 
 async function loadAdminAliasesData(db: D1DatabaseLike): Promise<AdminAliasesData> {
-  const [characterRows, commissionRows, characterAliasRows, creatorAliasRows, keywordAliasRows] = await queryBatch(db, [
+  const [characterRows, commissionRows, creatorAliasRows, keywordAliasRows] = await queryBatch(db, [
     {
       query: `
         SELECT
           id,
-          name
+          name,
+          name_ja as nameJa,
+          name_zh_tw as nameZhTw,
+          search_aliases as searchAliasesJson,
+          status,
+          sort_order as sortOrder
         FROM characters
         ORDER BY sort_order ASC, id ASC
       `,
@@ -370,15 +392,6 @@ async function loadAdminAliasesData(db: D1DatabaseLike): Promise<AdminAliasesDat
           creator_name as creatorName,
           keyword
         FROM commissions
-      `,
-    },
-    {
-      query: `
-        SELECT
-          character_name as characterName,
-          aliases as aliasesJson
-        FROM character_aliases
-        ORDER BY character_name ASC
       `,
     },
     {
@@ -400,9 +413,8 @@ async function loadAdminAliasesData(db: D1DatabaseLike): Promise<AdminAliasesDat
       `,
     },
   ]) as [
-    Array<{ id: number, name: string }>,
+    CharacterQueryRow[],
     Array<{ characterId: number, creatorName: string | null, keyword?: string | null }>,
-    CharacterAliasJsonRow[],
     CreatorAliasJsonRow[],
     KeywordAliasJsonRow[],
   ]
@@ -437,41 +449,9 @@ async function loadAdminAliasesData(db: D1DatabaseLike): Promise<AdminAliasesDat
     })
   }
 
-  const characterCounts = new Map<string, { characterName: string, commissionCount: number }>()
-  for (const row of characterRows) {
-    const characterName = normalizeCharacterAliasName(row.name)
-    if (!characterName) {
-      continue
-    }
-
-    const key = normalizeCharacterAliasKey(characterName)
-    if (!key) {
-      continue
-    }
-
-    const previous = characterCounts.get(key)
-    characterCounts.set(key, {
-      characterName: previous?.characterName ?? characterName,
-      commissionCount: (previous?.commissionCount ?? 0) + (characterCountsById.get(Number(row.id)) ?? 0),
-    })
-  }
-
-  const characterAliasMap = mergeCharacterAliasRows(
-    characterAliasRows.map(row => ({ characterName: row.characterName, aliases: row.aliasesJson })),
+  const characterAliases: CharacterAliasRow[] = characterRows.map(row =>
+    mapCharacterRow(row, characterCountsById.get(Number(row.id)) ?? 0),
   )
-  const characterAliases: CharacterAliasRow[] = Array.from(
-    new Set<string>([
-      ...characterCounts.keys(),
-      ...characterAliasMap.keys(),
-    ]),
-    key => ({
-      characterName: characterAliasMap.get(key)?.characterName ?? characterCounts.get(key)?.characterName ?? '',
-      aliases: characterAliasMap.get(key)?.aliases ?? [],
-      commissionCount: characterCounts.get(key)?.commissionCount ?? 0,
-    }),
-  )
-    .filter(row => Boolean(row.characterName))
-    .sort((left, right) => left.characterName.localeCompare(right.characterName, 'ja'))
 
   const creatorAliases = buildCreatorAliasesAdminDataFromCounts(creatorCounts, creatorAliasRows)
 
@@ -492,11 +472,18 @@ async function loadAdminAliasesData(db: D1DatabaseLike): Promise<AdminAliasesDat
     .filter(row => Boolean(row.baseKeyword))
     .sort((left, right) => left.baseKeyword.localeCompare(right.baseKeyword, 'ja'))
 
-  const usedKeys = new Set(
-    characterAliases
-      .map(row => normalizeAliasPriorityKey(row.characterName))
-      .filter((key): key is string => Boolean(key)),
-  )
+  const usedKeys = new Set<string>()
+  for (const row of characterAliases) {
+    for (const candidate of [row.name, row.nameJa, row.nameZhTw]) {
+      if (!candidate) {
+        continue
+      }
+      const key = normalizeAliasPriorityKey(candidate)
+      if (key) {
+        usedKeys.add(key)
+      }
+    }
+  }
 
   const filteredCreatorAliases = creatorAliases.filter((row) => {
     const key = normalizeAliasPriorityKey(row.creatorName)
@@ -526,7 +513,7 @@ async function loadAdminAliasesData(db: D1DatabaseLike): Promise<AdminAliasesDat
 }
 
 async function loadHomeSuggestionAdminData(db: D1DatabaseLike): Promise<HomeSuggestionAdminData> {
-  const [featuredRows, commissionRows, creatorAliasRows, characterAliasRows, keywordAliasRows] = await queryBatch(db, [
+  const [featuredRows, commissionRows, creatorAliasRows, keywordAliasRows] = await queryBatch(db, [
     {
       query: `
         SELECT keyword
@@ -540,6 +527,9 @@ async function loadHomeSuggestionAdminData(db: D1DatabaseLike): Promise<HomeSugg
       query: `
         SELECT
           characters.name as characterName,
+          characters.name_ja as characterNameJa,
+          characters.name_zh_tw as characterNameZhTw,
+          characters.search_aliases as characterSearchAliasesJson,
           commissions.commission_date as commissionDate,
           commissions.creator_name as creatorName,
           commissions.keyword as keyword
@@ -559,15 +549,6 @@ async function loadHomeSuggestionAdminData(db: D1DatabaseLike): Promise<HomeSugg
     {
       query: `
         SELECT
-          character_name as characterName,
-          aliases as aliasesJson
-        FROM character_aliases
-        ORDER BY character_name ASC
-      `,
-    },
-    {
-      query: `
-        SELECT
           base_keyword as baseKeyword,
           aliases as aliasesJson
         FROM keyword_aliases
@@ -578,7 +559,6 @@ async function loadHomeSuggestionAdminData(db: D1DatabaseLike): Promise<HomeSugg
     FeaturedKeywordRow[],
     SuggestionCommissionRow[],
     CreatorAliasJsonRow[],
-    CharacterAliasJsonRow[],
     KeywordAliasJsonRow[],
   ]
 
@@ -589,12 +569,6 @@ async function loadHomeSuggestionAdminData(db: D1DatabaseLike): Promise<HomeSugg
 
   const creatorAliasesMap = mergeCreatorAliasRows(
     creatorAliasRows.map(row => ({ creatorName: row.creatorName, aliases: row.aliasesJson })),
-  )
-  const characterAliasesMap = new Map(
-    Array.from(
-      mergeCharacterAliasRows(characterAliasRows.map(row => ({ characterName: row.characterName, aliases: row.aliasesJson }))).entries(),
-      ([key, row]) => [key, row.aliases],
-    ),
   )
   const keywordAliasesMap = new Map(
     Array.from(
@@ -607,10 +581,12 @@ async function loadHomeSuggestionAdminData(db: D1DatabaseLike): Promise<HomeSugg
     for (const row of commissionRows) {
       yield buildCommissionSuggestionRows({
         characterName: row.characterName,
+        characterNameJa: normalizeCharacterLocalizedName(row.characterNameJa),
+        characterNameZhTw: normalizeCharacterLocalizedName(row.characterNameZhTw),
+        characterSearchAliases: parseCharacterAliasesJson(row.characterSearchAliasesJson ?? '[]'),
         commissionDate: row.commissionDate,
         creatorName: row.creatorName,
         keyword: row.keyword ?? null,
-        characterAliasesMap,
         creatorAliasesMap,
         keywordAliasesMap,
         creatorSuggestionMode: 'normalized',

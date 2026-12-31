@@ -148,6 +148,20 @@ describe('useCharacterManager request lifecycle', () => {
     })
     expect(blankResult).toBe(false)
     expect(actions.addCharacterAction).toHaveBeenCalledTimes(2)
+
+    actions.addCharacterAction.mockResolvedValueOnce({ status: 'success', message: 'Localized added.' })
+    let localizedResult = false
+    await act(async () => {
+      localizedResult = await manager.createCharacter('Hanabasami Kyo', 'active', {
+        nameJa: '  花鋏キョウ  ',
+        nameZhTw: '   ',
+      })
+    })
+    expect(localizedResult).toBe(true)
+    const localizedSubmitted = actions.addCharacterAction.mock.calls[2]![1] as FormData
+    expect(localizedSubmitted.get('name')).toBe('Hanabasami Kyo')
+    expect(localizedSubmitted.get('nameJa')).toBe('花鋏キョウ')
+    expect(localizedSubmitted.get('nameZhTw')).toBeNull()
   })
 
   it('isolates rename edit sessions, dedupes pending Enter+blur submits, and retains failed drafts for retry', async () => {

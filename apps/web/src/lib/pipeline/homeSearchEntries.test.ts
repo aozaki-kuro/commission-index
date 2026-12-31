@@ -1,4 +1,4 @@
-import type { CharacterCommissions, CharacterRecord } from '@commission-index/domain'
+import type { CharacterRecord } from '@commission-index/domain'
 import { CANONICAL_UUID_PATTERN } from '@commission-index/domain'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -11,6 +11,9 @@ const mockRecords: CharacterRecord[] = [
   {
     id: 1,
     name: 'Alpha',
+    nameJa: 'アルファ',
+    nameZhTw: '阿爾法',
+    searchAliases: ['アル'],
     status: 'active',
     sortOrder: 0,
     commissions: [
@@ -53,6 +56,9 @@ const mockRecords: CharacterRecord[] = [
   {
     id: 2,
     name: 'Beta',
+    nameJa: 'ベータ',
+    nameZhTw: null,
+    searchAliases: ['べーた'],
     status: 'archived',
     sortOrder: 1,
     commissions: [
@@ -71,12 +77,12 @@ const mockRecords: CharacterRecord[] = [
   },
 ]
 
-const mockCommissionMap = new Map<string, CharacterCommissions>(
+const mockPublicRecordMap = new Map<number, CharacterRecord>(
   mockRecords.map(r => [
-    r.name,
+    r.id,
     {
-      Character: r.name,
-      Commissions: r.commissions.filter(c => !c.Hidden),
+      ...r,
+      commissions: r.commissions.filter(c => !c.Hidden),
     },
   ]),
 )
@@ -85,10 +91,7 @@ vi.mock('@data/commissionRecords', () => ({
   getCharacterRecords: () => mockRecords,
 }))
 vi.mock('@data/commissionData', () => ({
-  getCommissionDataMap: () => mockCommissionMap,
-}))
-vi.mock('@data/characterAliases', () => ({
-  getCharacterAliasesMap: () => new Map(),
+  getPublicCharacterRecordMap: () => mockPublicRecordMap,
 }))
 vi.mock('@data/creatorAliases', () => ({
   getCreatorAliasesMap: () => new Map(),
@@ -97,16 +100,34 @@ vi.mock('@data/keywordAliases', () => ({
   getKeywordAliasesMap: () => new Map(),
 }))
 vi.mock('@lib/characters/nav', () => ({
-  getCharacterSectionId: (name: string) => name.toLowerCase(),
+  getCharacterSectionIdById: (_id: number, name?: string) => (name ?? '').toLowerCase(),
 }))
 
 const { buildHomeSearchEntriesArtifact } = await import('./homeSearchEntries')
 
 describe('buildHomeSearchEntriesArtifact', () => {
-  it('enriches public search entries with domKey & trimmed searchText while omitting Hidden, internal id, and fileName', () => {
+  it('indexes localized names & searchAliases in searchText, emits lightweight characters metadata, and omits Hidden, internal id, and fileName', () => {
     const artifact = buildHomeSearchEntriesArtifact()
     expect(artifact.version).toMatch(/^[0-9a-f]+$/)
     expect(artifact.entries).toHaveLength(3)
+    expect(artifact.characters).toEqual([
+      {
+        id: 1,
+        sectionId: 'alpha',
+        name: 'Alpha',
+        nameJa: 'アルファ',
+        nameZhTw: '阿爾法',
+        searchAliases: ['アル'],
+      },
+      {
+        id: 2,
+        sectionId: 'beta',
+        name: 'Beta',
+        nameJa: 'ベータ',
+        nameZhTw: null,
+        searchAliases: ['べーた'],
+      },
+    ])
 
     const byPublicId = new Map(artifact.entries.map(e => [e.publicId, e]))
     expect(byPublicId.has(PUBLIC_ID_HIDDEN)).toBe(false)
@@ -114,13 +135,18 @@ describe('buildHomeSearchEntriesArtifact', () => {
       publicId: PUBLIC_ID_ACTIVE_DATED,
       domKey: `alpha::${PUBLIC_ID_ACTIVE_DATED}`,
       sectionId: 'alpha',
+      characterId: 1,
       status: 'active',
       yearKey: '2025',
     })
+    expect(byPublicId.get(PUBLIC_ID_ACTIVE_DATED)?.searchText).toContain('アルファ')
+    expect(byPublicId.get(PUBLIC_ID_ACTIVE_DATED)?.searchText).toContain('阿爾法')
+    expect(byPublicId.get(PUBLIC_ID_ACTIVE_DATED)?.searchText).toContain('アル')
     expect(byPublicId.get(PUBLIC_ID_ACTIVE_UNDATED)).toMatchObject({
       publicId: PUBLIC_ID_ACTIVE_UNDATED,
       domKey: `alpha::${PUBLIC_ID_ACTIVE_UNDATED}`,
       sectionId: 'alpha',
+      characterId: 1,
       status: 'active',
       yearKey: null,
     })
@@ -128,6 +154,7 @@ describe('buildHomeSearchEntriesArtifact', () => {
       publicId: PUBLIC_ID_ARCHIVED_DATED,
       domKey: `beta::${PUBLIC_ID_ARCHIVED_DATED}`,
       sectionId: 'beta',
+      characterId: 2,
       status: 'archived',
       yearKey: '2024',
     })
@@ -139,14 +166,27 @@ describe('buildHomeSearchEntriesArtifact', () => {
       expect(entry.searchText).toBe(entry.searchText.trim())
       expect(entry.searchText).not.toContain('secret_')
       expect(entry.searchSuggest).not.toContain('secret_')
+      expect(entry.searchSuggest).not.toContain('Character\t')
     }
 
-    // Legacy deployed client strict validator (origin/master fallback compatibility):
-    // requires non-empty string `domKey === "${sectionId}::${publicId}"` on every emitted JSON row.
-    const serialized = JSON.parse(JSON.stringify(artifact.entries)) as Array<Record<string, unknown>>
-    for (const row of serialized) {
+    const serialized = JSON.parse(JSON.stringify(artifact.payload)) as {
+      entries: Array<Record<string, unknown>>
+      characters: Array<Record<string, unknown>>
+    }
+    expect(serialized.characters).toHaveLength(2)
+    for (const row of serialized.entries) {
       expect(typeof row.domKey).toBe('string')
       expect(row.domKey).toBe(`${String(row.sectionId)}::${String(row.publicId)}`)
+    }
+
+    // Legacy v1 array artifact remains strictly compatible with origin/master 404 recovery.
+    expect(artifact.legacyVersion).toMatch(/^[0-9a-f]+$/)
+    expect(artifact.legacyEntries).toHaveLength(3)
+    for (const row of artifact.legacyEntries) {
+      expect(Object.hasOwn(row, 'characterId')).toBe(false)
+      expect(row.domKey).toBe(`${row.sectionId}::${row.publicId}`)
+      expect(row.searchSuggest).not.toContain('Character\tアルファ')
+      expect(row.searchSuggest).not.toContain('Character\tアル')
     }
   })
 })

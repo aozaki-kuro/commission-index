@@ -111,6 +111,7 @@ function CommissionCardBase({
           viewMode={viewMode}
           dateMode={resolvedDateMode}
           characterName={entry.characterName}
+          characterNames={entry.characterNames}
           characterSectionId={entry.characterSectionId}
           showCharacterLink={showCharacterLink}
           description={entry.description}

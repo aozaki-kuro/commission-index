@@ -1,5 +1,4 @@
 import type {
-  CharacterAliasEntry,
   CharacterRecord,
   CreatorAliasEntry,
   GeneratedFactSourceContent,
@@ -19,10 +18,13 @@ import {
   GENERATED_FACT_SOURCE_SCHEMA_VERSION,
   GENERATED_FACT_SOURCE_SOURCE,
   MAX_OPENING_PLATE_POOL_SIZE,
-  mergeCharacterAliasRows,
   mergeCreatorAliasRows,
   mergeKeywordAliasRows,
+  normalizeCharacterLocalizedName,
+  normalizeCharacterSearchAliases,
+  parseCharacterAliasesJson,
   parseCommissionLinksJson,
+  validateGeneratedFactSourceSnapshot,
 } from '@commission-index/domain'
 import { getSourceImageMimeType } from '../src/adminSourceImages'
 import { mapWithConcurrency, resolveDownloadConcurrency } from './lib/concurrency'
@@ -45,6 +47,9 @@ interface ParsedArgs {
 interface CharacterRow {
   id: number
   name: string
+  nameJa?: string | null
+  nameZhTw?: string | null
+  searchAliasesJson?: string | null
   status: CharacterRecord['status']
   sortOrder: number
 }
@@ -67,12 +72,6 @@ interface CommissionRow {
 
 interface CreatorAliasRow {
   creatorName: string
-  aliasesJson?: string | null
-  aliases?: string | null
-}
-
-interface CharacterAliasRow {
-  characterName: string
   aliasesJson?: string | null
   aliases?: string | null
 }
@@ -224,16 +223,28 @@ function buildCharacterRecords(
   commissionRows: CommissionRow[],
 ): CharacterRecord[] {
   const characters = new Map<number, CharacterRecord>(
-    characterRows.map(row => [
-      row.id,
-      {
-        id: Number(row.id),
-        name: String(row.name),
-        status: row.status,
-        sortOrder: Number(row.sortOrder),
-        commissions: [],
-      },
-    ]),
+    characterRows.map((row) => {
+      const name = String(row.name)
+      const nameJa = normalizeCharacterLocalizedName(row.nameJa)
+      const nameZhTw = normalizeCharacterLocalizedName(row.nameZhTw)
+      const searchAliases = normalizeCharacterSearchAliases(
+        parseCharacterAliasesJson(String(row.searchAliasesJson ?? '[]')),
+        { name, nameJa, nameZhTw },
+      )
+      return [
+        Number(row.id),
+        {
+          id: Number(row.id),
+          name,
+          nameJa,
+          nameZhTw,
+          searchAliases,
+          status: row.status,
+          sortOrder: Number(row.sortOrder),
+          commissions: [],
+        },
+      ]
+    }),
   )
 
   for (const row of commissionRows) {
@@ -296,20 +307,6 @@ function buildCreatorAliases(rows: CreatorAliasRow[]): CreatorAliasEntry[] {
     creatorName,
     aliases,
   })).toSorted((left, right) => left.creatorName.localeCompare(right.creatorName, 'ja'))
-}
-
-function buildCharacterAliases(rows: CharacterAliasRow[]): CharacterAliasEntry[] {
-  const aliasMap = mergeCharacterAliasRows(
-    rows.map(row => ({
-      characterName: String(row.characterName),
-      aliases: String(row.aliasesJson ?? row.aliases ?? '[]'),
-    })),
-  )
-
-  return [
-    ...aliasMap.values(),
-  ].toSorted((left, right) =>
-    left.characterName.localeCompare(right.characterName, 'ja'))
 }
 
 function buildKeywordAliases(rows: KeywordAliasRow[]): KeywordAliasEntry[] {
@@ -415,6 +412,7 @@ export function verifyExistingSnapshot(outputRoot: string, expectedRevision?: st
   const snapshotDir = path.join(outputRoot, factSourceDirectoryName)
   const content = JSON.parse(readFileSync(path.join(snapshotDir, 'content.json'), 'utf8')) as GeneratedFactSourceContent
   const manifest = JSON.parse(readFileSync(path.join(snapshotDir, 'source-images-manifest.json'), 'utf8')) as GeneratedSourceImageManifest
+  validateGeneratedFactSourceSnapshot(content, manifest)
   const revision = createSnapshot(content, manifest).content.meta.revision
   if (content.meta.revision !== revision || manifest.meta.revision !== revision || (expectedRevision && expectedRevision !== revision)) {
     throw new Error('事实源 revision 不匹配，请重新导出完整快照。')
@@ -768,8 +766,16 @@ async function stageSourceImages(
 
 const factSourceSnapshotTables = [
   {
-    fields: ['id', 'name', 'status', 'sortOrder'],
-    query: 'SELECT id, name, status, sort_order as sortOrder FROM characters ORDER BY sort_order ASC, id ASC',
+    fields: [
+      'id',
+      'name',
+      'nameJa',
+      'nameZhTw',
+      'searchAliasesJson',
+      'status',
+      'sortOrder',
+    ],
+    query: 'SELECT id, name, name_ja as nameJa, name_zh_tw as nameZhTw, search_aliases as searchAliasesJson, status, sort_order as sortOrder FROM characters ORDER BY sort_order ASC, id ASC',
   },
   {
     fields: [
@@ -792,10 +798,6 @@ const factSourceSnapshotTables = [
   {
     fields: ['creatorName', 'aliasesJson'],
     query: 'SELECT creator_name as creatorName, aliases as aliasesJson FROM creator_aliases ORDER BY creator_name ASC',
-  },
-  {
-    fields: ['characterName', 'aliasesJson'],
-    query: 'SELECT character_name as characterName, aliases as aliasesJson FROM character_aliases ORDER BY character_name ASC',
   },
   {
     fields: ['baseKeyword', 'aliasesJson'],
@@ -898,7 +900,6 @@ function loadRemoteFactSource({
     rawCharacterRows,
     rawCommissionRows,
     rawCreatorAliasRows,
-    rawCharacterAliasRows,
     rawKeywordAliasRows,
     rawFeaturedKeywordRows,
     rawSourceImageRows,
@@ -918,7 +919,6 @@ function loadRemoteFactSource({
   return {
     characters,
     creatorAliases: buildCreatorAliases(rawCreatorAliasRows as CreatorAliasRow[]),
-    characterAliases: buildCharacterAliases(rawCharacterAliasRows as CharacterAliasRow[]),
     keywordAliases: buildKeywordAliases(rawKeywordAliasRows as KeywordAliasRow[]),
     featuredSearchKeywords: buildFeaturedSearchKeywords(rawFeaturedKeywordRows as FeaturedKeywordRow[]),
     openingPlatePublicId: openingPlatePublicIds[0] ?? null,
@@ -986,13 +986,13 @@ export async function main(argv: string[] = process.argv.slice(2)) {
     meta,
     characters: factSource.characters,
     creatorAliases: factSource.creatorAliases,
-    characterAliases: factSource.characterAliases,
     keywordAliases: factSource.keywordAliases,
     featuredSearchKeywords: factSource.featuredSearchKeywords,
     openingPlatePublicId: factSource.openingPlatePublicId,
     openingPlatePublicIds: factSource.openingPlatePublicIds,
   } satisfies SnapshotContentInput
   const snapshot = createSnapshot(content, { meta, files: imageExport.files, missing: imageExport.missing })
+  validateGeneratedFactSourceSnapshot(snapshot.content, snapshot.manifest)
   writeJsonFile(path.join(factSourceDir, 'content.json'), snapshot.content)
   writeJsonFile(path.join(factSourceDir, 'source-images-manifest.json'), snapshot.manifest)
 
@@ -1002,7 +1002,6 @@ export async function main(argv: string[] = process.argv.slice(2)) {
       `revision=${snapshot.content.meta.revision}`,
       `characters=${factSource.characters.length}`,
       `creatorAliases=${factSource.creatorAliases.length}`,
-      `characterAliases=${factSource.characterAliases.length}`,
       `keywordAliases=${factSource.keywordAliases.length}`,
       `featuredKeywords=${factSource.featuredSearchKeywords.length}`,
       `openingPlate=${factSource.openingPlatePublicIds.length > 0

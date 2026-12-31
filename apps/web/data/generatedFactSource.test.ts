@@ -22,6 +22,9 @@ function createValidSnapshot() {
       {
         id: 1,
         name: 'Alpha',
+        nameJa: 'アルファ',
+        nameZhTw: null,
+        searchAliases: ['α'],
         status: 'active',
         sortOrder: 0,
         commissions: [
@@ -166,6 +169,24 @@ describe('generatedFactSource', () => {
       'invalid legacySeriesKind',
       (c: ReturnType<typeof createValidSnapshot>['content']) => {
         c.characters[0].commissions[0].legacySeriesKind = 'invalid' as never
+      },
+    ],
+    [
+      'invalid character nameJa',
+      (c: ReturnType<typeof createValidSnapshot>['content']) => {
+        c.characters[0].nameJa = 123 as never
+      },
+    ],
+    [
+      'invalid character nameZhTw',
+      (c: ReturnType<typeof createValidSnapshot>['content']) => {
+        c.characters[0].nameZhTw = 456 as never
+      },
+    ],
+    [
+      'invalid character searchAliases',
+      (c: ReturnType<typeof createValidSnapshot>['content']) => {
+        c.characters[0].searchAliases = ['ok', 42] as never
       },
     ],
   ])('rejects snapshot with %s', (_label, mutate) => {

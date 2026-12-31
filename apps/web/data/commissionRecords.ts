@@ -6,6 +6,7 @@ function cloneCharacterRecords(records: CharacterRecord[]): CharacterRecord[] {
   return records
     .map(record => ({
       ...record,
+      searchAliases: [...record.searchAliases],
       commissions: record.commissions.map(commission => ({
         ...commission,
         Links: [...commission.Links],

@@ -1,6 +1,7 @@
 import type { WebLocale } from '@config/locales'
 import type { CommissionViewMode } from '@lib/navigation/homeLocation'
 import type { HomeLocaleMessages } from './homeLocale'
+import { resolveCharacterDisplayName } from '@commission-index/domain'
 import { SiteMeta } from '@config/siteMeta'
 import { HOME_LOCALE_SWITCHED_EVENT } from '@features/home/events'
 import { COMMISSION_LIST_ROOT_ID } from '@features/home/listing/listingConstants'
@@ -114,6 +115,36 @@ export function applyHomeLocaleToDocument(locale: WebLocale, doc: Document = doc
     const resolver = STATIC_I18N_RESOLVERS[key]
     if (resolver) {
       el.textContent = resolver(messages, el)
+    }
+  }
+
+  for (const el of doc.querySelectorAll<HTMLElement>('[data-char-name-en]')) {
+    const enName = el.dataset.charNameEn
+    if (!enName)
+      continue
+    const resolved = resolveCharacterDisplayName(
+      {
+        name: enName,
+        nameJa: el.dataset.charNameJa ?? null,
+        nameZhTw: el.dataset.charNameZhTw ?? null,
+      },
+      locale,
+    )
+    el.textContent = resolved.text
+    if (locale !== 'en' && resolved.lang === 'en') {
+      el.setAttribute('lang', 'en')
+    }
+    else {
+      el.removeAttribute('lang')
+    }
+  }
+
+  for (const el of doc.querySelectorAll<HTMLElement>('[data-char-lang-fallback]')) {
+    if (locale !== 'en') {
+      el.setAttribute('lang', 'en')
+    }
+    else {
+      el.removeAttribute('lang')
     }
   }
 

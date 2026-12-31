@@ -1,9 +1,21 @@
-import type { CharacterCommissions, Commission, Props } from '@commission-index/domain'
+import type { CharacterCommissions, CharacterRecord, Commission, Props } from '@commission-index/domain'
 import { sortCommissionsByDate } from '@commission-index/domain'
 
 export { sortCommissionsByDate }
 
-export type CommissionWithCharacter = Commission & { character: string }
+export type CommissionWithCharacter = Commission & {
+  characterId?: number
+  character: string
+  characterNameJa?: string | null
+  characterNameZhTw?: string | null
+}
+
+export type CommissionWithCharacterRecord = Commission & {
+  characterId: number
+  character: string
+  characterNameJa: string | null
+  characterNameZhTw: string | null
+}
 
 /**
  * Filter out hidden commissions to speed up builds.
@@ -80,6 +92,31 @@ function selectLegacySeriesWinner<T extends Commission>(series: T[]) {
 }
 
 /**
+ * Flatten canonical character records (excluding Hidden works) while preserving `characterId`
+ * and localized name fields for downstream RSS and update summaries.
+ */
+export function flattenCharacterRecords(
+  records: readonly CharacterRecord[],
+  predicate?: (character: CharacterRecord) => boolean,
+): CommissionWithCharacterRecord[] {
+  return records
+    .filter(record => (predicate
+      ? predicate(record)
+      : true))
+    .flatMap(record =>
+      record.commissions
+        .filter(commission => !commission.Hidden)
+        .map(commission => ({
+          ...commission,
+          characterId: record.id,
+          character: record.name,
+          characterNameJa: record.nameJa,
+          characterNameZhTw: record.nameZhTw,
+        })),
+    )
+}
+
+/**
  * Flatten commission data to include character names for downstream processing.
  */
 export function flattenCommissions(data: Props, predicate?: (character: CharacterCommissions) => boolean): CommissionWithCharacter[] {
@@ -95,7 +132,7 @@ export function flattenCommissions(data: Props, predicate?: (character: Characte
 /**
  * Deduplicate legacy series and sort by explicit date, then stable identity.
  */
-export function collectUniqueCommissions(commissions: CommissionWithCharacter[]): CommissionWithCharacter[] {
+export function collectUniqueCommissions<T extends Commission>(commissions: T[]): T[] {
   return [
     ...mergePartsAndPreviews(commissions).values(),
   ].toSorted(sortCommissionsByDate)

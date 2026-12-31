@@ -3,6 +3,7 @@ import type { CommissionViewMode } from '@features/home/commission/viewModeState
 import type { HomeLocaleMessages, HomeLocaleOption } from '@features/home/i18n/homeLocale'
 import type { DirectoryCharacterItem, DirectoryYearItem } from '@features/home/nav/ExhibitionDirectory.astro'
 import { normalizeWebLocale } from '@config/locales'
+import { buildCharacterNameSpanProps } from '@features/home/i18n/characterNameAttrs'
 import { getHomeRoutePathname } from '@lib/navigation/homeLocation'
 
 interface IndexSheetDialogProps {
@@ -142,17 +143,23 @@ const resolvedArchivedCount = archivedCharacters.length > 0
         data-directory-names="character"
         hidden={viewMode !== 'character'}
       >
-        {activeCharacters.map(item => (
-          <a
-            class="dir-name-link index-section-link"
-            href={item.sectionHash}
-            data-index-section-id={item.sectionId}
-            data-dir-section-id={item.sectionId}
-          >
-            <span>{item.displayName}</span>
-            <span class="num">{item.count}</span>
-          </a>
-        ))}
+        {activeCharacters.map((item) => {
+          const { text, ...nameSpanAttrs } = buildCharacterNameSpanProps(
+            item.characterNames ?? { name: item.displayName },
+            normalizedLocale,
+          )
+          return (
+            <a
+              class="dir-name-link index-section-link"
+              href={item.sectionHash}
+              data-index-section-id={item.sectionId}
+              data-dir-section-id={item.sectionId}
+            >
+              <span {...nameSpanAttrs}>{text}</span>
+              <span class="num">{item.count}</span>
+            </a>
+          )
+        })}
       </div>
 
       {resolvedArchivedCount > 0 && (
@@ -188,18 +195,24 @@ const resolvedArchivedCount = archivedCharacters.length > 0
                 class="dir-archived-names index-sheet-archived-names"
                 data-index-archived-content="true"
               >
-                {archivedCharacters.map(item => (
-                  <a
-                    class="dir-name-link dir-archived-char index-section-link"
-                    href={item.sectionHash}
-                    data-archived-directory-char-link="true"
-                    data-index-nav-link="true"
-                    data-section-id={item.sectionId}
-                  >
-                    <span>{item.displayName}</span>
-                    <span class="num">{item.count}</span>
-                  </a>
-                ))}
+                {archivedCharacters.map((item) => {
+                  const { text, ...nameSpanAttrs } = buildCharacterNameSpanProps(
+                    item.characterNames ?? { name: item.displayName },
+                    normalizedLocale,
+                  )
+                  return (
+                    <a
+                      class="dir-name-link dir-archived-char index-section-link"
+                      href={item.sectionHash}
+                      data-archived-directory-char-link="true"
+                      data-index-nav-link="true"
+                      data-section-id={item.sectionId}
+                    >
+                      <span {...nameSpanAttrs}>{text}</span>
+                      <span class="num">{item.count}</span>
+                    </a>
+                  )
+                })}
               </div>
             </div>
           )}

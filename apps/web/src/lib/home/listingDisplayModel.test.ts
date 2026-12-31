@@ -44,7 +44,14 @@ const EN_STRINGS = {
   formatPartLabel: (n: number) => `Part ${n}`,
 }
 
-function makeCharSec(id: string, displayName: string, status: 'active' | 'archived', commissionPublicIds: string[]) {
+function makeCharSec(
+  id: string,
+  characterId: number,
+  displayName: string,
+  status: 'active' | 'archived',
+  commissionPublicIds: string[],
+  localized?: { nameJa?: string | null, nameZhTw?: string | null },
+) {
   return {
     kind: 'character' as const,
     sectionId: id,
@@ -52,6 +59,12 @@ function makeCharSec(id: string, displayName: string, status: 'active' | 'archiv
     sectionHash: `#${id}`,
     titleHash: `#title-${id}`,
     displayName,
+    characterId,
+    characterNames: {
+      name: displayName,
+      nameJa: localized?.nameJa ?? null,
+      nameZhTw: localized?.nameZhTw ?? null,
+    },
     status,
     commissionPublicIds,
     totalCommissions: commissionPublicIds.length,
@@ -78,7 +91,9 @@ function buildTestDataset() {
   const rawModels = [
     createCommissionDisplayModel({
       publicId: '11111111-1111-4111-8111-111111111111',
+      characterId: 2,
       characterName: 'Alice',
+      characterNames: { name: 'Alice', nameJa: 'アリス', nameZhTw: null },
       characterStatus: 'active',
       characterSectionId: 'alice',
       elementId: 'alice-1111111',
@@ -92,7 +107,9 @@ function buildTestDataset() {
     }),
     createCommissionDisplayModel({
       publicId: '22222222-2222-4222-8222-222222222222',
+      characterId: 2,
       characterName: 'Alice',
+      characterNames: { name: 'Alice', nameJa: 'アリス', nameZhTw: null },
       characterStatus: 'active',
       characterSectionId: 'alice',
       elementId: 'alice-2222222',
@@ -106,7 +123,9 @@ function buildTestDataset() {
     }),
     createCommissionDisplayModel({
       publicId: '33333333-3333-4333-8333-333333333333',
+      characterId: 3,
       characterName: 'Bob',
+      characterNames: { name: 'Bob', nameJa: 'ボブ', nameZhTw: '鮑勃' },
       characterStatus: 'active',
       characterSectionId: 'bob',
       elementId: 'bob-3333333',
@@ -119,6 +138,7 @@ function buildTestDataset() {
     }),
     createCommissionDisplayModel({
       publicId: '44444444-4444-4444-8444-444444444444',
+      characterId: 4,
       characterName: 'Clara',
       characterStatus: 'archived',
       characterSectionId: 'clara',
@@ -136,12 +156,12 @@ function buildTestDataset() {
   const commissionsById = indexCommissionsByPublicId(commissions)
   const projection = buildListingProjection({
     activeCharacterSections: [
-      makeCharSec('empty-char', 'Empty Char', 'active', []),
-      makeCharSec('alice', 'Alice', 'active', [commissions[0]!.publicId, commissions[1]!.publicId]),
-      makeCharSec('bob', 'Bob', 'active', [commissions[2]!.publicId]),
+      makeCharSec('empty-char', 1, 'Empty Char', 'active', []),
+      makeCharSec('alice', 2, 'Alice', 'active', [commissions[0]!.publicId, commissions[1]!.publicId], { nameJa: 'アリス', nameZhTw: null }),
+      makeCharSec('bob', 3, 'Bob', 'active', [commissions[2]!.publicId], { nameJa: 'ボブ', nameZhTw: '鮑勃' }),
     ],
     archivedCharacterSections: [
-      makeCharSec('clara', 'Clara', 'archived', [commissions[3]!.publicId]),
+      makeCharSec('clara', 4, 'Clara', 'archived', [commissions[3]!.publicId]),
     ],
     timelineSections: [
       makeTimeSec('2026', [commissions[0]!.publicId, commissions[1]!.publicId]),
@@ -185,12 +205,18 @@ describe('listingDisplayModel', () => {
       entryHash: '#alice-1111111',
     })
     expect(deriveCommissionPresentation(anonSameDay, { ...EN_STRINGS, anonymousCreator: '匿名' }, 'ja'))
-      .toMatchObject({ isAnonymousCreator: true, copyrightText: '© 2026 匿名 & Crystallize', imageAlt: 'Alice、匿名、2026/03/10' })
+      .toMatchObject({ isAnonymousCreator: true, copyrightText: '© 2026 匿名 & Crystallize', imageAlt: 'アリス、匿名、2026/03/10' })
+    // zh-tw falls back to English `Alice` when nameZhTw is null — NEVER to Japanese `アリス`.
     expect(deriveCommissionPresentation(anonSameDay, {
       anonymousCreator: '匿名',
       formatPartLabel: n => `第 ${n} 張`,
     }, 'zh-tw').imageAlt)
       .toBe('Alice、匿名、2026/03/10')
+    expect(deriveCommissionPresentation(undated, {
+      anonymousCreator: '匿名',
+      formatPartLabel: n => `第 ${n} 張`,
+    }, 'zh-tw').imageAlt)
+      .toBe('鮑勃、Artist Two')
     expect(deriveCommissionPresentation(undated, EN_STRINGS))
       .toMatchObject({ formattedDate: '', copyrightText: 'Artist Two & Crystallize', imageAlt: 'Bob, Artist Two' })
   })
@@ -407,6 +433,7 @@ describe('listingDisplayModel', () => {
       commissions,
       projection,
     }
+    expect(HOME_DISPLAY_CATALOG_SCHEMA_VERSION).toBe(2)
     expect(getHomeDisplayCatalogPath('abc123def456')).toBe('/catalog/home-display-catalog.abc123def456.json')
     expect(isValidHomeDisplayCatalog(valid, 'abc123def456')).toBe(true)
     expect(isValidHomeDisplayCatalog(valid, 'different999')).toBe(false)
@@ -414,8 +441,47 @@ describe('listingDisplayModel', () => {
     const invalidCases: Array<[string, unknown]> = [
       ['null', null],
       [
+        'schemaVersion v1 rejected',
+        { ...valid, schemaVersion: 1 },
+      ],
+      [
         'bad schemaVersion',
         { ...valid, schemaVersion: 999 },
+      ],
+      [
+        'invalid characterId on commission',
+        {
+          ...valid,
+          commissions: [
+            { ...commissions[0], characterId: 0 },
+            ...commissions.slice(1),
+          ],
+        },
+      ],
+      [
+        'mismatched characterNames.name on commission',
+        {
+          ...valid,
+          commissions: [
+            {
+              ...commissions[0],
+              characterNames: { name: 'Other', nameJa: null, nameZhTw: null },
+            },
+            ...commissions.slice(1),
+          ],
+        },
+      ],
+      [
+        'missing characterNames on character section',
+        {
+          ...valid,
+          projection: {
+            ...projection,
+            activeCharacterSections: projection.activeCharacterSections.map(s => s.sectionId === 'alice'
+              ? { ...s, characterNames: undefined }
+              : s),
+          },
+        },
       ],
       [
         'null links',

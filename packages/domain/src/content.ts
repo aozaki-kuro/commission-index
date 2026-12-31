@@ -33,6 +33,9 @@ export type CharacterStatus = 'active' | 'archived'
 export interface CharacterRecord {
   id: number
   name: string
+  nameJa: string | null
+  nameZhTw: string | null
+  searchAliases: string[]
   status: CharacterStatus
   sortOrder: number
   commissions: Commission[]

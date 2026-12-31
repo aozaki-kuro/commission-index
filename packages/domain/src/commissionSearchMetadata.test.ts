@@ -234,4 +234,59 @@ describe('commissionSearchMetadata', () => {
     )
     expect(directPool).toEqual(textPool)
   })
+
+  it('indexes localized character names and searchAliases with deduplication across metadata and suggestion rows', () => {
+    const input = {
+      characterName: 'Saber',
+      characterNameJa: ' セイバー ',
+      characterNameZhTw: '阿爾托莉雅',
+      characterSearchAliases: [
+        'saber',
+        'セイバー',
+        'せいばー',
+        'Altria',
+        'altria',
+      ],
+      commissionDate: '2026-01-15',
+      creatorName: 'Artist',
+      keyword: 'knight',
+      characterAliasesMap: buildCharacterAliasesMap([
+        {
+          characterName: 'Saber',
+          aliases: ['Altria', 'Artoria'],
+        },
+      ]),
+    }
+
+    const metadata = buildCommissionSearchMetadata(input)
+    expect(metadata.searchText).toContain('saber セイバー 阿爾托莉雅 せいばー altria artoria')
+
+    const characterLines = metadata.searchSuggestionText
+      .split('\n')
+      .filter(line => line.startsWith('Character\t'))
+    expect(characterLines).toEqual([
+      'Character\tSaber',
+      'Character\tセイバー',
+      'Character\t阿爾托莉雅',
+      'Character\tせいばー',
+      'Character\tAltria',
+      'Character\tArtoria',
+    ])
+
+    const fromDirect = buildCommissionSuggestionRows(input)
+    const fromParsed = parseSuggestionRows(metadata.searchSuggestionText)
+    expect(Array.from(fromDirect.entries())).toEqual(Array.from(fromParsed.entries()))
+
+    // Identical localized names (e.g. AZKi) are deduplicated cleanly.
+    const sameScript = buildCommissionSearchMetadata({
+      characterName: 'AZKi',
+      characterNameJa: 'AZKi',
+      characterNameZhTw: 'azki',
+      characterSearchAliases: ['あずき'],
+      commissionDate: null,
+      creatorName: null,
+    })
+    expect(sameScript.searchText.trim()).toBe('azki あずき')
+    expect(sameScript.searchSuggestionText).toBe('Character\tAZKi\nCharacter\tあずき')
+  })
 })

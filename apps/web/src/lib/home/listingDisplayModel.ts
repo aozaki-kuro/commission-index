@@ -1,15 +1,25 @@
-import type { CharacterStatus, FrostPalette } from '@commission-index/domain'
-import { buildCommissionSearchDomKey, MAX_OPENING_PLATE_POOL_SIZE } from '@commission-index/domain'
+import type { CharacterDisplayLocale, CharacterStatus, FrostPalette } from '@commission-index/domain'
+import {
+  buildCommissionSearchDomKey,
+  MAX_OPENING_PLATE_POOL_SIZE,
+  resolveCharacterDisplayName,
+} from '@commission-index/domain'
 import { buildCommissionImageAlt } from '@features/home/commission/commissionImageAlt'
 import { selectDisplayLinks } from '@features/home/commission/linkDisplay'
 import { formatCommissionDate } from '@lib/date/format'
 
 export type ListingViewMode = 'character' | 'timeline'
 
-export const HOME_DISPLAY_CATALOG_SCHEMA_VERSION = 1 as const
+export const HOME_DISPLAY_CATALOG_SCHEMA_VERSION = 2 as const
 export { MAX_OPENING_PLATE_POOL_SIZE }
 
 export type { FrostPalette }
+
+export interface CharacterNames {
+  readonly name: string
+  readonly nameJa: string | null
+  readonly nameZhTw: string | null
+}
 
 export interface OptimizedImageDescriptor {
   readonly src: string
@@ -34,7 +44,9 @@ export interface CommissionDisplayLinks {
 
 export interface CommissionDisplayModel {
   readonly publicId: string
+  readonly characterId: number
   readonly characterName: string
+  readonly characterNames: CharacterNames
   readonly characterStatus: CharacterStatus
   readonly characterSectionId: string
   /** Canonical short-hash entry anchor (`<characterSectionId>-<shortHash>`). */
@@ -65,6 +77,8 @@ export interface ListingSectionProjection {
   readonly sectionHash: string
   readonly titleHash: string
   readonly displayName: string
+  readonly characterId?: number
+  readonly characterNames?: CharacterNames
   readonly status?: CharacterStatus
   readonly yearKey?: string
   readonly commissionPublicIds: readonly string[]
@@ -142,7 +156,9 @@ export interface DerivedCommissionPresentation {
 
 export interface CreateCommissionDisplayModelInput {
   readonly publicId: string
+  readonly characterId: number
   readonly characterName: string
+  readonly characterNames?: CharacterNames
   readonly characterStatus: CharacterStatus
   readonly characterSectionId: string
   readonly elementId: string
@@ -260,9 +276,17 @@ export function createCommissionDisplayModel(input: CreateCommissionDisplayModel
     ? input.legacyDateAnchorId
     : buildLegacyDateAnchorId(input.characterSectionId, normalizedDate, input.elementId)
 
+  const characterNames: CharacterNames = input.characterNames ?? {
+    name: input.characterName,
+    nameJa: null,
+    nameZhTw: null,
+  }
+
   return {
     publicId: input.publicId,
-    characterName: input.characterName,
+    characterId: input.characterId,
+    characterName: characterNames.name,
+    characterNames,
     characterStatus: input.characterStatus,
     characterSectionId: input.characterSectionId,
     elementId: input.elementId,
@@ -286,7 +310,7 @@ export function deriveCommissionPresentation(
   entry: Pick<
     CommissionDisplayModel,
     'characterName' | 'commissionDate' | 'yearKey' | 'creatorName' | 'partNumber' | 'description' | 'elementId'
-  >,
+  > & { readonly characterNames?: CharacterNames },
   localeStrings: Pick<ListingLocaleStrings, 'anonymousCreator' | 'formatPartLabel'>,
   locale?: string,
 ): DerivedCommissionPresentation {
@@ -306,8 +330,15 @@ export function deriveCommissionPresentation(
   const copyrightText = year
     ? `© ${year} ${creatorLabel} & Crystallize`
     : `${creatorLabel} & Crystallize`
+  const resolvedLocale: CharacterDisplayLocale = locale === 'ja' || locale === 'zh-tw'
+    ? locale
+    : 'en'
+  const resolvedCharacterName = resolveCharacterDisplayName(
+    entry.characterNames ?? { name: entry.characterName },
+    resolvedLocale,
+  ).text
   const imageAlt = buildCommissionImageAlt({
-    characterName: entry.characterName,
+    characterName: resolvedCharacterName,
     creatorLabel,
     dateLabel: formattedDate,
     partLabel,
@@ -860,6 +891,20 @@ function isNonNegativeInteger(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0
 }
 
+function isPositiveSafeInteger(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0
+}
+
+function isValidCharacterNames(value: unknown, expectedName?: string): value is CharacterNames {
+  if (!isRecord(value))
+    return false
+  if (!isNonEmptyString(value.name))
+    return false
+  if (expectedName !== undefined && value.name !== expectedName)
+    return false
+  return isNullableString(value.nameJa) && isNullableString(value.nameZhTw)
+}
+
 function isValidCharacterStatus(value: unknown): value is CharacterStatus {
   return value === 'active' || value === 'archived'
 }
@@ -923,7 +968,9 @@ function isValidCommissionDisplayModel(value: unknown): value is CommissionDispl
 
   return (
     isNonEmptyString(value.publicId)
+    && isPositiveSafeInteger(value.characterId)
     && isNonEmptyString(value.characterName)
+    && isValidCharacterNames(value.characterNames, value.characterName)
     && isValidCharacterStatus(value.characterStatus)
     && isNonEmptyString(value.characterSectionId)
     && isNonEmptyString(value.elementId)
@@ -951,8 +998,14 @@ function isValidSectionProjection(
     return false
 
   if (expectedKind === 'character') {
-    if (value.status !== expectedStatus)
+    if (
+      value.status !== expectedStatus
+      || !isPositiveSafeInteger(value.characterId)
+      || !isNonEmptyString(value.displayName)
+      || !isValidCharacterNames(value.characterNames, value.displayName)
+    ) {
       return false
+    }
   }
   else if (!isNonEmptyString(value.yearKey)) {
     return false
@@ -1076,6 +1129,7 @@ export function isValidHomeDisplayCatalog(
   }
 
   const seenCharacterSectionIds = new Set<string>()
+  const seenCharacterIds = new Set<number>()
   const coveredCharacterPublicIds = new Set<string>()
   const validateCharacterSections = (
     sections: readonly unknown[],
@@ -1084,9 +1138,15 @@ export function isValidHomeDisplayCatalog(
     for (const section of sections) {
       if (!isValidSectionProjection(section, 'character', expectedStatus, commissionsById))
         return false
-      if (seenCharacterSectionIds.has(section.sectionId))
+      if (
+        seenCharacterSectionIds.has(section.sectionId)
+        || section.characterId === undefined
+        || seenCharacterIds.has(section.characterId)
+      ) {
         return false
+      }
       seenCharacterSectionIds.add(section.sectionId)
+      seenCharacterIds.add(section.characterId)
 
       for (const publicId of section.commissionPublicIds) {
         if (coveredCharacterPublicIds.has(publicId))
@@ -1094,6 +1154,7 @@ export function isValidHomeDisplayCatalog(
         const commission = commissionsById.get(publicId)
         if (
           !commission
+          || commission.characterId !== section.characterId
           || commission.characterStatus !== expectedStatus
           || commission.characterSectionId !== section.sectionId
         ) {

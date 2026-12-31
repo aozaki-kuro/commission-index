@@ -1,11 +1,11 @@
 import type { APIRoute } from 'astro'
 import { buildHomeSearchEntriesArtifact } from '@lib/pipeline/homeSearchEntries'
 
-// Stale HTML names a hashed search-index file a deploy may have replaced; this unhashed,
-// no-cache endpoint tells the client the current version for its one retry.
+// Stale `origin/master` HTML names a hashed v1 array search-index file that a deploy may have
+// replaced; this unhashed, no-cache endpoint points legacy clients at the current v1 array file.
 export const GET: APIRoute = () => {
-  const { version } = buildHomeSearchEntriesArtifact()
-  return new Response(JSON.stringify({ v: version }), {
+  const { legacyVersion } = buildHomeSearchEntriesArtifact()
+  return new Response(JSON.stringify({ v: legacyVersion }), {
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
     },

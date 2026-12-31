@@ -1,11 +1,14 @@
 ---
 import type { CommissionViewMode } from '@features/home/commission/viewModeState'
 import type { HomeLocaleMessages } from '@features/home/i18n/homeLocale'
+import type { CharacterNames } from '@lib/home/listingDisplayModel'
 import { normalizeWebLocale } from '@config/locales'
+import { buildCharacterNameSpanProps } from '@features/home/i18n/characterNameAttrs'
 import { getHomeRoutePathname } from '@lib/navigation/homeLocation'
 
 export interface DirectoryCharacterItem {
   displayName: string
+  characterNames?: CharacterNames
   sectionId: string
   sectionHash: string
   count: number
@@ -98,16 +101,22 @@ const resolvedArchivedCount = archivedCharacters.length > 0
         : undefined}
       inert={viewMode !== 'character'}
     >
-      {activeCharacters.map(item => (
-        <a
-          class="dir-name-link"
-          href={item.sectionHash}
-          data-dir-section-id={item.sectionId}
-        >
-          <span>{item.displayName}</span>
-          <span class="num">{item.count}</span>
-        </a>
-      ))}
+      {activeCharacters.map((item) => {
+        const { text, ...nameSpanAttrs } = buildCharacterNameSpanProps(
+          item.characterNames ?? { name: item.displayName },
+          normalizedLocale,
+        )
+        return (
+          <a
+            class="dir-name-link"
+            href={item.sectionHash}
+            data-dir-section-id={item.sectionId}
+          >
+            <span {...nameSpanAttrs}>{text}</span>
+            <span class="num">{item.count}</span>
+          </a>
+        )
+      })}
       {resolvedArchivedCount > 0 && (
         <button
           type="button"
@@ -156,17 +165,23 @@ const resolvedArchivedCount = archivedCharacters.length > 0
       id="dir-archived-list"
       hidden
     >
-      {archivedCharacters.map(item => (
-        <a
-          class="dir-name-link dir-archived-char"
-          href={item.sectionHash}
-          data-archived-directory-char-link="true"
-          data-section-id={item.sectionId}
-        >
-          <span>{item.displayName}</span>
-          <span class="num">{item.count}</span>
-        </a>
-      ))}
+      {archivedCharacters.map((item) => {
+        const { text, ...nameSpanAttrs } = buildCharacterNameSpanProps(
+          item.characterNames ?? { name: item.displayName },
+          normalizedLocale,
+        )
+        return (
+          <a
+            class="dir-name-link dir-archived-char"
+            href={item.sectionHash}
+            data-archived-directory-char-link="true"
+            data-section-id={item.sectionId}
+          >
+            <span {...nameSpanAttrs}>{text}</span>
+            <span class="num">{item.count}</span>
+          </a>
+        )
+      })}
     </div>
   )}
 

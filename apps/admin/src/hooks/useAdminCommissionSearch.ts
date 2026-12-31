@@ -1,5 +1,6 @@
 import type {
   AdminCommissionSearchRow,
+  CharacterRow,
   CommissionRow,
   CreatorAliasRow,
   SearchIndexLike,
@@ -17,6 +18,7 @@ import {
 } from '../lib/search/adminCommissionSearch'
 
 interface UseAdminCommissionSearchOptions {
+  characters?: readonly CharacterRow[]
   commissionSearchRows: AdminCommissionSearchRow[]
   creatorAliases: CreatorAliasRow[]
   // Already deferred by the caller, which owns the input state.
@@ -25,9 +27,12 @@ interface UseAdminCommissionSearchOptions {
   enabled?: boolean
 }
 
+const EMPTY_CHARACTERS: readonly CharacterRow[] = []
+
 // Search over bootstrap rows plus a local overlay of saved/deleted rows, so a save is searchable immediately.
 // The overlay is bound to the bootstrap rows it was made against and drops away when fresh rows arrive.
 export function useAdminCommissionSearch({
+  characters = EMPTY_CHARACTERS,
   commissionSearchRows,
   creatorAliases,
   query,
@@ -71,9 +76,14 @@ export function useAdminCommissionSearch({
   }, [commissionSearchRows, searchUpdates])
   const searchEntries = useMemo(
     () => isSearchActive
-      ? buildAdminCommissionSearchEntries(currentSearchRows, creatorAliases)
+      ? buildAdminCommissionSearchEntries(currentSearchRows, creatorAliases, characters)
       : [],
-    [currentSearchRows, creatorAliases, isSearchActive],
+    [
+      characters,
+      currentSearchRows,
+      creatorAliases,
+      isSearchActive,
+    ],
   )
   const baseSearchIndex = useMemo(
     () => isSearchActive

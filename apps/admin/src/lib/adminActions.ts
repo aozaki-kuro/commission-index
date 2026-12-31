@@ -118,11 +118,26 @@ export async function addCharacterAction(
 ): Promise<FormState> {
   void _prevState
 
+  const payload: {
+    name: string
+    status: string
+    nameJa?: string
+    nameZhTw?: string
+  } = {
+    name: formData.get('name')?.toString() ?? '',
+    status: formData.get('status')?.toString() ?? 'active',
+  }
+  const nameJa = formData.get('nameJa')?.toString().trim()
+  const nameZhTw = formData.get('nameZhTw')?.toString().trim()
+  if (nameJa) {
+    payload.nameJa = nameJa
+  }
+  if (nameZhTw) {
+    payload.nameZhTw = nameZhTw
+  }
+
   try {
-    return await sendAdminJson('/api/admin/characters', 'POST', {
-      name: formData.get('name')?.toString() ?? '',
-      status: formData.get('status')?.toString() ?? 'active',
-    })
+    return await sendAdminJson('/api/admin/characters', 'POST', payload)
   }
   catch (error) {
     return toErrorState(error, 'Failed to create character.')
@@ -240,13 +255,36 @@ export async function saveCharacterOrder(payload: {
   }
 }
 
-export async function renameCharacter(payload: {
+export interface UpdateCharacterPayload {
   id: number
-  name: string
-  status: CharacterStatus
-}): Promise<FormState> {
+  name?: string
+  status?: CharacterStatus
+  nameJa?: string | null
+  nameZhTw?: string | null
+  searchAliases?: string[] | string
+}
+
+export async function renameCharacter(payload: UpdateCharacterPayload): Promise<FormState> {
+  const { id, ...fields } = payload
+  const body: Omit<UpdateCharacterPayload, 'id'> = {}
+  if (fields.name !== undefined) {
+    body.name = fields.name
+  }
+  if (fields.status !== undefined) {
+    body.status = fields.status
+  }
+  if (fields.nameJa !== undefined) {
+    body.nameJa = fields.nameJa
+  }
+  if (fields.nameZhTw !== undefined) {
+    body.nameZhTw = fields.nameZhTw
+  }
+  if (fields.searchAliases !== undefined) {
+    body.searchAliases = fields.searchAliases
+  }
+
   try {
-    return await sendAdminJson(`/api/admin/characters/${payload.id}`, 'PATCH', payload)
+    return await sendAdminJson(`/api/admin/characters/${id}`, 'PATCH', body)
   }
   catch (error) {
     return toErrorState(error, 'Failed to update character.')
@@ -280,17 +318,24 @@ export async function saveCreatorAliasesBatchAction(
   return saveAliasesBatchAction('/api/admin/aliases/batch', 'Failed to save aliases.', formData)
 }
 
-export async function saveCharacterAliasesBatchAction(
-  _prevState: FormState,
-  formData: FormData,
-): Promise<FormState> {
-  void _prevState
+export interface CharacterNameBatchRow {
+  id: number
+  nameJa?: string | null
+  nameZhTw?: string | null
+  searchAliases?: string[]
+}
 
-  return saveAliasesBatchAction(
-    '/api/admin/character-aliases/batch',
-    'Failed to save character aliases.',
-    formData,
-  )
+export async function saveCharacterNamesBatch(
+  rows: readonly CharacterNameBatchRow[],
+): Promise<FormState> {
+  try {
+    return await sendAdminJson('/api/admin/characters/names', 'PATCH', {
+      rows,
+    })
+  }
+  catch (error) {
+    return toErrorState(error, 'Failed to save character names.')
+  }
 }
 
 export async function saveKeywordAliasesBatchAction(

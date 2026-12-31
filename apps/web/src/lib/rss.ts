@@ -1,10 +1,13 @@
 import type { CommissionWithCharacter } from '@lib/commissions/index'
 import { SiteMeta } from '@config/siteMeta'
-import { getCommissionData } from '@data/commissionData'
-import { getCommissionEntryAnchorId } from '@lib/characters/nav'
+import { getPublicCharacterRecords } from '@data/commissionData'
+import {
+  getCommissionEntryAnchorId,
+  getCommissionEntryAnchorIdByCharacterId,
+} from '@lib/characters/nav'
 import {
   collectUniqueCommissions,
-  flattenCommissions,
+  flattenCharacterRecords,
 } from '@lib/commissions/index'
 import { formatCommissionDate, parseIsoDate } from '@lib/date/format'
 
@@ -36,7 +39,10 @@ export function buildRssItem(commission: CommissionWithCharacter): RssItem {
   const formatted = dateObj
     ? formatCommissionDate(commission.commissionDate)
     : null
-  const link = `${SITE_URL}/#${encodeURIComponent(getCommissionEntryAnchorId(commission.character, commission.publicId))}`
+  const anchorId = commission.characterId !== undefined
+    ? getCommissionEntryAnchorIdByCharacterId(commission.characterId, commission.publicId, commission.character)
+    : getCommissionEntryAnchorId(commission.character, commission.publicId)
+  const link = `${SITE_URL}/#${encodeURIComponent(anchorId)}`
   const dateText = formatted
     ? `, published on ${formatted}`
     : ''
@@ -81,7 +87,7 @@ export function renderRssFeed(rssItems: RssItem[]): string {
 }
 
 export function generateRssFeed(): string {
-  const flattened = flattenCommissions(getCommissionData())
+  const flattened = flattenCharacterRecords(getPublicCharacterRecords())
   const sorted = collectUniqueCommissions(flattened)
   return renderRssFeed(sorted.map(buildRssItem))
 }

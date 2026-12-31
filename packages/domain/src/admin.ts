@@ -1,13 +1,18 @@
-import type { CharacterAliasRow, CreatorAliasRow, KeywordAliasRow } from './aliases'
+import type { CreatorAliasRow, KeywordAliasRow } from './aliases'
 import type { CharacterStatus } from './content'
 
 export interface CharacterRow {
   id: number
   name: string
+  nameJa: string | null
+  nameZhTw: string | null
+  searchAliases: string[]
   status: CharacterStatus
   sortOrder: number
   commissionCount: number
 }
+
+export type CharacterAliasRow = CharacterRow
 
 export interface CommissionRow {
   id: number

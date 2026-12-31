@@ -154,6 +154,9 @@ export const fixtureCharacters: AdminBootstrapData['characters'] = [
   {
     id: 1,
     name: 'Aster',
+    nameJa: null,
+    nameZhTw: null,
+    searchAliases: ['Asu'],
     status: 'active',
     sortOrder: 1,
     commissionCount: 2,
@@ -161,6 +164,9 @@ export const fixtureCharacters: AdminBootstrapData['characters'] = [
   {
     id: 2,
     name: 'Briar',
+    nameJa: null,
+    nameZhTw: null,
+    searchAliases: [],
     status: 'active',
     sortOrder: 2,
     commissionCount: 1,
@@ -259,14 +265,7 @@ export const fixtureBootstrap: AdminBootstrapData = {
 }
 
 export const fixtureAliases: AdminAliasesData = {
-  characterAliases: [
-    {
-      characterName: 'Aster',
-      commissionCount: 2,
-      aliases: ['Asu'],
-    },
-    { characterName: 'Briar', commissionCount: 1, aliases: [] },
-  ],
+  characterAliases: fixtureCharacters,
   creatorAliases: fixtureBootstrap.creatorAliases,
   keywordAliases: [
     {

@@ -5,6 +5,7 @@ import { homeUiStore } from '@features/home/store/homeUiStoreCore'
 import { createDeferred } from '@features/home/testUtils'
 import { resetHomeNavigationTransaction } from '@lib/navigation/homeNavigationTransaction'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { buildCharacterNameSpanProps } from './characterNameAttrs'
 import { applyHomeLocaleToDocument } from './clientLocaleSwitch'
 import { buildLocaleUrl, mountHomeLocalePopstate, switchHomeLocale } from './localeSwitchTrigger'
 
@@ -26,6 +27,17 @@ function mountSampleHomeDom() {
     </div>
     <div id="--------Commissions--------" data-title-character="Commission Index" data-title-timeline="Timeline | Commission Index">
       <img alt="Alice" />
+    </div>
+    <section id="directory">
+      <a href="#lumi-verde"><span id="dir-char-full" data-char-name-en="Lumi Verde" data-char-name-ja="ルミ・ヴェルデ" data-char-name-zh-tw="露米・維爾德">Lumi Verde</span></a>
+      <a href="#kaede"><span id="dir-char-ja-only" data-char-name-en="枫霜 Kaede" data-char-name-ja="楓霜カエデ">枫霜 Kaede</span></a>
+      <a href="#orion-vale"><span id="dir-char-untranslated" data-char-lang-fallback="">Orion Vale</span></a>
+    </section>
+    <dialog id="index-dialog">
+      <a href="#lumi-verde"><span id="index-char-full" data-char-name-en="Lumi Verde" data-char-name-ja="ルミ・ヴェルデ" data-char-name-zh-tw="露米・維爾德">Lumi Verde</span></a>
+    </dialog>
+    <div id="updates-pop">
+      <a href="#kaede-0000001"><span id="updates-char-ja-only" data-char-name-en="枫霜 Kaede" data-char-name-ja="楓霜カエデ">枫霜 Kaede</span></a>
     </div>
   `
 }
@@ -136,5 +148,54 @@ describe('in-place locale switching', () => {
     expect(await p3).toBe(false)
     expect(homeUiStore.getSnapshot().locale).toBe('zh-tw')
     cleanup()
+  })
+
+  it('syncs static SSR [data-char-name-en] spans across #directory, #index-dialog, and #updates-pop in place with strict monolingual fallback', () => {
+    // Untranslated character emits zero data-char-name-* attrs and a lightweight lang-fallback marker.
+    expect(buildCharacterNameSpanProps({ name: 'Orion Vale', nameJa: null, nameZhTw: null }, 'en')).toEqual({
+      'text': 'Orion Vale',
+      'data-char-lang-fallback': '',
+    })
+    expect(buildCharacterNameSpanProps({ name: 'Orion Vale', nameJa: null, nameZhTw: null }, 'ja')).toEqual({
+      'text': 'Orion Vale',
+      'lang': 'en',
+      'data-char-lang-fallback': '',
+    })
+    expect(buildCharacterNameSpanProps({ name: '枫霜 Kaede', nameJa: '楓霜カエデ', nameZhTw: null }, 'zh-tw')).toEqual({
+      'text': '枫霜 Kaede',
+      'lang': 'en',
+      'data-char-name-en': '枫霜 Kaede',
+      'data-char-name-ja': '楓霜カエデ',
+    })
+
+    // Switch en -> ja
+    applyHomeLocaleToDocument('ja', document)
+    expect(document.getElementById('dir-char-full')?.textContent).toBe('ルミ・ヴェルデ')
+    expect(document.getElementById('dir-char-full')?.hasAttribute('lang')).toBe(false)
+    expect(document.getElementById('dir-char-ja-only')?.textContent).toBe('楓霜カエデ')
+    expect(document.getElementById('dir-char-ja-only')?.hasAttribute('lang')).toBe(false)
+    expect(document.getElementById('dir-char-untranslated')?.textContent).toBe('Orion Vale')
+    expect(document.getElementById('dir-char-untranslated')?.getAttribute('lang')).toBe('en')
+    expect(document.getElementById('index-char-full')?.textContent).toBe('ルミ・ヴェルデ')
+    expect(document.getElementById('updates-char-ja-only')?.textContent).toBe('楓霜カエデ')
+
+    // Switch ja -> zh-tw (partial and untranslated characters both carry lang="en", NEVER ja!)
+    applyHomeLocaleToDocument('zh-tw', document)
+    expect(document.getElementById('dir-char-full')?.textContent).toBe('露米・維爾德')
+    expect(document.getElementById('dir-char-full')?.hasAttribute('lang')).toBe(false)
+    expect(document.getElementById('dir-char-ja-only')?.textContent).toBe('枫霜 Kaede')
+    expect(document.getElementById('dir-char-ja-only')?.getAttribute('lang')).toBe('en')
+    expect(document.getElementById('dir-char-untranslated')?.getAttribute('lang')).toBe('en')
+    expect(document.getElementById('index-char-full')?.textContent).toBe('露米・維爾德')
+    expect(document.getElementById('updates-char-ja-only')?.textContent).toBe('枫霜 Kaede')
+    expect(document.getElementById('updates-char-ja-only')?.getAttribute('lang')).toBe('en')
+
+    // Switch zh-tw -> en clears lang="en" fallback attributes cleanly on both translated and untranslated spans.
+    applyHomeLocaleToDocument('en', document)
+    expect(document.getElementById('dir-char-full')?.textContent).toBe('Lumi Verde')
+    expect(document.getElementById('dir-char-ja-only')?.textContent).toBe('枫霜 Kaede')
+    expect(document.getElementById('dir-char-ja-only')?.hasAttribute('lang')).toBe(false)
+    expect(document.getElementById('dir-char-untranslated')?.hasAttribute('lang')).toBe(false)
+    expect(document.getElementById('updates-char-ja-only')?.hasAttribute('lang')).toBe(false)
   })
 })

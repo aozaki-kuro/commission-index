@@ -1,9 +1,16 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import {
+  collectCharacterSearchTerms,
+  mergeCharacterAliasRows,
+  parseCharacterAliasesJson,
+} from '@commission-index/domain'
 import { describe, expect, it, onTestFinished } from 'vitest'
 import { createSQLiteD1 } from '../test/sqliteD1'
 import {
+  CharacterConflictError,
+  CharacterNotFoundError,
   createCharacter,
   createCommission,
   deleteCharacter,
@@ -12,7 +19,7 @@ import {
   getCommissionSourceImageTarget,
   HomeOpeningPlateConflictError,
   queryBatch,
-  saveCharacterAliasesBatch,
+  saveCharacterNamesBatch,
   saveCreatorAliasesBatch,
   saveHomeFeaturedSearchKeywords,
   saveHomeOpeningPlate,
@@ -144,7 +151,9 @@ describe('admin persistence and D1 transactions', () => {
   it('returns only actually deleted R2 keys on character delete even if a commission transfers concurrently', async () => {
     const { database, db } = createSQLiteD1()
     database.exec(`
-      INSERT INTO characters (id, name, status, sort_order) VALUES (1, 'Doomed', 'active', 1), (2, 'Survivor', 'active', 2);
+      INSERT INTO characters (id, name, name_ja, name_zh_tw, search_aliases, status, sort_order) VALUES
+        (1, 'Doomed', '滅び', '毀滅', '["Doom"]', 'active', 1),
+        (2, 'Survivor', NULL, NULL, '[]', 'active', 2);
       INSERT INTO commissions (id, character_id, file_name, commission_date, creator_name, links) VALUES
         (10, 1, 'deleted-piece', '2025-01-01', 'A', '[]'),
         (11, 1, 'transferred-piece', '2025-01-02', 'B', '[]'),
@@ -169,6 +178,15 @@ describe('admin persistence and D1 transactions', () => {
     }
 
     expect(await deleteCharacter(racyDb, 1)).toEqual(['source-images/deleted.jpg'])
+    expect(database.prepare('SELECT id, name, name_ja, name_zh_tw, search_aliases FROM characters ORDER BY id').all()).toEqual([
+      {
+        id: 2,
+        name: 'Survivor',
+        name_ja: null,
+        name_zh_tw: null,
+        search_aliases: '[]',
+      },
+    ])
     expect(database.prepare('SELECT id, character_id FROM commissions ORDER BY id').all()).toEqual([
       { id: 11, character_id: 2 },
       { id: 20, character_id: 2 },
@@ -208,36 +226,268 @@ describe('admin persistence and D1 transactions', () => {
     ])
   })
 
-  it('re-homes, case-merges, and rolls back character_aliases on character rename', async () => {
-    const aliasRows = (database: ReturnType<typeof createSQLiteD1>['database']) =>
-      database.prepare('SELECT character_name, aliases FROM character_aliases ORDER BY character_name').all() as Array<{ character_name: string, aliases: string }>
-
-    // Move + merge orphan row case-insensitively + case/spacing match
-    const s1 = createSQLiteD1()
-    s1.database.exec(`
-      INSERT INTO characters (id, name, status, sort_order) VALUES (1, 'Old Name', 'active', 1), (2, 'Other', 'active', 2);
-      INSERT INTO character_aliases VALUES ('old  NAME', '["Alpha","Beta"]'), ('new name', '["beta","Gamma"]');
+  it('supports partial character updates, preserves archived status, and re-normalizes search_aliases on name changes', async () => {
+    const { database, db } = createSQLiteD1()
+    database.exec(`
+      INSERT INTO characters (id, name, name_ja, name_zh_tw, search_aliases, status, sort_order) VALUES
+        (1, 'Old Name', '旧名', NULL, '["New Name","新名","Alpha","Beta"]', 'archived', 1),
+        (2, 'Other', NULL, NULL, '[]', 'active', 2);
     `)
-    await updateCharacter(s1.db, { id: 1, name: 'New Name', status: 'active' })
-    expect(aliasRows(s1.database)).toHaveLength(1)
-    expect(aliasRows(s1.database)[0]?.character_name).toBe('New Name')
-    expect(JSON.parse(aliasRows(s1.database)[0]!.aliases)).toEqual(['beta', 'Gamma', 'Alpha'])
 
-    // Case-only rename (oldKey === newKey) re-homes cleanly without duplicating deletes or aliases
-    await updateCharacter(s1.db, { id: 1, name: 'new name', status: 'active' })
-    expect(aliasRows(s1.database)).toEqual([
-      { character_name: 'new name', aliases: '["beta","Gamma","Alpha"]' },
+    // Omitting status preserves 'archived'; renaming automatically strips the new formal name from search_aliases.
+    await updateCharacter(db, { id: 1, name: 'New Name' })
+    expect(database.prepare('SELECT name, name_ja, name_zh_tw, search_aliases, status FROM characters WHERE id = 1').get()).toEqual({
+      name: 'New Name',
+      name_ja: '旧名',
+      name_zh_tw: null,
+      search_aliases: '["新名","Alpha","Beta"]',
+      status: 'archived',
+    })
+
+    // Updating nameJa strips colliding search_aliases while preserving status and other fields.
+    await updateCharacter(db, { id: 1, nameJa: '  新名  ', nameZhTw: '新名繁中' })
+    expect(database.prepare('SELECT name, name_ja, name_zh_tw, search_aliases, status FROM characters WHERE id = 1').get()).toEqual({
+      name: 'New Name',
+      name_ja: '新名',
+      name_zh_tw: '新名繁中',
+      search_aliases: '["Alpha","Beta"]',
+      status: 'archived',
+    })
+
+    // Clearing localized names and search aliases explicitly.
+    await updateCharacter(db, {
+      id: 1,
+      nameJa: '',
+      nameZhTw: null,
+      searchAliases: [],
+    })
+    expect(database.prepare('SELECT name_ja, name_zh_tw, search_aliases, status FROM characters WHERE id = 1').get()).toEqual({
+      name_ja: null,
+      name_zh_tw: null,
+      search_aliases: '[]',
+      status: 'archived',
+    })
+
+    // Equality with English name is allowed for nameJa/nameZhTw.
+    await updateCharacter(db, {
+      id: 1,
+      nameJa: 'New Name',
+      searchAliases: ['New Name', 'Gamma'],
+    })
+    expect(database.prepare('SELECT name_ja, search_aliases FROM characters WHERE id = 1').get()).toEqual({
+      name_ja: 'New Name',
+      search_aliases: '["Gamma"]',
+    })
+
+    // Empty patch and unique-name collision fail cleanly without mutating the row.
+    await expect(updateCharacter(db, { id: 1 })).rejects.toThrow('At least one character field must be provided.')
+    await expect(updateCharacter(db, { id: 1, name: 'Other' })).rejects.toThrow()
+    expect(database.prepare('SELECT name, name_ja, status FROM characters WHERE id = 1').get()).toEqual({
+      name: 'New Name',
+      name_ja: 'New Name',
+      status: 'archived',
+    })
+
+    // Status-only update succeeds directly without touching name columns, and missing ID throws CharacterNotFoundError.
+    await updateCharacter(db, { id: 1, status: 'active' })
+    expect(database.prepare('SELECT name, name_ja, status FROM characters WHERE id = 1').get()).toEqual({
+      name: 'New Name',
+      name_ja: 'New Name',
+      status: 'active',
+    })
+    await expect(updateCharacter(db, { id: 999, status: 'archived' })).rejects.toBeInstanceOf(CharacterNotFoundError)
+
+    // Concurrent status archive during a nameJa-only edit must NOT be reverted.
+    let archivedMidFlight = false
+    const concurrentArchiveDb = {
+      ...db,
+      prepare(query: string) {
+        if (!archivedMidFlight && query.includes('UPDATE characters')) {
+          archivedMidFlight = true
+          database.prepare('UPDATE characters SET status = ? WHERE id = 1').run('archived')
+        }
+        return db.prepare(query)
+      },
+    }
+    await updateCharacter(concurrentArchiveDb, { id: 1, nameJa: '同時編集テスト' })
+    expect(database.prepare('SELECT name_ja, status FROM characters WHERE id = 1').get()).toEqual({
+      name_ja: '同時編集テスト',
+      status: 'archived',
+    })
+
+    // Concurrent edit to name_zh_tw during a nameJa edit triggers CharacterConflictError (409) without overwriting.
+    let editedMidFlight = false
+    const concurrentEditDb = {
+      ...db,
+      prepare(query: string) {
+        if (!editedMidFlight && query.includes('UPDATE characters')) {
+          editedMidFlight = true
+          database.prepare('UPDATE characters SET name_zh_tw = ? WHERE id = 1').run('他タブ更新')
+        }
+        return db.prepare(query)
+      },
+    }
+    await expect(updateCharacter(concurrentEditDb, { id: 1, nameJa: '古いタブ' })).rejects.toBeInstanceOf(CharacterConflictError)
+    expect(database.prepare('SELECT name_ja, name_zh_tw, status FROM characters WHERE id = 1').get()).toEqual({
+      name_ja: '同時編集テスト',
+      name_zh_tw: '他タブ更新',
+      status: 'archived',
+    })
+
+    // Concurrent deletion between read and UPDATE throws CharacterNotFoundError (404).
+    let deletedMidFlight = false
+    const concurrentDeleteDb = {
+      ...db,
+      prepare(query: string) {
+        if (!deletedMidFlight && query.includes('UPDATE characters')) {
+          deletedMidFlight = true
+          database.prepare('DELETE FROM characters WHERE id = 2').run()
+        }
+        return db.prepare(query)
+      },
+    }
+    await expect(updateCharacter(concurrentDeleteDb, { id: 2, nameJa: '消えた角色' })).rejects.toBeInstanceOf(CharacterNotFoundError)
+  })
+
+  it('batch-updates character names atomically within D1 100-param limits and rejects invalid/duplicate/unknown IDs', async () => {
+    const { database, db, batchCallCount } = createSQLiteD1()
+    database.exec('BEGIN')
+    for (let id = 1; id <= 120; id += 1) {
+      database.prepare('INSERT INTO characters (id, name, name_ja, name_zh_tw, search_aliases, status, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?)')
+        .run(id, `Character ${id}`, id === 1
+          ? '旧一'
+          : null, null, id === 1
+          ? '["キャラ1","Nickname"]'
+          : '[]', 'active', id)
+    }
+    database.exec('COMMIT')
+
+    // Reject duplicate and unknown IDs before writing.
+    await expect(saveCharacterNamesBatch(db, [
+      { id: 1, nameJa: 'キャラ1' },
+      { id: 1, nameZhTw: '角色1' },
+    ])).rejects.toThrow('duplicate')
+    await expect(saveCharacterNamesBatch(db, [
+      { id: 1, nameJa: 'キャラ1' },
+      { id: 999, nameJa: 'なし' },
+    ])).rejects.toThrow('existing character identifiers only')
+    expect(database.prepare('SELECT name_ja FROM characters WHERE id = 1').get()).toEqual({ name_ja: '旧一' })
+
+    // 120 rows in one atomic batch (>100 rows, 4 params per statement): partial update strips colliding formal names.
+    await saveCharacterNamesBatch(db, Array.from({ length: 120 }, (_, i) => (
+      i === 0
+        ? { id: 1, nameJa: 'キャラ1' }
+        : {
+            id: i + 1,
+            nameJa: `キャラ${i + 1}`,
+            nameZhTw: `角色${i + 1}`,
+            searchAliases: [
+              `Character ${i + 1}`,
+              `キャラ${i + 1}`,
+              `Alias ${i + 1}`,
+            ],
+          }
+    )))
+    expect(batchCallCount()).toBe(1)
+    expect(database.prepare('SELECT name_ja, name_zh_tw, search_aliases FROM characters WHERE id = 1').get()).toEqual({
+      name_ja: 'キャラ1',
+      name_zh_tw: null,
+      search_aliases: '["Nickname"]',
+    })
+    expect(database.prepare('SELECT name_ja, name_zh_tw, search_aliases FROM characters WHERE id = 120').get()).toEqual({
+      name_ja: 'キャラ120',
+      name_zh_tw: '角色120',
+      search_aliases: '["Alias 120"]',
+    })
+
+    // Rollback atomicity when a mid-batch UPDATE fails.
+    const rollbackCase = createSQLiteD1({ failAtBatchStatement: 3 })
+    rollbackCase.database.exec(`
+      INSERT INTO characters (id, name, name_ja, status, sort_order) VALUES
+        (1, 'Alice', 'アリス', 'active', 1),
+        (2, 'Beta', 'ベータ', 'active', 2);
+    `)
+    await expect(saveCharacterNamesBatch(rollbackCase.db, [
+      { id: 1, nameJa: '新アリス' },
+      { id: 2, nameJa: '新ベータ' },
+    ])).rejects.toThrow('Injected batch')
+    expect(rollbackCase.database.prepare('SELECT id, name_ja FROM characters ORDER BY id').all()).toEqual([
+      { id: 1, name_ja: 'アリス' },
+      { id: 2, name_ja: 'ベータ' },
     ])
-    await updateCharacter(s1.db, { id: 1, name: 'New Name', status: 'active' })
 
-    // Rename without aliases
-    await updateCharacter(s1.db, { id: 2, name: 'Other 2', status: 'archived' })
-    expect(s1.database.prepare('SELECT name, status FROM characters WHERE id = 2').get()).toEqual({ name: 'Other 2', status: 'archived' })
+    // Concurrent deletion of row 2 before batch commit rolls back row 1 atomically and throws CharacterConflictError.
+    const deleteRace = createSQLiteD1()
+    deleteRace.database.exec(`
+      INSERT INTO characters (id, name, name_ja, status, sort_order) VALUES
+        (1, 'Alice', 'アリス', 'active', 1),
+        (2, 'Beta', 'ベータ', 'active', 2);
+    `)
+    let deletedBeforeBatch = false
+    const deleteRaceDb = {
+      ...deleteRace.db,
+      async batch(statements: Parameters<NonNullable<typeof deleteRace.db.batch>>[0]) {
+        if (!deletedBeforeBatch) {
+          deletedBeforeBatch = true
+          deleteRace.database.prepare('DELETE FROM characters WHERE id = 2').run()
+        }
+        return deleteRace.db.batch!(statements)
+      },
+    }
+    await expect(saveCharacterNamesBatch(deleteRaceDb, [
+      { id: 1, nameJa: '新アリス' },
+      { id: 2, nameJa: '新ベータ' },
+    ])).rejects.toBeInstanceOf(CharacterConflictError)
+    expect(deleteRace.database.prepare('SELECT id, name_ja FROM characters ORDER BY id').all()).toEqual([
+      { id: 1, name_ja: 'アリス' },
+    ])
 
-    // Collision leaves both tables unchanged
-    await expect(updateCharacter(s1.db, { id: 1, name: 'Other 2', status: 'active' })).rejects.toThrow()
-    expect(s1.database.prepare('SELECT name FROM characters WHERE id = 1').get()).toEqual({ name: 'New Name' })
-    expect(aliasRows(s1.database)[0]?.character_name).toBe('New Name')
+    // Concurrent edit on row 2 before batch commit rolls back row 1 atomically, while concurrent status archive on row 1 is preserved.
+    const editRace = createSQLiteD1()
+    editRace.database.exec(`
+      INSERT INTO characters (id, name, name_ja, name_zh_tw, status, sort_order) VALUES
+        (1, 'Alice', 'アリス', NULL, 'active', 1),
+        (2, 'Beta', 'ベータ', NULL, 'active', 2);
+    `)
+    let mutatedBeforeBatch = false
+    const editRaceDb = {
+      ...editRace.db,
+      async batch(statements: Parameters<NonNullable<typeof editRace.db.batch>>[0]) {
+        if (!mutatedBeforeBatch) {
+          mutatedBeforeBatch = true
+          editRace.database.prepare('UPDATE characters SET name_zh_tw = ? WHERE id = 2').run('外部更新')
+        }
+        return editRace.db.batch!(statements)
+      },
+    }
+    await expect(saveCharacterNamesBatch(editRaceDb, [
+      { id: 1, nameJa: '新アリス' },
+      { id: 2, nameJa: '新ベータ' },
+    ])).rejects.toBeInstanceOf(CharacterConflictError)
+    expect(editRace.database.prepare('SELECT id, name_ja, name_zh_tw FROM characters ORDER BY id').all()).toEqual([
+      { id: 1, name_ja: 'アリス', name_zh_tw: null },
+      { id: 2, name_ja: 'ベータ', name_zh_tw: '外部更新' },
+    ])
+
+    let archivedBeforeBatch = false
+    const archiveBatchDb = {
+      ...editRace.db,
+      async batch(statements: Parameters<NonNullable<typeof editRace.db.batch>>[0]) {
+        if (!archivedBeforeBatch) {
+          archivedBeforeBatch = true
+          editRace.database.prepare('UPDATE characters SET status = ? WHERE id = 1').run('archived')
+        }
+        return editRace.db.batch!(statements)
+      },
+    }
+    await saveCharacterNamesBatch(archiveBatchDb, [
+      { id: 1, nameJa: '新アリス' },
+    ])
+    expect(editRace.database.prepare('SELECT id, name_ja, status FROM characters WHERE id = 1').get()).toEqual({
+      id: 1,
+      name_ja: '新アリス',
+      status: 'archived',
+    })
   })
 
   it('upserts source-image metadata and rejects deleted commissions without orphans', async () => {
@@ -315,7 +565,7 @@ describe('admin persistence and D1 transactions', () => {
     expect(rows.map(r => r.sort_order)).toEqual([7, 8, 9])
   })
 
-  it('normalizes keyword/character keys on batch save/delete and keeps creator keys case-sensitive with (part N) folding', async () => {
+  it('normalizes keyword keys on batch save/delete and keeps creator keys case-sensitive with (part N) folding', async () => {
     const { database, db } = createSQLiteD1()
     const rows = (table: string, key: string) =>
       database.prepare(`SELECT ${key} AS name, aliases FROM ${table} ORDER BY ${key}`).all()
@@ -337,26 +587,6 @@ describe('admin persistence and D1 transactions', () => {
     expect(rows('keyword_aliases', 'base_keyword')).toEqual([
       { name: 'Other', aliases: '["o"]' },
     ])
-
-    await saveCharacterAliasesBatch(db, [
-      {
-        characterName: 'Aria Rose',
-        aliases: ['ar'],
-      },
-    ])
-    await saveCharacterAliasesBatch(db, [
-      {
-        characterName: 'aria rose',
-        aliases: ['rose'],
-      },
-    ])
-    expect(rows('character_aliases', 'character_name')).toEqual([
-      { name: 'aria rose', aliases: '["rose"]' },
-    ])
-    await saveCharacterAliasesBatch(db, [
-      { characterName: 'ARIA  ROSE', aliases: '' },
-    ])
-    expect(rows('character_aliases', 'character_name')).toEqual([])
 
     database.exec('INSERT INTO creator_aliases VALUES (\'Q (part 2)\', \'["old"]\'), (\'q\', \'["lower"]\')')
     await saveCreatorAliasesBatch(db, [
@@ -505,6 +735,124 @@ describe('admin persistence and D1 transactions', () => {
     expect(upgradeDb.prepare('SELECT sort_order, commission_id, updated_at FROM home_opening_plate_pool').all()).toEqual([
       { sort_order: 0, commission_id: firstUpgradedCommission.id, updated_at: '2026-08-01T00:00:00.000Z' },
     ])
+
+    // Migration 0008 adds localized columns without rebuilding characters, preserves commissions/FKs,
+    // losslessly merges ALL matching character_aliases rows under JS-equivalent normalization (trim,
+    // collapsed ECMAScript whitespace incl. NBSP/Unicode spaces, ASCII + Latin-1 case folding)
+    // preferring exact character_name spelling priority while preserving unique aliases from non-exact
+    // rows & non-array JSON / legacy separated text, strips duplicates of characters.name, leaves
+    // name_ja/name_zh_tw NULL, and retains character_aliases table.
+    upgradeDb.exec(`
+      INSERT INTO characters (id, name, status, sort_order) VALUES
+        (2, 'Beta  Two', 'archived', 2),
+        (3, 'Gamma', 'active', 3),
+        (4, 'Delta', 'active', 4),
+        (5, 'Éclair' || char(160) || 'Noir', 'active', 5),
+        (6, 'NullJson', 'active', 6);
+      INSERT INTO character_aliases (character_name, aliases) VALUES
+        ('Fixture', '["Exact Fixture", "Shared", "fixture"]'),
+        (' fixture ', '["shared", "Case Fixture"]'),
+        ('  BETA\tTWO ', '["Beta Alias"]'),
+        ('beta two', 'RawOne；rawone、RawTwo\nBeta  Two, RawThree'),
+        ('Gamma', '{"not":"array"}'),
+        ('Delta', 'DeltaRaw1, DeltaRaw2; DeltaRaw3'),
+        ('éclair  noir', '["ÉCLAIR NOIR", "Éclair' || char(160) || 'Alias", "éclair alias", "Choco"]'),
+        ('NullJson', 'null');
+    `)
+    const preUpgradeCharacters = upgradeDb.prepare('SELECT id, name FROM characters ORDER BY id').all() as Array<{ id: number, name: string }>
+    const preUpgradeLegacyAliases = upgradeDb.prepare('SELECT character_name, aliases FROM character_aliases ORDER BY character_name').all() as Array<{
+      character_name: string
+      aliases: string
+    }>
+    const preUpgradeAliasMap = mergeCharacterAliasRows(
+      preUpgradeLegacyAliases.map(row => ({ characterName: row.character_name, aliases: row.aliases })),
+    )
+    const preUpgradeTermKeysById = new Map(
+      preUpgradeCharacters.map((character) => {
+        const key = character.name.trim().replace(/\s+/g, ' ').toLowerCase()
+        const legacyAliases = preUpgradeAliasMap.get(key)?.aliases ?? []
+        const terms = collectCharacterSearchTerms({
+          name: character.name,
+          searchAliases: legacyAliases,
+        })
+        return [
+          character.id,
+          new Set(terms.map(term => term.toLowerCase())),
+        ]
+      }),
+    )
+
+    upgradeDb.exec(readFileSync(path.join(migrationsDir, '0008_character_localized_names.sql'), 'utf8'))
+    expect(upgradeDb.prepare('PRAGMA foreign_key_check').all()).toEqual([])
+    expect(upgradeDb.prepare('SELECT COUNT(*) AS count FROM commissions').get()).toEqual({ count: 13 })
+    const postUpgradeRows = upgradeDb.prepare('SELECT id, name, name_ja, name_zh_tw, search_aliases, status FROM characters ORDER BY id').all() as Array<{
+      id: number
+      name: string
+      name_ja: string | null
+      name_zh_tw: string | null
+      search_aliases: string
+      status: string
+    }>
+    expect(postUpgradeRows).toEqual([
+      {
+        id: 1,
+        name: 'Fixture',
+        name_ja: null,
+        name_zh_tw: null,
+        search_aliases: '["Exact Fixture","Shared","Case Fixture"]',
+        status: 'active',
+      },
+      {
+        id: 2,
+        name: 'Beta  Two',
+        name_ja: null,
+        name_zh_tw: null,
+        search_aliases: '["Beta Alias","RawOne","RawTwo","RawThree"]',
+        status: 'archived',
+      },
+      {
+        id: 3,
+        name: 'Gamma',
+        name_ja: null,
+        name_zh_tw: null,
+        search_aliases: '["{\\"not\\":\\"array\\"}"]',
+        status: 'active',
+      },
+      {
+        id: 4,
+        name: 'Delta',
+        name_ja: null,
+        name_zh_tw: null,
+        search_aliases: '["DeltaRaw1","DeltaRaw2","DeltaRaw3"]',
+        status: 'active',
+      },
+      {
+        id: 5,
+        name: 'Éclair\u00A0Noir',
+        name_ja: null,
+        name_zh_tw: null,
+        search_aliases: '["Éclair Alias","Choco"]',
+        status: 'active',
+      },
+      {
+        id: 6,
+        name: 'NullJson',
+        name_ja: null,
+        name_zh_tw: null,
+        search_aliases: '["null"]',
+        status: 'active',
+      },
+    ])
+    for (const row of postUpgradeRows) {
+      const postTerms = collectCharacterSearchTerms({
+        name: row.name,
+        nameJa: row.name_ja,
+        nameZhTw: row.name_zh_tw,
+        searchAliases: parseCharacterAliasesJson(row.search_aliases),
+      })
+      expect(new Set(postTerms.map(term => term.toLowerCase()))).toEqual(preUpgradeTermKeysById.get(row.id))
+    }
+    expect(upgradeDb.prepare('SELECT COUNT(*) AS count FROM character_aliases').get()).toEqual({ count: 8 })
   })
 
   it('persists home_opening_plate_pool (0-5) with legacy mirror, enforces visibility/image/hidden/delete/cascade invariants, and matches 0007 DDL', async () => {

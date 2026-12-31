@@ -1,4 +1,4 @@
-import type { CharacterAliasEntry, CharacterCommissions, CharacterRecord, Commission, KeywordAliasEntry } from '@commission-index/domain'
+import type { CharacterRecord, Commission, KeywordAliasEntry } from '@commission-index/domain'
 import type { CommissionWithCharacter } from './index'
 import { buildCommissionData } from '@data/commissionData'
 import { buildTagBrowseTerms } from '@lib/home/keywordBrowseGroups'
@@ -27,6 +27,9 @@ describe('commissions aggregation and hidden filtering', () => {
       {
         id: 1,
         name: 'Alpha',
+        nameJa: null,
+        nameZhTw: null,
+        searchAliases: [],
         status: 'active',
         sortOrder: 0,
         commissions: [
@@ -98,46 +101,70 @@ describe('commissions aggregation and hidden filtering', () => {
   })
 
   it('builds home update summary using total count across all characters and top 3 active entries', () => {
-    const data = [
+    const records: CharacterRecord[] = [
       {
-        Character: 'Alpha',
-        Commissions: [
+        id: 1,
+        name: 'Alpha',
+        nameJa: 'アルファ',
+        nameZhTw: '阿爾法',
+        searchAliases: [],
+        status: 'active',
+        sortOrder: 0,
+        commissions: [
           makeCommission({ id: 1, publicId: '10000000-0000-4000-8000-000000000001', commissionDate: '2026-03-01' }),
           makeCommission({ id: 2, publicId: '20000000-0000-4000-8000-000000000002', commissionDate: '2026-01-15' }),
         ],
       },
       {
-        Character: 'Beta',
-        Commissions: [
+        id: 2,
+        name: 'Beta',
+        nameJa: 'ベータ',
+        nameZhTw: null,
+        searchAliases: [],
+        status: 'active',
+        sortOrder: 1,
+        commissions: [
           makeCommission({ id: 3, publicId: '30000000-0000-4000-8000-000000000003', commissionDate: '2026-02-20' }),
           makeCommission({ id: 4, publicId: '40000000-0000-4000-8000-000000000004', commissionDate: '2026-02-10' }),
         ],
       },
       {
-        Character: 'ArchivedChar',
-        Commissions: [
+        id: 3,
+        name: 'ArchivedChar',
+        nameJa: null,
+        nameZhTw: null,
+        searchAliases: [],
+        status: 'archived',
+        sortOrder: 2,
+        commissions: [
           makeCommission({ id: 5, publicId: '50000000-0000-4000-8000-000000000005', commissionDate: '2026-04-01' }),
         ],
       },
     ]
-    const summary = buildHomeUpdateSummary(data, ['Alpha', 'Beta'])
+    const summary = buildHomeUpdateSummary(records, [1, 2])
     expect(summary.totalCommissions).toBe(5)
     expect(summary.entries).toEqual([
       {
         key: '10000000-0000-4000-8000-000000000001',
+        characterId: 1,
         character: 'Alpha',
+        characterNames: { name: 'Alpha', nameJa: 'アルファ', nameZhTw: '阿爾法' },
         href: '#alpha-1000000',
         dateLabel: '2026/03/01',
       },
       {
         key: '30000000-0000-4000-8000-000000000003',
+        characterId: 2,
         character: 'Beta',
+        characterNames: { name: 'Beta', nameJa: 'ベータ', nameZhTw: null },
         href: '#beta-3000000',
         dateLabel: '2026/02/20',
       },
       {
         key: '40000000-0000-4000-8000-000000000004',
+        characterId: 2,
         character: 'Beta',
+        characterNames: { name: 'Beta', nameJa: 'ベータ', nameZhTw: null },
         href: '#beta-4000000',
         dateLabel: '2026/02/10',
       },
@@ -146,23 +173,44 @@ describe('commissions aggregation and hidden filtering', () => {
     expect(isMilestoneCommissionCount(50)).toBe(true)
   })
 
-  it('builds secondary tag browse counts collapsing keyword aliases and excluding characters and character aliases', () => {
-    const characters: CharacterCommissions[] = [
+  it('builds secondary tag browse counts collapsing keyword aliases and excluding canonical, localized character names, and search aliases', () => {
+    const characters: CharacterRecord[] = [
       {
-        Character: 'Blue',
-        Commissions: [
-          makeCommission({ id: 1, Keyword: 'Blue, 水手服, Red, cafe' }),
-          makeCommission({ id: 2, Keyword: 'Sailor Uniform, Red alias' }),
+        id: 1,
+        name: 'Blue',
+        nameJa: 'ブルー',
+        nameZhTw: '藍',
+        searchAliases: [],
+        status: 'active',
+        sortOrder: 0,
+        commissions: [
+          makeCommission({ id: 1, Keyword: 'Blue, ブルー, 藍, 水手服, Red, cafe' }),
+          makeCommission({ id: 2, Keyword: 'Sailor Uniform, Red alias, レッド' }),
           makeCommission({ id: 4, Keyword: 'crimson-tag' }),
         ],
       },
       {
-        Character: 'Red',
-        Commissions: [
-          makeCommission({ id: 3, Keyword: 'Blue, café' }),
+        id: 2,
+        name: 'Red',
+        nameJa: 'レッド',
+        nameZhTw: '紅',
+        searchAliases: ['Red alias'],
+        status: 'active',
+        sortOrder: 1,
+        commissions: [
+          makeCommission({ id: 3, Keyword: 'Blue, 紅, café' }),
         ],
       },
-      { Character: 'EmptyChar', Commissions: [] },
+      {
+        id: 3,
+        name: 'EmptyChar',
+        nameJa: null,
+        nameZhTw: null,
+        searchAliases: [],
+        status: 'active',
+        sortOrder: 2,
+        commissions: [],
+      },
     ]
     const keywordAliases: KeywordAliasEntry[] = [
       {
@@ -178,13 +226,7 @@ describe('commissions aggregation and hidden filtering', () => {
         aliases: ['crimson-tag'],
       },
     ]
-    const characterAliases: CharacterAliasEntry[] = [
-      {
-        characterName: 'Red',
-        aliases: ['Red alias'],
-      },
-    ]
-    expect(buildTagBrowseTerms(characters, keywordAliases, characterAliases)).toEqual([
+    expect(buildTagBrowseTerms(characters, keywordAliases)).toEqual([
       { name: 'cafe', count: 2 },
       { name: 'Sailor Uniform', count: 2 },
     ])

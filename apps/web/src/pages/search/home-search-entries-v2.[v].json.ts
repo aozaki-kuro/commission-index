@@ -1,0 +1,24 @@
+import type { APIRoute } from 'astro'
+import { buildHomeSearchEntriesArtifact } from '@lib/pipeline/homeSearchEntries'
+
+export function getStaticPaths() {
+  const { version } = buildHomeSearchEntriesArtifact()
+  return [
+    {
+      params: { v: version },
+    },
+  ]
+}
+
+export const GET: APIRoute = ({ params }) => {
+  const { payload, version } = buildHomeSearchEntriesArtifact()
+  if (params.v !== version) {
+    return new Response(null, { status: 404 })
+  }
+
+  return new Response(JSON.stringify(payload), {
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+    },
+  })
+}

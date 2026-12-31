@@ -31,8 +31,8 @@ describe('admin alias suggestions engine', () => {
   it('runs deterministic_only without API key and enforces outbound privacy boundary', async () => {
     const { database, db, batchCallCount } = createSQLiteD1()
     database.exec(`
-      INSERT INTO characters (id, name, status, sort_order) VALUES (1, 'H*nabasami Kyo', 'active', 1);
-      INSERT INTO character_aliases VALUES ('H*nabasami Kyo', '["花鋏キ◯ウ"]');
+      INSERT INTO characters (id, name, name_ja, name_zh_tw, search_aliases, status, sort_order)
+      VALUES (1, 'H*nabasami Kyo', '花鋏キョウ', '花鋏杏', '["花鋏キ◯ウ"]', 'active', 1);
       INSERT INTO creator_aliases VALUES ('七市', '["Nanashi"]');
       INSERT INTO commissions (id, character_id, file_name, commission_date, creator_name, links, description, hidden) VALUES
         (1, 1, 'secret-internal-filename', '2026-10-28', '温野りょく', '["https://www.pixiv.net/artworks/127207760","https://private.example.org/work/1"]', 'PRIVATE_COMMISSION_DESCRIPTION', 0),
@@ -84,6 +84,9 @@ describe('admin alias suggestions engine', () => {
           aliases: [
             '@Nakamura Rohane',
             'H*nabasami Kyo',
+            '花鋏キョウ',
+            '花鋏杏',
+            '花鋏キ◯ウ',
             'NakamuraRohane',
             'ExtraThree',
           ],
@@ -118,6 +121,8 @@ describe('admin alias suggestions engine', () => {
     const outbound = String(init?.body)
     for (const forbidden of [
       'H*nabasami Kyo',
+      '花鋏キョウ',
+      '花鋏杏',
       '花鋏キ◯ウ',
       'PRIVATE_COMMISSION_DESCRIPTION',
       'secret-internal-filename',

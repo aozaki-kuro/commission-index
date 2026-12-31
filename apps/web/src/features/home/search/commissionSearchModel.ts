@@ -1,12 +1,18 @@
+import type { WebLocale } from '@config/locales'
 import type { CommissionViewMode } from '@features/home/commission/viewModeState'
 import type {
   CommissionSearchEntrySource,
   Entry,
+  SearchCharacterMetadata,
   SearchIndex,
   SearchSuggestionAliasGroup,
 } from '@features/home/search/commissionSearchIndex'
 import type { SearchIndexStatus } from '@features/home/store/homeUiStoreCore'
-import type { SuggestionSource, SuggestionTokenOperator } from '@lib/search/index'
+import type { FilteredSuggestion, SuggestionSource, SuggestionTokenOperator } from '@lib/search/index'
+import {
+  collectCharacterSearchTerms,
+  resolveCharacterDisplayName,
+} from '@commission-index/domain'
 import {
   buildSearchIndex,
   createEmptySearchIndex,
@@ -17,6 +23,7 @@ import { trackRybbitEvent } from '@lib/analytics/track'
 import {
   buildRelatedSuggestionTermsMap,
   filterSuggestions,
+  foldJapaneseKana,
   getMatchedEntryIds,
   hydrateSearchIndexFuse,
   normalizeQuery,
@@ -26,6 +33,7 @@ import {
 
 export interface SuggestionViewModel {
   term: string
+  lang?: 'en'
   matchCountLabel: string
   sourcesLabel: string
   relatedTerms: string[]
@@ -42,6 +50,8 @@ export function getUrlQuerySnapshot(): string {
 // ==================== Pure memo caches (keyed weakly by immutable inputs) ====================
 
 const MIN_TRACK_QUERY_LENGTH = 2
+const DEFAULT_SUGGESTION_LIMIT = 8
+const SUGGESTION_MATCH_TOKEN_PATTERN = /[\s"'`]+/g
 const EMPTY_MATCHED_IDS = new Set<number>()
 const EMPTY_RELATED_SUGGESTION_TERMS_MAP = new Map<string, string[]>()
 const QUERY_TOKEN_PATTERN = /!?"[^"]*"|\S+/g
@@ -53,6 +63,199 @@ const relatedSuggestionTermsCache = new WeakMap<
   Entry[],
   WeakMap<SearchSuggestionAliasGroup[], Map<string, string[]>>
 >()
+
+function normalizeSuggestionTokenForExclusion(term: string): string {
+  return foldJapaneseKana(term.trim().toLowerCase().replace(SUGGESTION_MATCH_TOKEN_PATTERN, ''))
+}
+
+function collectExcludedCharacterMatchTokens(suggestionContextQuery: string): Set<string> {
+  const excluded = new Set<string>()
+  if (!suggestionContextQuery.includes('!'))
+    return excluded
+  const tokens = suggestionContextQuery.match(QUERY_TOKEN_PATTERN) ?? []
+  for (const token of tokens) {
+    if (!token.startsWith('!'))
+      continue
+    const raw = token.slice(1)
+    const unwrapped = raw.length >= 2 && raw.startsWith('"') && raw.endsWith('"')
+      ? raw.slice(1, -1)
+      : raw
+    const normalized = normalizeSuggestionTokenForExclusion(unwrapped)
+    if (normalized)
+      excluded.add(normalized)
+  }
+  return excluded
+}
+
+interface LocalizedFilteredSuggestion extends FilteredSuggestion {
+  lang?: 'en'
+  suppressRelatedTerms?: boolean
+}
+
+interface LocalizedCharacterDisplayGroup {
+  readonly displayTerm: string
+  readonly lang?: 'en'
+  readonly characters: SearchCharacterMetadata[]
+}
+
+/**
+ * Collapses character alias/multi-language matches into at most 1 strictly monolingual
+ * suggestion per resolved display term in `locale` while preserving cross-language recall and
+ * exact domain ranking alongside non-character suggestions:
+ * - When trusted `characters` metadata is absent (`characterById.size === 0`, e.g. an untrusted
+ *   legacy payload), raw `Character` suggestion tokens are suppressed so cross-language aliases
+ *   can never leak into the dropdown.
+ * - When multiple characters resolve to the same localized display term in `locale`, their
+ *   matched entry IDs are aggregated and deduplicated so the displayed count matches clicking
+ *   that suggestion 100%.
+ */
+function collapseLocalizedCharacterSuggestions({
+  filteredSuggestions,
+  resolvedIndex,
+  locale,
+  suggestionContextQuery,
+  suggestionContextMatchedIds,
+  isExclusionSuggestion,
+  limit = DEFAULT_SUGGESTION_LIMIT,
+}: {
+  filteredSuggestions: readonly FilteredSuggestion[]
+  resolvedIndex: SearchIndex
+  locale: WebLocale
+  suggestionContextQuery: string
+  suggestionContextMatchedIds: ReadonlySet<number>
+  isExclusionSuggestion: boolean
+  limit?: number
+}): LocalizedFilteredSuggestion[] {
+  if (resolvedIndex.characterById.size === 0) {
+    const safeNonCharacter: LocalizedFilteredSuggestion[] = []
+    for (const suggestion of filteredSuggestions) {
+      if (safeNonCharacter.length >= limit)
+        break
+      const hadCharacterSource = suggestion.sources.includes('Character')
+      const nonCharacterSources = suggestion.sources.filter(source => source !== 'Character')
+      if (nonCharacterSources.length === 0)
+        continue
+      safeNonCharacter.push({
+        ...suggestion,
+        sources: nonCharacterSources,
+        ...(hadCharacterSource
+          ? { suppressRelatedTerms: true }
+          : {}),
+      })
+    }
+    return safeNonCharacter
+  }
+
+  const excludedTokens = collectExcludedCharacterMatchTokens(suggestionContextQuery)
+  const useGlobalCounts = suggestionContextMatchedIds.size === resolvedIndex.entries.length
+
+  // Pre-group all indexed characters by their final resolved display/query term in `locale`
+  // so duplicate localized names aggregate their unique entry IDs cleanly.
+  const displayGroupByKey = new Map<string, LocalizedCharacterDisplayGroup>()
+  const displayKeyByCharacterId = new Map<number, string>()
+  for (const character of resolvedIndex.characterById.values()) {
+    const entryIds = resolvedIndex.characterEntryIdsById.get(character.id)
+    if (!entryIds || entryIds.size === 0)
+      continue
+    const resolved = resolveCharacterDisplayName(character, locale)
+    const displayKey = resolved.text.trim().toLowerCase()
+    if (!displayKey)
+      continue
+    displayKeyByCharacterId.set(character.id, displayKey)
+    const existing = displayGroupByKey.get(displayKey)
+    const fallbackLang = locale !== 'en' && resolved.lang === 'en'
+      ? 'en'
+      : undefined
+    if (existing) {
+      existing.characters.push(character)
+      if (!fallbackLang && existing.lang === 'en') {
+        displayGroupByKey.set(displayKey, {
+          ...existing,
+          lang: undefined,
+        })
+      }
+    }
+    else {
+      displayGroupByKey.set(displayKey, {
+        displayTerm: resolved.text,
+        lang: fallbackLang,
+        characters: [character],
+      })
+    }
+  }
+
+  const seenTerms = new Set<string>()
+  const collapsed: LocalizedFilteredSuggestion[] = []
+
+  for (const suggestion of filteredSuggestions) {
+    if (collapsed.length >= limit)
+      break
+
+    const normalizedKey = suggestion.term.trim().toLowerCase()
+    const mappedCharacterIds = suggestion.sources.includes('Character')
+      ? resolvedIndex.characterIdsByNormalizedTerm.get(normalizedKey)
+      : undefined
+
+    if (mappedCharacterIds && mappedCharacterIds.length > 0) {
+      for (const characterId of mappedCharacterIds) {
+        if (collapsed.length >= limit)
+          break
+        const displayKey = displayKeyByCharacterId.get(characterId)
+        if (!displayKey || seenTerms.has(displayKey))
+          continue
+
+        const group = displayGroupByKey.get(displayKey)
+        if (!group)
+          continue
+
+        const totalEntryIds = new Set<number>()
+        const matchedEntryIds = new Set<number>()
+        for (const character of group.characters) {
+          if (excludedTokens.size > 0) {
+            const isExcluded = collectCharacterSearchTerms(character).some(term =>
+              excludedTokens.has(normalizeSuggestionTokenForExclusion(term)),
+            )
+            if (isExcluded)
+              continue
+          }
+          const entryIds = resolvedIndex.characterEntryIdsById.get(character.id)
+          if (!entryIds)
+            continue
+          for (const entryId of entryIds) {
+            totalEntryIds.add(entryId)
+            if (useGlobalCounts || suggestionContextMatchedIds.has(entryId)) {
+              matchedEntryIds.add(entryId)
+            }
+          }
+        }
+
+        if (matchedEntryIds.size === 0)
+          continue
+
+        seenTerms.add(displayKey)
+        collapsed.push({
+          term: group.displayTerm,
+          ...(group.lang
+            ? { lang: group.lang }
+            : {}),
+          count: totalEntryIds.size,
+          sources: ['Character'],
+          matchedCount: isExclusionSuggestion
+            ? Math.max(0, suggestionContextMatchedIds.size - matchedEntryIds.size)
+            : matchedEntryIds.size,
+        })
+      }
+      continue
+    }
+
+    if (seenTerms.has(normalizedKey))
+      continue
+    seenTerms.add(normalizedKey)
+    collapsed.push(suggestion)
+  }
+
+  return collapsed
+}
 
 function getCachedRelatedSuggestionTermsMap(
   entries: Entry[],
@@ -189,10 +392,12 @@ export type FuseHydrationStatus = 'idle' | 'loading' | 'ready' | 'error'
 export interface SearchModelInput {
   query: string
   mode: CommissionViewMode
+  locale?: WebLocale
   panelState: PanelLoadedState
   /** Pre-built or Fuse-hydrated search index; takes precedence over `externalEntries`. */
   searchIndex?: SearchIndex
   externalEntries?: readonly CommissionSearchEntrySource[]
+  externalCharacters?: readonly SearchCharacterMetadata[]
   indexStatus: SearchIndexStatus
   fuseStatus?: FuseHydrationStatus
   shouldWarmFuse: boolean
@@ -246,9 +451,11 @@ export function computeSearchModel(input: SearchModelInput): SearchModelOutput {
   const {
     query,
     mode,
+    locale = 'en',
     panelState,
     searchIndex,
     externalEntries,
+    externalCharacters,
     indexStatus,
     fuseStatus = 'idle',
     shouldWarmFuse,
@@ -301,7 +508,7 @@ export function computeSearchModel(input: SearchModelInput): SearchModelOutput {
     }
   }
 
-  const resolvedIndex = searchIndex ?? buildSearchIndex(externalEntries)
+  const resolvedIndex = searchIndex ?? buildSearchIndex(externalEntries, externalCharacters)
   const effectiveFuseStatus: FuseHydrationStatus = resolvedIndex.fuse
     ? 'ready'
     : fuseStatus
@@ -344,13 +551,25 @@ export function computeSearchModel(input: SearchModelInput): SearchModelOutput {
     suggestionOperator,
   })
 
-  const filteredSuggestions = filterSuggestions({
+  // Never truncate raw alias-expanded suggestions before collapsing characters; otherwise one
+  // character with many matching aliases can crowd out other characters or tags.
+  const rawFilteredSuggestions = filterSuggestions({
     entries: resolvedIndex.entries,
     suggestions: resolvedIndex.suggestions,
     suggestionQuery,
     suggestionContextQuery,
     suggestionContextMatchedIds,
     isExclusionSuggestion: suggestionIsExclusion,
+    limit: resolvedIndex.suggestions.length,
+  })
+  const filteredSuggestions = collapseLocalizedCharacterSuggestions({
+    filteredSuggestions: rawFilteredSuggestions,
+    resolvedIndex,
+    locale,
+    suggestionContextQuery,
+    suggestionContextMatchedIds,
+    isExclusionSuggestion: suggestionIsExclusion,
+    limit: DEFAULT_SUGGESTION_LIMIT,
   })
 
   // Never implicitly auto-expand archived sections during search; surface the hidden archived
@@ -365,9 +584,15 @@ export function computeSearchModel(input: SearchModelInput): SearchModelOutput {
 
   const suggestionViewModels: SuggestionViewModel[] = filteredSuggestions.map(suggestion => ({
     term: suggestion.term,
+    ...(suggestion.lang
+      ? { lang: suggestion.lang }
+      : {}),
     matchCountLabel: controls.formatMatchCount(suggestion.matchedCount),
     sourcesLabel: suggestion.sources.map(source => suggestionSourceLabels[source]).join(' / '),
-    relatedTerms: relatedSuggestionTermsMap.get(suggestion.term.trim().toLowerCase()) ?? [],
+    // Never emit parenthetical dual-language hints for character (or mixed character) suggestions.
+    relatedTerms: suggestion.sources.includes('Character') || suggestion.suppressRelatedTerms
+      ? []
+      : (relatedSuggestionTermsMap.get(suggestion.term.trim().toLowerCase()) ?? []),
   }))
 
   const shouldShowHiddenArchivedNotice = !isDegradedFuseResult && hiddenArchivedMatchedCount > 0

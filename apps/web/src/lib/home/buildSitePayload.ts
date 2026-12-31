@@ -4,9 +4,12 @@ import type { HomeUpdateSummary } from '@lib/home/updateSummary'
 import type { SitePayload } from '@lib/sitePayload'
 import { buildCommissionTimeline } from '@commission-index/domain'
 import { cachedOutsideDev } from '@data/cachedOutsideDev'
-import { getCharacterAliases } from '@data/characterAliases'
-import { getCommissionData, getCommissionDataMap } from '@data/commissionData'
-import { getCharacterRecords } from '@data/commissionRecords'
+import {
+  getCommissionData,
+  getCommissionDataMap,
+  getPublicCharacterRecordMap,
+  getPublicCharacterRecords,
+} from '@data/commissionData'
 import { buildCharacterStatus } from '@data/commissionStatus'
 import { getCreatorAliases } from '@data/creatorAliases'
 import { getGeneratedFactSourceContent } from '@data/generatedFactSource'
@@ -28,10 +31,11 @@ export interface HomePageSharedData {
 }
 
 function loadSitePayload(): SitePayload {
-  const records = getCharacterRecords()
+  const characterRecords = getPublicCharacterRecords()
+  const characterRecordMap = getPublicCharacterRecordMap()
   const commissionData = getCommissionData()
   const commissionMap = getCommissionDataMap()
-  const characterStatus = buildCharacterStatus(records)
+  const characterStatus = buildCharacterStatus(characterRecords)
   const { groups: timelineGroups, navItems: monthNavItems } = buildCommissionTimeline(commissionMap)
   const factSource = getGeneratedFactSourceContent()
   const openingPlatePublicIds = normalizeOpeningPlatePublicIds(
@@ -41,13 +45,16 @@ function loadSitePayload(): SitePayload {
   const openingPlatePublicId = openingPlatePublicIds[0] ?? null
 
   return {
+    characterRecords,
+    characterRecordMap,
     commissionData,
     commissionMap,
     characterStatus,
     creatorAliases: getCreatorAliases(),
     timelineGroups,
     monthNavItems,
-    activeCharacterNames: characterStatus.active.map(item => item.DisplayName),
+    activeCharacterIds: characterStatus.active.map(item => item.id),
+    activeCharacterNames: characterStatus.active.map(item => item.name),
     openingPlatePublicIds,
     openingPlatePublicId,
   }
@@ -57,15 +64,11 @@ export const buildSitePayload: () => SitePayload = cachedOutsideDev(loadSitePayl
 
 function loadHomePageSharedData(): HomePageSharedData {
   const payload = buildSitePayload()
-  const { commissionMap } = payload
-  const homeUpdateSummary = buildHomeUpdateSummary(payload.commissionData, payload.activeCharacterNames)
-  const characterAliases = getCharacterAliases()
+  const homeUpdateSummary = buildHomeUpdateSummary(payload.characterRecords, payload.activeCharacterIds)
   const keywordAliases = getKeywordAliases()
+  // Strictly exclude characters from suggestionAliasGroups so Find dropdown character rows
+  // never render parenthetical dual-language relatedTerms.
   const suggestionAliasGroups: SearchSuggestionAliasGroup[] = [
-    ...characterAliases.map(row => ({
-      term: row.characterName,
-      aliases: row.aliases,
-    })),
     ...payload.creatorAliases.map(row => ({
       term: row.creatorName,
       aliases: row.aliases,
@@ -80,7 +83,7 @@ function loadHomePageSharedData(): HomePageSharedData {
     ...payload.characterStatus.active,
     ...payload.characterStatus.archived,
   ].flatMap((item) => {
-    const character = commissionMap.get(item.DisplayName)
+    const character = payload.characterRecordMap.get(item.id)
     return character
       ? [character]
       : []
@@ -88,9 +91,8 @@ function loadHomePageSharedData(): HomePageSharedData {
   const tagBrowseItems = buildTagBrowseTerms(
     orderedCharacters,
     keywordAliases,
-    characterAliases,
   )
-  const commissions = payload.commissionData.flatMap(character => character.Commissions)
+  const commissions = payload.characterRecords.flatMap(character => character.commissions)
   const missingSourceImages = listMissingSourceImages(commissions)
 
   return {

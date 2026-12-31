@@ -41,6 +41,9 @@ const characters: CharacterRow[] = [
   {
     id: 1,
     name: 'Aster',
+    nameJa: null,
+    nameZhTw: null,
+    searchAliases: [],
     status: 'active',
     sortOrder: 0,
     commissionCount: 1,
@@ -48,6 +51,9 @@ const characters: CharacterRow[] = [
   {
     id: 2,
     name: 'Briar',
+    nameJa: null,
+    nameZhTw: null,
+    searchAliases: [],
     status: 'active',
     sortOrder: 1,
     commissionCount: 0,
