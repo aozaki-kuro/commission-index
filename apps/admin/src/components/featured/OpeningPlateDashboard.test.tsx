@@ -163,7 +163,7 @@ describe('opening plate dashboard', () => {
     expect(dom.container.querySelector('[data-opening-plate-veil]')?.getAttribute('data-veil-active')).toBe('true')
   })
 
-  it('builds an ordered pool with slot tabs, reorder/remove, 5-item cap, save, and reset to auto', async () => {
+  it('builds an ordered pool with row preview switching, reorder/remove, 5-item cap, save, and reset to auto', async () => {
     const onSaved = vi.fn()
     await renderDashboard([], onSaved)
 
@@ -192,13 +192,13 @@ describe('opening plate dashboard', () => {
     }
     expect(dom.container.querySelector('[data-opening-plate-pool-count]')?.textContent).toBe('5 / 5')
     expect(dom.container.querySelector<HTMLButtonElement>('[data-opening-plate-candidate="8"]')!.disabled).toBe(true)
+    expect(dom.container.querySelector('[data-opening-plate-preview-slot]')).toBeNull()
 
-    const slotButtons = [
-      ...dom.container.querySelectorAll<HTMLButtonElement>('[data-opening-plate-preview-slot]'),
-    ]
-    expect(slotButtons.map(b => b.dataset.openingPlatePreviewSlot)).toEqual(['1', '2', '3', '4', '5'])
-    await act(async () => slotButtons[0]!.click())
+    const firstPoolPreviewButton = dom.container.querySelector<HTMLButtonElement>('[data-pool-preview-id="2"]')!
+    await act(async () => firstPoolPreviewButton.click())
+    expect(firstPoolPreviewButton.getAttribute('aria-current')).toBe('true')
     expect(dom.container.querySelector('[data-opening-plate-preview]')?.textContent).toContain('Kumo')
+    expect(dom.container.querySelector<HTMLButtonElement>('button[aria-label="Drag 2026-07-01 · Kumo"]')).not.toBeNull()
 
     // Remove 3 items and reorder [2, 5] -> [5, 2].
     for (const sel of ['[data-pool-remove-id="6"]', '[data-pool-remove-id="7"]', '[data-opening-plate-candidate="1"]']) {
