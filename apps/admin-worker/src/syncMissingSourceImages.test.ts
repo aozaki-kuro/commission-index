@@ -2,6 +2,7 @@ import type { GeneratedSourceImageManifest } from '@commission-index/domain'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
+import { GENERATED_FACT_SOURCE_SCHEMA_VERSION } from '@commission-index/domain'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { syncSourceImages } from '../scripts/syncMissingSourceImages'
 import { createTempDir, mockWranglerSpawn, spyOnWranglerSpawn, stubNoRestR2Env } from '../test/scriptHelpers'
@@ -10,7 +11,7 @@ function seedManifest(objectKey: string, bytes: string, relativePath = 'source-i
   const generatedRoot = createTempDir('sync-images-test-')
   const manifest: GeneratedSourceImageManifest = {
     meta: {
-      schemaVersion: 3,
+      schemaVersion: GENERATED_FACT_SOURCE_SCHEMA_VERSION,
       source: 'remote-admin-fact-source',
       exportedAt: '2026-01-01T00:00:00Z',
       revision: 'r',

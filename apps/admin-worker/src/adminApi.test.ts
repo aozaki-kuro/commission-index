@@ -493,8 +493,9 @@ describe('admin worker API validation and security', () => {
       expect(await res.json()).toEqual({ status: 'error', message })
     }
 
-    const batchBounds: Array<[string, unknown, string]> = [
+    const batchBounds: Array<[string, string, unknown, string]> = [
       [
+        'POST',
         '/api/admin/aliases/batch',
         {
           rows: Array.from({ length: 1001 }, (_, i) => ({ creatorName: `c${i}`, aliases: [] })),
@@ -502,18 +503,28 @@ describe('admin worker API validation and security', () => {
         'At most 1000 alias rows may be updated per request.',
       ],
       [
-        '/api/admin/character-aliases/batch',
+        'PATCH',
+        '/api/admin/characters/names',
+        {
+          rows: Array.from({ length: 1001 }, (_, i) => ({ id: i + 1, nameJa: null })),
+        },
+        'At most 1000 character name rows may be updated per request.',
+      ],
+      [
+        'PATCH',
+        '/api/admin/characters/names',
         {
           rows: [
             {
-              characterName: 'Alice',
-              aliases: Array.from({ length: 101 }, (_, i) => `a-${i}`),
+              id: 1,
+              searchAliases: Array.from({ length: 101 }, (_, i) => `a-${i}`),
             },
           ],
         },
         'At most 100 aliases may be submitted per row.',
       ],
       [
+        'POST',
         '/api/admin/keyword-aliases/batch',
         {
           rows: [
@@ -526,6 +537,7 @@ describe('admin worker API validation and security', () => {
         'Alias key must be 200 characters or fewer.',
       ],
       [
+        'POST',
         '/api/admin/keyword-aliases/batch',
         {
           rows: [
@@ -540,6 +552,7 @@ describe('admin worker API validation and security', () => {
         'Each alias must be 200 characters or fewer.',
       ],
       [
+        'POST',
         '/api/admin/suggestion',
         {
           keywords: Array.from({ length: 201 }, (_, i) => `kw-${i}`),
@@ -547,6 +560,7 @@ describe('admin worker API validation and security', () => {
         'At most 200 featured keywords may be submitted.',
       ],
       [
+        'POST',
         '/api/admin/suggestion',
         {
           keywords: [
@@ -556,8 +570,8 @@ describe('admin worker API validation and security', () => {
         'Each featured keyword must be 200 characters or fewer.',
       ],
     ]
-    for (const [path, body, message] of batchBounds) {
-      const res = await handleAdminApiRequest(jsonReq(path, 'POST', body), { DB: db })
+    for (const [method, path, body, message] of batchBounds) {
+      const res = await handleAdminApiRequest(jsonReq(path, method, body), { DB: db })
       expect(res.status).toBe(400)
       expect(await res.json()).toEqual({ status: 'error', message })
     }
@@ -566,6 +580,7 @@ describe('admin worker API validation and security', () => {
   it('handles 404 unknown/removed routes and 503 missing DB/IMAGES bindings', async () => {
     expect((await handleAdminApiRequest(new Request(`${baseUrl}/api/admin/unknown`), {})).status).toBe(404)
     expect((await handleAdminApiRequest(new Request(`${baseUrl}/api/admin/assets/refresh`, { method: 'POST' }), {})).status).toBe(404)
+    expect((await handleAdminApiRequest(jsonReq('/api/admin/character-aliases/batch', 'POST', { rows: [] }), {})).status).toBe(404)
 
     expect((await handleAdminApiRequest(jsonReq('/api/admin/suggestion', 'POST', {
       keywords: ['maid'],
@@ -586,30 +601,136 @@ describe('admin worker API validation and security', () => {
 })
 
 describe('admin worker native CRUD and R2 lifecycle', () => {
-  it('handles character create, update, and order coercion natively', async () => {
+  it('handles character create, partial update (preserving archived status), names batch, and order coercion natively', async () => {
     const { database, db } = createSQLiteD1()
     insertCharacter(database, 1, 'Existing', 'active', 4)
 
-    expect((await handleAdminApiRequest(jsonReq('/api/admin/characters', 'POST', { name: '  Alice  ', status: 'archived' }), { DB: db })).status).toBe(200)
-    expect(database.prepare('SELECT id, name, status, sort_order FROM characters ORDER BY sort_order').all()).toEqual([
+    // POST defaults omitted status to 'active', rejects invalid status/control chars, allows nameJa === name, strips formal names from searchAliases.
+    expect((await handleAdminApiRequest(jsonReq('/api/admin/characters', 'POST', { name: 'Bad', status: 'stale' }), { DB: db })).status).toBe(400)
+    expect((await handleAdminApiRequest(jsonReq('/api/admin/characters', 'POST', { name: 'Bad', nameJa: 'a\u0007b' }), { DB: db })).status).toBe(400)
+    expect((await handleAdminApiRequest(jsonReq('/api/admin/characters', 'POST', {
+      name: 'Bad',
+      searchAliases: ['ok', 'bad\u0000'],
+    }), { DB: db })).status).toBe(400)
+
+    expect((await handleAdminApiRequest(jsonReq('/api/admin/characters', 'POST', {
+      name: '  Alice  ',
+      status: 'archived',
+      nameJa: '  アリス  ',
+      nameZhTw: '愛麗絲',
+      searchAliases: ['Alice', 'アリス', 'Alicia', 'アリちゃん'],
+    }), { DB: db })).status).toBe(200)
+    expect((await handleAdminApiRequest(jsonReq('/api/admin/characters', 'POST', {
+      name: 'Default Active',
+      nameJa: 'Default Active',
+    }), { DB: db })).status).toBe(200)
+    expect(database.prepare('SELECT id, name, name_ja, name_zh_tw, search_aliases, status, sort_order FROM characters ORDER BY sort_order').all()).toEqual([
       {
         id: 1,
         name: 'Existing',
+        name_ja: null,
+        name_zh_tw: null,
+        search_aliases: '[]',
         status: 'active',
         sort_order: 4,
       },
       {
         id: 2,
         name: 'Alice',
+        name_ja: 'アリス',
+        name_zh_tw: '愛麗絲',
+        search_aliases: '["Alicia","アリちゃん"]',
         status: 'archived',
         sort_order: 5,
       },
+      {
+        id: 3,
+        name: 'Default Active',
+        name_ja: 'Default Active',
+        name_zh_tw: null,
+        search_aliases: '[]',
+        status: 'active',
+        sort_order: 6,
+      },
     ])
 
+    // PATCH requires at least one field, rejects invalid status, preserves 'archived' when status is omitted,
+    // and strips newly colliding formal names from search_aliases.
+    expect((await handleAdminApiRequest(jsonReq('/api/admin/characters/2', 'PATCH', {}), { DB: db })).status).toBe(400)
+    expect((await handleAdminApiRequest(jsonReq('/api/admin/characters/2', 'PATCH', { status: 'invalid' }), { DB: db })).status).toBe(400)
+    expect((await handleAdminApiRequest(jsonReq('/api/admin/characters/2', 'PATCH', { name: '  Alicia  ' }), { DB: db })).status).toBe(200)
+    expect(database.prepare('SELECT name, name_ja, name_zh_tw, search_aliases, status FROM characters WHERE id = 2').get()).toEqual({
+      name: 'Alicia',
+      name_ja: 'アリス',
+      name_zh_tw: '愛麗絲',
+      search_aliases: '["アリちゃん"]',
+      status: 'archived',
+    })
+
     expect((await handleAdminApiRequest(jsonReq('/api/admin/characters/2', 'PATCH', { name: '  Renamed  ', status: 'active' }), { DB: db })).status).toBe(200)
+
+    // PATCH /api/admin/characters/names partial update + rowsJson fallback + validation.
+    expect((await handleAdminApiRequest(jsonReq('/api/admin/characters/names', 'PATCH', {}), { DB: db })).status).toBe(400)
+    expect((await handleAdminApiRequest(jsonReq('/api/admin/characters/names', 'PATCH', {
+      rows: [
+        { id: 1, nameJa: '既存' },
+        { id: 1, nameZhTw: '既有' },
+      ],
+    }), { DB: db })).status).toBe(400)
+    expect((await handleAdminApiRequest(jsonReq('/api/admin/characters/names', 'PATCH', {
+      rows: [
+        { id: 999, nameJa: 'なし' },
+      ],
+    }), { DB: db })).status).toBe(400)
+
+    const batchRes = await handleAdminApiRequest(jsonReq('/api/admin/characters/names', 'PATCH', {
+      rows: [
+        {
+          id: 1,
+          nameJa: '既存',
+          searchAliases: 'Existing, 既存, Legacy',
+        },
+        {
+          id: 2,
+          nameJa: '',
+          nameZhTw: null,
+          searchAliases: '',
+        },
+      ],
+    }), { DB: db })
+    expect(batchRes.status).toBe(200)
+    expect(await batchRes.json()).toEqual({ status: 'success', message: 'Character names saved.' })
+    expect(database.prepare('SELECT id, name_ja, name_zh_tw, search_aliases FROM characters WHERE id IN (1, 2) ORDER BY id').all()).toEqual([
+      {
+        id: 1,
+        name_ja: '既存',
+        name_zh_tw: null,
+        search_aliases: '["Legacy"]',
+      },
+      {
+        id: 2,
+        name_ja: null,
+        name_zh_tw: null,
+        search_aliases: '[]',
+      },
+    ])
+
+    // rowsJson string fallback + omitted fields preserved.
+    const rowsJsonRes = await handleAdminApiRequest(jsonReq('/api/admin/characters/names', 'PATCH', {
+      rowsJson: JSON.stringify([
+        { id: 1, nameZhTw: '既有' },
+      ]),
+    }), { DB: db })
+    expect(rowsJsonRes.status).toBe(200)
+    expect(database.prepare('SELECT name_ja, name_zh_tw, search_aliases FROM characters WHERE id = 1').get()).toEqual({
+      name_ja: '既存',
+      name_zh_tw: '既有',
+      search_aliases: '["Legacy"]',
+    })
+
     expect((await handleAdminApiRequest(jsonReq('/api/admin/characters/order', 'PUT', {
       active: ['2', 1],
-      archived: [],
+      archived: [3],
     }), { DB: db })).status).toBe(200)
     expect(database.prepare('SELECT id, name, status, sort_order FROM characters ORDER BY sort_order').all()).toEqual([
       {
@@ -624,7 +745,76 @@ describe('admin worker native CRUD and R2 lifecycle', () => {
         status: 'active',
         sort_order: 2,
       },
+      {
+        id: 3,
+        name: 'Default Active',
+        status: 'archived',
+        sort_order: 3,
+      },
     ])
+
+    // Missing ID returns 404 on PATCH /api/admin/characters/:id.
+    expect((await handleAdminApiRequest(jsonReq('/api/admin/characters/999', 'PATCH', { status: 'archived' }), { DB: db })).status).toBe(404)
+
+    // Concurrent edit returns 409 on PATCH /api/admin/characters/:id without clobbering,
+    // while concurrent status archive during a nameJa edit succeeds and preserves 'archived'.
+    let archivedOnPatch = false
+    const archiveRaceDb = {
+      ...db,
+      prepare(query: string) {
+        if (!archivedOnPatch && query.includes('UPDATE characters')) {
+          archivedOnPatch = true
+          database.prepare('UPDATE characters SET status = ? WHERE id = 1').run('archived')
+        }
+        return db.prepare(query)
+      },
+    }
+    expect((await handleAdminApiRequest(jsonReq('/api/admin/characters/1', 'PATCH', { nameJa: '並行日本語' }), { DB: archiveRaceDb })).status).toBe(200)
+    expect(database.prepare('SELECT name_ja, status FROM characters WHERE id = 1').get()).toEqual({
+      name_ja: '並行日本語',
+      status: 'archived',
+    })
+
+    let conflictedOnPatch = false
+    const conflictPatchDb = {
+      ...db,
+      prepare(query: string) {
+        if (!conflictedOnPatch && query.includes('UPDATE characters')) {
+          conflictedOnPatch = true
+          database.prepare('UPDATE characters SET name_zh_tw = ? WHERE id = 1').run('並行更新')
+        }
+        return db.prepare(query)
+      },
+    }
+    const patchConflictRes = await handleAdminApiRequest(jsonReq('/api/admin/characters/1', 'PATCH', { nameJa: '古い値' }), { DB: conflictPatchDb })
+    expect(patchConflictRes.status).toBe(409)
+    expect(database.prepare('SELECT name_ja, name_zh_tw FROM characters WHERE id = 1').get()).toEqual({
+      name_ja: '並行日本語',
+      name_zh_tw: '並行更新',
+    })
+
+    // Mid-batch deletion on PATCH /api/admin/characters/names rolls back every row and returns 409.
+    let deletedOnBatch = false
+    const batchConflictDb = {
+      ...db,
+      async batch(statements: Parameters<NonNullable<typeof db.batch>>[0]) {
+        if (!deletedOnBatch) {
+          deletedOnBatch = true
+          database.prepare('DELETE FROM characters WHERE id = 3').run()
+        }
+        return db.batch!(statements)
+      },
+    }
+    const batchConflictRes = await handleAdminApiRequest(jsonReq('/api/admin/characters/names', 'PATCH', {
+      rows: [
+        { id: 1, nameJa: '巻き戻し対象' },
+        { id: 3, nameJa: '削除済み' },
+      ],
+    }), { DB: batchConflictDb })
+    expect(batchConflictRes.status).toBe(409)
+    expect(database.prepare('SELECT name_ja FROM characters WHERE id = 1').get()).toEqual({
+      name_ja: '並行日本語',
+    })
   })
 
   it('deletes character R2 objects (ID and legacy) after D1 commit and keeps 200 on R2 failure', async () => {
@@ -912,8 +1102,8 @@ describe('admin worker reads, source-image serving, writes, and proxies', () => 
 
     const expectedCounts: Array<[string, number]> = [
       ['/api/admin/bootstrap', 4],
-      ['/api/admin/aliases/bootstrap', 5],
-      ['/api/admin/suggestion', 5],
+      ['/api/admin/aliases/bootstrap', 4],
+      ['/api/admin/suggestion', 4],
     ]
     const payloads: Record<string, Record<string, unknown>> = {}
     let previousBatches = batchCallCount()
@@ -927,7 +1117,28 @@ describe('admin worker reads, source-image serving, writes, and proxies', () => 
       payloads[path] = await res!.json() as Record<string, unknown>
     }
 
-    expect(payloads['/api/admin/bootstrap']!.characters).toHaveLength(2)
+    expect(payloads['/api/admin/bootstrap']!.characters).toEqual([
+      {
+        id: 1,
+        name: 'Alice',
+        nameJa: 'アリス',
+        nameZhTw: '愛麗絲',
+        searchAliases: ['Alicia'],
+        status: 'active',
+        sortOrder: 1,
+        commissionCount: 1,
+      },
+      {
+        id: 2,
+        name: 'Beta',
+        nameJa: null,
+        nameZhTw: null,
+        searchAliases: ['B'],
+        status: 'archived',
+        sortOrder: 2,
+        commissionCount: 1,
+      },
+    ])
     expect(payloads['/api/admin/bootstrap']!.homeOpeningPlate).toEqual({
       commissionId: null,
       commissionIds: [],
@@ -935,22 +1146,41 @@ describe('admin worker reads, source-image serving, writes, and proxies', () => 
     })
     expect((payloads['/api/admin/bootstrap']!.commissionSearchRows as Array<{ keyword: string }>).map(r => r.keyword)).toEqual(['maid, cafe', 'armor'])
     expect((payloads['/api/admin/bootstrap']!.commissionSearchRows as Array<{ sourceImageHash: string | null }>).map(r => r.sourceImageHash)).toEqual(['hash', null])
-    expect(payloads['/api/admin/aliases/bootstrap']!.characterAliases).toContainEqual({
-      characterName: 'Alice',
-      aliases: ['Alicia'],
-      commissionCount: 1,
-    })
-    expect(payloads['/api/admin/suggestion']).toEqual({
-      featuredKeywords: ['maid', 'maker'],
-      keywordOptions: [
+    expect(payloads['/api/admin/aliases/bootstrap']!.characterAliases).toEqual([
+      {
+        id: 1,
+        name: 'Alice',
+        nameJa: 'アリス',
+        nameZhTw: '愛麗絲',
+        searchAliases: ['Alicia'],
+        status: 'active',
+        sortOrder: 1,
+        commissionCount: 1,
+      },
+      {
+        id: 2,
+        name: 'Beta',
+        nameJa: null,
+        nameZhTw: null,
+        searchAliases: ['B'],
+        status: 'archived',
+        sortOrder: 2,
+        commissionCount: 1,
+      },
+    ])
+    expect(payloads['/api/admin/suggestion']!.featuredKeywords).toEqual(['maid', 'maker'])
+    expect(payloads['/api/admin/suggestion']!.keywordOptions).toEqual(
+      [
         'Alice',
         'alice-maker',
         'Alicia',
         'cafe',
         'maid',
         'uniform',
-      ],
-    })
+        'アリス',
+        '愛麗絲',
+      ].toSorted((left, right) => left.localeCompare(right)),
+    )
 
     const charRes = await handleAdminApiRequest(new Request(`${baseUrl}/api/admin/characters/1/commissions`), { DB: db })
     expect(charRes.status).toBe(200)
@@ -960,17 +1190,29 @@ describe('admin worker reads, source-image serving, writes, and proxies', () => 
       sourceImageHash: 'hash',
     })
 
-    // Normalized-key character count summing and tied sort_order contiguity.
+    // Priority filtering across character [name, nameJa, nameZhTw] > creator > keyword,
+    // id-keyed characterAliases ordering (sort_order ASC, id ASC), and tied sort_order contiguity.
     const edge = createSQLiteD1()
     edge.database.exec(`
-      INSERT INTO characters (id, name, status, sort_order) VALUES (1, 'Aria', 'active', 1), (2, 'aria ', 'active', 1);
-      INSERT INTO commissions (id, character_id, file_name, links, commission_date) VALUES
-        (10, 2, 'a', '[]', '2025-06-01'), (11, 1, 'b', '[]', '2025-01-01'), (12, 2, 'c', '[]', '2024-01-01');
+      INSERT INTO characters (id, name, name_ja, name_zh_tw, search_aliases, status, sort_order) VALUES
+        (1, 'Aria', 'アリア', '艾莉亞', '["A"]', 'active', 1),
+        (2, 'aria ', NULL, NULL, '[]', 'archived', 1);
+      INSERT INTO commissions (id, character_id, file_name, links, commission_date, creator_name, keyword) VALUES
+        (10, 2, 'a', '[]', '2025-06-01', 'アリア', '艾莉亞, solo'),
+        (11, 1, 'b', '[]', '2025-01-01', 'maker-x', 'maker-x'),
+        (12, 2, 'c', '[]', '2024-01-01', NULL, NULL);
     `)
-    const aliasEdge = await (await handleAdminApiRequest(new Request(`${baseUrl}/api/admin/aliases/bootstrap`), { DB: edge.db })).json() as { characterAliases: Array<{ commissionCount: number }> }
-    expect(aliasEdge.characterAliases).toEqual([
-      expect.objectContaining({ commissionCount: 3 }),
+    const aliasEdge = await (await handleAdminApiRequest(new Request(`${baseUrl}/api/admin/aliases/bootstrap`), { DB: edge.db })).json() as {
+      characterAliases: Array<{ id: number, commissionCount: number }>
+      creatorAliases: Array<{ creatorName: string }>
+      keywordAliases: Array<{ baseKeyword: string }>
+    }
+    expect(aliasEdge.characterAliases.map(row => ({ id: row.id, commissionCount: row.commissionCount }))).toEqual([
+      { id: 1, commissionCount: 1 },
+      { id: 2, commissionCount: 2 },
     ])
+    expect(aliasEdge.creatorAliases.map(row => row.creatorName)).toEqual(['maker-x'])
+    expect(aliasEdge.keywordAliases.map(row => row.baseKeyword)).toEqual(['solo'])
     const bootEdge = await (await handleAdminApiRequest(new Request(`${baseUrl}/api/admin/bootstrap`), { DB: edge.db })).json() as { characters: Array<{ id: number }>, commissionSearchRows: Array<{ characterId: number }> }
     expect(bootEdge.characters.map(c => c.id)).toEqual([1, 2])
     expect(bootEdge.commissionSearchRows.map(c => c.characterId)).toEqual([1, 2, 2])

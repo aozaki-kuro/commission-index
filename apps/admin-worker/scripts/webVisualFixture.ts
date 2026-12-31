@@ -4,7 +4,6 @@
  * The manifest carries no image files: every commission is listed under `missing` and renders as a missing image.
  */
 import type {
-  CharacterAliasEntry,
   CharacterRecord,
   CreatorAliasEntry,
   KeywordAliasEntry,
@@ -18,6 +17,9 @@ export const webVisualCharacters: CharacterRecord[] = [
   {
     id: 1,
     name: 'Lumi Verde',
+    nameJa: 'ルミ・ヴェルデ',
+    nameZhTw: '露米・維爾德',
+    searchAliases: ['Lumi'],
     status: 'active',
     sortOrder: 1,
     commissions: [
@@ -71,6 +73,9 @@ export const webVisualCharacters: CharacterRecord[] = [
   {
     id: 2,
     name: '枫霜 Kaede',
+    nameJa: '楓霜カエデ',
+    nameZhTw: null,
+    searchAliases: ['Kaede'],
     status: 'active',
     sortOrder: 2,
     commissions: [
@@ -114,6 +119,9 @@ export const webVisualCharacters: CharacterRecord[] = [
   {
     id: 3,
     name: 'Orion Vale',
+    nameJa: null,
+    nameZhTw: null,
+    searchAliases: ['オリオン'],
     status: 'archived',
     sortOrder: 3,
     commissions: [
@@ -147,13 +155,6 @@ export const webVisualCreatorAliases: CreatorAliasEntry[] = [
   {
     creatorName: 'Mira Okonkwo',
     aliases: ['mira_o'],
-  },
-]
-
-export const webVisualCharacterAliases: CharacterAliasEntry[] = [
-  {
-    characterName: 'Lumi Verde',
-    aliases: ['Lumi'],
   },
 ]
 

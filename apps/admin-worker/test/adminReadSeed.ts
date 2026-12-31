@@ -4,9 +4,9 @@ import type { DatabaseSync } from 'node:sqlite'
 // bootstrap/alias count, so extend this only together with the expectations that read it.
 export function seedAdminReadFixture(database: DatabaseSync) {
   database.exec(`
-    INSERT INTO characters (id, name, status, sort_order) VALUES
-      (1, 'Alice', 'active', 1),
-      (2, 'Beta', 'archived', 2);
+    INSERT INTO characters (id, name, name_ja, name_zh_tw, search_aliases, status, sort_order) VALUES
+      (1, 'Alice', 'アリス', '愛麗絲', '["Alicia"]', 'active', 1),
+      (2, 'Beta', NULL, NULL, '["B"]', 'archived', 2);
 
     INSERT INTO commissions (
       id, public_id, character_id, commission_date, creator_name, work_group_id, part_number,
@@ -24,7 +24,6 @@ export function seedAdminReadFixture(database: DatabaseSync) {
       ('20250301_alice-maker', 10, 'source-images/commission-opaque-key/hash.jpg', 'image/jpeg', 3, 'hash');
 
     INSERT INTO creator_aliases (creator_name, aliases) VALUES ('maker', '["mk"]');
-    INSERT INTO character_aliases (character_name, aliases) VALUES ('Alice', '["Alicia"]'), ('Beta', '["B"]');
     INSERT INTO keyword_aliases (base_keyword, aliases) VALUES ('maid', '["uniform"]');
     INSERT INTO home_featured_search_keywords (keyword, sort_order) VALUES ('maid', 1), ('maker', 2);
   `)

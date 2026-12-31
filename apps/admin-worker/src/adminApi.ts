@@ -1,9 +1,15 @@
 import type { AliasSuggestionKind, CharacterStatus } from '@commission-index/domain'
 import type { AliasSuggestionEnv } from './adminAliasSuggestions'
-import type { D1DatabaseLike } from './adminPersistence'
+import type {
+  CharacterNamesBatchRowInput,
+  CreateCharacterInput,
+  D1DatabaseLike,
+  UpdateCharacterInput,
+} from './adminPersistence'
 import {
   ALIAS_SPLIT_PATTERN,
   MAX_OPENING_PLATE_POOL_SIZE,
+  normalizeCharacterLocalizedName,
   normalizeCreatorName,
   normalizeKeywordAliasKey,
   normalizeKeywordBaseTerm,
@@ -12,9 +18,12 @@ import { MAX_SUGGEST_ITEMS, suggestAliases } from './adminAliasSuggestions'
 import { failure, failureFrom, handleAdminReadRequest, json, missingDbBinding, parsePositiveId, success } from './adminData'
 import { INTEREST_SINCE, loadInterestCounts, loadLinkClicks } from './adminInterest'
 import {
+  CharacterConflictError,
+  CharacterNotFoundError,
   HomeOpeningPlateConflictError,
   createCharacter as persistCharacterCreate,
   deleteCharacter as persistCharacterDelete,
+  saveCharacterNamesBatch as persistCharacterNamesBatch,
   updateCharacterOrder as persistCharacterOrderUpdate,
   updateCharacter as persistCharacterUpdate,
   createCommission as persistCommissionCreate,
@@ -25,7 +34,6 @@ import {
   saveSourceImageMetadata as persistSourceImageMetadata,
   queryRows,
   resolveD1Database,
-  saveCharacterAliasesBatch,
   saveCreatorAliasesBatch,
   saveHomeFeaturedSearchKeywords,
   saveKeywordAliasesBatch,
@@ -103,10 +111,23 @@ function normalizeCommissionPartFields(input: { workGroupId: string, partNumber:
   return { workGroupId, partNumber }
 }
 
-function parseCharacterStatus(value: unknown): CharacterStatus {
-  return String(value) === 'archived'
-    ? 'archived'
-    : 'active'
+function hasControlChar(value: string) {
+  return [...value].some((character) => {
+    const code = character.charCodeAt(0)
+    return code <= 0x1F || code === 0x7F
+  })
+}
+
+function parseStrictCharacterStatus(value: unknown):
+  | { ok: true, status: CharacterStatus }
+  | { ok: false, response: Response } {
+  if (value === 'active' || value === 'archived') {
+    return { ok: true, status: value }
+  }
+  return {
+    ok: false,
+    response: failure('Character status must be "active" or "archived".'),
+  }
 }
 
 function parseCommissionFields(input: {
@@ -340,10 +361,99 @@ async function readJsonBody(request: Request): Promise<JsonBodyReadResult> {
   }
 }
 
-function parseCharacterMutation(body: Record<string, unknown>):
-  | { ok: true, name: string, status: CharacterStatus }
-  | { ok: false, response: Response } {
-  const name = String(body.name ?? '').trim()
+function parseLocalizedCharacterNameField(
+  rawValue: unknown,
+  label: string,
+): { ok: true, value: string | null } | { ok: false, response: Response } {
+  if (rawValue === null) {
+    return { ok: true, value: null }
+  }
+  if (typeof rawValue !== 'string') {
+    return {
+      ok: false,
+      response: failure(`${label} must be a string or null.`),
+    }
+  }
+  if (hasControlChar(rawValue)) {
+    return {
+      ok: false,
+      response: failure(`${label} must not contain control characters.`),
+    }
+  }
+  const normalized = normalizeCharacterLocalizedName(rawValue)
+  if (normalized && normalized.length > MAX_CHARACTER_NAME_LENGTH) {
+    return {
+      ok: false,
+      response: failure(`${label} must be ${MAX_CHARACTER_NAME_LENGTH} characters or fewer.`),
+    }
+  }
+  return { ok: true, value: normalized }
+}
+
+function parseCharacterSearchAliasesField(
+  rawValue: unknown,
+): { ok: true, value: string[] } | { ok: false, response: Response } {
+  let items: string[]
+  if (Array.isArray(rawValue)) {
+    if (rawValue.some(entry => typeof entry !== 'string')) {
+      return {
+        ok: false,
+        response: failure('Search aliases must be a string or an array of strings.'),
+      }
+    }
+    items = rawValue as string[]
+  }
+  else if (typeof rawValue === 'string') {
+    items = rawValue.replaceAll('\r\n', '\n').split(ALIAS_SPLIT_PATTERN)
+  }
+  else {
+    return {
+      ok: false,
+      response: failure('Search aliases must be a string or an array of strings.'),
+    }
+  }
+
+  if (items.length > MAX_ALIASES_PER_ROW) {
+    return {
+      ok: false,
+      response: failure(`At most ${MAX_ALIASES_PER_ROW} aliases may be submitted per row.`),
+    }
+  }
+
+  for (const item of items) {
+    if (hasControlChar(item)) {
+      return {
+        ok: false,
+        response: failure('Each search alias must not contain control characters.'),
+      }
+    }
+    if (item.trim().length > MAX_ALIAS_TERM_LENGTH) {
+      return {
+        ok: false,
+        response: failure(`Each alias must be ${MAX_ALIAS_TERM_LENGTH} characters or fewer.`),
+      }
+    }
+  }
+
+  return { ok: true, value: items }
+}
+
+function parseCharacterNameField(
+  rawValue: unknown,
+): { ok: true, value: string } | { ok: false, response: Response } {
+  if (typeof rawValue !== 'string') {
+    return {
+      ok: false,
+      response: failure('Character name is required.'),
+    }
+  }
+  if (hasControlChar(rawValue)) {
+    return {
+      ok: false,
+      response: failure('Character name must not contain control characters.'),
+    }
+  }
+  const name = rawValue.trim()
   if (!name) {
     return {
       ok: false,
@@ -356,11 +466,225 @@ function parseCharacterMutation(body: Record<string, unknown>):
       response: failure(`Character name must be ${MAX_CHARACTER_NAME_LENGTH} characters or fewer.`),
     }
   }
-  return {
-    ok: true,
-    name,
-    status: parseCharacterStatus(body.status),
+  return { ok: true, value: name }
+}
+
+function parseCharacterCreateBody(body: Record<string, unknown>):
+  | { ok: true, input: CreateCharacterInput }
+  | { ok: false, response: Response } {
+  const nameResult = parseCharacterNameField(body.name)
+  if (!nameResult.ok) {
+    return nameResult
   }
+
+  let status: CharacterStatus = 'active'
+  if (Object.hasOwn(body, 'status') && body.status !== undefined) {
+    const statusResult = parseStrictCharacterStatus(body.status)
+    if (!statusResult.ok) {
+      return statusResult
+    }
+    status = statusResult.status
+  }
+
+  const input: CreateCharacterInput = {
+    name: nameResult.value,
+    status,
+  }
+
+  if (Object.hasOwn(body, 'nameJa') && body.nameJa !== undefined) {
+    const parsedJa = parseLocalizedCharacterNameField(body.nameJa, 'Japanese name')
+    if (!parsedJa.ok) {
+      return parsedJa
+    }
+    input.nameJa = parsedJa.value
+  }
+
+  if (Object.hasOwn(body, 'nameZhTw') && body.nameZhTw !== undefined) {
+    const parsedZhTw = parseLocalizedCharacterNameField(body.nameZhTw, 'Traditional Chinese name')
+    if (!parsedZhTw.ok) {
+      return parsedZhTw
+    }
+    input.nameZhTw = parsedZhTw.value
+  }
+
+  if (Object.hasOwn(body, 'searchAliases') && body.searchAliases !== undefined) {
+    const parsedAliases = parseCharacterSearchAliasesField(body.searchAliases)
+    if (!parsedAliases.ok) {
+      return parsedAliases
+    }
+    input.searchAliases = parsedAliases.value
+  }
+
+  return { ok: true, input }
+}
+
+function parseCharacterPatchBody(id: number, body: Record<string, unknown>):
+  | { ok: true, input: UpdateCharacterInput }
+  | { ok: false, response: Response } {
+  const input: UpdateCharacterInput = { id }
+  let hasAnyField = false
+
+  if (Object.hasOwn(body, 'name') && body.name !== undefined) {
+    const nameResult = parseCharacterNameField(body.name)
+    if (!nameResult.ok) {
+      return nameResult
+    }
+    input.name = nameResult.value
+    hasAnyField = true
+  }
+
+  if (Object.hasOwn(body, 'status') && body.status !== undefined) {
+    const statusResult = parseStrictCharacterStatus(body.status)
+    if (!statusResult.ok) {
+      return statusResult
+    }
+    input.status = statusResult.status
+    hasAnyField = true
+  }
+
+  if (Object.hasOwn(body, 'nameJa') && body.nameJa !== undefined) {
+    const parsedJa = parseLocalizedCharacterNameField(body.nameJa, 'Japanese name')
+    if (!parsedJa.ok) {
+      return parsedJa
+    }
+    input.nameJa = parsedJa.value
+    hasAnyField = true
+  }
+
+  if (Object.hasOwn(body, 'nameZhTw') && body.nameZhTw !== undefined) {
+    const parsedZhTw = parseLocalizedCharacterNameField(body.nameZhTw, 'Traditional Chinese name')
+    if (!parsedZhTw.ok) {
+      return parsedZhTw
+    }
+    input.nameZhTw = parsedZhTw.value
+    hasAnyField = true
+  }
+
+  if (Object.hasOwn(body, 'searchAliases') && body.searchAliases !== undefined) {
+    const parsedAliases = parseCharacterSearchAliasesField(body.searchAliases)
+    if (!parsedAliases.ok) {
+      return parsedAliases
+    }
+    input.searchAliases = parsedAliases.value
+    hasAnyField = true
+  }
+
+  if (!hasAnyField) {
+    return {
+      ok: false,
+      response: failure('At least one character field must be provided.'),
+    }
+  }
+
+  return { ok: true, input }
+}
+
+function parseCharacterNamesBatchBody(body: Record<string, unknown>):
+  | { ok: true, rows: CharacterNamesBatchRowInput[] }
+  | { ok: false, response: Response } {
+  let rawRows: unknown
+  if (Array.isArray(body.rows)) {
+    rawRows = body.rows
+  }
+  else if (typeof body.rowsJson === 'string') {
+    try {
+      rawRows = JSON.parse(body.rowsJson) as unknown
+    }
+    catch {
+      return {
+        ok: false,
+        response: failure('Character names rows must be valid JSON array.'),
+      }
+    }
+  }
+  else if (typeof body.rows === 'string') {
+    try {
+      rawRows = JSON.parse(body.rows) as unknown
+    }
+    catch {
+      return {
+        ok: false,
+        response: failure('Character names rows must be valid JSON array.'),
+      }
+    }
+  }
+  else {
+    return {
+      ok: false,
+      response: failure('Character names rows must be an array.'),
+    }
+  }
+
+  if (!Array.isArray(rawRows)) {
+    return {
+      ok: false,
+      response: failure('Character names rows must be an array.'),
+    }
+  }
+
+  if (rawRows.length > MAX_ALIAS_BATCH_ROWS) {
+    return {
+      ok: false,
+      response: failure(`At most ${MAX_ALIAS_BATCH_ROWS} character name rows may be updated per request.`),
+    }
+  }
+
+  const seenIds = new Set<number>()
+  const rows: CharacterNamesBatchRowInput[] = []
+
+  for (const rawRow of rawRows) {
+    if (!rawRow || typeof rawRow !== 'object' || Array.isArray(rawRow)) {
+      return {
+        ok: false,
+        response: failure('Invalid character names row.'),
+      }
+    }
+    const rowRecord = rawRow as Record<string, unknown>
+    const id = rowRecord.id
+    if (typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0) {
+      return {
+        ok: false,
+        response: failure('Character identifier must be a positive integer.'),
+      }
+    }
+    if (seenIds.has(id)) {
+      return {
+        ok: false,
+        response: failure('Character names payload contains duplicate character identifiers.'),
+      }
+    }
+    seenIds.add(id)
+
+    const parsedRow: CharacterNamesBatchRowInput = { id }
+
+    if (Object.hasOwn(rowRecord, 'nameJa') && rowRecord.nameJa !== undefined) {
+      const parsedJa = parseLocalizedCharacterNameField(rowRecord.nameJa, 'Japanese name')
+      if (!parsedJa.ok) {
+        return parsedJa
+      }
+      parsedRow.nameJa = parsedJa.value
+    }
+
+    if (Object.hasOwn(rowRecord, 'nameZhTw') && rowRecord.nameZhTw !== undefined) {
+      const parsedZhTw = parseLocalizedCharacterNameField(rowRecord.nameZhTw, 'Traditional Chinese name')
+      if (!parsedZhTw.ok) {
+        return parsedZhTw
+      }
+      parsedRow.nameZhTw = parsedZhTw.value
+    }
+
+    if (Object.hasOwn(rowRecord, 'searchAliases') && rowRecord.searchAliases !== undefined) {
+      const parsedAliases = parseCharacterSearchAliasesField(rowRecord.searchAliases)
+      if (!parsedAliases.ok) {
+        return parsedAliases
+      }
+      parsedRow.searchAliases = parsedAliases.value
+    }
+
+    rows.push(parsedRow)
+  }
+
+  return { ok: true, rows }
 }
 
 function parseStructuredArray<T>(value: unknown, fallbackFieldValue?: unknown): T[] {
@@ -478,7 +802,7 @@ async function handleCrudRequest(request: Request, env: Env, pathname: string) {
     if (!jsonResult.ok) {
       return jsonResult.response
     }
-    const parsed = parseCharacterMutation(jsonResult.body)
+    const parsed = parseCharacterCreateBody(jsonResult.body)
     if (!parsed.ok) {
       return parsed.response
     }
@@ -486,11 +810,35 @@ async function handleCrudRequest(request: Request, env: Env, pathname: string) {
       return missingDbBinding()
     }
     try {
-      const name = await persistCharacterCreate(db, parsed)
+      const name = await persistCharacterCreate(db, parsed.input)
       return success(`Character "${name}" created.`)
     }
     catch (error) {
       return failureFrom(error, 'Failed to create character.')
+    }
+  }
+
+  if (request.method === 'PATCH' && pathname === '/api/admin/characters/names') {
+    const jsonResult = await readJsonBody(request)
+    if (!jsonResult.ok) {
+      return jsonResult.response
+    }
+    const parsed = parseCharacterNamesBatchBody(jsonResult.body)
+    if (!parsed.ok) {
+      return parsed.response
+    }
+    if (!db) {
+      return missingDbBinding()
+    }
+    try {
+      await persistCharacterNamesBatch(db, parsed.rows)
+      return success('Character names saved.')
+    }
+    catch (error) {
+      if (error instanceof CharacterConflictError) {
+        return failure(error.message, 409)
+      }
+      return failureFrom(error, 'Failed to save character names.')
     }
   }
 
@@ -504,7 +852,7 @@ async function handleCrudRequest(request: Request, env: Env, pathname: string) {
     if (!jsonResult.ok) {
       return jsonResult.response
     }
-    const parsed = parseCharacterMutation(jsonResult.body)
+    const parsed = parseCharacterPatchBody(id, jsonResult.body)
     if (!parsed.ok) {
       return parsed.response
     }
@@ -512,10 +860,16 @@ async function handleCrudRequest(request: Request, env: Env, pathname: string) {
       return missingDbBinding()
     }
     try {
-      const name = await persistCharacterUpdate(db, { id, name: parsed.name, status: parsed.status })
+      const name = await persistCharacterUpdate(db, parsed.input)
       return success(`Character "${name}" updated.`)
     }
     catch (error) {
+      if (error instanceof CharacterNotFoundError) {
+        return failure(error.message, 404)
+      }
+      if (error instanceof CharacterConflictError) {
+        return failure(error.message, 409)
+      }
       return failureFrom(error, 'Failed to update character.')
     }
   }
@@ -852,7 +1206,6 @@ const BATCH_WRITE_ROUTES: Record<string, {
   fail: string
 }> = {
   '/api/admin/aliases/batch': createAliasBatchRoute('creatorName', saveCreatorAliasesBatch, 'Creator aliases'),
-  '/api/admin/character-aliases/batch': createAliasBatchRoute('characterName', saveCharacterAliasesBatch, 'Character aliases'),
   '/api/admin/keyword-aliases/batch': createAliasBatchRoute('baseKeyword', saveKeywordAliasesBatch, 'Keyword aliases'),
   '/api/admin/suggestion': {
     save: async (db, body) => {

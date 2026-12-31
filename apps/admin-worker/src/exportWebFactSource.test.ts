@@ -28,7 +28,7 @@ const temporaryDirectory = () => createTempDir('fact-source-test-')
 
 function fixture() {
   const meta = {
-    schemaVersion: 3 as const,
+    schemaVersion: 4 as const,
     source: 'remote-admin-fact-source' as const,
     exportedAt: '2026-01-01T00:00:00Z',
     revision: 'fixture',
@@ -39,7 +39,6 @@ function fixture() {
     meta,
     characters: [],
     creatorAliases: [],
-    characterAliases: [],
     keywordAliases: [],
     featuredSearchKeywords: ['old'],
     openingPlatePublicId: null,
@@ -48,6 +47,8 @@ function fixture() {
   const manifest: GeneratedSourceImageManifest = { meta, files: [], missing: [] }
   return { content, manifest }
 }
+
+const fixturePublicId = (n: number) => `${n.toString(16).padStart(4, '0')}0000-0000-4000-8000-${String(n).padStart(12, '0')}`
 
 function saveFixture(directory: string, snapshot: ReturnType<typeof createSnapshot>) {
   const target = path.join(directory, 'fact-source')
@@ -61,6 +62,9 @@ function buildSnapshotRow({
     {
       id: 1,
       name: 'fixture',
+      nameJa: 'フィクスチャ',
+      nameZhTw: '測試角色',
+      searchAliasesJson: '["Fix"]',
       status: 'active',
       sortOrder: 1,
     },
@@ -68,9 +72,12 @@ function buildSnapshotRow({
   commissions = [
     {
       id: 1,
+      publicId: fixturePublicId(1),
       characterId: 1,
       commissionDate: '2024-04-21',
       creatorName: 'creator',
+      workGroupId: null,
+      partNumber: null,
       fileName: '20240421',
       links: '[]',
       hidden: 0,
@@ -84,11 +91,11 @@ function buildSnapshotRow({
   imageRows?: Array<Record<string, unknown>>
   openingPlateRows?: Array<Record<string, unknown>>
 } = {}) {
-  const row = Object.fromEntries(Array.from({ length: 8 }, (_, index) => [`table${index}`, '[]']))
+  const row = Object.fromEntries(Array.from({ length: 7 }, (_, index) => [`table${index}`, '[]']))
   row.table0 = JSON.stringify(characters)
   row.table1 = JSON.stringify(commissions)
-  row.table6 = JSON.stringify(imageRows)
-  row.table7 = JSON.stringify(openingPlateRows)
+  row.table5 = JSON.stringify(imageRows)
+  row.table6 = JSON.stringify(openingPlateRows)
   return row
 }
 
@@ -233,6 +240,29 @@ describe('事实源快照导出', () => {
   it('快照复用校验两份 revision、期望版本和实际图片字节', async () => {
     const directory = temporaryDirectory()
     const { content, manifest } = fixture()
+    content.characters = [
+      {
+        id: 1,
+        name: 'fixture',
+        nameJa: null,
+        nameZhTw: null,
+        searchAliases: [],
+        status: 'active',
+        sortOrder: 1,
+        commissions: [
+          {
+            id: 1,
+            publicId: fixturePublicId(1),
+            commissionDate: '2026-01-01',
+            creatorName: 'creator',
+            workGroupId: null,
+            partNumber: null,
+            fileName: '20260101',
+            Links: [],
+          },
+        ],
+      },
+    ]
     mkdirSync(path.join(directory, 'source-images'))
     const imagePath = path.join(directory, 'source-images/20260101.png')
     writeFileSync(imagePath, 'image')
@@ -263,7 +293,22 @@ describe('事实源快照导出', () => {
         meta: { ...snapshot.manifest.meta, revision: 'different' },
       },
     })
-    expect(() => verifyExistingSnapshot(directory)).toThrow('revision')
+    expect(() => verifyExistingSnapshot(directory)).toThrow('revisions do not match')
+
+    // Reject stale v3 snapshot on reuse.
+    const v3Snapshot = {
+      content: {
+        ...snapshot.content,
+        meta: { ...snapshot.content.meta, schemaVersion: 3 },
+      },
+      manifest: {
+        ...snapshot.manifest,
+        meta: { ...snapshot.manifest.meta, schemaVersion: 3 },
+      },
+    }
+    writeFileSync(path.join(directory, 'fact-source/content.json'), JSON.stringify(v3Snapshot.content))
+    writeFileSync(path.join(directory, 'fact-source/source-images-manifest.json'), JSON.stringify(v3Snapshot.manifest))
+    expect(() => verifyExistingSnapshot(directory)).toThrow('Unsupported generated fact-source schema version: 3')
   })
 
   it('单个 SQLite SELECT 读取完整快照并按 D1 object_key 下载图片，无 D1 写回', async () => {
@@ -271,7 +316,8 @@ describe('事实源快照导出', () => {
     const objectKey = 'source-images/20260929/hash.png'
     const imageHash = createHash('sha256').update('image').digest('hex')
     database.exec(`
-      INSERT INTO characters(id, name, status, sort_order) VALUES (1, 'fixture', 'active', 1);
+      INSERT INTO characters(id, name, name_ja, name_zh_tw, search_aliases, status, sort_order) VALUES
+        (1, 'fixture', 'フィクスチャ', '測試角色', '["fixture","Fix"]', 'active', 1);
       INSERT INTO commissions(id, character_id, file_name, links, commission_date, creator_name) VALUES (1, 1, '20260929_artist_fixture', '[]', '2026-09-29', 'artist fixture');
       INSERT INTO source_images(commission_file_name, object_key, mime_type, byte_size, sha256, commission_id) VALUES ('20260929_artist_fixture', '${objectKey}', 'image/png', 5, '${imageHash}', 1);
       INSERT INTO home_featured_search_keywords(keyword, sort_order) VALUES ('new remote content', 1);
@@ -281,6 +327,9 @@ describe('事实源快照导出', () => {
       {
         id: 1,
         name: 'fixture',
+        nameJa: 'フィクスチャ',
+        nameZhTw: '測試角色',
+        searchAliasesJson: '["fixture","Fix"]',
         status: 'active',
         sortOrder: 1,
       },
@@ -292,7 +341,7 @@ describe('事实源快照导出', () => {
       creatorName: 'artist fixture',
       fileName: '20260929_artist_fixture',
     })
-    expect(JSON.parse(sqlRow.table6)).toEqual([
+    expect(JSON.parse(sqlRow.table5)).toEqual([
       {
         commissionId: 1,
         commissionFileName: '20260929_artist_fixture',
@@ -318,6 +367,15 @@ describe('事实源快照导出', () => {
     expect((spawnSpy.mock.calls[0]![1] as string[])[3]?.endsWith(`/${objectKey}`)).toBe(true)
 
     const exported = JSON.parse(readFileSync(path.join(directory, 'fact-source/content.json'), 'utf8'))
+    expect(exported.meta.schemaVersion).toBe(4)
+    expect(Object.hasOwn(exported, 'characterAliases')).toBe(false)
+    expect(exported.characters[0]).toMatchObject({
+      id: 1,
+      name: 'fixture',
+      nameJa: 'フィクスチャ',
+      nameZhTw: '測試角色',
+      searchAliases: ['Fix'],
+    })
     expect(exported.featuredSearchKeywords).toEqual(['new remote content'])
     expect(Object.hasOwn(exported, 'openingPlatePublicId')).toBe(true)
     expect(exported.openingPlatePublicId).toBeNull()
@@ -346,7 +404,7 @@ describe('事实源快照导出', () => {
     `)
 
     // 1. Auto (0 rows) -> []
-    expect(JSON.parse((database.prepare(factSourceSnapshotSql).get() as Record<string, string>).table7)).toEqual([])
+    expect(JSON.parse((database.prepare(factSourceSnapshotSql).get() as Record<string, string>).table6)).toEqual([])
 
     // 2. Hidden & image-less commissions excluded; visible items stay ordered by sort_order ASC; updated_at ignored.
     database.exec(`
@@ -357,12 +415,12 @@ describe('事实源快照导出', () => {
         (3, 1, '2026-01-01T00:00:00.000Z');
     `)
     const sqlRowA = database.prepare(factSourceSnapshotSql).get() as Record<string, string>
-    expect(JSON.parse(sqlRowA.table7)).toEqual([
+    expect(JSON.parse(sqlRowA.table6)).toEqual([
       { publicId: secondVisiblePublicId },
       { publicId: visiblePublicId },
     ])
     database.exec('UPDATE home_opening_plate_pool SET updated_at = \'2026-09-09T12:34:56.000Z\'')
-    expect((database.prepare(factSourceSnapshotSql).get() as Record<string, string>).table7).toBe(sqlRowA.table7)
+    expect((database.prepare(factSourceSnapshotSql).get() as Record<string, string>).table6).toBe(sqlRowA.table6)
 
     // 3. End-to-end export directly from SQLite snapshot (delete image-less #3 so manifest is complete).
     database.exec('DELETE FROM commissions WHERE id = 3')
@@ -402,7 +460,7 @@ describe('事实源快照导出', () => {
 
     // Legacy unowned row resolves by file_name for commission 1; commission 3 must NOT borrow commission 2's row.
     const sqlRow = database.prepare(factSourceSnapshotSql).get() as Record<string, string>
-    expect(JSON.parse(sqlRow.table6)).toEqual([
+    expect(JSON.parse(sqlRow.table5)).toEqual([
       {
         commissionId: 1,
         commissionFileName: '20240501_legacy',
@@ -420,13 +478,13 @@ describe('事实源快照导出', () => {
         sha256: imageHash,
       },
     ])
-    expect(JSON.parse(sqlRow.table7)).toEqual([
+    expect(JSON.parse(sqlRow.table6)).toEqual([
       { publicId: legacyPublicId },
     ])
 
     // Pointing home_opening_plate_pool at commission 3 (whose file_name belongs to commission 2) must export [].
     database.exec('UPDATE home_opening_plate_pool SET commission_id = 3 WHERE sort_order = 0')
-    expect(JSON.parse((database.prepare(factSourceSnapshotSql).get() as Record<string, string>).table7)).toEqual([])
+    expect(JSON.parse((database.prepare(factSourceSnapshotSql).get() as Record<string, string>).table6)).toEqual([])
 
     // End-to-end export with only the legacy-linked commission downloads its D1 object_key and emits openingPlatePublicIds.
     database.exec('DELETE FROM commissions WHERE id IN (2, 3)')
@@ -448,7 +506,7 @@ describe('事实源快照导出', () => {
     expect(verifyExistingSnapshot(directory)).toBe(exported.meta.revision)
   })
 
-  it('远程 D1 未迁移 0007 时只读回退到 legacy home_opening_plate，两表皆无时回退到 7 表快照', async () => {
+  it('远程 D1 未迁移 0007 时只读回退到 legacy home_opening_plate，两表皆无时回退到 6 表快照', async () => {
     const { database } = createSQLiteD1()
     const curatedPublicId = '11111111-1111-4111-8111-111111111111'
     const imageBytes = new TextEncoder().encode('legacy-no-opening-table-bytes')
@@ -509,9 +567,12 @@ describe('事实源快照导出', () => {
     mockD1Snapshot(buildSnapshotRow({
       commissions: ['20260101', '20260102_orphan', '20260103_orphan'].map((fileName, i) => ({
         id: i + 1,
+        publicId: fixturePublicId(i + 1),
         characterId: 1,
         commissionDate: `2026-01-0${i + 1}`,
         creatorName: 'creator',
+        workGroupId: null,
+        partNumber: null,
         fileName,
         links: '[]',
         hidden: 0,
@@ -552,6 +613,27 @@ describe('事实源快照导出', () => {
     mkdirSync(imagesDirectory)
     const { content, manifest } = fixture()
     const oldNames = ['20260101', '20260102']
+    content.characters = [
+      {
+        id: 1,
+        name: 'fixture',
+        nameJa: null,
+        nameZhTw: null,
+        searchAliases: [],
+        status: 'active',
+        sortOrder: 1,
+        commissions: oldNames.map((fileName, index) => ({
+          id: index + 1,
+          publicId: fixturePublicId(index + 1),
+          commissionDate: `2026-01-0${index + 1}`,
+          creatorName: 'c',
+          workGroupId: null,
+          partNumber: null,
+          fileName,
+          Links: [],
+        })),
+      },
+    ]
     for (const [index, name] of oldNames.entries()) {
       const imagePath = path.join(imagesDirectory, `${name}.png`)
       writeFileSync(imagePath, `old-${name}`)
@@ -573,9 +655,12 @@ describe('事实源快照导出', () => {
     const spawnSyncSpy = mockD1Snapshot(buildSnapshotRow({
       commissions: oldNames.map((fileName, i) => ({
         id: i + 1,
+        publicId: fixturePublicId(i + 1),
         characterId: 1,
         commissionDate: `2026-01-0${i + 1}`,
         creatorName: 'c',
+        workGroupId: null,
+        partNumber: null,
         fileName,
         links: '[]',
         hidden: 0,

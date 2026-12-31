@@ -148,9 +148,15 @@ function sanitizeSuggestedAliases(
   return filtered
 }
 
+interface CharacterCollisionRow {
+  name: string
+  nameJa: string | null
+  nameZhTw: string | null
+  searchAliasesJson: string | null
+}
+
 function buildBlockedCollisionKeys(
-  characterRows: Array<{ name: string }>,
-  characterAliasRows: Array<{ characterName: string, aliasesJson: string }>,
+  characterRows: CharacterCollisionRow[],
   creatorRows: Array<{ creatorName: string | null }>,
   creatorAliasRows: Array<{ creatorName: string, aliasesJson: string }>,
 ): Set<string> {
@@ -167,11 +173,9 @@ function buildBlockedCollisionKeys(
 
   for (const row of characterRows) {
     addKey(row.name)
-  }
-
-  for (const row of characterAliasRows) {
-    addKey(row.characterName)
-    for (const alias of parseCharacterAliasesJson(row.aliasesJson)) {
+    addKey(row.nameJa)
+    addKey(row.nameZhTw)
+    for (const alias of parseCharacterAliasesJson(row.searchAliasesJson ?? '[]')) {
       addKey(alias)
     }
   }
@@ -262,31 +266,28 @@ async function loadSuggestionContext(
       `,
     }
 
-    const [characterRows, characterAliasRows, styleExampleRows, linkRows] = await queryBatch(db, [
-      { query: 'SELECT name FROM characters' },
-      { query: 'SELECT character_name as characterName, aliases as aliasesJson FROM character_aliases' },
+    const [characterRows, styleExampleRows, linkRows] = await queryBatch(db, [
+      { query: 'SELECT name, name_ja as nameJa, name_zh_tw as nameZhTw, search_aliases as searchAliasesJson FROM characters' },
       {
         query: 'SELECT creator_name as term, aliases as aliasesJson FROM creator_aliases WHERE aliases != \'[]\' ORDER BY creator_name ASC LIMIT ?',
         values: [STYLE_EXAMPLE_QUERY_LIMIT],
       },
       linkQuery,
     ]) as [
-      Array<{ name: string }>,
-      Array<{ characterName: string, aliasesJson: string }>,
+      CharacterCollisionRow[],
       Array<{ term: string, aliasesJson: string }>,
       Array<{ creatorName: string | null, links: string | null }>,
     ]
 
-    blockedKeys = buildBlockedCollisionKeys(characterRows, characterAliasRows, [], [])
+    blockedKeys = buildBlockedCollisionKeys(characterRows, [], [])
     examples = buildStyleExamples('creator', styleExampleRows)
     linksByCreator = buildCreatorLinksByName(linkRows, targetCreators.size > 0
       ? targetCreators
       : undefined)
   }
   else {
-    const [characterRows, characterAliasRows, creatorRows, creatorAliasRows, styleExampleRows] = await queryBatch(db, [
-      { query: 'SELECT name FROM characters' },
-      { query: 'SELECT character_name as characterName, aliases as aliasesJson FROM character_aliases' },
+    const [characterRows, creatorRows, creatorAliasRows, styleExampleRows] = await queryBatch(db, [
+      { query: 'SELECT name, name_ja as nameJa, name_zh_tw as nameZhTw, search_aliases as searchAliasesJson FROM characters' },
       { query: 'SELECT DISTINCT creator_name as creatorName FROM commissions WHERE creator_name IS NOT NULL' },
       { query: 'SELECT creator_name as creatorName, aliases as aliasesJson FROM creator_aliases' },
       {
@@ -294,14 +295,13 @@ async function loadSuggestionContext(
         values: [STYLE_EXAMPLE_QUERY_LIMIT],
       },
     ]) as [
-      Array<{ name: string }>,
-      Array<{ characterName: string, aliasesJson: string }>,
+      CharacterCollisionRow[],
       Array<{ creatorName: string | null }>,
       Array<{ creatorName: string, aliasesJson: string }>,
       Array<{ term: string, aliasesJson: string }>,
     ]
 
-    blockedKeys = buildBlockedCollisionKeys(characterRows, characterAliasRows, creatorRows, creatorAliasRows)
+    blockedKeys = buildBlockedCollisionKeys(characterRows, creatorRows, creatorAliasRows)
     examples = buildStyleExamples('keyword', styleExampleRows)
   }
 

@@ -10,12 +10,14 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
-import { GENERATED_FACT_SOURCE_SCHEMA_VERSION } from '@commission-index/domain'
+import {
+  GENERATED_FACT_SOURCE_SCHEMA_VERSION,
+  validateGeneratedFactSourceSnapshot,
+} from '@commission-index/domain'
 import { createSnapshot } from './exportWebFactSource'
 import { writePlaceholderImages } from './fixturePlaceholderImages'
 import { resolveOfflineFactSourceTarget } from './offlineFactSourceTarget'
 import {
-  webVisualCharacterAliases,
   webVisualCharacters,
   webVisualCreatorAliases,
   webVisualFeaturedSearchKeywords,
@@ -52,7 +54,6 @@ const content: SnapshotInput[0] = {
   meta,
   characters: webVisualCharacters,
   creatorAliases: webVisualCreatorAliases,
-  characterAliases: webVisualCharacterAliases,
   keywordAliases: webVisualKeywordAliases,
   featuredSearchKeywords: webVisualFeaturedSearchKeywords,
   openingPlatePublicId: webVisualOpeningPlatePublicIds[0] ?? webVisualOpeningPlatePublicId,
@@ -91,6 +92,7 @@ else {
   manifest = { meta, files: [], missing }
 }
 const snapshot = createSnapshot(content, manifest)
+validateGeneratedFactSourceSnapshot(snapshot.content, snapshot.manifest)
 
 mkdirSync(directory, { recursive: true })
 writeFileSync(target.contentPath, JSON.stringify(snapshot.content))

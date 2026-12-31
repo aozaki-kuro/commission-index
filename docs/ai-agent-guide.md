@@ -13,8 +13,9 @@ repeat them. Read both before writing automation.
   scripts must present an Access token.
 - The local worker (`pnpm run dev:admin`) talks to the **real remote D1/R2**. There is no mock or
   dev database; use a dedicated test character and clean up afterwards.
-- Read endpoints assume migrations `0001`–`0007` are applied. They no longer probe core schema per
-  request, so a D1 missing `commissions.keyword` or an alias / featured-keyword table returns `500`
+- Read endpoints assume migrations `0001`–`0008` are applied. They no longer probe core schema per
+  request, so a D1 missing `commissions.keyword`, `characters.name_ja` / `name_zh_tw` /
+  `search_aliases`, or an alias / featured-keyword table returns `500`
   instead of degrading to empty data (the opening-plate tables `home_opening_plate` /
   `home_opening_plate_pool` lazily self-heal and seed slot 0 from legacy `home_opening_plate` when
   absent). Apply migrations before deploying a worker that reads them.
@@ -98,17 +99,24 @@ origins; non-GET requests from any other `Origin` return `403` before any handle
 - To delete an entry you must send it with empty `aliases` (`[]` or `""`). Omitting it leaves it
   intact. Partial submissions are safe: only send changed rows.
 - A deletion row for a name that never existed is a harmless no-op.
-- Use the right endpoint per type: `/aliases/batch` (creators), `/character-aliases/batch`,
-  `/keyword-aliases/batch`. The row key differs (`creatorName`, `characterName`, `baseKeyword`).
-- Matching is by normalized name, and the three types normalize differently (AR table). Creator
-  aliases dedupe case-sensitively; character and keyword aliases dedupe case-insensitively and keep
-  the first casing. Example: keyword aliases `"full body, FullBody , full body"` are stored as
-  `["full body", "FullBody"]`; `baseKeyword` `"Full Body"` and `"full body"` address the same row: saving
-  either replaces every stored row with that key by one row under the name you sent (its aliases replace
-  the old ones, they are not merged), and an empty list deletes them all. Creator names stay case-sensitive;
-  only a trailing ` (part N)` is folded, so `Q (part 2)` and `Q` are one row but `q` is another.
-- `GET /aliases/bootstrap` hides creator/keyword rows that collide with a higher-priority name, so a
-  name you just saved under one type may not show up in that list.
+- Use the right endpoint per type: `POST /aliases/batch` (creators, keyed by `creatorName`),
+  `POST /keyword-aliases/batch` (keywords, keyed by `baseKeyword`), and
+  `PATCH /characters/names` (character `nameJa`, `nameZhTw`, `searchAliases`, keyed by numeric
+  `id` with `Object.hasOwn` partial updates per row; the legacy `POST /character-aliases/batch`
+  endpoint was removed and returns `404`).
+- Matching is by normalized name for creators/keywords (AR table) and by numeric `id` for
+  characters. Creator aliases dedupe case-sensitively; character `searchAliases` and keyword aliases
+  dedupe case-insensitively and keep the first casing (and character `searchAliases` automatically
+  strip collisions with `name`, `nameJa`, and `nameZhTw`). Example: keyword aliases
+  `"full body, FullBody , full body"` are stored as `["full body", "FullBody"]`; `baseKeyword`
+  `"Full Body"` and `"full body"` address the same row: saving either replaces every stored row with
+  that key by one row under the name you sent (its aliases replace the old ones, they are not
+  merged), and an empty list deletes them all. Creator names stay case-sensitive; only a trailing
+  ` (part N)` is folded, so `Q (part 2)` and `Q` are one row but `q` is another.
+- `GET /aliases/bootstrap` returns `characterAliases` keyed by `id` (ordered by `sortOrder`, then
+  `id`) and hides creator/keyword rows that collide with any character's `name`, `nameJa`, or
+  `nameZhTw` (or higher-priority creator names), so a name you just saved under one type may not
+  show up in that list.
 - `POST /aliases/suggest` is read-only/single-attempt: it returns suggestions for `creator` or `keyword` (`items` <= 20) without modifying D1. When `ALIAS_LLM_API_KEY` is unset, it returns `200` in `deterministic_only` mode (local link-handle and kana hints for creators). If `web_search` is rejected upstream, it retries once without tools (`webSearchFallback: true`). Only allowlisted link handles/platforms and pure-kana hints leave the worker — never images, masked characters, or descriptions.
 - `POST /suggestion` is the opposite: it is a **full replace** of the featured list (empty list
   clears it, duplicates are dropped before the cap of 6). A body without a `keywords` array (or a
@@ -141,8 +149,16 @@ origins; non-GET requests from any other `Origin` return `403` before any handle
   PUT both full lists).
 - Empty lists, or non-array fields (silently coerced to `[]`), are a successful no-op, so a typo in
   a key name looks like success.
-- `POST` / `PATCH /characters` coerce `status`: anything other than the string `"archived"` becomes
-  `"active"`, so omitting `status` on `PATCH` un-archives the character.
+- `POST /characters` defaults omitted `status` to `"active"` and rejects explicit invalid values
+  with `400`. `PATCH /characters/:id` is a true partial update (`Object.hasOwn`) touching only the
+  submitted columns (plus recomputed `search_aliases` when formal names collide): status-only updates
+  run directly without reading names, omitting `status` preserves any concurrent `"archived"` status,
+  missing/deleted IDs return `404`, and concurrent edits to name/alias columns return `409`.
+- `PATCH /characters/names` applies `Object.hasOwn` partial updates per character row (`<= 1000`
+  rows) touching only submitted columns in one atomic batch with optimistic per-row guards and
+  `changes() = 1` abort checks: invalid/duplicate/unknown `id`s return `400` before writing, and any
+  concurrent edit or deletion mid-batch rolls back all rows atomically and returns `409`. Send `""`
+  or `null` to clear `nameJa`/`nameZhTw`, and `""` or `[]` to clear `searchAliases`.
 - `sortOrder` set by `PATCH` is unchanged; new characters go to the end (`max + 1`, computed in the
   `INSERT`). Equal `sortOrder` values (possible after a partial order PUT) are read in `id` order by both
   the admin API and the public export.
@@ -207,9 +223,11 @@ simply read as stored.
   does not imply a client mistake: a D1 outage also surfaces as `400`. `500` only comes from
   `GET` payload loaders.
 - `503` means a missing binding (or rebuild token / `RYBBIT_API_KEY`) and will not heal on retry.
-- Missing-row cases return `400` (`Character not found.`, `Commission not found.`), except
-  `DELETE /commissions/:id` (200 no-op) and `GET /characters/:id/commissions` (`200` with an empty
-  list for an unknown character; check `/bootstrap` first if you need to tell the cases apart).
+- Missing-row cases return `400` (`Character not found.` on `DELETE /characters/:id`,
+  `Commission not found.`), except `PATCH /characters/:id` (`404`), `DELETE /commissions/:id`
+  (`200` no-op), and `GET /characters/:id/commissions` (`200` with an empty list for an unknown
+  character; check `/bootstrap` first if you need to tell the cases apart). Concurrent character
+  name/alias edits or mid-batch deletions return `409` without partial writes.
 - `GET .../source-image` returns **plain text** `Not Found` on 404. Call `.text()`, not `.json()`.
   Its error `500` and `503` are JSON.
 - Validation precedes bindings for mutations, and `IMAGES` precedes the ID check for the
