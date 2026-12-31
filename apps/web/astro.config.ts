@@ -1,6 +1,5 @@
 import process from 'node:process'
 import react from '@astrojs/react'
-import tailwindcss from '@tailwindcss/vite'
 import { defineConfig, fontProviders, sharpImageService } from 'astro/config'
 import { assetsPipelineIntegration } from './server/assetsPipelineAstro'
 import { DEFAULT_WEB_LOCALE, WEB_LOCALES } from './src/config/locales'
@@ -79,7 +78,7 @@ export default defineConfig({
   devToolbar: {
     enabled: process.env.ASTRO_DISABLE_DEV_TOOLBAR !== '1',
   },
-  // Inline small Tailwind/scoped CSS bundles to remove render-blocking stylesheet RTTs.
+  // Inline critical semantic CSS bundles to remove render-blocking stylesheet RTTs.
   build: {
     inlineStylesheets: 'always',
   },
@@ -143,9 +142,6 @@ export default defineConfig({
     assetsPipelineIntegration(),
   ],
   vite: {
-    plugins: [
-      tailwindcss(),
-    ],
     resolve: {
       tsconfigPaths: true,
     },
