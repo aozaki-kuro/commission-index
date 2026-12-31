@@ -60,6 +60,9 @@ type AfterlightFlipModule = typeof import('@features/home/motion/afterlightFlipM
 const ARCHIVED_DETAILS_ID = 'archived-sec'
 const ARCHIVED_DIR_LIST_ID = 'dir-archived-list'
 const INDEX_DIALOG_ID = 'index-dialog'
+const INDEX_SCRIM_ID = 'index-sheet-scrim'
+const SPINE_INDEX_ID = 'spine-index'
+const DESKTOP_SPINE_MEDIA_QUERY = '(min-width: 64rem)'
 const INDEX_ARCHIVED_ANNEX_ID = 'index-archived-annex'
 const INDEX_ARCHIVED_LIST_ID = 'index-archived-list'
 const CHROME_READY_DATASET_KEY = 'afterlightChromeReady'
@@ -198,8 +201,8 @@ function resolveCurrentSectionId(doc: Document, win: Window, viewMode: Commissio
 /**
  * Pure vanilla TS runtime controller for Afterlight navigation chrome:
  * - Corner triggers (`Index` hidden while `#directory` is on-screen, `Find 31` filter count, `EN / 繁 / 日`, `◐` theme toggle, passive scroll auto-hide)
- * - Desktop 60px vertical book spine (`crystallize.cc`, `Characters`/`Chronology`, upright `147`)
- * - Pure SSR `Index` sheet (`#index-dialog` — chapter jump, view/locale switch, zero React hydration)
+ * - Desktop 60px vertical book spine (`crystallize.cc`, `Characters`/`Chronology`, localized `Index` / `Close`)
+ * - Pure SSR `Index` sheet (`#index-dialog` — chapter jump, view/locale switch, zero React hydration; mobile modal top sheet, desktop non-modal foldout beside live spine)
  * - Borderless exhibition directory (`.dir-modes`, `.dir-names`, `Archived N` disclosure, `.lang-links`)
  *
  * Imports ONLY `homeUiStoreCore.ts` (zero React / `@commission-index/ui` / `homeLocale.ts`) so
@@ -248,9 +251,82 @@ export function mountAfterlightChrome({
   const indexArchivedToggleBtn = doc.querySelector<HTMLButtonElement>('[data-toggle-index-archived="true"]')
   const indexArchivedList = doc.getElementById(INDEX_ARCHIVED_LIST_ID)
   const indexDialog = doc.getElementById(INDEX_DIALOG_ID) as HTMLDialogElement | null
+  const indexScrim = doc.getElementById(INDEX_SCRIM_ID)
+  const spineIndexBtn = doc.getElementById(SPINE_INDEX_ID) as HTMLButtonElement | null
+  const spineIndexLabel = spineIndexBtn?.querySelector<HTMLElement>('[data-spine-index-label="true"]') ?? null
+  const desktopSpineMql = typeof win.matchMedia === 'function'
+    ? win.matchMedia(DESKTOP_SPINE_MEDIA_QUERY)
+    : null
+  const isDesktopViewport = (): boolean => (desktopSpineMql
+    ? desktopSpineMql.matches
+    : (win.innerWidth || 0) >= 1024)
   const indexSectionLinks = indexDialog
     ? Array.from(indexDialog.querySelectorAll<HTMLAnchorElement>('a.index-section-link'))
     : []
+
+  let indexDialogMode: 'desktop' | 'mobile' | null = null
+  const desktopInertElements = new Set<HTMLElement>()
+
+  const setIndexMenuOpenState = (open: boolean) => {
+    setMobileMenuOpen(open)
+    if (open) {
+      doc.documentElement.dataset.mobileMenuOpen = 'true'
+    }
+    else {
+      delete doc.documentElement.dataset.mobileMenuOpen
+    }
+  }
+
+  const syncSpineIndexButton = () => {
+    if (!spineIndexBtn)
+      return
+    const isDesktopExpanded = indexDialogMode === 'desktop'
+      && Boolean(indexDialog?.open)
+      && !indexDialog?.hasAttribute('data-closing')
+    spineIndexBtn.setAttribute('aria-expanded', isDesktopExpanded
+      ? 'true'
+      : 'false')
+    if (spineIndexLabel) {
+      const messages = homeUiStore.getSnapshot().localeMessages
+      const indexText = messages?.controls.index ?? spineIndexLabel.dataset.labelIndex
+      const closeText = messages?.controls.close ?? spineIndexLabel.dataset.labelClose
+      const nextText = isDesktopExpanded
+        ? closeText
+        : indexText
+      if (nextText) {
+        spineIndexLabel.textContent = nextText
+      }
+    }
+  }
+
+  const applyDesktopIndexInert = () => {
+    const targets: Array<HTMLElement | null> = [
+      doc.querySelector<HTMLElement>('main'),
+      doc.getElementById('corner-right'),
+      doc.getElementById('colophon'),
+      doc.querySelector<HTMLElement>('[data-age-gate-bar-anchor="true"]'),
+    ]
+    for (const el of targets) {
+      if (!el || desktopInertElements.has(el))
+        continue
+      // Never mark an ancestor of `#index-dialog` or `.desktop-spine` inert.
+      if ((indexDialog && el.contains(indexDialog)) || (spineIndexBtn && el.contains(spineIndexBtn)))
+        continue
+      if (el.inert || el.hasAttribute('inert'))
+        continue
+      el.inert = true
+      el.setAttribute('inert', '')
+      desktopInertElements.add(el)
+    }
+  }
+
+  const releaseDesktopIndexInert = () => {
+    for (const el of desktopInertElements) {
+      el.inert = false
+      el.removeAttribute('inert')
+    }
+    desktopInertElements.clear()
+  }
 
   let archivedDirExpanded = archivedToggleBtn?.getAttribute('aria-expanded') === 'true'
   let indexArchivedExpanded = indexArchivedToggleBtn?.getAttribute('aria-expanded') === 'true'
@@ -786,6 +862,11 @@ export function mountAfterlightChrome({
       for (const el of i18nAriaLocaleSwitcherEls) {
         el.setAttribute('aria-label', messages.localeSwitcherLabel)
       }
+      if (spineIndexLabel) {
+        spineIndexLabel.dataset.labelIndex = messages.controls.index
+        spineIndexLabel.dataset.labelClose = messages.controls.close
+      }
+      syncSpineIndexButton()
     }
   }
 
@@ -801,7 +882,10 @@ export function mountAfterlightChrome({
     cancelIndexArchivedFlipAndSync()
     restoreFocusOnIndexClose = options.restoreFocus !== false
     if (!indexDialog || !indexDialog.open) {
-      setMobileMenuOpen(false)
+      indexDialogMode = null
+      releaseDesktopIndexInert()
+      syncSpineIndexButton()
+      setIndexMenuOpenState(false)
       return
     }
     if (options.immediate) {
@@ -815,7 +899,16 @@ export function mountAfterlightChrome({
       }
       return
     }
-    void closeDialogAnimated(indexDialog, { win, doc })
+    const closingDesktop = indexDialogMode === 'desktop'
+    const closePromise = closeDialogAnimated(indexDialog, {
+      win,
+      doc,
+      supportsExit: () => closingDesktop
+        ? canTransitionDisplay(win, doc)
+        : supportsTopLayerExit(win, doc),
+    })
+    syncSpineIndexButton()
+    void closePromise
   }
 
   const openIndexDialog = (triggerEl: HTMLElement | null, openedByPointer = false) => {
@@ -841,6 +934,17 @@ export function mountAfterlightChrome({
       else {
         openFindDialog.removeAttribute('open')
         openFindDialog.dispatchEvent(new Event('close'))
+      }
+    }
+
+    // Dismiss any open Recent Updates popover before covering the canvas.
+    const updatesPop = doc.getElementById('updates-pop') as (HTMLElement & { hidePopover?: () => void }) | null
+    if (updatesPop && typeof updatesPop.hidePopover === 'function') {
+      try {
+        updatesPop.hidePopover()
+      }
+      catch {
+        // Ignore when popover is not currently open.
       }
     }
 
@@ -871,21 +975,37 @@ export function mountAfterlightChrome({
     else {
       indexDialog.removeAttribute('data-pointer-focus')
     }
+    const useDesktopNonModal = isDesktopViewport() && typeof indexDialog.show === 'function'
     if (!indexDialog.open) {
       indexDialog.dataset.opening = 'true'
       try {
-        if (typeof indexDialog.showModal === 'function') {
-          indexDialog.showModal()
+        if (useDesktopNonModal) {
+          indexDialogMode = 'desktop'
+          // Disable UA `closedby="any"` light-dismiss on desktop non-modal `show()` so clicks
+          // on the live `.desktop-spine` (e.g. `Close` toggle or `Characters`/`Chronology`) are
+          // not dismissed on `pointerup` before `click` runs. Scrim + Escape handle dismissal.
+          indexDialog.setAttribute('closedby', 'none')
+          applyDesktopIndexInert()
+          indexDialog.show()
         }
         else {
-          indexDialog.setAttribute('open', '')
+          indexDialogMode = 'mobile'
+          indexDialog.setAttribute('closedby', 'any')
+          releaseDesktopIndexInert()
+          if (typeof indexDialog.showModal === 'function') {
+            indexDialog.showModal()
+          }
+          else {
+            indexDialog.setAttribute('open', '')
+          }
         }
       }
       finally {
         delete indexDialog.dataset.opening
       }
     }
-    setMobileMenuOpen(true)
+    syncSpineIndexButton()
+    setIndexMenuOpenState(true)
     restoreFocusToOpener(indexDialog, { suppressFocusRing: openedByPointer, doc })
   }
 
@@ -893,7 +1013,11 @@ export function mountAfterlightChrome({
     if (indexDialog?.open)
       return
     cancelIndexArchivedFlipAndSync()
-    setMobileMenuOpen(false)
+    indexDialogMode = null
+    indexDialog?.setAttribute('closedby', 'any')
+    releaseDesktopIndexInert()
+    syncSpineIndexButton()
+    setIndexMenuOpenState(false)
     if (indexDialog?.dataset.suppressFocusRestore === 'true') {
       delete indexDialog.dataset.suppressFocusRestore
       restoreFocusOnIndexClose = false
@@ -909,9 +1033,15 @@ export function mountAfterlightChrome({
     }
   }
 
-  const onIndexDialogKeyDown = (event: KeyboardEvent) => {
+  const onIndexOpenDocumentKeyDown = (event: KeyboardEvent) => {
     if (!indexDialog?.open || event.defaultPrevented || event.isComposing || event.keyCode === 229)
       return
+    if (event.key === 'Escape' && indexDialogMode === 'desktop') {
+      event.preventDefault()
+      event.stopPropagation()
+      closeIndexDialog({ restoreFocus: true })
+      return
+    }
     const isModK = (event.metaKey || event.ctrlKey)
       && !event.altKey
       && !event.shiftKey
@@ -933,6 +1063,32 @@ export function mountAfterlightChrome({
       openedByPointer: false,
       triggerEl: handoffOpener,
     })
+  }
+
+  let scrimPointerDown = false
+  const onIndexScrimPointerDown = (event: PointerEvent) => {
+    scrimPointerDown = Boolean(indexDialog?.open && event.button === 0 && event.target === indexScrim)
+  }
+  const onIndexScrimPointerUp = (event: PointerEvent) => {
+    const startedOnScrim = scrimPointerDown
+    scrimPointerDown = false
+    if (startedOnScrim && indexDialog?.open && event.target === indexScrim) {
+      closeIndexDialog({ restoreFocus: true })
+    }
+  }
+  const onIndexScrimPointerCancel = () => {
+    scrimPointerDown = false
+  }
+
+  const onDesktopBreakpointChange = () => {
+    if (!indexDialog?.open)
+      return
+    const nextMode = isDesktopViewport()
+      ? 'desktop'
+      : 'mobile'
+    if (indexDialogMode && indexDialogMode !== nextMode) {
+      closeIndexDialog({ restoreFocus: false, immediate: true })
+    }
   }
 
   let postCommitSyncRafId: number | null = null
@@ -970,7 +1126,12 @@ export function mountAfterlightChrome({
 
   indexDialog?.addEventListener('close', onIndexDialogClose)
   indexDialog?.addEventListener('cancel', onIndexDialogCancel)
-  indexDialog?.addEventListener('keydown', onIndexDialogKeyDown)
+  // Capture phase ensures Index shortcut handoff runs ahead of pre-boot `document` bubble handlers.
+  doc.addEventListener('keydown', onIndexOpenDocumentKeyDown, true)
+  indexScrim?.addEventListener('pointerdown', onIndexScrimPointerDown)
+  indexScrim?.addEventListener('pointerup', onIndexScrimPointerUp)
+  indexScrim?.addEventListener('pointercancel', onIndexScrimPointerCancel)
+  desktopSpineMql?.addEventListener?.('change', onDesktopBreakpointChange)
 
   const revealArchivedAndScrollToHref = (href: string | null) => {
     bypassHomeContentVisibility(doc)
@@ -1046,10 +1207,14 @@ export function mountAfterlightChrome({
       return
     }
 
-    // 2. Index triggers (`Index` mobile corner / desktop spine `147`) -> open pure SSR `#index-dialog`
+    // 2. Index triggers (`Index` mobile corner / desktop spine `Index` ↔ `Close`) -> toggle pure SSR `#index-dialog`
     const indexTrigger = target.closest<HTMLElement>('[data-open-index="true"]')
     if (indexTrigger) {
       event.preventDefault()
+      if (indexDialog?.open && !indexDialog.hasAttribute('data-closing')) {
+        closeIndexDialog({ restoreFocus: true })
+        return
+      }
       openIndexDialog(indexTrigger, event.detail > 0 || lastInputModality === 'pointer')
       return
     }
@@ -1089,7 +1254,10 @@ export function mountAfterlightChrome({
       getHomeNavigationTransaction().clearSearchQuery()
       schedulePostCommitIndexSync()
       if (indexDialog?.open && (focusWasOnClear || doc.activeElement === doc.body)) {
-        const fallbackFocusTarget = doc.getElementById('close-index-btn') ?? indexDialog
+        const closeBtn = doc.getElementById('close-index-btn')
+        const fallbackFocusTarget = isFocusableVisible(closeBtn, win)
+          ? closeBtn
+          : indexDialog
         fallbackFocusTarget.focus({ preventScroll: true })
       }
       return
@@ -1141,6 +1309,9 @@ export function mountAfterlightChrome({
     const topLink = target.closest<HTMLAnchorElement>('a[data-spine-top-link="true"]')
     if (topLink) {
       event.preventDefault()
+      if (indexDialog?.open) {
+        closeIndexDialog({ restoreFocus: false, immediate: true })
+      }
       win.scrollTo({
         top: 0,
         behavior: prefersReducedMotion(win)
@@ -1340,9 +1511,21 @@ export function mountAfterlightChrome({
     }
     cleanupCornerAutoHide()
     detachIndexLightDismiss()
+    if (indexDialog?.open) {
+      closeIndexDialog({ restoreFocus: false, immediate: true })
+    }
+    releaseDesktopIndexInert()
+    indexDialogMode = null
+    indexDialog?.setAttribute('closedby', 'any')
+    setIndexMenuOpenState(false)
+    syncSpineIndexButton()
     indexDialog?.removeEventListener('close', onIndexDialogClose)
     indexDialog?.removeEventListener('cancel', onIndexDialogCancel)
-    indexDialog?.removeEventListener('keydown', onIndexDialogKeyDown)
+    doc.removeEventListener('keydown', onIndexOpenDocumentKeyDown, true)
+    indexScrim?.removeEventListener('pointerdown', onIndexScrimPointerDown)
+    indexScrim?.removeEventListener('pointerup', onIndexScrimPointerUp)
+    indexScrim?.removeEventListener('pointercancel', onIndexScrimPointerCancel)
+    desktopSpineMql?.removeEventListener?.('change', onDesktopBreakpointChange)
     unsubStore()
     unsubNav()
     doc.removeEventListener('pointerdown', onTrackPointerModality, true)

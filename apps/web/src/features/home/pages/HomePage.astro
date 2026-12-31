@@ -750,7 +750,6 @@ catch {
   <DesktopSidebarNav
     locale={resolvedLocale}
     viewMode={resolvedViewMode}
-    totalWorks={catalogArtifact.catalog.projection.totalPublicCommissions}
     controls={messages.controls}
     knownSectionIds={knownSectionIds}
   />
@@ -862,20 +861,6 @@ catch {
       archivedCharacterCount={catalogArtifact.catalog.projection.archivedCharacterCount}
       timelineYears={directoryTimelineYears}
       knownSectionIds={knownSectionIds}
-    />
-
-    <IndexSheetDialog
-      locale={resolvedLocale}
-      viewMode={resolvedViewMode}
-      localeOptions={localeOptions}
-      localeSwitcherLabel={messages.localeSwitcherLabel}
-      controls={messages.controls}
-      workCountTemplateOne={workCountTemplateOne}
-      workCountTemplateOther={workCountTemplateOther}
-      activeCharacters={directoryActiveCharacters}
-      archivedCharacters={directoryArchivedCharacters}
-      archivedCharacterCount={catalogArtifact.catalog.projection.archivedCharacterCount}
-      timelineYears={directoryTimelineYears}
     />
 
     <CommissionSearchIsland
@@ -1377,6 +1362,20 @@ catch {
       <HomeClientScript />
     </div>
   </main>
+
+  <IndexSheetDialog
+    locale={resolvedLocale}
+    viewMode={resolvedViewMode}
+    localeOptions={localeOptions}
+    localeSwitcherLabel={messages.localeSwitcherLabel}
+    controls={messages.controls}
+    workCountTemplateOne={workCountTemplateOne}
+    workCountTemplateOther={workCountTemplateOther}
+    activeCharacters={directoryActiveCharacters}
+    archivedCharacters={directoryArchivedCharacters}
+    archivedCharacterCount={catalogArtifact.catalog.projection.archivedCharacterCount}
+    timelineYears={directoryTimelineYears}
+  />
 
   <Footer locale={resolvedLocale} />
   <AgeGateScript locale={resolvedLocale} />

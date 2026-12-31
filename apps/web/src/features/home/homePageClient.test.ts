@@ -89,7 +89,7 @@ describe('mountHomePageClient', () => {
       <aside id="home-controls">
         <a id="spine-top" href="#top" data-spine-top-link="true">crystallize.cc</a>
         <a id="spine-timeline" href="/timeline/" data-view-mode="timeline">Chronology</a>
-        <button id="spine-count" data-open-index="true">147</button>
+        <button id="spine-index" data-open-index="true"><span data-spine-index-label="true">Index</span></button>
       </aside>
       <div id="--------Commissions--------" data-catalog-version="v1"></div>
     `
@@ -99,7 +99,7 @@ describe('mountHomePageClient', () => {
     window.dispatchEvent(new Event('load'))
     document.getElementById('home-controls')!.dispatchEvent(new Event('pointerover', { bubbles: true }))
     document.getElementById('spine-top')!.dispatchEvent(new Event('pointerover', { bubbles: true }))
-    document.getElementById('spine-count')!.dispatchEvent(new Event('click', { bubbles: true }))
+    document.getElementById('spine-index')!.dispatchEvent(new Event('click', { bubbles: true }))
     expect(deps.loadCommissionListHydration).not.toHaveBeenCalled()
 
     cleanup()

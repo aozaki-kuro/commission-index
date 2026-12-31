@@ -750,11 +750,11 @@ export function SearchSpotlightIsland({
     const rootEl = rootRef.current
     if (rootEl && document.activeElement instanceof HTMLElement && rootEl.contains(document.activeElement)) {
       const cornerFind = document.getElementById('corner-find')
-      const spineCount = document.getElementById('spine-count')
+      const spineIndex = document.getElementById('spine-index')
       const fallbackTarget = isFocusableVisible(cornerFind)
         ? cornerFind
-        : (isFocusableVisible(spineCount)
-            ? spineCount
+        : (isFocusableVisible(spineIndex)
+            ? spineIndex
             : null)
       fallbackTarget?.focus({ preventScroll: true })
     }

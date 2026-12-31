@@ -1954,6 +1954,10 @@ html[data-theme='dark'],
     }
   }
 
+  .index-sheet-scrim {
+    display: none;
+  }
+
   .index-sheet-inner {
     max-inline-size: 44rem;
     margin-inline: auto;
@@ -2504,7 +2508,7 @@ html[data-theme='dark'],
       align-items: center;
       justify-content: space-between;
       padding-block: 1.75rem;
-      z-index: 30;
+      z-index: 45;
       background: var(--paper);
     }
 
@@ -2591,13 +2595,14 @@ html[data-theme='dark'],
       view-transition-name: afterlight-mode-dot;
     }
 
-    .spine-count {
+    .spine-index-btn {
       writing-mode: vertical-rl;
-      text-orientation: upright;
       font-size: var(--text-sm);
-      letter-spacing: 0.18em;
+      font-weight: 400;
+      letter-spacing: 0.16em;
       color: var(--mist);
       width: 100%;
+      padding-block: 0.25rem;
       display: flex;
       align-items: center;
       justify-content: center;
@@ -2606,12 +2611,13 @@ html[data-theme='dark'],
         transform 140ms var(--ease-tactile);
     }
 
-    .spine-count:hover {
+    .spine-index-btn:hover,
+    .spine-index-btn[aria-expanded='true'] {
       color: var(--ink);
     }
 
     @media (prefers-reduced-motion: no-preference) {
-      .spine-count:active {
+      .spine-index-btn:active {
         transform: scale(0.96);
       }
     }
@@ -2686,28 +2692,83 @@ html[data-theme='dark'],
       margin-block-start: 1.25rem;
     }
 
-    /* Desktop Index sheet folds out beside the 60px Japanese book spine */
+    /* Desktop Index sheet folds out cleanly from beneath the 60px Japanese book spine */
     dialog.index-sheet {
+      position: fixed;
+      z-index: 42;
       inset: 0 auto 0 3.75rem;
       inline-size: min(24rem, calc(100vw - 3.75rem));
       block-size: 100dvh;
       max-block-size: none;
+      background: var(--paper);
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
       border-bottom: 0;
       border-right: 1px solid var(--rule);
       padding: 1.75rem 1.75rem 2rem;
     }
 
+    .index-sheet-scrim {
+      display: none;
+      position: fixed;
+      inset: 0 0 0 3.75rem;
+      z-index: 40;
+      background: var(--scrim);
+      -webkit-backdrop-filter: var(--scrim-blur);
+      backdrop-filter: var(--scrim-blur);
+      opacity: 0;
+      pointer-events: none;
+      transition-property: opacity, display;
+      transition-duration: var(--dur-exit);
+      transition-timing-function: var(--ease-exit);
+      transition-behavior: allow-discrete;
+    }
+
+    dialog.index-sheet[open] + .index-sheet-scrim {
+      display: block;
+    }
+
+    dialog.index-sheet[open]:where(:not([data-closing])) + .index-sheet-scrim {
+      opacity: 1;
+      pointer-events: auto;
+      transition-duration: 260ms;
+      transition-timing-function: var(--ease-enter);
+      @starting-style {
+        opacity: 0;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .index-sheet-scrim,
+      dialog.index-sheet[open]:where(:not([data-closing])) + .index-sheet-scrim {
+        transition-duration: 100ms;
+      }
+    }
+
+    @media (prefers-reduced-transparency: reduce) {
+      .index-sheet-scrim {
+        background: color-mix(in oklab, var(--paper) 78%, transparent);
+        -webkit-backdrop-filter: none;
+        backdrop-filter: none;
+      }
+    }
+
     @media (prefers-reduced-motion: no-preference) {
       dialog.index-sheet {
-        transform: translateX(-10px);
+        transform: translateX(-16px);
       }
 
       dialog.index-sheet[open]:where(:not([data-closing])) {
         transform: translateX(0);
         @starting-style {
-          transform: translateX(-10px);
+          transform: translateX(-16px);
         }
       }
+    }
+
+    .index-sheet-modes,
+    #close-index-btn {
+      display: none;
     }
 
     .index-sheet-inner {
