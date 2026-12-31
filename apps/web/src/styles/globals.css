@@ -184,8 +184,14 @@ html[data-theme='dark'],
     -webkit-tap-highlight-color: transparent;
     -webkit-font-smoothing: antialiased;
     scrollbar-gutter: stable;
-    scroll-padding-top: 4.5rem;
+    scroll-padding-top: calc(4rem + var(--safe-t));
     scroll-padding-bottom: calc(5.5rem + var(--safe-b));
+  }
+
+  @media (min-width: 64rem) {
+    html {
+      scroll-padding-top: 2.25rem;
+    }
   }
 
   body {
@@ -337,10 +343,6 @@ html[data-theme='dark'],
 
   [hidden]:where(:not([hidden='until-found'])) {
     display: none !important;
-  }
-
-  :target {
-    scroll-margin-top: 4.5rem;
   }
 
   :where(a, button, input, summary, [tabindex]):focus-visible {
@@ -1275,8 +1277,11 @@ html[data-theme='dark'],
     padding-inline: 0;
   }
 
+  /* Offset section top padding on anchor jumps so headings align cleanly without exposing the
+     previous section's trailing card, while keeping rect.top >= 0 for hash-offscreen cleanup. */
   .room-section {
     padding-block: 2.5rem 1.5rem;
+    scroll-margin-top: -2.5rem;
   }
 
   .room-header {
@@ -1590,6 +1595,7 @@ html[data-theme='dark'],
 
   .archived-sec[open] > [data-archived-sections-container='true'] > .room-section:first-child {
     padding-block-start: 0;
+    scroll-margin-top: 0;
   }
 
   .archived-folio-title {
@@ -2776,6 +2782,7 @@ html[data-theme='dark'],
 
     .room-section {
       padding-block: 3.75rem 2.25rem;
+      scroll-margin-top: -2rem;
     }
 
     .room-header {
