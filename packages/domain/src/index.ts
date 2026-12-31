@@ -2,6 +2,7 @@ export type {
   AdminAliasesData,
   AdminBootstrapData,
   AdminCommissionSearchRow,
+  CharacterAliasRow,
   CharacterRow,
   CommissionRow,
   HomeOpeningPlateAdminData,
@@ -14,7 +15,6 @@ export type {
   AliasSuggestionResponse,
   AliasSuggestionSource,
   CharacterAliasEntry,
-  CharacterAliasRow,
   CreatorAliasEntry,
   CreatorAliasRow,
   KeywordAliasEntry,
@@ -30,6 +30,18 @@ export {
   normalizeCharacterAliasName,
   parseCharacterAliasesJson,
 } from './characterAliases'
+export type {
+  CharacterDisplayLang,
+  CharacterDisplayLocale,
+  CharacterNameFields,
+  ResolvedCharacterDisplayName,
+} from './characterNames'
+export {
+  collectCharacterSearchTerms,
+  normalizeCharacterLocalizedName,
+  normalizeCharacterSearchAliases,
+  resolveCharacterDisplayName,
+} from './characterNames'
 export { isFutureCommissionDate } from './commissionDate'
 export { parseCommissionLinksJson } from './commissionLinks'
 export {
@@ -40,7 +52,10 @@ export {
   buildCreatorAliasesMap,
   buildKeywordAliasesMap,
 } from './commissionSearchMetadata'
-export type { BuildCommissionSuggestionRowsInput } from './commissionSearchMetadata'
+export type {
+  BuildCommissionSearchMetadataInput,
+  BuildCommissionSuggestionRowsInput,
+} from './commissionSearchMetadata'
 export type {
   CharacterCommissions,
   CharacterRecord,
@@ -59,6 +74,7 @@ export {
   GENERATED_FACT_SOURCE_SCHEMA_VERSION,
   GENERATED_FACT_SOURCE_SOURCE,
   MAX_OPENING_PLATE_POOL_SIZE,
+  validateGeneratedFactSourceSnapshot,
 } from './factSource'
 export type {
   GeneratedFactSourceContent,
@@ -114,6 +130,7 @@ export {
   createSearchFuse,
   createSearchIndex,
   filterSuggestions,
+  foldJapaneseKana,
   getMatchedEntryIds,
   hydrateSearchIndexFuse,
   isExactSuggestionMatch,

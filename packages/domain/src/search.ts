@@ -108,7 +108,41 @@ const HAS_DIGIT_PATTERN = /\d/
 const LIKELY_DATE_QUERY_PATTERN = /^[\d./-]+$/
 const PREVIEW_PART_SUFFIX_PATTERN = /\s*\((?:preview|part\s*\d+)\)$/i
 const escapeRegExp = (s: string) => s.replace(ESCAPE_REGEXP_PATTERN, '\\$&')
-const normalizeSuggestionMatchToken = (term: string) => normalize(term).replace(SUGGESTION_MATCH_TOKEN_PATTERN, '')
+
+function isFoldableKatakanaCode(code: number): boolean {
+  return (code >= 0x30A1 && code <= 0x30F6) || code === 0x30FD || code === 0x30FE
+}
+
+export function foldJapaneseKana(value: string): string {
+  let firstKatakanaIndex = -1
+  for (let i = 0; i < value.length; i += 1) {
+    if (isFoldableKatakanaCode(value.charCodeAt(i))) {
+      firstKatakanaIndex = i
+      break
+    }
+  }
+  if (firstKatakanaIndex === -1)
+    return value
+
+  let out = value.slice(0, firstKatakanaIndex)
+  let chunkStart = firstKatakanaIndex
+  for (let i = firstKatakanaIndex; i < value.length; i += 1) {
+    const code = value.charCodeAt(i)
+    if (isFoldableKatakanaCode(code)) {
+      if (i > chunkStart)
+        out += value.slice(chunkStart, i)
+      out += String.fromCharCode(code - 0x60)
+      chunkStart = i + 1
+    }
+  }
+  if (chunkStart < value.length)
+    out += value.slice(chunkStart)
+  return out
+}
+
+function normalizeSuggestionMatchToken(term: string) {
+  return foldJapaneseKana(normalize(term).replace(SUGGESTION_MATCH_TOKEN_PATTERN, ''))
+}
 const indexedTermPattern = /^[a-z0-9_]+$/
 const ASCII_WORD_START_PATTERN = /^\w/
 const ASCII_WORD_END_PATTERN = /\w$/
@@ -561,7 +595,7 @@ function getEntryLookup<T extends SearchEntryLike>(entries: T[]): EntryLookupCac
 
   const lowerTextById = new Map<number, string>()
   for (const entry of entries) {
-    lowerTextById.set(entry.id, entry.searchText.toLowerCase())
+    lowerTextById.set(entry.id, foldJapaneseKana(entry.searchText.toLowerCase()))
   }
 
   const next: EntryLookupCache = {
@@ -695,7 +729,10 @@ function getStrictTermMatches<T extends SearchEntryLike>(index: SearchIndexLike<
     return setLruCacheEntry(termCache, term, combined ?? EMPTY_IDS, MAX_QUERY_CACHE_SIZE)
   }
 
-  const { exactSingleNonAscii, candidateSets, impossible } = getCandidateIdsForTerm(index, term)
+  // Fold katakana to hiragana for the non-ASCII path so kana queries match bidirectionally
+  // without affecting the pure-ASCII strict/masked/fuzzy word index above.
+  const foldedTerm = foldJapaneseKana(term)
+  const { exactSingleNonAscii, candidateSets, impossible } = getCandidateIdsForTerm(index, foldedTerm)
   if (impossible) {
     return setLruCacheEntry(termCache, term, EMPTY_IDS, MAX_QUERY_CACHE_SIZE)
   }
@@ -705,16 +742,16 @@ function getStrictTermMatches<T extends SearchEntryLike>(index: SearchIndexLike<
 
   // JS \b is ASCII-only, so a term side without an ASCII word character (e.g. CJK/kana) gets no
   // boundary there; those scripts have no word separators, so a substring match is the intent.
-  const leadingBoundary = ASCII_WORD_START_PATTERN.test(term)
+  const leadingBoundary = ASCII_WORD_START_PATTERN.test(foldedTerm)
     ? '\\b'
     : ''
-  const trailingBoundary = ASCII_WORD_END_PATTERN.test(term)
+  const trailingBoundary = ASCII_WORD_END_PATTERN.test(foldedTerm)
     ? '\\b'
     : ''
   const usePlainIncludes = !leadingBoundary && !trailingBoundary
   const pattern = usePlainIncludes
     ? null
-    : new RegExp(`${leadingBoundary}${escapeRegExp(term)}${trailingBoundary}`)
+    : new RegExp(`${leadingBoundary}${escapeRegExp(foldedTerm)}${trailingBoundary}`)
   const lookup = getEntryLookup(index.entries)
   const matches = new Set<number>()
 
@@ -747,7 +784,7 @@ function getStrictTermMatches<T extends SearchEntryLike>(index: SearchIndexLike<
         continue
       if (pattern
         ? pattern.test(lowerText)
-        : lowerText.includes(term)) {
+        : lowerText.includes(foldedTerm)) {
         matches.add(id)
       }
     }
@@ -756,7 +793,7 @@ function getStrictTermMatches<T extends SearchEntryLike>(index: SearchIndexLike<
     for (const [id, lowerText] of lookup.lowerTextById) {
       if (pattern
         ? pattern.test(lowerText)
-        : lowerText.includes(term)) {
+        : lowerText.includes(foldedTerm)) {
         matches.add(id)
       }
     }
@@ -1153,7 +1190,7 @@ export function buildStrictTermIndex<T extends SearchEntryLike>(entries: T[]) {
   const { lowerTextById } = getEntryLookup(entries)
 
   for (const entry of entries) {
-    const lowerText = lowerTextById.get(entry.id) ?? entry.searchText.toLowerCase()
+    const lowerText = lowerTextById.get(entry.id) ?? foldJapaneseKana(entry.searchText.toLowerCase())
     const terms = lowerText.match(SEARCH_TEXT_TOKEN_PATTERN)
     if (!terms)
       continue

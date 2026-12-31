@@ -17,10 +17,6 @@ export interface CreatorAliasRow extends CreatorAliasEntry {
   commissionCount: number
 }
 
-export interface CharacterAliasRow extends CharacterAliasEntry {
-  commissionCount: number
-}
-
 export interface KeywordAliasRow extends KeywordAliasEntry {
   commissionCount: number
 }

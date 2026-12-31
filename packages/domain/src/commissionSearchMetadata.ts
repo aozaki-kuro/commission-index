@@ -1,4 +1,5 @@
 import type { SuggestionRows, SuggestionSource } from './search'
+import { normalizeCollapsedTerm } from './aliasCore'
 import { normalizeCharacterAliasKey } from './characterAliases'
 import { normalizeCreatorName } from './creatorAliases'
 import { buildDateSearchTokensFromCompactDate } from './dateSearch'
@@ -10,6 +11,9 @@ type CreatorSearchTextMode = CreatorMode | 'both'
 
 export interface BuildCommissionSuggestionRowsInput {
   characterName: string
+  characterNameJa?: string | null
+  characterNameZhTw?: string | null
+  characterSearchAliases?: readonly string[]
   commissionDate: string | null
   creatorName: string | null
   keyword?: string | null
@@ -20,7 +24,7 @@ export interface BuildCommissionSuggestionRowsInput {
   caseInsensitiveCreatorAliases?: boolean
 }
 
-interface BuildCommissionSearchMetadataInput extends BuildCommissionSuggestionRowsInput {
+export interface BuildCommissionSearchMetadataInput extends BuildCommissionSuggestionRowsInput {
   // Optional: admin search indexes the internal asset key, the public site does not (its identity is publicId).
   fileName?: string
   design?: string | null
@@ -75,6 +79,7 @@ export function buildCreatorAliasesMap(
 }
 
 const normalizeSuggestionKey = (term: string) => term.trim().toLowerCase()
+const LINE_BREAK_PATTERN = /[\r\n]/
 
 function resolveCreatorSuggestionTerm(
   rawCreatorName: string | null,
@@ -117,6 +122,9 @@ export function buildCommissionSearchDomKey(sectionId: string, publicId: string)
 
 function resolveCommissionAliasTerms({
   characterName,
+  characterNameJa,
+  characterNameZhTw,
+  characterSearchAliases,
   creatorName,
   keyword,
   characterAliasesMap,
@@ -126,6 +134,9 @@ function resolveCommissionAliasTerms({
 }: Pick<
   BuildCommissionSuggestionRowsInput,
   | 'characterName'
+  | 'characterNameJa'
+  | 'characterNameZhTw'
+  | 'characterSearchAliases'
   | 'creatorName'
   | 'keyword'
   | 'characterAliasesMap'
@@ -133,11 +144,37 @@ function resolveCommissionAliasTerms({
   | 'keywordAliasesMap'
   | 'caseInsensitiveCreatorAliases'
 >) {
+  const seenCharacterKeys = new Set<string>()
   const characterAliasKey = normalizeCharacterAliasKey(characterName)
-  const characterAliases
-    = characterAliasKey && characterAliasesMap
-      ? (characterAliasesMap.get(characterAliasKey) ?? [])
-      : []
+  if (characterAliasKey)
+    seenCharacterKeys.add(characterAliasKey)
+
+  const characterAliases: string[] = []
+  const pushCharacterTerm = (rawTerm: string | null | undefined) => {
+    if (typeof rawTerm !== 'string')
+      return
+    const trimmed = LINE_BREAK_PATTERN.test(rawTerm)
+      ? rawTerm.trim()
+      : normalizeCollapsedTerm(rawTerm)
+    if (!trimmed)
+      return
+    const key = normalizeCharacterAliasKey(trimmed)
+    if (!key || seenCharacterKeys.has(key))
+      return
+    seenCharacterKeys.add(key)
+    characterAliases.push(trimmed)
+  }
+
+  pushCharacterTerm(characterNameJa)
+  pushCharacterTerm(characterNameZhTw)
+  if (characterSearchAliases) {
+    for (const alias of characterSearchAliases) pushCharacterTerm(alias)
+  }
+  if (characterAliasKey && characterAliasesMap) {
+    for (const alias of characterAliasesMap.get(characterAliasKey) ?? []) {
+      pushCharacterTerm(alias)
+    }
+  }
   const rawCreatorName = creatorName?.trim() || null
   const normalizedCreatorName = rawCreatorName
     ? normalizeCreatorName(rawCreatorName)
@@ -239,8 +276,6 @@ function buildNormalizedSuggestionRowsFromResolvedTerms(
   return uniqueSuggestions
 }
 
-const LINE_BREAK_PATTERN = /[\r\n]/
-
 function hasLineBreakInTerms(
   characterName: string,
   commissionDate: string | null,
@@ -268,6 +303,9 @@ function hasLineBreakInTerms(
 export function buildCommissionSuggestionRows(input: BuildCommissionSuggestionRowsInput): SuggestionRows {
   const {
     characterName,
+    characterNameJa,
+    characterNameZhTw,
+    characterSearchAliases,
     commissionDate,
     creatorName,
     keyword,
@@ -279,6 +317,9 @@ export function buildCommissionSuggestionRows(input: BuildCommissionSuggestionRo
   } = input
   const resolved = resolveCommissionAliasTerms({
     characterName,
+    characterNameJa,
+    characterNameZhTw,
+    characterSearchAliases,
     creatorName,
     keyword,
     characterAliasesMap,
@@ -312,6 +353,9 @@ export function buildCommissionSuggestionRows(input: BuildCommissionSuggestionRo
 
 export function buildCommissionSearchMetadata({
   characterName,
+  characterNameJa,
+  characterNameZhTw,
+  characterSearchAliases,
   commissionDate,
   creatorName,
   fileName,
@@ -333,6 +377,9 @@ export function buildCommissionSearchMetadata({
     : ''
   const resolved = resolveCommissionAliasTerms({
     characterName,
+    characterNameJa,
+    characterNameZhTw,
+    characterSearchAliases,
     creatorName,
     keyword,
     characterAliasesMap,
