@@ -8,7 +8,7 @@ const InsideFieldContext = createContext(false)
 
 const labelBaseClass
   = 'block text-caption font-medium text-gray-700 select-none group-data-[disabled]/field:opacity-50 dark:text-gray-300'
-const descriptionBaseClass = 'text-xs/4 text-gray-500 dark:text-gray-400'
+const descriptionBaseClass = 'text-caption leading-5 text-gray-500 dark:text-gray-400'
 
 export function FieldGroup({ className, ...props }: ComponentProps<'div'>) {
   return (
@@ -120,7 +120,7 @@ export function FieldError({ className, ...props }: FieldPrimitive.Error.Props) 
   return (
     <FieldPrimitive.Error
       data-slot="field-error"
-      className={mergeClassName('text-xs/4 text-red-600 dark:text-red-400', className)}
+      className={mergeClassName('text-caption leading-5 text-red-600 dark:text-red-400', className)}
       {...props}
     />
   )

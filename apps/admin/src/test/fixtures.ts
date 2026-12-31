@@ -18,6 +18,9 @@ export function makeCharacter(id: number, overrides: Partial<CharacterRow> = {})
   return {
     id,
     name: `Character ${id}`,
+    nameJa: null,
+    nameZhTw: null,
+    searchAliases: [],
     status: 'active',
     sortOrder: id,
     commissionCount: 1,

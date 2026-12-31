@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import type { CharacterAliasRow } from '@commission-index/domain'
 import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { clickButton, createDeferred, createDomHarness, setInputValue } from '../test/domHarness'
@@ -6,7 +7,7 @@ import { AdminAliasesDashboard } from './AdminAliasesDashboard'
 import { FloatingNoticeProvider } from './FloatingNotice'
 
 const api = vi.hoisted(() => ({
-  character: vi.fn(),
+  characterNames: vi.fn(),
   creator: vi.fn(),
   keyword: vi.fn(),
   mark: vi.fn(),
@@ -14,16 +15,45 @@ const api = vi.hoisted(() => ({
   saved: vi.fn(),
   suggest: vi.fn(),
 }))
-vi.mock('../lib/adminActions', () => ({ saveCharacterAliasesBatchAction: api.character, saveCreatorAliasesBatchAction: api.creator, saveKeywordAliasesBatchAction: api.keyword }))
+vi.mock('../lib/adminActions', () => ({
+  saveCharacterNamesBatch: api.characterNames,
+  saveCreatorAliasesBatchAction: api.creator,
+  saveKeywordAliasesBatchAction: api.keyword,
+}))
 vi.mock('../lib/adminApi', () => ({ suggestAdminAliases: api.suggest }))
 vi.mock('../lib/dataUpdateSignal', () => ({ notifyDataUpdate: api.notify }))
 vi.mock('../lib/pendingRebuildSignal', () => ({ markPendingRebuild: api.mark }))
 
-const characters = [
+const characters: CharacterAliasRow[] = [
   {
-    characterName: 'Lucia',
-    aliases: ['Luci'],
+    id: 1,
+    name: 'Lucia',
+    nameJa: null,
+    nameZhTw: null,
+    searchAliases: ['ルシア', 'Luci'],
+    status: 'active',
+    sortOrder: 0,
     commissionCount: 3,
+  },
+  {
+    id: 2,
+    name: 'Hanabasami Kyo',
+    nameJa: '花鋏キョウ',
+    nameZhTw: '花鋏鏡',
+    searchAliases: ['きょう'],
+    status: 'active',
+    sortOrder: 1,
+    commissionCount: 5,
+  },
+  {
+    id: 3,
+    name: 'Archived Hero',
+    nameJa: null,
+    nameZhTw: null,
+    searchAliases: [],
+    status: 'archived',
+    sortOrder: 2,
+    commissionCount: 1,
   },
 ]
 const creators = [
@@ -61,7 +91,8 @@ describe('alias draft and batch editing', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
-    for (const action of [api.character, api.creator, api.keyword]) {
+    window.localStorage.clear()
+    for (const action of [api.characterNames, api.creator, api.keyword]) {
       action.mockReset().mockResolvedValue({ status: 'success', message: 'Saved' })
     }
     api.suggest.mockReset()
@@ -69,6 +100,7 @@ describe('alias draft and batch editing', () => {
 
   afterEach(async () => {
     await dom.unmount()
+    window.localStorage.clear()
   })
 
   const render = (props: Partial<Parameters<typeof AdminAliasesDashboard>[0]> = {}) => dom.render(
@@ -78,6 +110,13 @@ describe('alias draft and batch editing', () => {
   )
   const panel = (type: string) => dom.container.querySelector<HTMLElement>(`#aliases-panel-${type}`)!
   const input = (type: string) => panel(type).querySelector<HTMLInputElement>('input[type="text"]')!
+  const characterRow = (id: number) => panel('character').querySelector<HTMLElement>(`[data-character-name-row="${id}"]`)!
+  const characterInput = (labelText: string) => {
+    const label = [
+      ...panel('character').querySelectorAll<HTMLLabelElement>('label'),
+    ].find(item => item.textContent?.trim() === labelText)!
+    return document.getElementById(label.htmlFor) as HTMLInputElement
+  }
   const tab = (type: string) => act(async () => dom.container.querySelector<HTMLButtonElement>(`#aliases-tab-${type}`)!.click())
   const submit = (type: string) => act(async () => panel(type).querySelector('form')!.requestSubmit())
   const payload = (type: string) => JSON.parse(panel(type).querySelector<HTMLInputElement>('input[name="rowsJson"]')!.value)
@@ -94,14 +133,14 @@ describe('alias draft and batch editing', () => {
     await render()
     expect(panel('keyword').querySelector('form')).toBe(form)
 
-    await setInputValue(input('character'), 'Lucy, Lu')
+    await setInputValue(characterInput('Search aliases for Lucia'), 'Lucy, Lu')
     await tab('keyword')
     await setInputValue(input('keyword'), 'Local draft')
     const keywordTab = dom.container.querySelector<HTMLButtonElement>('#aliases-tab-keyword')!
     await act(async () => keywordTab.focus())
     await act(async () => keywordTab.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Home' })))
     expect(dom.container.querySelector('#aliases-tab-character')?.getAttribute('aria-selected')).toBe('true')
-    expect(input('character').value).toBe('Lucy, Lu')
+    expect(characterInput('Search aliases for Lucia').value).toBe('Lucy, Lu')
 
     await render({
       keywords: [
@@ -127,6 +166,184 @@ describe('alias draft and batch editing', () => {
     expect(JSON.parse(api.creator.mock.calls[0]![1].get('rowsJson'))).toEqual([
       { creatorName: '七市', aliases: 'Nanashi, Nana, Nanachi' },
     ])
+  })
+
+  it('supports CharacterNamesPanel filtering, Missing toggle, Traditional Chinese switch, Use promote, and dirty-only batch save', async () => {
+    await render()
+
+    // Ordered by sortOrder; archived character renders muted status icon.
+    expect([
+      ...panel('character').querySelectorAll<HTMLElement>('[data-character-name-row]'),
+    ].map(el => el.dataset.characterNameRow)).toEqual(['1', '2', '3'])
+    expect(characterRow(3).querySelector('[data-character-status-icon="true"]')).not.toBeNull()
+    expect(characterRow(1).querySelector('[data-character-status-icon="true"]')).toBeNull()
+
+    // Traditional Chinese switch defaults off, but row 2 auto-shows its existing nameZhTw while row 1 hides it.
+    const zhTwSwitch = panel('character').querySelector<HTMLElement>('[role="switch"][aria-label="Traditional Chinese"]')!
+    expect(zhTwSwitch.getAttribute('aria-checked')).toBe('false')
+    expect(characterRow(1).querySelectorAll('input[type="text"]')).toHaveLength(2)
+    expect(characterRow(2).querySelectorAll('input[type="text"]')).toHaveLength(3)
+    expect(characterInput('Traditional Chinese name for Hanabasami Kyo').value).toBe('花鋏鏡')
+
+    // Turning the switch on persists in localStorage and reveals Traditional Chinese on every row.
+    await act(async () => zhTwSwitch.click())
+    expect(zhTwSwitch.getAttribute('aria-checked')).toBe('true')
+    expect(window.localStorage.getItem('admin:character-names:show-zh-tw')).toBe('true')
+    expect(characterRow(1).querySelectorAll('input[type="text"]')).toHaveLength(3)
+
+    // Missing (2) filters strictly by !baseline.nameJa.
+    const missingToggle = [
+      ...panel('character').querySelectorAll<HTMLButtonElement>('[role="group"][aria-label="Filter entries"] button'),
+    ].find(b => b.textContent?.includes('Missing (2)'))!
+    await act(async () => missingToggle.click())
+    expect([
+      ...panel('character').querySelectorAll<HTMLElement>('[data-character-name-row]'),
+    ].map(el => el.dataset.characterNameRow)).toEqual(['1', '3'])
+
+    // Switch back to All and filter by kana-folded Japanese name.
+    const allToggle = [
+      ...panel('character').querySelectorAll<HTMLButtonElement>('[role="group"][aria-label="Filter entries"] button'),
+    ].find(b => b.textContent?.trim() === 'All')!
+    await act(async () => allToggle.click())
+    const filterInput = panel('character').querySelector<HTMLInputElement>('input[type="search"]')!
+    await setInputValue(filterInput, '花鋏きょう')
+    expect([
+      ...panel('character').querySelectorAll<HTMLElement>('[data-character-name-row]'),
+    ].map(el => el.dataset.characterNameRow)).toEqual(['2'])
+    await setInputValue(filterInput, '')
+
+    // Promote helper appears on row 1 (empty nameJa + non-empty searchAliases), not on row 2 or 3.
+    const promoteButton = [
+      ...characterRow(1).querySelectorAll<HTMLButtonElement>('button'),
+    ].find(b => b.textContent === 'Use "ルシア"')!
+    expect(promoteButton).toBeDefined()
+    expect(characterRow(2).querySelector('button')).toBeNull()
+    expect(characterRow(3).querySelector('button')).toBeNull()
+
+    await act(async () => promoteButton.click())
+    expect(characterInput('Japanese name for Lucia').value).toBe('ルシア')
+    expect(characterInput('Search aliases for Lucia').value).toBe('Luci')
+    expect(characterRow(1).querySelector('button')).toBeNull()
+    expect(panel('character').textContent).toContain('1 unsaved')
+
+    // Save submits ONLY the modified fields on the dirty row (id: 1; nameZhTw untouched -> omitted) and fires signals.
+    await submit('character')
+    expect(api.characterNames).toHaveBeenCalledExactlyOnceWith([
+      {
+        id: 1,
+        nameJa: 'ルシア',
+        searchAliases: ['Luci'],
+      },
+    ])
+    expect(api.notify).toHaveBeenCalledTimes(1)
+    expect(api.mark).toHaveBeenCalledTimes(1)
+    expect(api.saved).toHaveBeenCalledTimes(1)
+    expect(panel('character').querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(true)
+
+    // Failed save retains draft and surfaces error without marking rebuild.
+    api.characterNames.mockRejectedValueOnce(new Error('Network down'))
+    await setInputValue(characterInput('Japanese name for Archived Hero'), 'アーカイブ')
+    await submit('character')
+    expect(characterInput('Japanese name for Archived Hero').value).toBe('アーカイブ')
+    expect(dom.container.textContent).toContain('Network down')
+    expect(api.mark).toHaveBeenCalledTimes(1)
+  })
+
+  it('tracks per-field dirty state: omits unmodified fields, preserves comma aliases, merges remote edits, surfaces same-field conflicts, and tolerates blocked storage', async () => {
+    const commaCharacters: CharacterAliasRow[] = [
+      {
+        id: 10,
+        name: 'Kyo',
+        nameJa: null,
+        nameZhTw: null,
+        searchAliases: ['Kyo, First'],
+        status: 'active',
+        sortOrder: 0,
+        commissionCount: 2,
+      },
+    ]
+    await render({ characters: commaCharacters })
+
+    // Editing only nameJa sends { id, nameJa } without nameZhTw or searchAliases (preserving comma-containing alias untouched).
+    await setInputValue(characterInput('Japanese name for Kyo'), 'キョウ')
+    await submit('character')
+    expect(api.characterNames).toHaveBeenCalledExactlyOnceWith([
+      {
+        id: 10,
+        nameJa: 'キョウ',
+      },
+    ])
+
+    // Refresh merges remote nameZhTw changes without clobbering local nameJa draft, and surfaces same-field conflicts.
+    api.characterNames.mockClear()
+    await render({
+      characters: [
+        {
+          ...commaCharacters[0]!,
+          nameJa: 'キョウ',
+        },
+      ],
+    })
+    await setInputValue(characterInput('Japanese name for Kyo'), 'ローカル案')
+    expect(characterRow(10).querySelector('[data-field-conflict="true"]')).toBeNull()
+
+    // Remote refresh updates untouched nameZhTw -> merged & auto-revealed, while local nameJa stays intact without conflict.
+    await render({
+      characters: [
+        {
+          ...commaCharacters[0]!,
+          nameJa: 'キョウ',
+          nameZhTw: '鏡',
+        },
+      ],
+    })
+    expect(characterInput('Japanese name for Kyo').value).toBe('ローカル案')
+    expect(characterInput('Traditional Chinese name for Kyo').value).toBe('鏡')
+    expect(characterRow(10).querySelector('[data-field-conflict="true"]')).toBeNull()
+
+    // Remote refresh updates the SAME dirty field (nameJa) -> keeps local draft and renders quiet inline conflict notice.
+    await render({
+      characters: [
+        {
+          ...commaCharacters[0]!,
+          nameJa: 'リモート案',
+          nameZhTw: '鏡',
+        },
+      ],
+    })
+    expect(characterInput('Japanese name for Kyo').value).toBe('ローカル案')
+    expect(characterRow(10).querySelector('[data-field-conflict="true"]')?.textContent)
+      .toContain('Updated elsewhere; review before saving.')
+
+    // Saving still sends ONLY nameJa and never clobbers remote nameZhTw or re-splits searchAliases.
+    await submit('character')
+    expect(api.characterNames).toHaveBeenCalledExactlyOnceWith([
+      {
+        id: 10,
+        nameJa: 'ローカル案',
+      },
+    ])
+    expect(characterRow(10).querySelector('[data-field-conflict="true"]')).toBeNull()
+
+    // Toggling Traditional Chinese still works in-session when window.localStorage getter throws SecurityError.
+    const originalLocalStorage = Object.getOwnPropertyDescriptor(window, 'localStorage')
+    Object.defineProperty(window, 'localStorage', {
+      configurable: true,
+      get() {
+        throw new DOMException('Access denied', 'SecurityError')
+      },
+    })
+    try {
+      const zhTwSwitch = panel('character').querySelector<HTMLElement>('[role="switch"][aria-label="Traditional Chinese"]')!
+      expect(zhTwSwitch.getAttribute('aria-checked')).toBe('false')
+      await act(async () => zhTwSwitch.click())
+      expect(zhTwSwitch.getAttribute('aria-checked')).toBe('true')
+    }
+    finally {
+      if (originalLocalStorage) {
+        Object.defineProperty(window, 'localStorage', originalLocalStorage)
+      }
+    }
   })
 
   it('preserves filter focus on explicit delete, keeps failed drafts, and retries cleanly', async () => {

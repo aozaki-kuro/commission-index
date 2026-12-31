@@ -1,5 +1,7 @@
-import type { AdminCommissionSearchRow, CreatorAliasRow } from '@commission-index/domain'
+import type { AdminCommissionSearchRow, CharacterRow, CreatorAliasRow } from '@commission-index/domain'
+import { createSearchIndex, getMatchedEntryIds } from '@commission-index/domain'
 import { describe, expect, it } from 'vitest'
+import { makeCharacter } from '../test/fixtures'
 import { findDuplicateCommissionHints } from './duplicateCommissionHints'
 import { normalizeLinkUrl, rankPopularCommissions } from './popularCommissions'
 import { buildAdminCommissionSearchEntries } from './search/adminCommissionSearch'
@@ -148,6 +150,39 @@ describe('admin domain ranking and search helpers', () => {
     ], aliases)
     expect(secondPass[0]).toBe(firstPass[0])
     expect(secondPass[1]).not.toBe(firstPass[1])
+
+    // Indexes character localized names + searchAliases, folds kana on search, and invalidates cache when characters change.
+    const rowC = row(12, { characterId: 7, characterName: 'Hanabasami Kyo' })
+    const initialChars: CharacterRow[] = [
+      makeCharacter(7, {
+        name: 'Hanabasami Kyo',
+        nameJa: '花鋏キョウ',
+        nameZhTw: '花鋏鏡',
+        searchAliases: ['Kyo-chan'],
+      }),
+    ]
+    const initialEntries = buildAdminCommissionSearchEntries([rowC], aliases, initialChars)
+    expect(initialEntries[0]?.searchText).toContain('花鋏キョウ')
+    expect(initialEntries[0]?.searchText).toContain('花鋏鏡')
+    expect(initialEntries[0]?.searchText).toContain('kyo-chan')
+
+    const index = createSearchIndex(initialEntries)
+    expect(getMatchedEntryIds('花鋏きょう', index)).toEqual(new Set([12]))
+    expect(getMatchedEntryIds('花鋏鏡', index)).toEqual(new Set([12]))
+    expect(getMatchedEntryIds('kyo-chan', index)).toEqual(new Set([12]))
+
+    const updatedChars: CharacterRow[] = [
+      makeCharacter(7, {
+        name: 'Hanabasami Kyo',
+        nameJa: '花鋏キョウ',
+        nameZhTw: null,
+        searchAliases: ['Kyokyo'],
+      }),
+    ]
+    const updatedEntries = buildAdminCommissionSearchEntries([rowC], aliases, updatedChars)
+    expect(updatedEntries[0]).not.toBe(initialEntries[0])
+    expect(updatedEntries[0]?.searchText).toContain('kyokyo')
+    expect(updatedEntries[0]?.searchText).not.toContain('kyo-chan')
   })
 
   it('favors precision in duplicate hints and keeps multi-part entries distinct', () => {

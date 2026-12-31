@@ -12,9 +12,9 @@ test('aliases dashboard stays visually stable', async ({ page }) => {
   await prepareStablePage(page)
 
   await expectUnionToMatchSnapshot(page, 'admin-aliases-dashboard.png', [
-    page.getByRole('heading', { name: 'Character aliases' }),
+    page.getByRole('heading', { name: 'Character names' }),
     page.getByRole('tablist'),
-    page.getByRole('button', { name: 'Save character aliases' }),
-    page.getByRole('textbox', { name: 'Briar aliases' }),
+    page.getByRole('button', { name: 'Save character names' }),
+    page.getByRole('textbox', { name: 'Search aliases for Briar' }),
   ])
 })

@@ -40,6 +40,9 @@ import { DuplicateCommissionNotice } from './DuplicateCommissionNotice'
 interface CharacterOption {
   id: number
   name: string
+  nameJa?: string | null
+  nameZhTw?: string | null
+  searchAliases?: readonly string[]
   status: CharacterStatus
   sortOrder: number
 }

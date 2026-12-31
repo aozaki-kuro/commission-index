@@ -68,9 +68,14 @@ async function mockApi(page: Page, firstCharacterCount = 1, options?: { archived
       ...fixtureAliases,
       characterAliases: [
         {
-          characterName: 'Character 1',
+          id: 1,
+          name: 'Character 1',
+          nameJa: null,
+          nameZhTw: null,
+          searchAliases: ['First'],
+          status: 'active',
+          sortOrder: 1,
           commissionCount: 1,
-          aliases: ['First'],
         },
       ],
     },
@@ -81,6 +86,9 @@ async function mockApi(page: Page, firstCharacterCount = 1, options?: { archived
         name: row.id === 2
           ? control.secondCharacterName
           : row.characterName,
+        nameJa: null,
+        nameZhTw: null,
+        searchAliases: [],
         status: row.id === 2 && control.archivedCharacter
           ? 'archived'
           : 'active',
@@ -125,7 +133,7 @@ async function waitForMaintenanceReady(page: Page, path: string) {
   if (path === '/edit')
     await expect(page.getByRole('button', { name: 'Add entry for Character 1', exact: true })).toBeVisible()
   if (path === '/aliases')
-    await expect(page.getByLabel('Character 1 aliases', { exact: true })).toBeEnabled()
+    await expect(page.getByLabel('Japanese name for Character 1', { exact: true })).toBeEnabled()
   if (path === '/featured') {
     await expect(page.getByRole('heading', { level: 2, name: 'Opening lead plate' })).toBeVisible()
     await expect(page.getByRole('button', { name: 'Save suggestions' })).toBeEnabled()

@@ -2,7 +2,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   addCharacterAction,
   addCommissionAction,
+  renameCharacter,
   replaceCommissionSourceImageAction,
+  saveCharacterNamesBatch,
   saveHomeFeaturedKeywordsAction,
   saveHomeOpeningPlate,
   saveKeywordAliasesBatchAction,
@@ -351,5 +353,52 @@ describe('commission admin actions and API boundary', () => {
         body: JSON.stringify(entry.body),
       })
     }
+  })
+
+  it('forwards optional character localized names on create, partial updates on patch, and batch character names', async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => successResponse())
+    vi.stubGlobal('fetch', fetchMock)
+
+    const createForm = new FormData()
+    createForm.set('name', 'Hanabasami Kyo')
+    createForm.set('status', 'active')
+    createForm.set('nameJa', '  花鋏キョウ  ')
+    createForm.set('nameZhTw', '   ')
+    await expect(addCharacterAction({ status: 'idle' }, createForm)).resolves.toEqual({ status: 'success', message: 'Saved.' })
+    expect(fetchMock.mock.calls[0]![0]).toBe(getAdminApiUrl('/api/admin/characters'))
+    expect(fetchMock.mock.calls[0]![1]).toMatchObject({
+      method: 'POST',
+      body: JSON.stringify({
+        name: 'Hanabasami Kyo',
+        status: 'active',
+        nameJa: '花鋏キョウ',
+      }),
+    })
+
+    await expect(renameCharacter({ id: 7, name: 'Kyo', nameJa: '花鋏キョウ' })).resolves.toEqual({ status: 'success', message: 'Saved.' })
+    expect(fetchMock.mock.calls[1]![0]).toBe(getAdminApiUrl('/api/admin/characters/7'))
+    expect(fetchMock.mock.calls[1]![1]).toMatchObject({
+      method: 'PATCH',
+      body: JSON.stringify({
+        name: 'Kyo',
+        nameJa: '花鋏キョウ',
+      }),
+    })
+
+    const batchRows = [
+      {
+        id: 7,
+        nameJa: '花鋏キョウ',
+      },
+    ]
+    await expect(saveCharacterNamesBatch(batchRows)).resolves.toEqual({ status: 'success', message: 'Saved.' })
+    expect(fetchMock.mock.calls[2]![0]).toBe(getAdminApiUrl('/api/admin/characters/names'))
+    expect(fetchMock.mock.calls[2]![1]).toMatchObject({
+      method: 'PATCH',
+      body: JSON.stringify({ rows: batchRows }),
+    })
+
+    fetchMock.mockRejectedValueOnce(new Error('Offline'))
+    await expect(saveCharacterNamesBatch(batchRows)).resolves.toEqual({ status: 'error', message: 'Offline' })
   })
 })

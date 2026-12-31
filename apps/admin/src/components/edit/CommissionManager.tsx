@@ -216,6 +216,7 @@ export function CommissionManager({
     matchedCommissionIds,
     updateSearchRow,
   } = useAdminCommissionSearch({
+    characters,
     commissionSearchRows,
     creatorAliases,
     query: deferredSearchQuery,

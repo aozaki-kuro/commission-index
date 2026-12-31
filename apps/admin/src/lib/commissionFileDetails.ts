@@ -1,3 +1,5 @@
+import { foldJapaneseKana } from '@commission-index/domain'
+
 interface CommissionFileDetails {
   commissionDate: string
   creatorName: string
@@ -71,10 +73,14 @@ export function extractCommissionDetails(fileName: string): CommissionFileDetail
   }
 }
 
-// Case, spaces, hyphens and punctuation do not distinguish names; `*` (masked names such as `K*toha`) stands for
-// exactly one character on either side.
+// Case, spaces, hyphens, kana script and punctuation do not distinguish names; `*` (masked names such as `K*toha`)
+// stands for exactly one character on either side.
 function normalizeName(name: string) {
-  return Array.from(name.normalize('NFKC').toLocaleLowerCase().replace(/[^\p{L}\p{N}*]/gu, ''))
+  return Array.from(
+    foldJapaneseKana(name.normalize('NFKC'))
+      .toLocaleLowerCase()
+      .replace(/[^\p{L}\p{N}*]/gu, ''),
+  )
 }
 
 function namesMatch(left: string, right: string) {
@@ -85,20 +91,58 @@ function namesMatch(left: string, right: string) {
     && a.every((char, index) => char === b[index] || char === '*' || b[index] === '*')
 }
 
-// A file-name token names a character by its full name or by one word of it (`K` → `Studio K`,
-// `Kotoha` → `K*toha`). Ambiguous tokens resolve to nothing rather than guessing.
-export function resolveCharacterToken<T extends { name: string }>(token: string, characters: readonly T[]): T | null {
+export interface CharacterTokenCandidate {
+  name: string
+  nameJa?: string | null
+  nameZhTw?: string | null
+  searchAliases?: readonly string[]
+}
+
+// Strict 3-tier character resolution:
+// 1. Exact full match against formal names [name, nameJa, nameZhTw]
+// 2. Exact full match against searchAliases
+// 3. Whitespace token match across all names and aliases
+// Ambiguous matches at any tier return null rather than guessing.
+export function resolveCharacterToken<T extends CharacterTokenCandidate>(
+  token: string,
+  characters: readonly T[],
+): T | null {
   if (!normalizeName(token).some(char => char !== '*'))
     return null
 
-  const byName = characters.filter(character => namesMatch(token, character.name))
-  if (byName.length > 0) {
-    return byName.length === 1
-      ? byName[0]
+  const byFormalName = characters.filter(character =>
+    [character.name, character.nameJa, character.nameZhTw].some(
+      candidate => typeof candidate === 'string' && namesMatch(token, candidate),
+    ),
+  )
+  if (byFormalName.length > 0) {
+    return byFormalName.length === 1
+      ? byFormalName[0]
       : null
   }
 
-  const byWord = characters.filter(character => character.name.trim().split(/\s+/).some(word => namesMatch(token, word)))
+  const bySearchAlias = characters.filter(character =>
+    (character.searchAliases ?? []).some(alias => namesMatch(token, alias)),
+  )
+  if (bySearchAlias.length > 0) {
+    return bySearchAlias.length === 1
+      ? bySearchAlias[0]
+      : null
+  }
+
+  const byWord = characters.filter((character) => {
+    const allNames = [
+      character.name,
+      character.nameJa,
+      character.nameZhTw,
+      ...(character.searchAliases ?? []),
+    ]
+    return allNames.some(
+      candidate =>
+        typeof candidate === 'string'
+        && candidate.trim().split(/\s+/).some(word => namesMatch(token, word)),
+    )
+  })
   return byWord.length === 1
     ? byWord[0]
     : null

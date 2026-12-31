@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Button, buttonVariants } from '../src/components/button'
 import { Calendar } from '../src/components/calendar'
 import { Dialog, DialogContent, DialogTitle } from '../src/components/dialog'
-import { Field, FieldDescription, FieldLabel } from '../src/components/field'
+import { Field, FieldDescription, FieldError, FieldLabel } from '../src/components/field'
 import { Input } from '../src/components/input'
 import { ToastProvider, useToast } from '../src/components/toast'
 import { Toggle, toggleVariants } from '../src/components/toggle'
@@ -62,10 +62,11 @@ describe('core ui primitives', () => {
         <Button disabled className={state => (state.disabled ? 'custom-disabled-btn' : 'custom-enabled-btn')}>
           Disabled
         </Button>
-        <Field disabled>
+        <Field disabled invalid>
           <FieldLabel>Creator</FieldLabel>
           <Input placeholder="Artist" />
           <FieldDescription>Public attribution label.</FieldDescription>
+          <FieldError match>Creator is required.</FieldError>
         </Field>
         <FieldLabel htmlFor="standalone-alias" className="standalone-label">Standalone</FieldLabel>
       </div>,
@@ -80,9 +81,14 @@ describe('core ui primitives', () => {
     )
     const input = dom.container.querySelector<HTMLInputElement>('[data-slot="input"]')!
     const description = dom.container.querySelector<HTMLElement>('[data-slot="field-description"]')!
+    const error = dom.container.querySelector<HTMLElement>('[data-slot="field-error"]')!
     expect(label.htmlFor).toBe(input.id)
     expect(input.getAttribute('aria-describedby')).toContain(description.id)
     expect(standaloneLabel.htmlFor).toBe('standalone-alias')
+    expect(description.className).toContain('text-caption')
+    expect(description.className).not.toContain('text-xs')
+    expect(error.className).toContain('text-caption')
+    expect(error.className).not.toContain('text-xs')
   })
 
   it('imports and renders core primitives without browser globals (ssr-safe)', async () => {

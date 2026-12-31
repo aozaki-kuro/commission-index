@@ -572,6 +572,7 @@ export function OpeningPlateDashboard({
     hasAppliedSearchQuery,
     matchedCommissionIds,
   } = useAdminCommissionSearch({
+    characters,
     commissionSearchRows: eligibleRows,
     creatorAliases,
     query: deferredSearchQuery,

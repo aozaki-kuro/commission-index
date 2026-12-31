@@ -1,5 +1,6 @@
 import type {
   AdminCommissionSearchRow,
+  CharacterRow,
   CreatorAliasRow,
 } from '@commission-index/domain'
 import {
@@ -16,42 +17,69 @@ export interface AdminCommissionSearchEntry {
 
 export const normalizeAdminSearchQuery = normalizeKeywordKey
 
-interface AdminAliasEntryCache {
-  aliasesMap: Map<string, string[]>
+interface AdminCharacterEntryCache {
+  characterById: Map<number, CharacterRow>
   entriesByRow: WeakMap<AdminCommissionSearchRow, AdminCommissionSearchEntry>
 }
 
+interface AdminAliasEntryCache {
+  aliasesMap: Map<string, string[]>
+  byCharacters: WeakMap<readonly CharacterRow[], AdminCharacterEntryCache>
+}
+
+const EMPTY_CHARACTERS: readonly CharacterRow[] = []
 const adminEntryCacheByAliases = new WeakMap<CreatorAliasRow[], AdminAliasEntryCache>()
 
-function getAdminAliasEntryCache(creatorAliases: CreatorAliasRow[]): AdminAliasEntryCache {
-  const cached = adminEntryCacheByAliases.get(creatorAliases)
-  if (cached)
-    return cached
-
-  const next: AdminAliasEntryCache = {
-    aliasesMap: buildCreatorAliasesMap(creatorAliases, { caseInsensitive: true }),
-    entriesByRow: new WeakMap(),
+function getAdminSearchCache(
+  creatorAliases: CreatorAliasRow[],
+  characters: readonly CharacterRow[],
+) {
+  let aliasCache = adminEntryCacheByAliases.get(creatorAliases)
+  if (!aliasCache) {
+    aliasCache = {
+      aliasesMap: buildCreatorAliasesMap(creatorAliases, { caseInsensitive: true }),
+      byCharacters: new WeakMap(),
+    }
+    adminEntryCacheByAliases.set(creatorAliases, aliasCache)
   }
-  adminEntryCacheByAliases.set(creatorAliases, next)
-  return next
+
+  let characterCache = aliasCache.byCharacters.get(characters)
+  if (!characterCache) {
+    characterCache = {
+      characterById: new Map(characters.map(character => [character.id, character])),
+      entriesByRow: new WeakMap(),
+    }
+    aliasCache.byCharacters.set(characters, characterCache)
+  }
+
+  return {
+    aliasesMap: aliasCache.aliasesMap,
+    characterById: characterCache.characterById,
+    entriesByRow: characterCache.entriesByRow,
+  }
 }
 
 export function buildAdminCommissionSearchEntries(
   rows: AdminCommissionSearchRow[],
   creatorAliases: CreatorAliasRow[],
+  characters: readonly CharacterRow[] = EMPTY_CHARACTERS,
 ): AdminCommissionSearchEntry[] {
-  const { aliasesMap, entriesByRow } = getAdminAliasEntryCache(creatorAliases)
+  const { aliasesMap, characterById, entriesByRow } = getAdminSearchCache(creatorAliases, characters)
 
   return rows.map((row) => {
     const cached = entriesByRow.get(row)
     if (cached)
       return cached
 
+    const character = characterById.get(row.characterId)
     const entry: AdminCommissionSearchEntry = {
       characterId: row.characterId,
       id: row.id,
       searchText: buildCommissionSearchMetadata({
         characterName: row.characterName,
+        characterNameJa: character?.nameJa,
+        characterNameZhTw: character?.nameZhTw,
+        characterSearchAliases: character?.searchAliases,
         creatorAliasesMap: aliasesMap,
         creatorSearchTextMode: 'raw',
         creatorSuggestionMode: 'raw',

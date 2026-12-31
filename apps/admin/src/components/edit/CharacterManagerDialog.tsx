@@ -3,6 +3,11 @@ import type { DialogProps } from '@commission-index/ui/dialog'
 import type { FormEvent, RefObject } from 'react'
 import { Button } from '@commission-index/ui/button'
 import {
+  Collapsible,
+  CollapsiblePanel,
+  CollapsibleTrigger,
+} from '@commission-index/ui/collapsible'
+import {
   Dialog,
   DialogBackdrop,
   DialogClose,
@@ -20,6 +25,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@commission-index/ui/dropdown-menu'
+import { Field, FieldLabel } from '@commission-index/ui/field'
 import { Input } from '@commission-index/ui/input'
 import {
   Select,
@@ -32,6 +38,7 @@ import {
   IconArchiveFilled,
   IconArrowDown,
   IconArrowUp,
+  IconChevronDown,
   IconDeviceFloppy,
   IconDots,
   IconGripHorizontal,
@@ -43,6 +50,9 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { useCharacterManager } from '../../hooks/useCharacterManager'
 import { arrayMove, useNativeDragReorder } from '../../hooks/useNativeDragReorder'
 import { isToastInteraction } from '../../hooks/useToast'
+import { cn, focusOutlineClass } from '../../lib/cn'
+import { useAdminNavigate } from '../../lib/navigation'
+import { AdminInternalLink } from '../AdminInternalLink'
 import { DropIndicator } from '../DropIndicator'
 import { DialogNoticeSlot, FloatingNotice, FloatingNoticeProvider } from '../FloatingNotice'
 import { ConfirmAlertDialog } from './ConfirmAlertDialog'
@@ -130,6 +140,7 @@ export interface CharacterManagerDialogProps {
   fallbackReturnFocusRef?: RefObject<HTMLElement | null>
   isDataStale?: boolean
   onDataChanged?: () => void
+  onNavigate?: (path: string) => void
   onOpenChange: (open: boolean) => void
   onRetryRefresh?: () => void
   open: boolean
@@ -142,12 +153,18 @@ export function CharacterManagerDialog({
   fallbackReturnFocusRef,
   isDataStale = false,
   onDataChanged,
+  onNavigate,
   onOpenChange,
   onRetryRefresh,
   open,
   returnFocusRef,
 }: CharacterManagerDialogProps) {
+  const contextNavigate = useAdminNavigate()
+  const navigate = onNavigate ?? contextNavigate
   const [newName, setNewName] = useState('')
+  const [newNameJa, setNewNameJa] = useState('')
+  const [newNameZhTw, setNewNameZhTw] = useState('')
+  const [showMoreNames, setShowMoreNames] = useState(false)
   const [newStatus, setNewStatus] = useState<CharacterStatus>('active')
   const [lastMove, setLastMove] = useState<{ characterId: number, direction: MoveDirection } | null>(null)
   const [moveAnnouncement, setMoveAnnouncement] = useState('')
@@ -256,6 +273,19 @@ export function CharacterManagerDialog({
     }
   }, [editing, open])
 
+  const resetDialogState = () => {
+    pendingRenameReturnFocusIdRef.current = null
+    cancelEditing()
+    dismissFeedback()
+    setNewName('')
+    setNewNameJa('')
+    setNewNameZhTw('')
+    setShowMoreNames(false)
+    setNewStatus('active')
+    setLastMove(null)
+    setMoveAnnouncement('')
+  }
+
   const handleOpenChange: DialogOpenChangeHandler = (nextOpen, eventDetails) => {
     if (nextOpen) {
       onOpenChange(true)
@@ -275,13 +305,7 @@ export function CharacterManagerDialog({
       cancelEditing()
       return
     }
-    pendingRenameReturnFocusIdRef.current = null
-    cancelEditing()
-    dismissFeedback()
-    setNewName('')
-    setNewStatus('active')
-    setLastMove(null)
-    setMoveAnnouncement('')
+    resetDialogState()
     onOpenChange(false)
   }
 
@@ -291,10 +315,24 @@ export function CharacterManagerDialog({
     if (!trimmed || isCreateDisabled) {
       return
     }
-    const created = await createCharacter(trimmed, newStatus)
+    const created = await createCharacter(trimmed, newStatus, {
+      nameJa: newNameJa,
+      nameZhTw: newNameZhTw,
+    })
     if (created) {
       setNewName('')
+      setNewNameJa('')
+      setNewNameZhTw('')
     }
+  }
+
+  const handleNavigateToAliases = (path: string) => {
+    if (isDismissLocked()) {
+      return
+    }
+    resetDialogState()
+    onOpenChange(false)
+    navigate(path)
   }
 
   return (
@@ -334,63 +372,114 @@ export function CharacterManagerDialog({
                   <div className="border-b border-gray-200 px-4 py-3.5 sm:px-5 dark:border-gray-800">
                     <form
                       onSubmit={event => void handleCreateSubmit(event)}
-                      className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_8.5rem_auto]"
+                      className="space-y-2.5"
                     >
-                      <div className="min-w-0">
-                        <label htmlFor="manage-character-name" className="sr-only">
-                          New character name
-                        </label>
-                        <Input
-                          ref={createNameInputRef}
-                          id="manage-character-name"
-                          type="text"
-                          name="name"
-                          value={newName}
-                          onChange={event => setNewName(event.target.value)}
-                          placeholder="New character name"
-                          disabled={isCreateDisabled}
-                          required
-                          className="min-w-0"
-                        />
-                      </div>
+                      <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_8.5rem_auto]">
+                        <div className="min-w-0">
+                          <label htmlFor="manage-character-name" className="sr-only">
+                            New character name
+                          </label>
+                          <Input
+                            ref={createNameInputRef}
+                            id="manage-character-name"
+                            type="text"
+                            name="name"
+                            value={newName}
+                            onChange={event => setNewName(event.target.value)}
+                            placeholder="English / default name"
+                            disabled={isCreateDisabled}
+                            required
+                            className="min-w-0"
+                          />
+                        </div>
 
-                      <div className="min-w-0">
-                        <label htmlFor="manage-character-status" className="sr-only">
-                          New character status
-                        </label>
-                        <Select
-                          items={statusOptions}
-                          value={newStatus}
-                          onValueChange={(value) => {
-                            if (value) {
-                              setNewStatus(value as CharacterStatus)
-                            }
-                          }}
-                          disabled={isCreateDisabled}
-                          name="status"
+                        <div className="min-w-0">
+                          <label htmlFor="manage-character-status" className="sr-only">
+                            New character status
+                          </label>
+                          <Select
+                            items={statusOptions}
+                            value={newStatus}
+                            onValueChange={(value) => {
+                              if (value) {
+                                setNewStatus(value as CharacterStatus)
+                              }
+                            }}
+                            disabled={isCreateDisabled}
+                            name="status"
+                          >
+                            <SelectTrigger id="manage-character-status" aria-label="New character status" className="min-w-0">
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {statusOptions.map(option => (
+                                <SelectItem key={option.value} value={option.value}>
+                                  {option.label}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </div>
+
+                        <Button
+                          type="submit"
+                          disabled={isCreateDisabled || !newName.trim()}
+                          className="min-w-20 shrink-0"
                         >
-                          <SelectTrigger id="manage-character-status" aria-label="New character status" className="min-w-0">
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {statusOptions.map(option => (
-                              <SelectItem key={option.value} value={option.value}>
-                                {option.label}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
+                          {isCreatePending
+                            ? 'Adding…'
+                            : 'Add'}
+                        </Button>
                       </div>
 
-                      <Button
-                        type="submit"
-                        disabled={isCreateDisabled || !newName.trim()}
-                        className="min-w-20 shrink-0"
-                      >
-                        {isCreatePending
-                          ? 'Adding…'
-                          : 'Add'}
-                      </Button>
+                      <Collapsible open={showMoreNames} onOpenChange={setShowMoreNames}>
+                        <CollapsibleTrigger
+                          type="button"
+                          disabled={isCreateDisabled}
+                          className="group inline-flex items-center gap-1.5 rounded text-caption font-medium text-gray-600 transition-colors duration-[180ms] hover:text-gray-950 pointer-coarse:min-h-11 motion-reduce:transition-none dark:text-gray-400 dark:hover:text-gray-100"
+                        >
+                          <span>More names</span>
+                          <IconChevronDown
+                            className="size-3.5 shrink-0 transition-transform duration-[180ms] ease-[var(--ease-enter)] group-aria-expanded:rotate-180 motion-reduce:transition-none"
+                            stroke={1.8}
+                            aria-hidden="true"
+                          />
+                        </CollapsibleTrigger>
+                        <CollapsiblePanel className="h-[var(--collapsible-panel-height)] overflow-hidden transition-[height,opacity] duration-[180ms] ease-[var(--ease-enter)] data-[ending-style]:h-0 data-[ending-style]:opacity-0 data-[starting-style]:h-0 data-[starting-style]:opacity-0 motion-reduce:transition-none">
+                          <div className="grid gap-2.5 pt-2.5 sm:grid-cols-2">
+                            <Field>
+                              <FieldLabel htmlFor="manage-character-name-ja">
+                                Japanese name
+                              </FieldLabel>
+                              <Input
+                                id="manage-character-name-ja"
+                                type="text"
+                                name="nameJa"
+                                value={newNameJa}
+                                onChange={event => setNewNameJa(event.target.value)}
+                                placeholder="Optional"
+                                disabled={isCreateDisabled}
+                                className="min-w-0"
+                              />
+                            </Field>
+                            <Field>
+                              <FieldLabel htmlFor="manage-character-name-zh-tw">
+                                Traditional Chinese name
+                              </FieldLabel>
+                              <Input
+                                id="manage-character-name-zh-tw"
+                                type="text"
+                                name="nameZhTw"
+                                value={newNameZhTw}
+                                onChange={event => setNewNameZhTw(event.target.value)}
+                                placeholder="Optional"
+                                disabled={isCreateDisabled}
+                                className="min-w-0"
+                              />
+                            </Field>
+                          </div>
+                        </CollapsiblePanel>
+                      </Collapsible>
                     </form>
                   </div>
 
@@ -680,18 +769,31 @@ export function CharacterManagerDialog({
                     {archivedCount}
                     {' archived'}
                   </p>
-                  <DialogClose
-                    render={(
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        disabled={isBusy}
-                        className="min-w-20 shrink-0"
-                      />
-                    )}
-                  >
-                    Done
-                  </DialogClose>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <AdminInternalLink
+                      href="/aliases"
+                      onNavigate={handleNavigateToAliases}
+                      className={cn(
+                        'inline-flex min-h-9 items-center rounded-sm text-caption font-medium text-gray-600 no-underline transition-colors hover:text-gray-950 hover:opacity-100 pointer-coarse:min-h-11 dark:text-gray-400 dark:hover:text-gray-100',
+                        focusOutlineClass,
+                        isBusy && 'pointer-events-none opacity-50',
+                      )}
+                    >
+                      Translations & aliases
+                    </AdminInternalLink>
+                    <DialogClose
+                      render={(
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          disabled={isBusy}
+                          className="min-w-20 shrink-0"
+                        />
+                      )}
+                    >
+                      Done
+                    </DialogClose>
+                  </div>
                 </DialogFooter>
               </FloatingNoticeProvider>
             </DialogPopup>

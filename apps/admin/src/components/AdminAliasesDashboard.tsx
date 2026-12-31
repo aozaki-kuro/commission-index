@@ -5,11 +5,11 @@ import { hasCjkCharacter } from '@commission-index/domain'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@commission-index/ui/tabs'
 import { useMemo, useState } from 'react'
 import {
-  saveCharacterAliasesBatchAction,
   saveCreatorAliasesBatchAction,
   saveKeywordAliasesBatchAction,
 } from '../lib/adminActions'
 import { AliasPanel } from './AliasPanel'
+import { CharacterNamesPanel } from './CharacterNamesPanel'
 
 interface AdminAliasesDashboardProps {
   characters: CharacterAliasRow[]
@@ -21,14 +21,6 @@ interface AdminAliasesDashboardProps {
 }
 
 type AliasTab = 'character' | 'creator' | 'keyword'
-
-function toCharacterAliasRows(characters: CharacterAliasRow[]): AliasRow[] {
-  return characters.map(row => ({
-    key: row.characterName,
-    count: row.commissionCount,
-    initialValue: row.aliases.join(', '),
-  }))
-}
 
 function toCreatorAliasRows(creators: CreatorAliasRow[]): AliasRow[] {
   return creators
@@ -48,13 +40,6 @@ function toKeywordAliasRows(keywords: KeywordAliasRow[]): AliasRow[] {
   }))
 }
 
-function buildCharacterPayload(rows: AliasRow[], drafts: Record<string, string>) {
-  return JSON.stringify(rows.map(row => ({
-    characterName: row.key,
-    aliases: drafts[row.key] ?? '',
-  })))
-}
-
 function buildCreatorPayload(rows: AliasRow[], drafts: Record<string, string>) {
   return JSON.stringify(rows.map(row => ({
     creatorName: row.key,
@@ -71,11 +56,10 @@ function buildKeywordPayload(rows: AliasRow[], drafts: Record<string, string>) {
 
 type AliasPanelConfig = Omit<ComponentProps<typeof AliasPanel>, 'isLoading' | 'isUnavailable' | 'onSaved' | 'rows'>
 
-interface AliasTabConfig {
-  label: string
+interface AliasTabMeta {
+  count: number
   description: string
-  panel: AliasPanelConfig
-  rows: AliasRow[]
+  label: string
   tab: AliasTab
 }
 
@@ -89,59 +73,50 @@ export function AdminAliasesDashboard({
 }: AdminAliasesDashboardProps) {
   const [activeTab, setActiveTab] = useState<AliasTab>('character')
 
-  const characterRows = useMemo(() => toCharacterAliasRows(characters), [characters])
   const creatorRows = useMemo(() => toCreatorAliasRows(creators), [creators])
   const keywordRows = useMemo(() => toKeywordAliasRows(keywords), [keywords])
 
-  const tabs: AliasTabConfig[] = [
+  const creatorPanel: AliasPanelConfig = {
+    formAction: saveCreatorAliasesBatchAction,
+    title: 'Creator aliases',
+    saveLabel: 'Save creator aliases',
+    errorFallback: 'Unable to save creator aliases.',
+    emptyMessage: 'No creators available for alias editing.',
+    columnHeader: 'Creator',
+    placeholder: 'Comma-separated aliases…',
+    suggestionKind: 'creator',
+    buildPayload: buildCreatorPayload,
+  }
+
+  const keywordPanel: AliasPanelConfig = {
+    formAction: saveKeywordAliasesBatchAction,
+    title: 'Keyword aliases',
+    saveLabel: 'Save keyword aliases',
+    errorFallback: 'Unable to save keyword aliases.',
+    emptyMessage: 'No keywords available yet. Add keywords to commissions first.',
+    columnHeader: 'Base keyword',
+    placeholder: 'Comma-separated aliases…',
+    suggestionKind: 'keyword',
+    buildPayload: buildKeywordPayload,
+  }
+
+  const tabs: AliasTabMeta[] = [
     {
       label: 'Character',
-      description: 'Character aliases have top priority over creator and keyword aliases for duplicate terms.',
-      panel: {
-        formAction: saveCharacterAliasesBatchAction,
-        title: 'Character aliases',
-        saveLabel: 'Save character aliases',
-        errorFallback: 'Unable to save character aliases.',
-        emptyMessage: 'No characters available.',
-        columnHeader: 'Character',
-        placeholder: 'Comma-separated aliases…',
-        buildPayload: buildCharacterPayload,
-      },
-      rows: characterRows,
+      description: 'Edit Japanese and Traditional Chinese display names and search-only aliases. Character names take top priority over creator and keyword aliases.',
+      count: characters.length,
       tab: 'character',
     },
     {
       label: 'Creator',
       description: 'Edit romanized aliases for creators with CJK names to stabilize search matching.',
-      panel: {
-        formAction: saveCreatorAliasesBatchAction,
-        title: 'Creator aliases',
-        saveLabel: 'Save creator aliases',
-        errorFallback: 'Unable to save creator aliases.',
-        emptyMessage: 'No creators available for alias editing.',
-        columnHeader: 'Creator',
-        placeholder: 'Comma-separated aliases…',
-        suggestionKind: 'creator',
-        buildPayload: buildCreatorPayload,
-      },
-      rows: creatorRows,
+      count: creatorRows.length,
       tab: 'creator',
     },
     {
       label: 'Keyword',
       description: 'Keywords duplicated in character or creator aliases are hidden here to avoid mapping conflicts.',
-      panel: {
-        formAction: saveKeywordAliasesBatchAction,
-        title: 'Keyword aliases',
-        saveLabel: 'Save keyword aliases',
-        errorFallback: 'Unable to save keyword aliases.',
-        emptyMessage: 'No keywords available yet. Add keywords to commissions first.',
-        columnHeader: 'Base keyword',
-        placeholder: 'Comma-separated aliases…',
-        suggestionKind: 'keyword',
-        buildPayload: buildKeywordPayload,
-      },
-      rows: keywordRows,
+      count: keywordRows.length,
       tab: 'keyword',
     },
   ]
@@ -166,7 +141,7 @@ export function AdminAliasesDashboard({
             aria-label="Alias mapping sections"
             className="flex-wrap gap-x-1 sm:gap-x-2"
           >
-            {tabs.map(({ label, rows, tab }) => (
+            {tabs.map(({ count, label, tab }) => (
               <TabsTrigger
                 key={tab}
                 id={`aliases-tab-${tab}`}
@@ -177,7 +152,7 @@ export function AdminAliasesDashboard({
                 <span className="inline-flex min-w-4 items-center justify-center tabular-nums text-caption leading-none text-gray-500 group-data-[active]/tab:text-gray-700 dark:text-gray-400 dark:group-data-[active]/tab:text-gray-300">
                   {isLoading || isUnavailable
                     ? '—'
-                    : rows.length}
+                    : count}
                 </span>
               </TabsTrigger>
             ))}
@@ -187,22 +162,46 @@ export function AdminAliasesDashboard({
           </p>
         </div>
 
-        {tabs.map(({ panel, rows, tab }) => (
-          <TabsContent
-            key={tab}
-            id={`aliases-panel-${tab}`}
-            value={tab}
-            keepMounted
-          >
-            <AliasPanel
-              rows={rows}
-              {...panel}
-              isLoading={isLoading}
-              isUnavailable={isUnavailable}
-              onSaved={onSaved}
-            />
-          </TabsContent>
-        ))}
+        <TabsContent
+          id="aliases-panel-character"
+          value="character"
+          keepMounted
+        >
+          <CharacterNamesPanel
+            characters={characters}
+            isLoading={isLoading}
+            isUnavailable={isUnavailable}
+            onSaved={onSaved}
+          />
+        </TabsContent>
+
+        <TabsContent
+          id="aliases-panel-creator"
+          value="creator"
+          keepMounted
+        >
+          <AliasPanel
+            rows={creatorRows}
+            {...creatorPanel}
+            isLoading={isLoading}
+            isUnavailable={isUnavailable}
+            onSaved={onSaved}
+          />
+        </TabsContent>
+
+        <TabsContent
+          id="aliases-panel-keyword"
+          value="keyword"
+          keepMounted
+        >
+          <AliasPanel
+            rows={keywordRows}
+            {...keywordPanel}
+            isLoading={isLoading}
+            isUnavailable={isUnavailable}
+            onSaved={onSaved}
+          />
+        </TabsContent>
       </Tabs>
     </section>
   )

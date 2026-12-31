@@ -57,6 +57,7 @@ function DialogHarness({
   initialOpen = true,
   isDataStale = false,
   onDataChanged,
+  onNavigate,
   onRetryRefresh,
 }: {
   autoFocusCreate?: boolean
@@ -64,6 +65,7 @@ function DialogHarness({
   initialOpen?: boolean
   isDataStale?: boolean
   onDataChanged?: () => void
+  onNavigate?: (path: string) => void
   onRetryRefresh?: () => void
 }) {
   const [open, setOpen] = useState(initialOpen)
@@ -79,6 +81,7 @@ function DialogHarness({
         characters={characters}
         isDataStale={isDataStale}
         onDataChanged={onDataChanged}
+        onNavigate={onNavigate}
         onOpenChange={setOpen}
         onRetryRefresh={onRetryRefresh}
         open={open}
@@ -298,5 +301,40 @@ describe('character manager dialog', () => {
     await clickButton(document, 'Unmount primary')
     await clickButton(getActiveModalDialog()!, 'Done')
     await vi.waitFor(() => expect(document.activeElement?.getAttribute('aria-label')).toBe('Fallback trigger'))
+  })
+
+  it('reveals optional Japanese and Traditional Chinese inputs via More names, clears on submit, and navigates to /aliases', async () => {
+    const onNavigate = vi.fn()
+    await dom.render(<DialogHarness onDataChanged={onDataChanged} onNavigate={onNavigate} />)
+    const dialog = getActiveModalDialog()!
+
+    const nameInput = dialog.querySelector<HTMLInputElement>('#manage-character-name')!
+    expect(nameInput.placeholder).toBe('English / default name')
+    expect(dialog.querySelector('#manage-character-name-ja')).toBeNull()
+
+    await clickButton(dialog, 'More names')
+    const jaInput = dialog.querySelector<HTMLInputElement>('#manage-character-name-ja')!
+    const zhTwInput = dialog.querySelector<HTMLInputElement>('#manage-character-name-zh-tw')!
+    expect(jaInput).not.toBeNull()
+    expect(zhTwInput).not.toBeNull()
+
+    await setInputValue(nameInput, 'Hanabasami Kyo')
+    await setInputValue(jaInput, '花鋏キョウ')
+    await setInputValue(zhTwInput, '花鋏鏡')
+    await act(async () => dialog.querySelector('form')!.requestSubmit())
+
+    const submitted = actions.addCharacterAction.mock.calls[0]![1] as FormData
+    expect(submitted.get('name')).toBe('Hanabasami Kyo')
+    expect(submitted.get('nameJa')).toBe('花鋏キョウ')
+    expect(submitted.get('nameZhTw')).toBe('花鋏鏡')
+    expect(nameInput.value).toBe('')
+    expect(jaInput.value).toBe('')
+    expect(zhTwInput.value).toBe('')
+
+    const aliasesLink = dialog.querySelector<HTMLAnchorElement>('a[href="/aliases"]')!
+    expect(aliasesLink.textContent).toBe('Translations & aliases')
+    await act(async () => aliasesLink.click())
+    expect(onNavigate).toHaveBeenCalledExactlyOnceWith('/aliases')
+    await vi.waitFor(() => expect(getActiveModalDialog()).toBeNull())
   })
 })

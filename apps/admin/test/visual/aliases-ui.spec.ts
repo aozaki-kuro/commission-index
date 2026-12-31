@@ -7,11 +7,35 @@ function makeAliasesFixture(): AdminAliasesData {
   return {
     characterAliases: [
       {
-        characterName: 'Ak*shi Myu',
-        aliases: ['明石繆'],
+        id: 1,
+        name: 'Ak*shi Myu',
+        nameJa: null,
+        nameZhTw: null,
+        searchAliases: ['明石繆', 'Myuu'],
+        status: 'active',
+        sortOrder: 0,
         commissionCount: 3,
       },
-      { characterName: 'AZKi', aliases: [], commissionCount: 14 },
+      {
+        id: 2,
+        name: 'Hanabasami Kyo',
+        nameJa: '花鋏キョウ',
+        nameZhTw: '花鋏鏡',
+        searchAliases: ['きょう'],
+        status: 'active',
+        sortOrder: 1,
+        commissionCount: 14,
+      },
+      {
+        id: 3,
+        name: 'AZKi',
+        nameJa: null,
+        nameZhTw: null,
+        searchAliases: [],
+        status: 'archived',
+        sortOrder: 2,
+        commissionCount: 2,
+      },
     ],
     creatorAliases: [
       {
@@ -63,6 +87,7 @@ async function expectToolbarLayoutHealthy(
 
     const search = toolbar.querySelector<HTMLInputElement>('input[type="search"]')!
     const segmented = toolbar.querySelector<HTMLElement>('[role="group"][aria-label="Filter entries"]')!
+    const zhTwToggleLabel = toolbar.querySelector<HTMLElement>('label:has([role="switch"])')
     const count = toolbar.querySelector<HTMLElement>('[aria-live="polite"]')!
     const actionButtons = [
       ...toolbar.querySelectorAll<HTMLButtonElement>('button'),
@@ -74,6 +99,11 @@ async function expectToolbarLayoutHealthy(
     const items = [
       { name: 'search', el: search },
       { name: 'segmented', el: segmented },
+      ...(zhTwToggleLabel
+        ? [
+            { name: 'switch', el: zhTwToggleLabel },
+          ]
+        : []),
       { name: 'count', el: count },
       ...actionButtons.map(el => ({ name: el.textContent?.trim() || 'button', el })),
     ].map(({ name, el }) => {
@@ -233,7 +263,7 @@ test.describe('alias toolbar layout across mobile touch (390/320px) and narrow d
       aliases: () => payload,
     })
     await page.goto('/aliases')
-    await expect(page.getByLabel('Ak*shi Myu aliases', { exact: true })).toBeVisible()
+    await expect(page.getByLabel('Japanese name for Ak*shi Myu', { exact: true })).toBeVisible()
 
     for (const [width, height, fullWidth] of [
       [390, 844, true],
@@ -250,5 +280,68 @@ test.describe('alias toolbar layout across mobile touch (390/320px) and narrow d
         await expectToolbarLayoutHealthy(page, panelId, width, fullWidth)
       }
     }
+  })
+
+  test('supports CharacterNamesPanel promote, Traditional Chinese switch, dirty PATCH save, and 390×844 zero overflow', async ({ page }) => {
+    const payload = makeAliasesFixture()
+    const savedBodies: unknown[] = []
+    await mockAdminApi(page, {
+      aliases: () => payload,
+      onRoute: async (route, pathname, method) => {
+        if (method === 'PATCH' && pathname.endsWith('/characters/names')) {
+          savedBodies.push(route.request().postDataJSON())
+          await route.fulfill({
+            json: { status: 'success', message: 'Character names saved.' },
+          })
+          return true
+        }
+        return false
+      },
+    })
+
+    await page.goto('/aliases')
+    const panel = page.locator('#aliases-panel-character')
+    await expect(panel.getByLabel('Japanese name for Ak*shi Myu', { exact: true })).toBeVisible()
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+
+    // Traditional Chinese defaults off; row with existing nameZhTw auto-shows while row without stays hidden.
+    const zhTwSwitch = panel.getByRole('switch', { name: 'Traditional Chinese', exact: true })
+    await expect(zhTwSwitch).toHaveAttribute('aria-checked', 'false')
+    await expect(panel.getByLabel('Traditional Chinese name for Hanabasami Kyo', { exact: true })).toHaveValue('花鋏鏡')
+    await expect(panel.getByLabel('Traditional Chinese name for Ak*shi Myu', { exact: true })).toHaveCount(0)
+
+    await zhTwSwitch.click()
+    await expect(zhTwSwitch).toHaveAttribute('aria-checked', 'true')
+    await expect(panel.getByLabel('Traditional Chinese name for Ak*shi Myu', { exact: true })).toBeVisible()
+    expect(await page.evaluate(() => window.localStorage.getItem('admin:character-names:show-zh-tw'))).toBe('true')
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+
+    // Missing (2) filters strictly by !baseline.nameJa.
+    await panel.getByRole('button', { name: 'Missing (2)', exact: true }).click()
+    await expect(panel.locator('[data-character-name-row]')).toHaveCount(2)
+    await panel.getByRole('button', { name: 'All', exact: true }).click()
+    await expect(panel.locator('[data-character-name-row]')).toHaveCount(3)
+
+    // Promote first alias into Japanese name and save dirty-only row.
+    const promoteButton = panel.getByRole('button', { name: 'Use "明石繆"', exact: true })
+    await expect(promoteButton).toBeVisible()
+    await promoteButton.click()
+    await expect(promoteButton).toHaveCount(0)
+    await expect(panel.getByLabel('Japanese name for Ak*shi Myu', { exact: true })).toHaveValue('明石繆')
+    await expect(panel.getByLabel('Search aliases for Ak*shi Myu', { exact: true })).toHaveValue('Myuu')
+
+    const saveButton = panel.getByRole('button', { name: 'Save character names', exact: true })
+    await expect(saveButton).toBeEnabled()
+    await saveButton.click()
+    await expect.poll(() => savedBodies.length).toBe(1)
+    expect(savedBodies[0]).toEqual({
+      rows: [
+        {
+          id: 1,
+          nameJa: '明石繆',
+          searchAliases: ['Myuu'],
+        },
+      ],
+    })
   })
 })
