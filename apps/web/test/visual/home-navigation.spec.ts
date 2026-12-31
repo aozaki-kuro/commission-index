@@ -246,6 +246,95 @@ test.describe('desktop book spine, gallery invariants, and deep links', () => {
     await expect(page.locator('#archived-sec > summary')).toBeFocused()
   })
 
+  test('character section anchor jumps clear previous artwork without double-counting scroll offsets', async ({ browser }) => {
+    const measureSectionJump = async (page: Page, targetId: string, prevId?: string) => {
+      return page.evaluate(({ targetId, prevId }) => {
+        const section = document.getElementById(targetId)!
+        const heading = section.querySelector('h2')!
+        const prevPlate = prevId
+          ? document.getElementById(prevId)?.querySelectorAll<HTMLElement>('.exhibit-plate')
+          : null
+        const lastPrevPlate = prevPlate && prevPlate.length > 0
+          ? prevPlate[prevPlate.length - 1]
+          : null
+        return {
+          hash: window.location.hash,
+          sectionTop: Math.round(section.getBoundingClientRect().top),
+          headingTop: Math.round(heading.getBoundingClientRect().top),
+          prevPlateBottom: lastPrevPlate
+            ? Math.round(lastPrevPlate.getBoundingClientRect().bottom)
+            : null,
+        }
+      }, { targetId, prevId })
+    }
+
+    // Desktop (>= 64rem): no fixed top bar; heading lands cleanly with zero previous card peek-in.
+    const desktopContext = await browser.newContext({
+      viewport: { width: 1280, height: 800 },
+    })
+    const desktopPage = await desktopContext.newPage()
+    try {
+      await desktopPage.addInitScript(() => localStorage.setItem('hasConfirmedAge', String(Date.now())))
+      await desktopPage.goto('/')
+      await expectFixtureData(desktopPage)
+
+      const firstId = await sectionId(desktopPage, 'Lumi Verde')
+      const secondId = await sectionId(desktopPage, '枫霜 Kaede')
+      await desktopPage.locator(`#dir-names-character a[data-dir-section-id="${secondId}"]`).click()
+      await expect.poll(async () => (await measureSectionJump(desktopPage, secondId, firstId)).headingTop).toBeLessThanOrEqual(80)
+      const desktopActive = await measureSectionJump(desktopPage, secondId, firstId)
+      expect(desktopActive.hash).toBe(`#${secondId}`)
+      expect(desktopActive.sectionTop).toBeGreaterThanOrEqual(0)
+      expect(desktopActive.sectionTop).toBeLessThanOrEqual(16)
+      expect(desktopActive.headingTop).toBeGreaterThanOrEqual(48)
+      expect(desktopActive.headingTop).toBeLessThanOrEqual(80)
+      expect(desktopActive.prevPlateBottom).not.toBeNull()
+      expect(desktopActive.prevPlateBottom!).toBeLessThanOrEqual(0)
+
+      // First archived section has padding-block-start: 0 and still retains clean top breathing room.
+      await desktopPage.evaluate(() => window.scrollTo(0, 0))
+      await desktopPage.locator('#dir-names-character button[data-toggle-archived-dir="true"]').click()
+      await desktopPage.locator('#dir-archived-list a[data-archived-directory-char-link="true"]', { hasText: 'Orion Vale' }).click()
+      await expect(characterPanel(desktopPage)).toHaveAttribute('data-archived-visibility', 'visible')
+      const archivedId = await sectionId(desktopPage, 'Orion Vale')
+      await expect.poll(async () => (await measureSectionJump(desktopPage, archivedId)).headingTop).toBeLessThanOrEqual(64)
+      const desktopArchived = await measureSectionJump(desktopPage, archivedId)
+      expect(desktopArchived.headingTop).toBeGreaterThanOrEqual(24)
+      expect(desktopArchived.headingTop).toBeLessThanOrEqual(64)
+    }
+    finally {
+      await desktopContext.close()
+    }
+
+    // Mobile (< 64rem): heading clears the floating corner bar without exposing the previous card.
+    const mobileContext = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      hasTouch: true,
+      isMobile: true,
+    })
+    const mobilePage = await mobileContext.newPage()
+    try {
+      await mobilePage.addInitScript(() => localStorage.setItem('hasConfirmedAge', String(Date.now())))
+      await mobilePage.goto('/')
+      await expectFixtureData(mobilePage)
+
+      const firstId = await sectionId(mobilePage, 'Lumi Verde')
+      const secondId = await sectionId(mobilePage, '枫霜 Kaede')
+      await mobilePage.locator(`#dir-names-character a[data-dir-section-id="${secondId}"]`).click()
+      await expect.poll(async () => (await measureSectionJump(mobilePage, secondId, firstId)).headingTop).toBeLessThanOrEqual(80)
+      const mobileActive = await measureSectionJump(mobilePage, secondId, firstId)
+      expect(mobileActive.hash).toBe(`#${secondId}`)
+      expect(mobileActive.sectionTop).toBeGreaterThanOrEqual(0)
+      expect(mobileActive.headingTop).toBeGreaterThanOrEqual(56)
+      expect(mobileActive.headingTop).toBeLessThanOrEqual(80)
+      expect(mobileActive.prevPlateBottom).not.toBeNull()
+      expect(mobileActive.prevPlateBottom!).toBeLessThanOrEqual(1)
+    }
+    finally {
+      await mobileContext.close()
+    }
+  })
+
   test('preserves early pre-hydration clicks during slow catalog loading without hydration errors', async ({ page }) => {
     const pageErrors: string[] = []
     const hydrationWarnings: string[] = []
