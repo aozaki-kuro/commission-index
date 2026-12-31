@@ -35,7 +35,7 @@ import {
   IconRotate,
   IconX,
 } from '@tabler/icons-react'
-import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, useTransition } from 'react'
+import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, useTransition } from 'react'
 import { useAdminCommissionSearch } from '../../hooks/useAdminCommissionSearch'
 import { arrayMove } from '../../hooks/useNativeDragReorder'
 import { useToast } from '../../hooks/useToast'
@@ -56,6 +56,7 @@ import {
   extractOpeningPlateCommissionIds,
   isEligibleOpeningPlate,
   MAX_OPENING_PLATE_POOL_SIZE,
+  resolveAutoOpeningPlate,
   resolveOpeningPlateState,
   sampleFrostPaletteWithCorsFallback,
 } from '../../lib/openingPlate'
@@ -106,6 +107,22 @@ interface PreviewStageProps {
   visibility: PreviewVisibility
 }
 
+const MAX_FROST_PALETTE_CACHE_ENTRIES = 32
+const frostPaletteCache = new Map<string, FrostPalette>()
+
+function cacheFrostPalette(src: string, palette: FrostPalette) {
+  if (frostPaletteCache.has(src)) {
+    frostPaletteCache.delete(src)
+  }
+  frostPaletteCache.set(src, palette)
+  if (frostPaletteCache.size > MAX_FROST_PALETTE_CACHE_ENTRIES) {
+    const oldestKey = frostPaletteCache.keys().next().value
+    if (oldestKey !== undefined) {
+      frostPaletteCache.delete(oldestKey)
+    }
+  }
+}
+
 function OpeningPlatePreviewStage({
   activeSlotIndex,
   commission,
@@ -117,9 +134,13 @@ function OpeningPlatePreviewStage({
   visibility,
 }: PreviewStageProps) {
   const [imageVersion, setImageVersion] = useState(() => (commission
-    ? readPreviewImageVersion(commission.id)
+    ? readPreviewImageVersion(commission.id, commission.sourceImageHash)
     : 0))
-  const [lastCommissionId, setLastCommissionId] = useState<number | null>(commission?.id ?? null)
+  const [lastCommissionKey, setLastCommissionKey] = useState<string>(
+    commission
+      ? `${commission.id}:${commission.sourceImageHash ?? ''}`
+      : '',
+  )
   const [errorSrc, setErrorSrc] = useState<string | null>(null)
   const [sampledState, setSampledState] = useState<{ src: string, palette: FrostPalette | null }>({
     src: '',
@@ -128,10 +149,13 @@ function OpeningPlatePreviewStage({
   const imageRef = useRef<HTMLImageElement | null>(null)
   const sampleAbortRef = useRef<AbortController | null>(null)
 
-  if ((commission?.id ?? null) !== lastCommissionId) {
-    setLastCommissionId(commission?.id ?? null)
+  const currentCommissionKey = commission
+    ? `${commission.id}:${commission.sourceImageHash ?? ''}`
+    : ''
+  if (currentCommissionKey !== lastCommissionKey) {
+    setLastCommissionKey(currentCommissionKey)
     setImageVersion(commission
-      ? readPreviewImageVersion(commission.id)
+      ? readPreviewImageVersion(commission.id, commission.sourceImageHash)
       : 0)
     setErrorSrc(null)
   }
@@ -149,15 +173,23 @@ function OpeningPlatePreviewStage({
   const previewSrc = commission
     ? getCommissionSourceImageUrl(commission.id, imageVersion, commission.sourceImageHash)
     : null
+  const isVeil = visibility === 'veil'
 
   const triggerPaletteSampling = useCallback((img: HTMLImageElement, src: string) => {
+    if (frostPaletteCache.has(src)) {
+      return
+    }
     sampleAbortRef.current?.abort()
     const controller = new AbortController()
     sampleAbortRef.current = controller
     void sampleFrostPaletteWithCorsFallback(img, controller.signal).then((palette) => {
-      if (!controller.signal.aborted) {
-        setSampledState({ src, palette })
+      if (controller.signal.aborted) {
+        return
       }
+      if (palette) {
+        cacheFrostPalette(src, palette)
+      }
+      setSampledState({ src, palette })
     })
   }, [])
 
@@ -168,21 +200,28 @@ function OpeningPlatePreviewStage({
   }, [])
 
   useEffect(() => {
-    if (!previewSrc) {
+    if (!isVeil || !previewSrc) {
+      sampleAbortRef.current?.abort()
+      return
+    }
+    if (frostPaletteCache.has(previewSrc)) {
       return
     }
     const img = imageRef.current
     if (img && img.complete && img.naturalWidth > 0) {
       triggerPaletteSampling(img, previewSrc)
     }
-  }, [previewSrc, triggerPaletteSampling])
+  }, [isVeil, previewSrc, triggerPaletteSampling])
 
-  const frostPalette = previewSrc && sampledState.src === previewSrc
-    ? sampledState.palette
+  const frostPalette = previewSrc
+    ? (sampledState.src === previewSrc
+        ? sampledState.palette
+        : (isVeil
+            ? (frostPaletteCache.get(previewSrc) ?? null)
+            : null))
     : null
   const veilStyle = useMemo(() => buildOpeningPlateVeilStyle(frostPalette), [frostPalette])
   const spec = viewportSpecs[viewport]
-  const isVeil = visibility === 'veil'
   const showImageError = previewSrc !== null && errorSrc === previewSrc
 
   const renderPreviewContent = () => {
@@ -226,7 +265,9 @@ function OpeningPlatePreviewStage({
           )}
           onLoad={(event) => {
             setErrorSrc(null)
-            triggerPaletteSampling(event.currentTarget, previewSrc)
+            if (isVeil) {
+              triggerPaletteSampling(event.currentTarget, previewSrc)
+            }
           }}
           onError={() => {
             setErrorSrc(previewSrc)
@@ -379,6 +420,88 @@ function CandidateRowThumbnail({
     </div>
   )
 }
+
+interface OpeningPlateCandidateItemProps {
+  row: AdminCommissionSearchRow
+  poolSlotIndex: number | undefined
+  isAddDisabled: boolean
+  isAutoFallback: boolean
+  isArchived: boolean
+  disabled: boolean
+  onToggle: (commissionId: number) => void
+}
+
+function OpeningPlateCandidateItemBase({
+  row,
+  poolSlotIndex,
+  isAddDisabled,
+  isAutoFallback,
+  isArchived,
+  disabled,
+  onToggle,
+}: OpeningPlateCandidateItemProps) {
+  const isSelected = poolSlotIndex !== undefined
+
+  return (
+    <div role="listitem">
+      <button
+        type="button"
+        data-opening-plate-candidate={row.id}
+        data-opening-plate-slot={isSelected
+          ? String(poolSlotIndex + 1)
+          : undefined}
+        aria-pressed={isSelected}
+        disabled={disabled || isAddDisabled}
+        onClick={() => onToggle(row.id)}
+        className={cn(
+          'flex w-full min-w-0 items-center gap-3 overflow-hidden px-2.5 py-2 text-left transition-colors pointer-coarse:min-h-11',
+          focusOutlineClass,
+          isSelected
+            ? 'bg-gray-900/6 text-gray-950 dark:bg-white/10 dark:text-gray-100'
+            : isAddDisabled
+              ? 'cursor-not-allowed bg-transparent text-gray-500 opacity-50 dark:text-gray-500'
+              : 'bg-transparent text-gray-800 hover:bg-gray-900/4 dark:text-gray-200 dark:hover:bg-white/5',
+        )}
+      >
+        <CandidateRowThumbnail commission={row} />
+        <span className="min-w-0 flex-1 space-y-0.5">
+          <span className="block truncate text-sm font-medium tabular-nums">
+            {getCommissionTitle(row)}
+          </span>
+          <span className="flex min-w-0 items-center gap-1.5 text-caption text-gray-500 dark:text-gray-400">
+            <span className="truncate">
+              {row.characterName}
+              {isArchived ? ' (Archived)' : ''}
+            </span>
+            <span aria-hidden="true">·</span>
+            <span className="shrink-0 tabular-nums">
+              #
+              {formatCommissionPublicId(row.publicId)}
+            </span>
+          </span>
+        </span>
+        <span className="flex shrink-0 items-center gap-1.5">
+          {isSelected && (
+            <Badge
+              variant="default"
+              data-opening-plate-candidate-slot={poolSlotIndex + 1}
+              className="min-w-6 justify-center text-2xs tabular-nums"
+            >
+              {poolSlotIndex + 1}
+            </Badge>
+          )}
+          {!isSelected && isAutoFallback && (
+            <Badge variant="secondary" className="text-2xs">
+              Auto
+            </Badge>
+          )}
+        </span>
+      </button>
+    </div>
+  )
+}
+
+const OpeningPlateCandidateItem = memo(OpeningPlateCandidateItemBase)
 
 export function OpeningPlateDashboard({
   characters,
@@ -591,14 +714,34 @@ export function OpeningPlateDashboard({
     matchedCommissionIds,
   ])
 
+  const autoCommission = useMemo(
+    () => resolveAutoOpeningPlate(commissionSearchRows, orderedCharacters),
+    [commissionSearchRows, orderedCharacters],
+  )
+
+  const precomputedPlateContext = useMemo(
+    () => ({ autoCommission, rowById }),
+    [autoCommission, rowById],
+  )
+
   const savedPlateState = useMemo(
-    () => resolveOpeningPlateState(commissionSearchRows, savedCommissionIds, orderedCharacters),
-    [commissionSearchRows, orderedCharacters, savedCommissionIds],
+    () => resolveOpeningPlateState(commissionSearchRows, savedCommissionIds, orderedCharacters, precomputedPlateContext),
+    [
+      commissionSearchRows,
+      orderedCharacters,
+      precomputedPlateContext,
+      savedCommissionIds,
+    ],
   )
 
   const draftPlateState = useMemo(
-    () => resolveOpeningPlateState(commissionSearchRows, draftState.commissionIds, orderedCharacters),
-    [commissionSearchRows, draftState.commissionIds, orderedCharacters],
+    () => resolveOpeningPlateState(commissionSearchRows, draftState.commissionIds, orderedCharacters, precomputedPlateContext),
+    [
+      commissionSearchRows,
+      draftState.commissionIds,
+      orderedCharacters,
+      precomputedPlateContext,
+    ],
   )
 
   const draftCommissionIds = draftState.commissionIds
@@ -723,18 +866,38 @@ export function OpeningPlateDashboard({
     })
   }
 
-  const handleToggleCandidate = (commissionId: number) => {
-    const existingIndex = draftCommissionIds.indexOf(commissionId)
+  const draftCommissionIdsRef = useRef(draftCommissionIds)
+  const savedCommissionIdsRef = useRef(savedCommissionIds)
+  useLayoutEffect(() => {
+    draftCommissionIdsRef.current = draftCommissionIds
+    savedCommissionIdsRef.current = savedCommissionIds
+  }, [draftCommissionIds, savedCommissionIds])
+
+  const handleToggleCandidate = useCallback((commissionId: number) => {
+    const currentDraftIds = draftCommissionIdsRef.current
+    const existingIndex = currentDraftIds.indexOf(commissionId)
     if (existingIndex !== -1) {
-      updateDraftIds(draftCommissionIds.filter(id => id !== commissionId))
+      const nextIds = currentDraftIds.filter(id => id !== commissionId)
+      setSaveError(null)
+      setDraftState(previous => ({
+        ...previous,
+        commissionIds: nextIds,
+        dirty: !areCommissionIdListsEqual(nextIds, savedCommissionIdsRef.current),
+      }))
       return
     }
-    if (draftCommissionIds.length >= MAX_OPENING_PLATE_POOL_SIZE) {
+    if (currentDraftIds.length >= MAX_OPENING_PLATE_POOL_SIZE) {
       return
     }
+    const nextIds = [...currentDraftIds, commissionId]
     setPreviewCommissionId(commissionId)
-    updateDraftIds([...draftCommissionIds, commissionId])
-  }
+    setSaveError(null)
+    setDraftState(previous => ({
+      ...previous,
+      commissionIds: nextIds,
+      dirty: !areCommissionIdListsEqual(nextIds, savedCommissionIdsRef.current),
+    }))
+  }, [])
 
   const handleMovePoolItem = (
     commissionId: number,
@@ -1214,66 +1377,17 @@ export function OpeningPlateDashboard({
                   : filteredCandidates.map((row) => {
                       const poolSlotIndex = draftSlotById.get(row.id)
                       const isSelected = poolSlotIndex !== undefined
-                      const isAddDisabled = !isSelected && isPoolFull
-                      const isAutoFallback = savedPlateState.autoCommission?.id === row.id
-                      const isArchived = characterStatusById.get(row.characterId) === 'archived'
-
                       return (
-                        <div key={row.id} role="listitem">
-                          <button
-                            type="button"
-                            data-opening-plate-candidate={row.id}
-                            data-opening-plate-slot={isSelected
-                              ? String(poolSlotIndex + 1)
-                              : undefined}
-                            aria-pressed={isSelected}
-                            disabled={disabled || isAddDisabled}
-                            onClick={() => handleToggleCandidate(row.id)}
-                            className={cn(
-                              'flex w-full min-w-0 items-center gap-3 overflow-hidden px-2.5 py-2 text-left transition-colors pointer-coarse:min-h-11',
-                              focusOutlineClass,
-                              isSelected
-                                ? 'bg-gray-900/6 text-gray-950 dark:bg-white/10 dark:text-gray-100'
-                                : isAddDisabled
-                                  ? 'cursor-not-allowed bg-transparent text-gray-500 opacity-50 dark:text-gray-500'
-                                  : 'bg-transparent text-gray-800 hover:bg-gray-900/4 dark:text-gray-200 dark:hover:bg-white/5',
-                            )}
-                          >
-                            <CandidateRowThumbnail commission={row} />
-                            <span className="min-w-0 flex-1 space-y-0.5">
-                              <span className="block truncate text-sm font-medium tabular-nums">
-                                {getCommissionTitle(row)}
-                              </span>
-                              <span className="flex min-w-0 items-center gap-1.5 text-caption text-gray-500 dark:text-gray-400">
-                                <span className="truncate">
-                                  {row.characterName}
-                                  {isArchived ? ' (Archived)' : ''}
-                                </span>
-                                <span aria-hidden="true">·</span>
-                                <span className="shrink-0 tabular-nums">
-                                  #
-                                  {formatCommissionPublicId(row.publicId)}
-                                </span>
-                              </span>
-                            </span>
-                            <span className="flex shrink-0 items-center gap-1.5">
-                              {isSelected && (
-                                <Badge
-                                  variant="default"
-                                  data-opening-plate-candidate-slot={poolSlotIndex + 1}
-                                  className="min-w-6 justify-center text-2xs tabular-nums"
-                                >
-                                  {poolSlotIndex + 1}
-                                </Badge>
-                              )}
-                              {!isSelected && isAutoFallback && (
-                                <Badge variant="secondary" className="text-2xs">
-                                  Auto
-                                </Badge>
-                              )}
-                            </span>
-                          </button>
-                        </div>
+                        <OpeningPlateCandidateItem
+                          key={row.id}
+                          row={row}
+                          poolSlotIndex={poolSlotIndex}
+                          isAddDisabled={!isSelected && isPoolFull}
+                          isAutoFallback={savedPlateState.autoCommission?.id === row.id}
+                          isArchived={characterStatusById.get(row.characterId) === 'archived'}
+                          disabled={disabled}
+                          onToggle={handleToggleCandidate}
+                        />
                       )
                     })}
             </div>

@@ -238,7 +238,7 @@ export function FloatingNoticeProvider({
   }
 
   return (
-    <ToastProvider timeout={2500} limit={5} enablePersistentNotices={false}>
+    <ToastProvider timeout={2500} limit={5}>
       <NoticeViewportContext value={viewportContextValue}>
         {children}
         <div

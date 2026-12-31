@@ -104,9 +104,6 @@ function resolveShortLabel(option: HomeLocaleOption): string {
               ? 'English'
               : option.label}
             aria-current={isCurrent ? 'page' : undefined}
-            style={isCurrent
-              ? 'color: var(--ink); font-weight: 500;'
-              : 'color: var(--mist); font-weight: 400;'}
           >
             {resolveShortLabel(option)}
           </a>

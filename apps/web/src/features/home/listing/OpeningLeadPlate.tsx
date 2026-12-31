@@ -1,6 +1,6 @@
 import type { WebLocale } from '@config/locales'
 import type { HomeLocaleMessages } from '@features/home/i18n/homeLocale'
-import type { OpeningPlateFlipController } from '@features/home/motion/afterlightMotion'
+import type { OpeningPlateFlipController } from '@features/home/motion/afterlightSearchMotion'
 import type { HomeUiState, HomeUiStore } from '@features/home/store/homeUiStoreCore'
 import type { UnpublishedInterestStore } from './interestStore'
 import type { CommissionDisplayModel, HomeDisplayCatalog, ListingViewMode } from './listingContracts'
@@ -8,9 +8,9 @@ import { getHomeLocaleMessages } from '@features/home/i18n/homeLocale'
 import {
   consumeOpeningPlateFlipSuppression,
   createOpeningPlateFlipController,
-} from '@features/home/motion/afterlightMotion'
-import { homeUiStore, useIsHydrated } from '@features/home/store/homeUiStore'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+} from '@features/home/motion/afterlightSearchMotion'
+import { homeUiStore, useHomeUiSelector, useIsHydrated } from '@features/home/store/homeUiStore'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { CommissionCard } from './CommissionCard'
 import { createUnpublishedInterestStore, UnpublishedInterestContext } from './interestStore'
 import { OPENING_PLATE_ROOT_ID, OPENING_PLATE_SLOT_CLASS } from './listingConstants'
@@ -90,10 +90,16 @@ export function OpeningLeadPlate({
     ],
   )
 
-  const storeState = useSyncExternalStore(
-    store.subscribe,
-    store.getSnapshot,
-    () => serverSnapshot,
+  const storeSlice = useHomeUiSelector(
+    state => ({
+      locale: state.locale,
+      localeMessages: state.localeMessages,
+      viewMode: state.viewMode,
+      ageGateOpen: state.ageGateOpen,
+      hasActiveSearch: state.hasActiveSearch,
+    }),
+    store,
+    serverSnapshot,
   )
   const hasHydrated = useIsHydrated()
 
@@ -121,7 +127,7 @@ export function OpeningLeadPlate({
     [catalog.commissions],
   )
 
-  const liveSlice = readHomeUiListingSlice(storeState)
+  const liveSlice = readHomeUiListingSlice(storeSlice as HomeUiState)
   const effectiveLocale = hasHydrated
     ? liveSlice.locale
     : initialLocale
@@ -129,7 +135,7 @@ export function OpeningLeadPlate({
     ? liveSlice.viewMode
     : initialViewMode
   const effectiveAgeConfirmed = hasHydrated
-    ? !storeState.ageGateOpen
+    ? !storeSlice.ageGateOpen
     : initialAgeConfirmed
   const effectiveHasActiveSearch = hasHydrated
     ? liveSlice.hasActiveSearch

@@ -28,6 +28,7 @@ import { IconArchiveFilled, IconDots, IconPlus, IconReplace, IconUserPlus, IconU
 import {
   useCallback,
   useDeferredValue,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -443,13 +444,25 @@ export function CommissionManager({
   ])
 
   // Switching records unmounts the open form, so a dirty draft must be confirmed first.
+  // Keep drawer & loader error state in refs so `handleSelectCommission` stays referentially
+  // stable across drawer transitions and preserves `React.memo` on every thumbnail grid/card.
   const editDrawerError = editDrawerLoad.error
   const retryEditDrawerLoad = editDrawerLoad.retry
+  const drawerRef = useRef(drawer)
+  const editDrawerErrorRef = useRef(editDrawerError)
+  const retryEditDrawerLoadRef = useRef(retryEditDrawerLoad)
+  useLayoutEffect(() => {
+    drawerRef.current = drawer
+    editDrawerErrorRef.current = editDrawerError
+    retryEditDrawerLoadRef.current = retryEditDrawerLoad
+  }, [drawer, editDrawerError, retryEditDrawerLoad])
+
   const requestSelectCommission = useCallback((commission: CommissionRow, forceRefresh = false) => {
-    if (!forceRefresh && drawer.mode === 'edit' && drawer.commission.id === commission.id) {
+    const currentDrawer = drawerRef.current
+    if (!forceRefresh && currentDrawer.mode === 'edit' && currentDrawer.commission.id === commission.id) {
       clearPendingSelection()
-      if (editDrawerError) {
-        retryEditDrawerLoad()
+      if (editDrawerErrorRef.current) {
+        retryEditDrawerLoadRef.current()
       }
       return
     }
@@ -458,7 +471,7 @@ export function CommissionManager({
     const guard = drawerDiscardGuardRef.current
     if (
       guard
-      && (drawer.mode === 'create' || (drawer.mode === 'edit' && drawer.commission.id !== commission.id))
+      && (currentDrawer.mode === 'create' || (currentDrawer.mode === 'edit' && currentDrawer.commission.id !== commission.id))
     ) {
       guard(select)
       return
@@ -466,11 +479,12 @@ export function CommissionManager({
     select()
   }, [
     clearPendingSelection,
-    drawer,
-    editDrawerError,
-    retryEditDrawerLoad,
     selectCommission,
   ])
+
+  const handleOpeningPlateChange = useCallback(() => {
+    onRefresh?.()
+  }, [onRefresh])
 
   const handleSelectCommission = useCallback((commission: CommissionRow) => {
     requestSelectCommission(commission)
@@ -964,7 +978,7 @@ export function CommissionManager({
             discardGuardRef={drawerDiscardGuardRef}
             onClose={handleCloseDrawer}
             onDelete={handleDrawerDelete}
-            onOpeningPlateChange={() => onRefresh?.()}
+            onOpeningPlateChange={handleOpeningPlateChange}
             onSaveSuccess={handleDrawerSaveSuccess}
             openingPlateCommissionIds={openingPlateCommissionIds}
           />

@@ -128,17 +128,6 @@ export function applyHomeLocaleToDocument(locale: WebLocale, doc: Document = doc
     regionEl.setAttribute('aria-label', messages.warning.barAriaLabel)
   }
 
-  const inlineToggle = doc.querySelector<HTMLButtonElement>('[data-mobile-hamburger-inline-toggle="true"]')
-  if (inlineToggle) {
-    const isExpanded = inlineToggle.getAttribute('aria-expanded') === 'true'
-    inlineToggle.setAttribute(
-      'aria-label',
-      isExpanded
-        ? messages.controls.closeNavigationMenu
-        : messages.controls.openNavigationMenu,
-    )
-  }
-
   doc.defaultView?.dispatchEvent(
     new CustomEvent(HOME_LOCALE_SWITCHED_EVENT, {
       detail: { locale },

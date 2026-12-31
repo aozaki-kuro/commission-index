@@ -150,7 +150,7 @@ export async function expectUnionToMatchSnapshot(
   ).toMatchSnapshot(snapshotName)
 }
 
-const fixtureCharacters: AdminBootstrapData['characters'] = [
+export const fixtureCharacters: AdminBootstrapData['characters'] = [
   {
     id: 1,
     name: 'Aster',
@@ -167,7 +167,7 @@ const fixtureCharacters: AdminBootstrapData['characters'] = [
   },
 ]
 
-const fixtureCommissions: CommissionRow[] = [
+export const fixtureCommissions: CommissionRow[] = [
   {
     id: 1,
     publicId: '00000000-0000-4000-8000-000000000001',
@@ -221,14 +221,14 @@ const fixtureCommissions: CommissionRow[] = [
   },
 ]
 
-const fixtureSearchRows: AdminCommissionSearchRow[] = fixtureCommissions.map(row => ({
+export const fixtureSearchRows: AdminCommissionSearchRow[] = fixtureCommissions.map(row => ({
   ...row,
   links: JSON.stringify(row.links),
 }))
 
 type HomeOpeningPlateFixture = HomeOpeningPlateAdminData & { commissionIds: number[] }
 
-function makeOpeningPlateFixture(
+export function makeOpeningPlateFixture(
   commissionIds: readonly number[],
   updatedAt: string | null,
 ): HomeOpeningPlateFixture {
@@ -244,7 +244,7 @@ function makeOpeningPlateFixture(
   }
 }
 
-const fixtureBootstrap: AdminBootstrapData = {
+export const fixtureBootstrap: AdminBootstrapData = {
   characters: fixtureCharacters,
   commissionSearchRows: fixtureSearchRows,
   creatorAliases: [
@@ -258,7 +258,7 @@ const fixtureBootstrap: AdminBootstrapData = {
   homeOpeningPlate: makeOpeningPlateFixture([], null),
 }
 
-const fixtureAliases: AdminAliasesData = {
+export const fixtureAliases: AdminAliasesData = {
   characterAliases: [
     {
       characterName: 'Aster',
@@ -277,7 +277,7 @@ const fixtureAliases: AdminAliasesData = {
   ],
 }
 
-const fixtureSuggestion: HomeSuggestionAdminData = {
+export const fixtureSuggestion: HomeSuggestionAdminData = {
   featuredKeywords: ['Summer', 'Winter', 'Studio'],
   keywordOptions: [
     'Summer',

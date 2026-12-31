@@ -14,19 +14,6 @@ const REACT_VENDOR_PACKAGES = new Set([
   '@astrojs/react-renderer',
 ])
 
-const UI_VENDOR_PACKAGES = new Set([
-  'class-variance-authority',
-  'clsx',
-  'tailwind-merge',
-  'tabbable',
-])
-
-const SEARCH_UI_VENDOR_PACKAGES = new Set([
-  '@floating-ui/core',
-  '@floating-ui/dom',
-  '@floating-ui/react-dom',
-])
-
 // Pure vanilla TS modules statically imported by HomeClientScript.astro and shared with lazy islands.
 // Grouping them into one chunk prevents Rolldown from fragmenting critical boot into ~9 tiny
 // <link rel="modulepreload"> requests that contend with the LCP image on HTTP/2.
@@ -45,6 +32,7 @@ const HOME_CRITICAL_APP_MODULES = new Set([
   '/apps/web/src/features/home/listing/listingConstants.ts',
   '/apps/web/src/features/home/mobile/afterlightChromeClient.ts',
   '/apps/web/src/features/home/mobile/afterlightTheme.ts',
+  '/apps/web/src/features/home/motion/afterlightCoreMotion.ts',
   '/apps/web/src/features/home/nav/hamburger/floatingButtonsAutoHide.ts',
   '/apps/web/src/features/home/nav/homeNavClick.ts',
   '/apps/web/src/features/home/nav/homeNavTargetClient.ts',
@@ -169,17 +157,6 @@ export default defineConfig({
         'react-dom/client',
         'react/jsx-runtime',
         'react/jsx-dev-runtime',
-        '@commission-index/ui > @base-ui/react/alert-dialog',
-        '@commission-index/ui > @base-ui/react/button',
-        '@commission-index/ui > @base-ui/react/collapsible',
-        '@commission-index/ui > @base-ui/react/combobox',
-        '@commission-index/ui > @base-ui/react/dialog',
-        '@commission-index/ui > @base-ui/react/tabs',
-        '@commission-index/ui > @base-ui/react/toggle',
-        '@commission-index/ui > class-variance-authority',
-        '@commission-index/ui > clsx',
-        '@commission-index/ui > tailwind-merge',
-        '@tabler/icons-react',
       ],
     },
     build: {
@@ -203,42 +180,6 @@ export default defineConfig({
                 test: (id: string) => {
                   const pkg = getNodeModulePackageName(id)
                   return pkg !== null && REACT_VENDOR_PACKAGES.has(pkg)
-                },
-              },
-              {
-                name: 'vendor-ui',
-                priority: 30,
-                test: (id: string) => {
-                  const pkg = getNodeModulePackageName(id)
-                  if (!pkg)
-                    return false
-                  if (
-                    SEARCH_UI_VENDOR_PACKAGES.has(pkg)
-                    || id.replaceAll('\\', '/').includes('/@base-ui/react/combobox/')
-                  ) {
-                    return false
-                  }
-                  return (
-                    UI_VENDOR_PACKAGES.has(pkg)
-                    || pkg.startsWith('@base-ui/')
-                    || pkg.startsWith('@floating-ui/')
-                  )
-                },
-              },
-              {
-                name: 'vendor-icons',
-                priority: 20,
-                test: (id: string) => getNodeModulePackageName(id) === '@tabler/icons-react',
-              },
-              {
-                name: 'vendor-search-ui',
-                priority: 20,
-                test: (id: string) => {
-                  const pkg = getNodeModulePackageName(id)
-                  return (
-                    (pkg !== null && SEARCH_UI_VENDOR_PACKAGES.has(pkg))
-                    || id.replaceAll('\\', '/').includes('/@base-ui/react/combobox/')
-                  )
                 },
               },
               {

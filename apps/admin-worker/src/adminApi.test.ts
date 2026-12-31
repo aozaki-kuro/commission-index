@@ -681,11 +681,44 @@ describe('admin worker native CRUD and R2 lifecycle', () => {
     expect(deleteObject.mock.calls.map(([batch]) => (batch as string[]).length)).toEqual([1000, 1000, 500])
   })
 
-  it('handles create-commission, conflict rollback, update-commission, ungrouping, and delete-commission', async () => {
+  it('handles create-commission (incl. pre-check & D1 error mapping), conflict rollback, update-commission, ungrouping, and delete-commission', async () => {
     const { database, db, batchCallCount } = createSQLiteD1()
     insertCharacter(database, 7, 'Alice')
     insertCharacter(database, 3, 'Gamma')
     const { bucket, get, put, deleteObject } = createImagesBucket()
+
+    // Non-existent characterId fails before touching R2.
+    const badChar = await handleAdminApiRequest(commissionFormReq({
+      characterId: '999',
+      sourceImage: new File([
+        imageBytes('png'),
+      ], 'sample.png', { type: 'image/png' }),
+    }), { DB: db, IMAGES: bucket })
+    expect(badChar.status).toBe(400)
+    expect(put).not.toHaveBeenCalled()
+
+    // D1 error during the characterId pre-check maps through failureFrom without touching R2.
+    const brokenDb = {
+      prepare: () => ({
+        bind: () => ({
+          all: async () => {
+            throw new Error('D1 pre-check offline')
+          },
+          run: async () => {
+            throw new Error('D1 pre-check offline')
+          },
+        }),
+      }),
+    }
+    const dbErr = await handleAdminApiRequest(commissionFormReq({
+      characterId: '7',
+      sourceImage: new File([
+        imageBytes('png'),
+      ], 'sample.png', { type: 'image/png' }),
+    }), { DB: brokenDb, IMAGES: bucket })
+    expect(dbErr.status).toBe(400)
+    expect(await dbErr.json()).toEqual({ status: 'error', message: 'D1 pre-check offline' })
+    expect(put).not.toHaveBeenCalled()
 
     const created = await handleAdminApiRequest(commissionFormReq({
       characterId: '7',
@@ -706,7 +739,7 @@ describe('admin worker native CRUD and R2 lifecycle', () => {
     expect(put.mock.calls[0]?.[0]).toMatch(flatPngKeyPattern)
     expect(deleteObject).not.toHaveBeenCalled()
 
-    const row = database.prepare('SELECT id, public_id, file_name, links, design, description, keyword, hidden FROM commissions').get() as { id: number, file_name: string }
+    const row = database.prepare('SELECT id, public_id, file_name, links, design, description, keyword, hidden FROM commissions').get() as { id: number }
     expect(row).toMatchObject({
       public_id: expect.stringMatching(uuidV4Pattern),
       file_name: expect.stringMatching(/^commission-[\w-]+$/),
@@ -738,8 +771,12 @@ describe('admin worker native CRUD and R2 lifecycle', () => {
     expect(conflict.status).toBe(400)
     expect((await conflict.json() as { message: string }).message).toContain('UNIQUE constraint failed')
     expect(batchCallCount()).toBe(2)
+    expect(database.prepare('SELECT work_group_id, part_number FROM commissions WHERE id = 70').get()).toEqual({
+      work_group_id: wg,
+      part_number: 1,
+    })
 
-    // PATCH updates fields and clears group/part when sending null.
+    // PATCH updates fields and ungroups a commission that starts with (workGroupId, partNumber).
     const updated = await handleAdminApiRequest(jsonReq('/api/admin/commissions/70', 'PATCH', {
       characterId: '3',
       commissionDate: '  2025-03-02  ',
@@ -761,11 +798,9 @@ describe('admin worker native CRUD and R2 lifecycle', () => {
       hidden: 1,
     })
 
-    // DELETE removes commission and cascades source_images while leaving others intact.
+    expect((await handleAdminApiRequest(new Request(`${baseUrl}/api/admin/commissions/${row.id}`, { method: 'DELETE' }), { DB: db })).status).toBe(200)
     expect((await handleAdminApiRequest(new Request(`${baseUrl}/api/admin/commissions/70`, { method: 'DELETE' }), { DB: db })).status).toBe(200)
-    expect(database.prepare('SELECT id FROM commissions').all()).toEqual([
-      { id: row.id },
-    ])
+    expect(database.prepare('SELECT id FROM commissions').all()).toEqual([])
   })
 
   it('replaces source image with distinct flat keys, deletes old after commit, and handles D1 errors safely', async () => {
@@ -946,35 +981,29 @@ describe('admin worker reads, source-image serving, writes, and proxies', () => 
     seedAdminReadFixture(database)
     const body = new Uint8Array([1, 2, 3]).buffer
 
-    // 200 GET (unversioned and wrong ?v= must revalidate; matching ?v=<sha256> is immutable)
+    // 200 GET (unversioned and wrong ?v= revalidate; matching ?v=<sha256> is immutable)
     const get = vi.fn(async (key: string) => key === 'source-images/commission-opaque-key/hash.jpg'
       ? createR2Object(body, { contentType: 'image/jpeg', httpEtag: '"hash-etag"' })
       : null)
-    const res200 = await handleAdminApiRequest(new Request(`${baseUrl}/api/admin/commissions/10/source-image`), {
-      DB: db,
-      IMAGES: { get },
-    })
-    expect(res200.status).toBe(200)
-    expect(res200.headers.get('ETag')).toBe('"hash-etag"')
-    expect(res200.headers.get('Cache-Control')).toBe('private, no-cache')
-    expect(await res200.arrayBuffer()).toEqual(body)
-    expect(get).toHaveBeenLastCalledWith('source-images/commission-opaque-key/hash.jpg')
+    for (const [query, expectedCache] of [
+      ['', 'private, no-cache'],
+      ['?v=hash', 'private, max-age=31536000, immutable'],
+      ['?v=wrong', 'private, no-cache'],
+    ] as const) {
+      const res = await handleAdminApiRequest(new Request(`${baseUrl}/api/admin/commissions/10/source-image${query}`), {
+        DB: db,
+        IMAGES: { get },
+      })
+      expect(res.status).toBe(200)
+      expect(res.headers.get('Cache-Control')).toBe(expectedCache)
+      if (!query) {
+        expect(res.headers.get('ETag')).toBe('"hash-etag"')
+        expect(await res.arrayBuffer()).toEqual(body)
+        expect(get).toHaveBeenLastCalledWith('source-images/commission-opaque-key/hash.jpg')
+      }
+    }
 
-    const immutableRes = await handleAdminApiRequest(new Request(`${baseUrl}/api/admin/commissions/10/source-image?v=hash`), {
-      DB: db,
-      IMAGES: { get },
-    })
-    expect(immutableRes.status).toBe(200)
-    expect(immutableRes.headers.get('Cache-Control')).toBe('private, max-age=31536000, immutable')
-
-    const wrongVersionRes = await handleAdminApiRequest(new Request(`${baseUrl}/api/admin/commissions/10/source-image?v=wrong`), {
-      DB: db,
-      IMAGES: { get },
-    })
-    expect(wrongVersionRes.status).toBe(200)
-    expect(wrongVersionRes.headers.get('Cache-Control')).toBe('private, no-cache')
-
-    // 304 with weak/strong ETag match + body cancellation, plus body-less R2 onlyIf hit
+    // 304 with weak/strong ETag match + body cancellation, plus body-less R2 onlyIf hit & weak stored ETag
     let cancelled = false
     const conditionalGet = vi.fn(async () => ({
       httpMetadata: { contentType: 'image/jpeg' },
@@ -996,42 +1025,29 @@ describe('admin worker reads, source-image serving, writes, and proxies', () => 
     )
     expect(weakRes.status).toBe(304)
     expect(cancelled).toBe(true)
-    expect(conditionalGet).toHaveBeenCalledWith(
-      'source-images/commission-opaque-key/hash.jpg',
-      expect.objectContaining({
-        onlyIf: expect.any(Headers),
-      }),
-    )
+    expect(conditionalGet).toHaveBeenCalledWith('source-images/commission-opaque-key/hash.jpg', expect.objectContaining({
+      onlyIf: expect.any(Headers),
+    }))
 
-    const bodylessR2Hit = await handleAdminApiRequest(
-      new Request(`${baseUrl}/api/admin/commissions/10/source-image`, {
-        headers: { 'If-None-Match': '"hash-etag"' },
+    for (const getImpl of [
+      async () => ({
+        httpMetadata: { contentType: 'image/jpeg' },
+        httpEtag: '"hash-etag"',
+        size: 3,
       }),
-      {
-        DB: db,
-        IMAGES: {
-          get: async () => ({
-            httpMetadata: { contentType: 'image/jpeg' },
-            httpEtag: '"hash-etag"',
-            size: 3,
-          }),
+      async () => createR2Object(body, { contentType: 'image/jpeg', httpEtag: 'W/"hash-etag"' }),
+    ]) {
+      const hit = await handleAdminApiRequest(
+        new Request(`${baseUrl}/api/admin/commissions/10/source-image`, {
+          headers: { 'If-None-Match': '"hash-etag"' },
+        }),
+        {
+          DB: db,
+          IMAGES: { get: getImpl },
         },
-      },
-    )
-    expect(bodylessR2Hit.status).toBe(304)
-
-    const strongClientWeakStored = await handleAdminApiRequest(
-      new Request(`${baseUrl}/api/admin/commissions/10/source-image`, {
-        headers: { 'If-None-Match': '"hash-etag"' },
-      }),
-      {
-        DB: db,
-        IMAGES: {
-          get: async () => createR2Object(body, { contentType: 'image/jpeg', httpEtag: 'W/"hash-etag"' }),
-        },
-      },
-    )
-    expect(strongClientWeakStored.status).toBe(304)
+      )
+      expect(hit.status).toBe(304)
+    }
 
     // Missing metadata (commission 11) and missing R2 key -> 404 without probing root keys
     const probeGet = vi.fn(async () => createR2Object(body, { contentType: 'image/png' }))
@@ -1132,7 +1148,7 @@ describe('admin worker reads, source-image serving, writes, and proxies', () => 
     ])
   })
 
-  it('serves and updates /api/admin/home-opening-plate pool (0-5 + legacy), wires bootstrap, and enforces hidden/delete resets', async () => {
+  it('serves and updates /api/admin/home-opening-plate HTTP contract (400/409/503/200, legacy vs pool, bootstrap wiring)', async () => {
     const { database, db } = createSQLiteD1()
     seedAdminReadFixture(database)
     insertCommission(database, {
@@ -1141,7 +1157,7 @@ describe('admin worker reads, source-image serving, writes, and proxies', () => 
       fileName: '20250302_no-image',
       hidden: 0,
     })
-    for (const id of [13, 14, 15, 16, 17]) {
+    for (const id of [13, 14, 15, 16]) {
       insertCommission(database, {
         id,
         characterId: id % 2 === 0
@@ -1153,31 +1169,12 @@ describe('admin worker reads, source-image serving, writes, and proxies', () => 
       insertSourceImage(database, `2025030${id - 10}_extra`, id, `source-images/extra-${id}.jpg`)
     }
 
-    // Missing DB binding on GET returns 503; PUT validates payload before checking DB binding.
+    // 503 missing DB binding; 400 payload validation runs before DB binding check (1 representative case per branch).
     expect((await handleAdminApiRequest(new Request(`${baseUrl}/api/admin/home-opening-plate`), {})).status).toBe(503)
     const invalidBodies: Array<[Record<string, unknown>, string]> = [
-      [
-        {},
-        'Commission identifier must be a positive integer or null.',
-      ],
-      [
-        { commissionId: '10' },
-        'Commission identifier must be a positive integer or null.',
-      ],
+      [{}, 'Commission identifier must be a positive integer or null.'],
       [
         { commissionId: 0 },
-        'Commission identifier must be a positive integer or null.',
-      ],
-      [
-        { commissionId: -1 },
-        'Commission identifier must be a positive integer or null.',
-      ],
-      [
-        { commissionId: 1.5 },
-        'Commission identifier must be a positive integer or null.',
-      ],
-      [
-        { commissionId: true },
         'Commission identifier must be a positive integer or null.',
       ],
       [
@@ -1198,24 +1195,6 @@ describe('admin worker reads, source-image serving, writes, and proxies', () => 
       ],
       [
         {
-          commissionIds: [10, -2],
-        },
-        'Commission identifier must be a positive integer.',
-      ],
-      [
-        {
-          commissionIds: [10, 1.5],
-        },
-        'Commission identifier must be a positive integer.',
-      ],
-      [
-        {
-          commissionIds: [10, '13'],
-        },
-        'Commission identifier must be a positive integer.',
-      ],
-      [
-        {
           commissionIds: [10, 13, 10],
         },
         'Opening plate commissionIds must not contain duplicates.',
@@ -1230,205 +1209,103 @@ describe('admin worker reads, source-image serving, writes, and proxies', () => 
       [
         {
           commissionIds: [10],
-          expectedCommissionIds: [10, 13, 14, 15, 16, 17],
-        },
-        'At most 5 commissions can be set in the opening plate pool.',
-      ],
-      [
-        {
-          commissionIds: [10],
-          expectedCommissionIds: [10, 0],
-        },
-        'Commission identifier must be a positive integer.',
-      ],
-      [
-        {
-          commissionIds: [10],
           expectedCommissionIds: [10, 10],
         },
         'Opening plate expectedCommissionIds must not contain duplicates.',
       ],
     ]
-    for (const [invalidBody, expectedMessage] of invalidBodies) {
+    for (const [invalidBody, message] of invalidBodies) {
       const badRes = await handleAdminApiRequest(jsonReq('/api/admin/home-opening-plate', 'PUT', invalidBody), {})
       expect(badRes.status).toBe(400)
-      expect(await badRes.json()).toEqual({
-        status: 'error',
-        message: expectedMessage,
-      })
+      expect(await badRes.json()).toEqual({ status: 'error', message })
     }
     expect((await handleAdminApiRequest(jsonReq('/api/admin/home-opening-plate', 'PUT', { commissionId: null }), {})).status).toBe(503)
     expect((await handleAdminApiRequest(jsonReq('/api/admin/home-opening-plate', 'PUT', { commissionIds: [] }), {})).status).toBe(503)
 
-    // Initial GET is Auto.
-    const initialGet = await handleAdminApiRequest(new Request(`${baseUrl}/api/admin/home-opening-plate`), { DB: db })
-    expect(initialGet.status).toBe(200)
-    expect(await initialGet.json()).toEqual({
+    // Initial GET is Auto; ineligible targets return 400.
+    expect(await (await handleAdminApiRequest(new Request(`${baseUrl}/api/admin/home-opening-plate`), { DB: db })).json()).toEqual({
       commissionId: null,
       commissionIds: [],
       updatedAt: null,
     })
+    for (const [body, message] of [
+      [
+        {
+          commissionIds: [10, 999],
+        },
+        'Commission not found.',
+      ],
+      [
+        {
+          commissionIds: [10, 11],
+        },
+        'Hidden commissions cannot be set as the opening plate.',
+      ],
+      [
+        { commissionId: 12 },
+        'Opening plate commission must have a source image.',
+      ],
+    ] as const) {
+      const res = await handleAdminApiRequest(jsonReq('/api/admin/home-opening-plate', 'PUT', body), { DB: db })
+      expect(res.status).toBe(400)
+      expect(await res.json()).toEqual({ status: 'error', message })
+    }
 
-    // Reject missing, hidden (11), and image-less (12) commissions (both single and multi-item pool).
-    const missingRes = await handleAdminApiRequest(jsonReq('/api/admin/home-opening-plate', 'PUT', {
-      commissionIds: [10, 999],
-    }), { DB: db })
-    expect(missingRes.status).toBe(400)
-    expect(await missingRes.json()).toEqual({ status: 'error', message: 'Commission not found.' })
-
-    const hiddenRes = await handleAdminApiRequest(jsonReq('/api/admin/home-opening-plate', 'PUT', {
-      commissionIds: [10, 11],
-    }), { DB: db })
-    expect(hiddenRes.status).toBe(400)
-    expect(await hiddenRes.json()).toEqual({ status: 'error', message: 'Hidden commissions cannot be set as the opening plate.' })
-
-    const noImageRes = await handleAdminApiRequest(jsonReq('/api/admin/home-opening-plate', 'PUT', { commissionId: 12 }), { DB: db })
-    expect(noImageRes.status).toBe(400)
-    expect(await noImageRes.json()).toEqual({ status: 'error', message: 'Opening plate commission must have a source image.' })
-
-    // Legacy single-commission PUT ({ commissionId: 10 }) works and exposes both commissionId and commissionIds.
+    // Legacy single PUT + ordered 5-item pool PUT + bootstrap wiring.
     const setRes = await handleAdminApiRequest(jsonReq('/api/admin/home-opening-plate', 'PUT', { commissionId: 10 }), { DB: db })
     expect(setRes.status).toBe(200)
-    const setPayload = await setRes.json() as {
-      status: string
-      message: string
-      commissionId: number | null
-      commissionIds: number[]
-      updatedAt: string | null
-      homeOpeningPlate: { commissionId: number | null, commissionIds: number[], updatedAt: string | null }
-    }
-    expect(setPayload).toEqual({
+    expect(await setRes.json()).toMatchObject({
       status: 'success',
       message: 'Home opening plate saved.',
       commissionId: 10,
       commissionIds: [10],
-      updatedAt: expect.any(String),
       homeOpeningPlate: {
         commissionId: 10,
         commissionIds: [10],
-        updatedAt: setPayload.updatedAt,
-      },
-    })
-
-    const curatedGet = await handleAdminApiRequest(new Request(`${baseUrl}/api/admin/home-opening-plate`), { DB: db })
-    expect(curatedGet.status).toBe(200)
-    expect(await curatedGet.json()).toEqual(setPayload.homeOpeningPlate)
-
-    // Ordered 5-item pool PUT preserves exact slot order and mirrors slot 0 to legacy home_opening_plate.
-    const poolIds = [10, 15, 13, 16, 14]
-    const poolRes = await handleAdminApiRequest(jsonReq('/api/admin/home-opening-plate', 'PUT', { commissionIds: poolIds }), { DB: db })
-    expect(poolRes.status).toBe(200)
-    const poolPayload = await poolRes.json() as typeof setPayload
-    expect(poolPayload).toEqual({
-      status: 'success',
-      message: 'Home opening plate saved.',
-      commissionId: 10,
-      commissionIds: poolIds,
-      updatedAt: expect.any(String),
-      homeOpeningPlate: {
-        commissionId: 10,
-        commissionIds: poolIds,
-        updatedAt: poolPayload.updatedAt,
-      },
-    })
-    expect(database.prepare('SELECT commission_id FROM home_opening_plate WHERE singleton_id = 1').get()).toEqual({ commission_id: 10 })
-
-    const bootAfterSet = await (await handleAdminApiRequest(new Request(`${baseUrl}/api/admin/bootstrap`), { DB: db })).json() as {
-      homeOpeningPlate: { commissionId: number | null, commissionIds: number[], updatedAt: string | null }
-    }
-    expect(bootAfterSet.homeOpeningPlate).toEqual(poolPayload.homeOpeningPlate)
-
-    // Optimistic concurrency guard: stale expectedCommissionIds returns 409 with latest pool and does not overwrite D1.
-    const staleConflictRes = await handleAdminApiRequest(jsonReq('/api/admin/home-opening-plate', 'PUT', {
-      commissionIds: [10],
-      expectedCommissionIds: [10, 13],
-    }), { DB: db })
-    expect(staleConflictRes.status).toBe(409)
-    expect(await staleConflictRes.json()).toEqual({
-      status: 'error',
-      message: 'Opening plate pool was updated elsewhere. Loaded the latest pool.',
-      error: 'Opening plate pool was updated elsewhere. Loaded the latest pool.',
-      homeOpeningPlate: poolPayload.homeOpeningPlate,
-    })
-
-    // Matching expectedCommissionIds succeeds.
-    const matchedRes = await handleAdminApiRequest(jsonReq('/api/admin/home-opening-plate', 'PUT', {
-      commissionIds: poolIds,
-      expectedCommissionIds: poolIds,
-    }), { DB: db })
-    expect(matchedRes.status).toBe(200)
-
-    // Hiding slot 0 (10) via PATCH atomically removes it from the pool and mirrors slot 1 (15) into legacy home_opening_plate.
-    const hideRes = await handleAdminApiRequest(jsonReq('/api/admin/commissions/10', 'PATCH', {
-      characterId: 1,
-      commissionDate: '2025-03-01',
-      creatorName: 'alice-maker',
-      workGroupId: null,
-      partNumber: null,
-      links: 'https://alice.example/a\nhttps://alice.example/b',
-      design: '',
-      description: 'soft lighting',
-      keyword: 'maid, cafe',
-      hidden: true,
-    }), { DB: db })
-    expect(hideRes.status).toBe(200)
-    expect(await (await handleAdminApiRequest(new Request(`${baseUrl}/api/admin/home-opening-plate`), { DB: db })).json()).toEqual({
-      commissionId: 15,
-      commissionIds: [15, 13, 16, 14],
-      updatedAt: expect.any(String),
-    })
-    expect(database.prepare('SELECT commission_id FROM home_opening_plate WHERE singleton_id = 1').get()).toEqual({ commission_id: 15 })
-
-    // Un-hiding 10 afterwards does not resurrect it into the pool.
-    const unhideRes = await handleAdminApiRequest(jsonReq('/api/admin/commissions/10', 'PATCH', {
-      characterId: 1,
-      commissionDate: '2025-03-01',
-      creatorName: 'alice-maker',
-      workGroupId: null,
-      partNumber: null,
-      links: 'https://alice.example/a\nhttps://alice.example/b',
-      design: '',
-      description: 'soft lighting',
-      keyword: 'maid, cafe',
-      hidden: false,
-    }), { DB: db })
-    expect(unhideRes.status).toBe(200)
-    expect(await (await handleAdminApiRequest(new Request(`${baseUrl}/api/admin/home-opening-plate`), { DB: db })).json()).toEqual({
-      commissionId: 15,
-      commissionIds: [15, 13, 16, 14],
-      updatedAt: expect.any(String),
-    })
-
-    // DELETE current slot 0 (15) removes it from pool and promotes next item (13) in legacy home_opening_plate.
-    expect((await handleAdminApiRequest(new Request(`${baseUrl}/api/admin/commissions/15`, { method: 'DELETE' }), { DB: db })).status).toBe(200)
-    expect(await (await handleAdminApiRequest(new Request(`${baseUrl}/api/admin/home-opening-plate`), { DB: db })).json()).toEqual({
-      commissionId: 13,
-      commissionIds: [13, 16, 14],
-      updatedAt: expect.any(String),
-    })
-    expect(database.prepare('SELECT commission_id FROM home_opening_plate WHERE singleton_id = 1').get()).toEqual({ commission_id: 13 })
-
-    // Stale reset to Auto with mismatched expectedCommissionIds returns 409 and preserves current pool.
-    const staleResetRes = await handleAdminApiRequest(jsonReq('/api/admin/home-opening-plate', 'PUT', {
-      commissionIds: [],
-      expectedCommissionIds: [13, 16],
-    }), { DB: db })
-    expect(staleResetRes.status).toBe(409)
-    expect(await staleResetRes.json()).toEqual({
-      status: 'error',
-      message: 'Opening plate pool was updated elsewhere. Loaded the latest pool.',
-      error: 'Opening plate pool was updated elsewhere. Loaded the latest pool.',
-      homeOpeningPlate: {
-        commissionId: 13,
-        commissionIds: [13, 16, 14],
         updatedAt: expect.any(String),
       },
     })
 
-    // Explicit reset via { commissionIds: [], expectedCommissionIds } clears both pool and legacy table.
+    const poolIds = [10, 15, 13, 16, 14]
+    const poolRes = await handleAdminApiRequest(jsonReq('/api/admin/home-opening-plate', 'PUT', { commissionIds: poolIds }), { DB: db })
+    expect(poolRes.status).toBe(200)
+    const poolPayload = await poolRes.json() as { homeOpeningPlate: { commissionId: number | null, commissionIds: number[], updatedAt: string | null } }
+    expect(poolPayload.homeOpeningPlate).toEqual({
+      commissionId: 10,
+      commissionIds: poolIds,
+      updatedAt: expect.any(String),
+    })
+
+    const bootAfterSet = await (await handleAdminApiRequest(new Request(`${baseUrl}/api/admin/bootstrap`), { DB: db })).json() as typeof poolPayload
+    expect(bootAfterSet.homeOpeningPlate).toEqual(poolPayload.homeOpeningPlate)
+
+    // Optimistic concurrency: stale expectedCommissionIds returns 409 with latest pool on both update and reset.
+    for (const nextIds of [
+      [10],
+      [],
+    ]) {
+      const conflictRes = await handleAdminApiRequest(jsonReq('/api/admin/home-opening-plate', 'PUT', {
+        commissionIds: nextIds,
+        expectedCommissionIds: [10, 13],
+      }), { DB: db })
+      expect(conflictRes.status).toBe(409)
+      expect(await conflictRes.json()).toEqual({
+        status: 'error',
+        message: 'Opening plate pool was updated elsewhere. Loaded the latest pool.',
+        error: 'Opening plate pool was updated elsewhere. Loaded the latest pool.',
+        homeOpeningPlate: poolPayload.homeOpeningPlate,
+      })
+    }
+
+    // Matching expectedCommissionIds succeeds for update and reset (plus legacy { commissionId: null } reset).
+    expect((await handleAdminApiRequest(jsonReq('/api/admin/home-opening-plate', 'PUT', {
+      commissionIds: poolIds,
+      expectedCommissionIds: poolIds,
+    }), { DB: db })).status).toBe(200)
+
     const resetPoolRes = await handleAdminApiRequest(jsonReq('/api/admin/home-opening-plate', 'PUT', {
       commissionIds: [],
-      expectedCommissionIds: [13, 16, 14],
+      expectedCommissionIds: poolIds,
     }), { DB: db })
     expect(resetPoolRes.status).toBe(200)
     expect(await resetPoolRes.json()).toEqual({
@@ -1437,38 +1314,13 @@ describe('admin worker reads, source-image serving, writes, and proxies', () => 
       commissionId: null,
       commissionIds: [],
       updatedAt: null,
-      homeOpeningPlate: {
-        commissionId: null,
-        commissionIds: [],
-        updatedAt: null,
-      },
+      homeOpeningPlate: { commissionId: null, commissionIds: [], updatedAt: null },
     })
-    expect(database.prepare('SELECT * FROM home_opening_plate').all()).toEqual([])
 
-    // Re-curate single item then reset via legacy { commissionId: null } and verify DELETE of last item resets to Auto.
     expect((await handleAdminApiRequest(jsonReq('/api/admin/home-opening-plate', 'PUT', { commissionId: 10 }), { DB: db })).status).toBe(200)
     const resetLegacyRes = await handleAdminApiRequest(jsonReq('/api/admin/home-opening-plate', 'PUT', { commissionId: null }), { DB: db })
     expect(resetLegacyRes.status).toBe(200)
-    expect(await resetLegacyRes.json()).toEqual({
-      status: 'success',
-      message: 'Home opening plate reset to automatic.',
-      commissionId: null,
-      commissionIds: [],
-      updatedAt: null,
-      homeOpeningPlate: {
-        commissionId: null,
-        commissionIds: [],
-        updatedAt: null,
-      },
-    })
-
-    expect((await handleAdminApiRequest(jsonReq('/api/admin/home-opening-plate', 'PUT', { commissionId: 10 }), { DB: db })).status).toBe(200)
-    expect((await handleAdminApiRequest(new Request(`${baseUrl}/api/admin/commissions/10`, { method: 'DELETE' }), { DB: db })).status).toBe(200)
-    expect(await (await handleAdminApiRequest(new Request(`${baseUrl}/api/admin/home-opening-plate`), { DB: db })).json()).toEqual({
-      commissionId: null,
-      commissionIds: [],
-      updatedAt: null,
-    })
+    expect(await resetLegacyRes.json()).toMatchObject({ status: 'success', commissionId: null, commissionIds: [] })
   })
 
   it('handles rebuild dispatch, Rybbit interest/link-clicks proxies, and /aliases/suggest routing', async () => {

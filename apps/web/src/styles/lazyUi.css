@@ -1,7 +1,0 @@
-/* Lazy Tailwind utilities for closed-modal / client-only islands (Search dialog, copyright notice).
-   Injected synchronously on client module evaluation via `injectLazyUiStyle.ts` so closed-modal
-   utilities stay out of SSR `<head>` with zero extra RTT or FOUC. */
-@reference './globals.css';
-@import 'tailwindcss/utilities' layer(utilities) source(none);
-@source '../features/home/commission/ImageCopyrightNotice.tsx';
-@source '../features/home/search/SearchSpotlightDialog.tsx';

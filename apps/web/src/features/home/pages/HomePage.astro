@@ -42,6 +42,8 @@ import { getHomeRoutePathname } from '@lib/navigation/homeLocation'
 import { buildHomeDisplayCatalogArtifact } from '@lib/pipeline/homeDisplayCatalog'
 import { buildHomeSearchEntriesArtifact } from '@lib/pipeline/homeSearchEntries'
 
+import '@styles/globals.css'
+
 interface HomePageProps {
   locale?: string
   viewMode?: ListingViewMode
@@ -179,6 +181,7 @@ const timelineRoutePath = getHomeRoutePathname(resolvedLocale, 'timeline')
   lang={messages.lang}
   canonicalPath={resolvedCanonicalPath}
   bareShell={true}
+  loadHomeFonts={true}
 >
   <script
     is:inline
@@ -194,10 +197,6 @@ const timelineRoutePath = getHomeRoutePathname(resolvedLocale, 'timeline')
       prioritySizes,
     }}
   >
-// Runs ahead of inline CSS in `head-start` (default-locked polarity):
-// selects the active Opening Plate pool slot (0..k-1) before Frame 0 with zero flash/CLS,
-// marks confirmed returning visitors & Lighthouse `data-age-confirmed="true"`, and injects
-// strictly ONE `<link rel="preload">` matching the active slot while unconfirmed visitors never fetch art.
 {
   const decodeKey = (encoded) => {
     if (!encoded)
@@ -232,6 +231,7 @@ const timelineRoutePath = getHomeRoutePathname(resolvedLocale, 'timeline')
     }
     return decodeKey(encoded)
   }
+  window.__homeImgDecode = [decodeKey, decodeSrcSet]
 
   const isLighthouse = navigator.userAgent.toLowerCase().includes(lighthouseToken)
   let isConfirmed = window[memoryFlag] === true || isLighthouse
@@ -261,9 +261,8 @@ const timelineRoutePath = getHomeRoutePathname(resolvedLocale, 'timeline')
         if (rawPreserve !== null) {
           window.sessionStorage.removeItem(preserveSlotKey)
           const parsed = Number.parseInt(rawPreserve, 10)
-          if (Number.isInteger(parsed) && parsed >= 0 && parsed < slotCount) {
+          if (Number.isInteger(parsed) && parsed >= 0 && parsed < slotCount)
             preservedSlot = parsed
-          }
         }
       }
       catch {
@@ -279,9 +278,8 @@ const timelineRoutePath = getHomeRoutePathname(resolvedLocale, 'timeline')
           const rawLast = window.sessionStorage.getItem(lastSlotKey)
           if (rawLast !== null) {
             const parsed = Number.parseInt(rawLast, 10)
-            if (Number.isInteger(parsed) && parsed >= 0 && parsed < slotCount) {
+            if (Number.isInteger(parsed) && parsed >= 0 && parsed < slotCount)
               lastSlot = parsed
-            }
           }
         }
         catch {
@@ -302,9 +300,7 @@ const timelineRoutePath = getHomeRoutePathname(resolvedLocale, 'timeline')
       try {
         window.sessionStorage.setItem(lastSlotKey, String(selectedSlot))
       }
-      catch {
-        // Ignore blocked sessionStorage.
-      }
+      catch {}
     }
     ds.leadSlot = String(selectedSlot)
   }
@@ -659,16 +655,6 @@ catch {
         if (details instanceof HTMLDetailsElement)
           details.open = true
         window.dispatchEvent(new Event('home:archived-show-request'))
-        return
-      }
-      const archivedJump = target.closest('a[data-open-archived-jump="true"]')
-      if (archivedJump instanceof HTMLElement) {
-        htmlDataset.homeCvBypass = 'true'
-        recordArchivedState('open', true)
-        const details = document.getElementById('archived-sec')
-        if (details instanceof HTMLDetailsElement)
-          details.open = true
-        window.dispatchEvent(new Event('home:archived-show-request'))
       }
     }
   }, true)
@@ -818,39 +804,9 @@ catch {
   if (document.documentElement.dataset.ageConfirmed !== 'true')
     return
 
-  const decodeKey = (encoded) => {
-    if (!encoded)
-      return ''
-    if (encoded.startsWith('a:'))
-      return `/_astro/${encoded.slice(2)}.webp`
-    if (encoded.startsWith('u:')) {
-      try {
-        const norm = encoded.slice(2).replace(/-/g, '+').replace(/_/g, '/')
-        const bin = atob(norm + '='.repeat((4 - (norm.length % 4)) % 4))
-        const bytes = new Uint8Array(bin.length)
-        for (let i = 0; i < bin.length; i += 1)
-          bytes[i] = bin.charCodeAt(i)
-        return new TextDecoder().decode(bytes)
-      }
-      catch {
-        return ''
-      }
-    }
-    return ''
-  }
-  const decodeSrcSet = (encoded) => {
-    if (!encoded)
-      return ''
-    if (encoded.startsWith('a:')) {
-      return encoded.slice(2).split('|').filter(Boolean).map((entry) => {
-        const at = entry.lastIndexOf('@')
-        return at > 0
-          ? `/_astro/${entry.slice(0, at)}.webp ${entry.slice(at + 1)}w`
-          : ''
-      }).filter(Boolean).join(', ')
-    }
-    return decodeKey(encoded)
-  }
+  const [decodeKey, decodeSrcSet] = window.__homeImgDecode || []
+  if (!decodeKey || !decodeSrcSet)
+    return
 
   const activeLeadSlotStr = String(activeLeadSlot)
   for (const img of openingPlateEl.querySelectorAll('[data-commission-image="true"] img[data-img-k]')) {
@@ -929,10 +885,10 @@ catch {
       tagIndexItems={tagBrowseItems}
       characterIndexItems={characterIndexItems}
       artistIndexItems={artistIndexItems}
+      skipPreBootFallback={true}
     />
 
-    {/* Exclude listing from scroll anchoring so archived expand or search clear never jumps the viewport. */}
-    <div data-home-scroll-restore-shell="true" class="[overflow-anchor:none]">
+    <div data-home-scroll-restore-shell="true">
       <div
         id="--------Commissions--------"
         data-search-index-version={searchIndexVersion}
@@ -953,108 +909,38 @@ catch {
     return
   const canvas = document.getElementById('top') ?? document
 
-  const openingPlateEl = document.getElementById('opening-plate')
-  const openingSlots = openingPlateEl
-    ? openingPlateEl.querySelectorAll('.opening-plate-slot[data-lead-slot]')
-    : []
-  const rawLeadSlot = document.documentElement.dataset.leadSlot
-  const parsedLeadSlot = rawLeadSlot !== undefined
-    ? Number.parseInt(rawLeadSlot, 10)
-    : 0
-  const activeLeadSlot = openingSlots.length >= 2
-    && Number.isInteger(parsedLeadSlot)
-    && parsedLeadSlot >= 0
-    && parsedLeadSlot < openingSlots.length
-    ? parsedLeadSlot
-    : 0
-  if (openingPlateEl && openingSlots.length >= 2) {
-    const activeSlotEl = openingPlateEl.querySelector(`.opening-plate-slot[data-lead-slot="${activeLeadSlot}"]`)
-    const activePublicId = activeSlotEl
-      ?.querySelector('[data-opening-lead-public-id]')
-      ?.getAttribute('data-opening-lead-public-id')
-    if (activePublicId) {
-      openingPlateEl.dataset.openingLeadPublicId = activePublicId
-      root.dataset.openingLeadPublicId = activePublicId
-    }
-  }
+  const openingLeadId = document.getElementById('opening-plate')?.dataset.openingLeadPublicId
+  if (openingLeadId)
+    root.dataset.openingLeadPublicId = openingLeadId
 
-  // Synchronously promote reader-mode-safe deferred image keys and external links across both
-  // `#opening-plate` (active slot ONLY) and `#--------Commissions--------` for already-confirmed
-  // visitors before first paint.
   if (document.documentElement.dataset.ageConfirmed === 'true') {
-    const decodeKey = (encoded) => {
-      if (!encoded)
-        return ''
-      if (encoded.startsWith('a:'))
-        return `/_astro/${encoded.slice(2)}.webp`
-      if (encoded.startsWith('u:')) {
-        try {
-          const norm = encoded.slice(2).replace(/-/g, '+').replace(/_/g, '/')
-          const bin = atob(norm + '='.repeat((4 - (norm.length % 4)) % 4))
-          const bytes = new Uint8Array(bin.length)
-          for (let i = 0; i < bin.length; i += 1)
-            bytes[i] = bin.charCodeAt(i)
-          return new TextDecoder().decode(bytes)
-        }
-        catch {
-          return ''
-        }
-      }
-      return ''
-    }
-    const decodeSrcSet = (encoded) => {
-      if (!encoded)
-        return ''
-      if (encoded.startsWith('a:')) {
-        return encoded.slice(2).split('|').filter(Boolean).map((entry) => {
-          const at = entry.lastIndexOf('@')
-          return at > 0
-            ? `/_astro/${entry.slice(0, at)}.webp ${entry.slice(at + 1)}w`
-            : ''
-        }).filter(Boolean).join(', ')
-      }
-      return decodeKey(encoded)
-    }
-    const activeLeadSlotStr = String(activeLeadSlot)
-    for (const img of canvas.querySelectorAll('[data-commission-image="true"] img[data-img-k]')) {
-      const slotEl = img.closest('.opening-plate-slot[data-lead-slot]')
-      if (slotEl) {
-        if (slotEl.dataset.leadSlot !== activeLeadSlotStr) {
-          img.setAttribute('fetchpriority', 'low')
-          img.setAttribute('loading', 'lazy')
-          img.setAttribute('decoding', 'async')
+    const [decodeKey, decodeSrcSet] = window.__homeImgDecode || []
+    if (decodeKey && decodeSrcSet) {
+      for (const img of root.querySelectorAll('[data-commission-image="true"] img[data-img-k]')) {
+        if (img.getAttribute('src'))
           continue
-        }
-        img.setAttribute('fetchpriority', 'high')
-        img.setAttribute('loading', 'eager')
-        img.setAttribute('decoding', 'sync')
+        const src = decodeKey(img.dataset.imgK)
+        if (!src)
+          continue
+        const srcSet = decodeSrcSet(img.dataset.imgS)
+        if (srcSet)
+          img.setAttribute('srcset', srcSet)
+        img.setAttribute('src', src)
+        if (img.dataset.imgA !== undefined)
+          img.setAttribute('alt', img.dataset.imgA)
+        if (img.getAttribute('fetchpriority') === 'high')
+          img.parentElement?.setAttribute('data-loaded', '')
       }
-      if (img.getAttribute('src'))
-        continue
-      const src = decodeKey(img.dataset.imgK)
-      if (!src)
-        continue
-      const srcSet = decodeSrcSet(img.dataset.imgS)
-      if (srcSet)
-        img.setAttribute('srcset', srcSet)
-      img.setAttribute('src', src)
-      if (img.dataset.imgA !== undefined)
-        img.setAttribute('alt', img.dataset.imgA)
-      if (img.getAttribute('fetchpriority') === 'high')
-        img.parentElement?.setAttribute('data-loaded', '')
-    }
-    for (const link of canvas.querySelectorAll('a[data-locked-href]')) {
-      const slotEl = link.closest('.opening-plate-slot[data-lead-slot]')
-      if (slotEl && slotEl.dataset.leadSlot !== activeLeadSlotStr)
-        continue
-      if (link.hasAttribute('href'))
-        continue
-      const href = link.dataset.lockedHref
-      if (!href)
-        continue
-      link.setAttribute('href', href)
-      link.removeAttribute('aria-disabled')
-      link.removeAttribute('tabindex')
+      for (const link of root.querySelectorAll('a[data-locked-href]')) {
+        if (link.hasAttribute('href'))
+          continue
+        const href = link.dataset.lockedHref
+        if (!href)
+          continue
+        link.setAttribute('href', href)
+        link.removeAttribute('aria-disabled')
+        link.removeAttribute('tabindex')
+      }
     }
   }
 
@@ -1079,8 +965,6 @@ catch {
       archivedDetails.open = visible
     }
     archivedContainer.classList.toggle('hidden', !visible)
-    panel.querySelector('[data-archived-divider="true"]')?.classList.toggle('hidden', !visible)
-    panel.querySelector('[data-archived-sections-placeholder="true"]')?.classList.toggle('hidden', visible)
     panel.dataset.archivedVisibility = visible
       ? 'visible'
       : 'hidden'

@@ -610,6 +610,10 @@ export function AdminOverviewPage() {
   }
 
   const EditDrawer = commissionEditDrawerLoader.cache.Component
+  const openingPlateCommissionIds = useMemo(
+    () => extractOpeningPlateCommissionIds(resolvedBootstrap?.homeOpeningPlate),
+    [resolvedBootstrap?.homeOpeningPlate],
+  )
 
   return (
     <div className="grid min-w-0 items-start gap-7 @min-[50rem]/workspace:grid-cols-[minmax(0,1fr)_17rem] @min-[50rem]/workspace:grid-rows-[auto_1fr] @min-[50rem]/workspace:gap-x-8">
@@ -789,9 +793,9 @@ export function AdminOverviewPage() {
           onClose={handleCloseDrawer}
           onCloseAutoFocus={handleDrawerCloseAutoFocus}
           onDelete={handleDrawerDelete}
-          onOpeningPlateChange={() => reloadOverview()}
+          onOpeningPlateChange={reloadOverview}
           onSaveSuccess={handleDrawerSaveSuccess}
-          openingPlateCommissionIds={extractOpeningPlateCommissionIds(resolvedBootstrap?.homeOpeningPlate)}
+          openingPlateCommissionIds={openingPlateCommissionIds}
         />
       )}
     </div>
@@ -860,7 +864,15 @@ function CommissionCard({
   priority?: boolean
 }) {
   const title = getCommissionTitle(item)
-  const [imageVersion, setImageVersion] = useState(() => readPreviewImageVersion(item.id))
+  const [imageVersion, setImageVersion] = useState(() => readPreviewImageVersion(item.id, item.sourceImageHash))
+  const [lastSourceImageHash, setLastSourceImageHash] = useState(() => item.sourceImageHash)
+  if (lastSourceImageHash !== item.sourceImageHash) {
+    setLastSourceImageHash(item.sourceImageHash)
+    const resolvedVersion = readPreviewImageVersion(item.id, item.sourceImageHash)
+    if (resolvedVersion !== imageVersion) {
+      setImageVersion(resolvedVersion)
+    }
+  }
 
   useEffect(() => subscribePreviewImageVersion(item.id, setImageVersion), [item.id])
 

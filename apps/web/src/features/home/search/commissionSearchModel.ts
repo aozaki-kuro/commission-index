@@ -24,8 +24,6 @@ import {
   resolveSuggestionContextMatchedIds,
 } from '@lib/search/index'
 
-export const LOAD_ARCHIVED_COMMAND_VALUE = '__load-archived__'
-
 export interface SuggestionViewModel {
   term: string
   matchCountLabel: string

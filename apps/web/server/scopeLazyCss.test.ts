@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { LAZY_UI_SCOPE_SELECTOR, NOT_FOUND_SCOPE_SELECTOR, scopeUtilitiesLayerCss } from './scopeLazyCss'
+import { NOT_FOUND_SCOPE_SELECTOR, scopeUtilitiesLayerCss } from './scopeLazyCss'
 
 describe('scopeUtilitiesLayerCss', () => {
   it('scopes base, pseudo-class, pseudo-element, combinator, and nested @media/@supports utilities without touching @layer properties or @property', () => {
@@ -50,9 +50,7 @@ describe('scopeUtilitiesLayerCss', () => {
       '@supports (color:color-mix(in lab,red,red)){:where(#modal-root):is(.bg-gray-100\\/70),:where(#modal-root) .bg-gray-100\\/70{background:color-mix(in oklab,#fff 70%,transparent)}}',
     )
 
-    // Exported scope selectors cover all lazy overlay roots and /404 root compactly.
-    expect(LAZY_UI_SCOPE_SELECTOR).toContain('[data-slot*="dialog-"]')
-    expect(LAZY_UI_SCOPE_SELECTOR).toContain('[data-commission-image-notice-host]')
+    // Exported scope selector targets /404 root compactly.
     expect(NOT_FOUND_SCOPE_SELECTOR).toBe('[data-not-found-page]')
   })
 })

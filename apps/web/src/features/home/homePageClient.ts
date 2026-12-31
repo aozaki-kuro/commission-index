@@ -33,7 +33,7 @@ type Cleanup = () => void
 type Mount = () => Cleanup
 
 const EARLY_DEFERRED_TRIGGER_SELECTOR = [
-  '#home-controls',
+  '#home-controls [data-view-mode]',
   '#mobile-top-lang [data-locale]',
   '#corner-right [data-locale]',
   '#directory [data-view-mode]',
@@ -44,15 +44,10 @@ const EARLY_DEFERRED_TRIGGER_SELECTOR = [
   '[data-index-to-find]',
   '[data-index-edit-find]',
   '[data-archived-directory-char-link]',
-  '[data-mobile-hamburger]',
-  '[data-mobile-hamburger-inline-toggle]',
   '[data-mobile-keyword-trigger]',
-  '[data-mobile-view-tabs]',
   '[data-load-archived-characters]',
   '[data-commission-interest-key]',
 ].join(', ')
-const INLINE_HAMBURGER_TOGGLE_SELECTOR = '[data-mobile-hamburger-inline-toggle="true"]'
-const MOBILE_HAMBURGER_ROOT_SELECTOR = '[data-mobile-hamburger="true"]'
 
 function isEditableShortcutTarget(target: EventTarget | null): boolean {
   if (!(target instanceof Element))
@@ -313,8 +308,13 @@ export function mountHomePageClient({ deps: depsOverrides }: MountHomePageClient
     }
   }
 
+  let hoverTriggerElements: Element[] = []
+
   const detachEarlyTriggers = () => {
-    document.removeEventListener('pointerover', onEarlyInteraction, true)
+    for (const el of hoverTriggerElements) {
+      el.removeEventListener('pointerover', onEarlyHover)
+    }
+    hoverTriggerElements = []
     document.removeEventListener('pointerdown', onEarlyInteraction, true)
     document.removeEventListener('touchstart', onEarlyInteraction, true)
     document.removeEventListener('focusin', onEarlyInteraction, true)
@@ -406,6 +406,10 @@ export function mountHomePageClient({ deps: depsOverrides }: MountHomePageClient
     runListHydration('mount')
   }
 
+  function onEarlyHover() {
+    startDeferredLoad()
+  }
+
   function onEarlyInteraction(event: Event) {
     if (!(event.target instanceof Element))
       return
@@ -415,12 +419,6 @@ export function mountHomePageClient({ deps: depsOverrides }: MountHomePageClient
       return
     if (!event.target.closest(EARLY_DEFERRED_TRIGGER_SELECTOR))
       return
-    if (event.type === 'click') {
-      const inlineTrigger = event.target.closest<HTMLElement>(INLINE_HAMBURGER_TOGGLE_SELECTOR)
-      if (inlineTrigger) {
-        inlineTrigger.dataset.pendingOpen = 'true'
-      }
-    }
     startDeferredLoad()
   }
 
@@ -519,7 +517,11 @@ export function mountHomePageClient({ deps: depsOverrides }: MountHomePageClient
     })
     cleanups.push(unsubNavHead)
 
-    document.addEventListener('pointerover', onEarlyInteraction, true)
+    hoverTriggerElements = Array.from(document.querySelectorAll(EARLY_DEFERRED_TRIGGER_SELECTOR))
+      .filter(el => !el.closest('[data-open-index="true"]'))
+    for (const el of hoverTriggerElements) {
+      el.addEventListener('pointerover', onEarlyHover, { passive: true })
+    }
     document.addEventListener('pointerdown', onEarlyInteraction, true)
     document.addEventListener('touchstart', onEarlyInteraction, { capture: true, passive: true })
     document.addEventListener('focusin', onEarlyInteraction, true)
@@ -558,8 +560,6 @@ export function mountHomePageClient({ deps: depsOverrides }: MountHomePageClient
         || Boolean(preBoot?.searchOpen)
         || Boolean(document.documentElement.dataset.searchPendingKeyword)
         || Boolean(document.documentElement.dataset.searchPendingOpen)
-        || document.querySelector<HTMLElement>(INLINE_HAMBURGER_TOGGLE_SELECTOR)?.dataset.pendingOpen === 'true'
-        || Boolean(document.querySelector<HTMLElement>(MOBILE_HAMBURGER_ROOT_SELECTOR)?.dataset.pendingOpenSource)
         || Boolean(document.querySelector('[data-commission-interest-key][data-pending-interest="true"]'))
         || Boolean(document.querySelector('[data-commission-view-panel="character"][data-archived-visibility="visible"]'))
         || hasPendingArchivedOpen

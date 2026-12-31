@@ -9,13 +9,12 @@ import type {
   HomeSuggestionAdminData,
   KeywordAliasRow,
 } from '@commission-index/domain'
-import type { D1DatabaseLike, ResolvedHomeOpeningPlateAdminData } from './adminPersistence'
+import type { D1DatabaseLike, HomeOpeningPlatePoolRow, ResolvedHomeOpeningPlateAdminData } from './adminPersistence'
 import {
-  buildCommissionSearchMetadata,
-  buildPopularKeywordPoolFromSuggestTexts,
+  buildCommissionSuggestionRows,
+  buildPopularKeywordPoolFromSuggestionRows,
   dedupeKeywords,
   MAX_FEATURED_KEYWORDS,
-  MAX_OPENING_PLATE_POOL_SIZE,
   mergeCharacterAliasRows,
   mergeCreatorAliasRows,
   mergeKeywordAliasRows,
@@ -26,7 +25,14 @@ import {
   parseCommissionLinksJson,
   splitKeywordTerms,
 } from '@commission-index/domain'
-import { ensureHomeOpeningPlateTable, queryBatch, queryRows, resolveD1Database } from './adminPersistence'
+import {
+  ensureHomeOpeningPlateTable,
+  HOME_OPENING_PLATE_POOL_ELIGIBLE_ROWS_QUERY,
+  mapHomeOpeningPlateRows,
+  queryBatch,
+  queryRows,
+  resolveD1Database,
+} from './adminPersistence'
 import { getSourceImageMimeType } from './adminSourceImages'
 
 interface ApiState {
@@ -85,19 +91,11 @@ interface SuggestionCommissionRow {
   characterName: string
   commissionDate: string | null
   creatorName: string | null
-  fileName: string
-  design?: string | null
-  description?: string | null
   keyword?: string | null
 }
 
 interface FeaturedKeywordRow {
   keyword: string
-}
-
-interface HomeOpeningPlateRow {
-  commissionId: number
-  updatedAt: string
 }
 
 interface R2HttpMetadataLike {
@@ -121,19 +119,6 @@ interface R2BucketLike {
 const CHARACTER_COMMISSIONS_ID_PATTERN = /^\/api\/admin\/characters\/(\d+)\/commissions$/
 const COMMISSION_SOURCE_IMAGE_ID_PATTERN = /^\/api\/admin\/commissions\/(\d+)\/source-image$/
 const MAX_POPULAR_KEYWORDS = 240
-const HOME_OPENING_PLATE_POOL_QUERY = `
-  SELECT
-    home_opening_plate_pool.commission_id as commissionId,
-    home_opening_plate_pool.updated_at as updatedAt
-  FROM home_opening_plate_pool
-  JOIN commissions ON commissions.id = home_opening_plate_pool.commission_id
-  LEFT JOIN source_images si_id ON si_id.commission_id = commissions.id
-  LEFT JOIN source_images si_fn ON si_id.commission_id IS NULL AND si_fn.commission_id IS NULL AND si_fn.commission_file_name = commissions.file_name
-  WHERE commissions.hidden = 0
-    AND COALESCE(si_id.object_key, si_fn.object_key) IS NOT NULL
-  ORDER BY home_opening_plate_pool.sort_order ASC
-  LIMIT ${MAX_OPENING_PLATE_POOL_SIZE}
-`
 
 export function json(payload: unknown, status = 200, cacheControl = 'no-store') {
   return new Response(JSON.stringify(payload), {
@@ -245,34 +230,6 @@ function mapCommissionRow(row: BootstrapCommissionRow) {
   }
 }
 
-function mapHomeOpeningPlateRows(rows: HomeOpeningPlateRow[]): ResolvedHomeOpeningPlateAdminData {
-  const commissionIds: number[] = []
-  let updatedAt: string | null = null
-
-  for (const row of rows) {
-    const id = Number(row.commissionId)
-    if (!Number.isSafeInteger(id) || id <= 0 || commissionIds.includes(id)) {
-      continue
-    }
-    commissionIds.push(id)
-    const rowUpdatedAt = String(row.updatedAt)
-    if (updatedAt === null || rowUpdatedAt > updatedAt) {
-      updatedAt = rowUpdatedAt
-    }
-    if (commissionIds.length >= MAX_OPENING_PLATE_POOL_SIZE) {
-      break
-    }
-  }
-
-  return {
-    commissionId: commissionIds[0] ?? null,
-    commissionIds,
-    updatedAt: commissionIds.length > 0
-      ? updatedAt
-      : null,
-  }
-}
-
 function isMissingHomeOpeningPlateTableError(error: unknown) {
   const causeMessage = error instanceof Error && error.cause instanceof Error
     ? error.cause.message
@@ -347,13 +304,13 @@ async function loadAdminBootstrapData(db: D1DatabaseLike): Promise<AdminBootstra
       `,
     },
     {
-      query: HOME_OPENING_PLATE_POOL_QUERY,
+      query: HOME_OPENING_PLATE_POOL_ELIGIBLE_ROWS_QUERY,
     },
   ])) as [
     Array<Omit<CharacterCountRow, 'commissionCount'>>,
     BootstrapCommissionRow[],
     CreatorAliasJsonRow[],
-    HomeOpeningPlateRow[],
+    HomeOpeningPlatePoolRow[],
   ]
 
   const characterCommissionCounts = new Map<number, number>()
@@ -391,7 +348,7 @@ async function loadAdminBootstrapData(db: D1DatabaseLike): Promise<AdminBootstra
 }
 
 async function loadHomeOpeningPlateAdminData(db: D1DatabaseLike): Promise<ResolvedHomeOpeningPlateAdminData> {
-  const rows = await withHomeOpeningPlateTable(db, () => queryRows<HomeOpeningPlateRow>(db, HOME_OPENING_PLATE_POOL_QUERY))
+  const rows = await withHomeOpeningPlateTable(db, () => queryRows<HomeOpeningPlatePoolRow>(db, HOME_OPENING_PLATE_POOL_ELIGIBLE_ROWS_QUERY))
   return mapHomeOpeningPlateRows(rows)
 }
 
@@ -585,9 +542,6 @@ async function loadHomeSuggestionAdminData(db: D1DatabaseLike): Promise<HomeSugg
           characters.name as characterName,
           commissions.commission_date as commissionDate,
           commissions.creator_name as creatorName,
-          commissions.file_name as fileName,
-          commissions.design as design,
-          commissions.description as description,
           commissions.keyword as keyword
         FROM commissions
         JOIN characters ON characters.id = commissions.character_id
@@ -649,26 +603,24 @@ async function loadHomeSuggestionAdminData(db: D1DatabaseLike): Promise<HomeSugg
     ),
   )
 
-  const suggestTexts = commissionRows.map(row => (
-    buildCommissionSearchMetadata({
-      characterName: row.characterName,
-      commissionDate: row.commissionDate,
-      creatorName: row.creatorName,
-      fileName: row.fileName,
-      design: row.design ?? null,
-      description: row.description ?? null,
-      keyword: row.keyword ?? null,
-      characterAliasesMap,
-      creatorAliasesMap,
-      keywordAliasesMap,
-      creatorSuggestionMode: 'normalized',
-      creatorSearchTextMode: 'normalized',
-    }).searchSuggestionText
-  ))
+  function* iterateSuggestionRows() {
+    for (const row of commissionRows) {
+      yield buildCommissionSuggestionRows({
+        characterName: row.characterName,
+        commissionDate: row.commissionDate,
+        creatorName: row.creatorName,
+        keyword: row.keyword ?? null,
+        characterAliasesMap,
+        creatorAliasesMap,
+        keywordAliasesMap,
+        creatorSuggestionMode: 'normalized',
+      })
+    }
+  }
 
   return {
     featuredKeywords,
-    keywordOptions: buildPopularKeywordPoolFromSuggestTexts(suggestTexts, MAX_POPULAR_KEYWORDS),
+    keywordOptions: buildPopularKeywordPoolFromSuggestionRows(iterateSuggestionRows(), MAX_POPULAR_KEYWORDS),
   }
 }
 

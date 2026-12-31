@@ -11,6 +11,7 @@ interface Props {
   tagIndexItems?: SearchIndexCountItem[]
   characterIndexItems?: SearchIndexCountItem[]
   artistIndexItems?: SearchIndexCountItem[]
+  skipPreBootFallback?: boolean
 }
 
 const {
@@ -20,6 +21,7 @@ const {
   tagIndexItems = [],
   characterIndexItems = [],
   artistIndexItems = [],
+  skipPreBootFallback = false,
 } = Astro.props as Props
 ---
 
@@ -33,9 +35,8 @@ const {
   artistIndexItems={artistIndexItems}
 />
 
-{/* Fallback pre-hydration capture when rendered standalone (HomePage.astro's early-<body>
-    window.__homePreBootQueue script handles streaming taps before this element parses). */}
-<script is:inline>
+{!skipPreBootFallback && (
+  <script is:inline>
 (() => {
   const root = document.getElementById('commission-search')
   if (!root || root.dataset.searchHydrated === 'true')
@@ -147,3 +148,4 @@ const {
   document.addEventListener('keydown', onEarlyKeyDown)
 })()
 </script>
+)}

@@ -5,6 +5,12 @@ import { DatabaseSync } from 'node:sqlite'
 import { onTestFinished } from 'vitest'
 
 const D1_MAX_BOUND_PARAMETERS = 100
+const migrationsDirectory = path.resolve(import.meta.dirname, '../migrations')
+const cachedMigrationsSql = readdirSync(migrationsDirectory)
+  .filter(name => name.endsWith('.sql'))
+  .sort()
+  .map(name => readFileSync(path.join(migrationsDirectory, name), 'utf8'))
+  .join('\n')
 
 export function createSQLiteD1({
   failAtBatchCall,
@@ -16,10 +22,7 @@ export function createSQLiteD1({
   const database = new DatabaseSync(':memory:')
   database.exec('PRAGMA foreign_keys = ON')
   onTestFinished(() => database.close())
-  const migrationsDirectory = path.resolve(import.meta.dirname, '../migrations')
-  for (const name of readdirSync(migrationsDirectory).filter(name => name.endsWith('.sql')).sort()) {
-    database.exec(readFileSync(path.join(migrationsDirectory, name), 'utf8'))
-  }
+  database.exec(cachedMigrationsSql)
 
   let batchCalls = 0
   interface SqlitePreparedStatement extends D1PreparedStatementLike {

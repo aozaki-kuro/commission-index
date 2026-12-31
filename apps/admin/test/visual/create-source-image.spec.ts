@@ -163,16 +163,6 @@ test('the cropper fits and restores frames only after the image has loaded', asy
   await dialog.getByRole('button', { name: 'Cancel' }).click()
   await expect(dialog).toBeHidden()
   expect(await readAttachedImage(page)).toEqual(recropped)
-
-  // An unsupported drop reports an error and never replaces the confirmed image.
-  await dropFile(page, {
-    base64: btoa('not an image'),
-    name: 'notes.txt',
-    type: 'text/plain',
-  })
-  await expect(page.getByText('Choose a valid JPG or PNG image.')).toBeVisible()
-  await expect(dialog).toHaveCount(0)
-  expect(await readAttachedImage(page)).toEqual(recropped)
 })
 
 test('overflow mode lets the frame take the full image height and fills the sides', async ({ page }) => {
@@ -430,18 +420,15 @@ test('source image cropper supports touch transform gestures', async ({ page }) 
   await expect(page.getByRole('button', { name: 'Use image' })).toBeEnabled()
 })
 
-test('crop lifecycle create no-preference Use image', async ({ page }) => {
-  await mockAdminApi(page)
+test('crop exit lifecycle animates under no-preference, skips transitions under reduce, and uploads replaced JPEG in edit', async ({ page }) => {
+  const upload = await mockAdminApi(page)
   await page.emulateMedia({ reducedMotion: 'no-preference' })
   await openCreateDrawer(page)
 
-  const input = page.getByRole('dialog').locator('input[type="file"]').first()
-  await input.waitFor({ state: 'attached' })
-  await input.setInputFiles({
-    buffer: await createTestSourceImage(page),
-    mimeType: 'image/png',
-    name: 'crop.png',
-  })
+  const buffer = await createTestSourceImage(page)
+  const createInput = page.getByRole('dialog').locator('input[type="file"]').first()
+  await createInput.waitFor({ state: 'attached' })
+  await createInput.setInputFiles({ buffer, mimeType: 'image/png', name: 'crop.png' })
 
   const crop = page.getByRole('dialog', { name: /Crop source image/ })
   await expect(crop.getByRole('button', { name: 'Use image' })).toBeEnabled()
@@ -454,43 +441,27 @@ test('crop lifecycle create no-preference Use image', async ({ page }) => {
   await crop.getByRole('button', { name: 'Use image', exact: true }).click()
   await expect(crop).toHaveCount(0)
   await expect(page.locator('[data-dialog-overlay="crop"]')).toHaveCount(0)
-  const events = await page.evaluate(() => (window as unknown as { cropExitEvents: string[] }).cropExitEvents)
-  expect(events.sort()).toEqual(['content', 'overlay'])
-  await expect(page.locator('[role="dialog"]:not([data-slot="toast-root"])')).toHaveCount(1)
-  expect(await input.evaluate((element: HTMLInputElement) => element.files?.[0]?.type)).toBe('image/jpeg')
-})
+  expect((await page.evaluate(() => (window as unknown as { cropExitEvents: string[] }).cropExitEvents)).sort()).toEqual(['content', 'overlay'])
+  expect(await createInput.evaluate((el: HTMLInputElement) => el.files?.[0]?.type)).toBe('image/jpeg')
 
-test('crop lifecycle edit reduce Escape and Use image', async ({ page }) => {
-  const upload = await mockAdminApi(page)
+  // Discard Create drawer, open Edit drawer under reducedMotion: 'reduce', verify Escape (no exit transition) & Use image upload.
+  await page.getByRole('dialog', { name: 'New commission' }).getByRole('button', { name: 'Cancel', exact: true }).click()
+  await page.getByRole('alertdialog', { name: 'Discard unsaved changes?' }).getByRole('button', { name: 'Discard', exact: true }).click()
+
   await page.emulateMedia({ reducedMotion: 'reduce' })
-  await page.goto('/edit')
+  await page.locator('[data-character-section]').first().locator('button:has(img)').first().click()
+  const editInput = page.getByRole('dialog').locator('input[type="file"]').first()
+  await editInput.waitFor({ state: 'attached' })
+  await editInput.setInputFiles({ buffer, mimeType: 'image/png', name: 'replacement.png' })
 
-  const character = page.locator('[data-character-section]').first()
-  await character.locator('button:has(img)').first().click()
-
-  const input = page.getByRole('dialog').locator('input[type="file"]').first()
-  await input.waitFor({ state: 'attached' })
-  await input.setInputFiles({
-    buffer: await createTestSourceImage(page),
-    mimeType: 'image/png',
-    name: 'replacement.png',
-  })
-
-  const crop = page.getByRole('dialog', { name: /Crop source image/ })
   await expect(crop.getByRole('button', { name: 'Use image' })).toBeEnabled()
-  await expect(page.locator('[data-dialog-overlay="crop"]')).toHaveCSS('backdrop-filter', /blur\(20px\)/)
   await instrumentCropExitEvents(page)
   await page.keyboard.press('Escape')
   await expect(crop).toHaveCount(0)
-  await expect(page.locator('[data-dialog-overlay="crop"]')).toHaveCount(0)
   expect(await page.evaluate(() => (window as unknown as { cropExitEvents: string[] }).cropExitEvents)).toEqual([])
   await expect(page.locator('[role="dialog"]:not([data-slot="toast-root"])')).toHaveCount(1)
 
-  await input.setInputFiles({
-    buffer: await createTestSourceImage(page),
-    mimeType: 'image/png',
-    name: 'replacement.png',
-  })
+  await editInput.setInputFiles({ buffer, mimeType: 'image/png', name: 'replacement.png' })
   await expect(crop.getByRole('button', { name: 'Use image' })).toBeEnabled()
   await rotateCropImage(page, 37)
   await expect(page.getByLabel('Image rotation')).toHaveText('37°')

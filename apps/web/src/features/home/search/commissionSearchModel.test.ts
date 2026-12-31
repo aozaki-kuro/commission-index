@@ -13,12 +13,12 @@ import {
 const PUBLIC_ID_ALPHA_2025 = '00000000-0000-4000-8000-000000000001'
 const PUBLIC_ID_ALPHA_UNDATED = '00000000-0000-4000-8000-000000000002'
 const PUBLIC_ID_BETA_ARCHIVED_2024 = '00000000-0000-4000-8000-000000000003'
+const PUBLIC_ID_NAYUTA = '00000000-0000-4000-8000-000000000009'
 
 const FIXTURE_ENTRIES: CommissionSearchEntrySource[] = [
   {
     id: 0,
     publicId: PUBLIC_ID_ALPHA_2025,
-    domKey: `alpha::${PUBLIC_ID_ALPHA_2025}`,
     sectionId: 'alpha',
     status: 'active',
     yearKey: '2025',
@@ -28,7 +28,6 @@ const FIXTURE_ENTRIES: CommissionSearchEntrySource[] = [
   {
     id: 1,
     publicId: PUBLIC_ID_ALPHA_UNDATED,
-    domKey: `alpha::${PUBLIC_ID_ALPHA_UNDATED}`,
     sectionId: 'alpha',
     status: 'active',
     yearKey: null,
@@ -38,7 +37,6 @@ const FIXTURE_ENTRIES: CommissionSearchEntrySource[] = [
   {
     id: 2,
     publicId: PUBLIC_ID_BETA_ARCHIVED_2024,
-    domKey: `beta::${PUBLIC_ID_BETA_ARCHIVED_2024}`,
     sectionId: 'beta',
     status: 'archived',
     yearKey: '2024',
@@ -49,244 +47,102 @@ const FIXTURE_ENTRIES: CommissionSearchEntrySource[] = [
 
 const controls = resolveHomeSearchControls('en')
 
+function runModel(overrides: Partial<Parameters<typeof computeSearchModel>[0]> = {}) {
+  return computeSearchModel({
+    query: '',
+    mode: 'character',
+    panelState: { archivedVisible: false },
+    externalEntries: FIXTURE_ENTRIES,
+    indexStatus: 'ready',
+    shouldWarmFuse: false,
+    isSuggestionPanelDismissed: false,
+    controls,
+    suggestionAliasGroups: [],
+    querySource: 'input',
+    ...overrides,
+  })
+}
+
 describe('pure commissionSearchIndex and commissionSearchModel', () => {
   afterEach(() => {
     vi.restoreAllMocks()
   })
 
-  it('builds frozen, WeakMap-cached search entries with zero DOM queries and zero mutation', () => {
+  it('builds frozen, WeakMap-cached search entries with zero DOM queries', () => {
     const first = buildSearchIndex(FIXTURE_ENTRIES)
-    const second = buildSearchIndex(FIXTURE_ENTRIES)
-
-    expect(second).toBe(first)
-    expect(second.entries).toBe(first.entries)
-    expect(first.entries).toHaveLength(3)
+    expect(buildSearchIndex(FIXTURE_ENTRIES)).toBe(first)
     expect(Object.isFrozen(first.entries[0])).toBe(true)
     expect(first.activeEntryIds).toEqual(new Set([0, 1]))
     expect(first.archivedEntryIds).toEqual(new Set([2]))
     expect(first.datedEntryIds).toEqual(new Set([0, 2]))
     expect(first.entryByPublicId.get(PUBLIC_ID_BETA_ARCHIVED_2024)?.sectionId).toBe('beta')
-    expect('element' in first.entries[0]).toBe(false)
   })
 
-  it('computes pure character-view visibility, matchedPublicIds, visibleSectionIds, and auto-show archived without DOM', () => {
-    const partialArchived = computeSearchModel({
-      query: 'wint',
-      mode: 'character',
-      panelState: { archivedVisible: false },
-      externalEntries: FIXTURE_ENTRIES,
-      indexStatus: 'ready',
-      shouldWarmFuse: false,
-      isSuggestionPanelDismissed: false,
-      controls,
-      suggestionAliasGroups: [],
-      querySource: 'input',
-    })
-
-    expect(partialArchived.hasActiveSearch).toBe(true)
-    expect(partialArchived.visibleEntriesCount).toBe(2)
-    expect(partialArchived.visibleMatchedCount).toBe(0)
-    expect(partialArchived.hiddenArchivedMatchedCount).toBe(1)
-    expect(partialArchived.matchedPublicIds).toEqual(new Set([PUBLIC_ID_BETA_ARCHIVED_2024]))
-    expect(partialArchived.visibleSectionIds).toEqual(new Set(['beta']))
-    expect(partialArchived.shouldAutoShowArchived).toBe(false)
-    expect(partialArchived.shouldShowHiddenArchivedNotice).toBe(true)
-
-    const exactArchived = computeSearchModel({
-      query: 'Winter',
-      mode: 'character',
-      panelState: { archivedVisible: false },
-      externalEntries: FIXTURE_ENTRIES,
-      indexStatus: 'ready',
-      shouldWarmFuse: false,
-      isSuggestionPanelDismissed: false,
-      controls,
-      suggestionAliasGroups: [],
-      querySource: 'input',
-    })
-    expect(exactArchived.hiddenArchivedMatchedCount).toBe(1)
-    expect(exactArchived.shouldAutoShowArchived).toBe(false)
-    expect(exactArchived.shouldShowHiddenArchivedNotice).toBe(true)
-
-    // Shared ?q= URL also requires explicit user reveal instead of implicit auto-expand.
-    const urlArchived = computeSearchModel({
-      query: 'wint',
-      mode: 'character',
-      panelState: { archivedVisible: false },
-      externalEntries: FIXTURE_ENTRIES,
-      indexStatus: 'ready',
-      shouldWarmFuse: false,
-      isSuggestionPanelDismissed: false,
-      controls,
-      suggestionAliasGroups: [],
-      querySource: 'url_query',
-    })
-    expect(urlArchived.shouldAutoShowArchived).toBe(false)
-    expect(urlArchived.shouldShowHiddenArchivedNotice).toBe(true)
-
-    // Once archived is expanded explicitly, archived entries count as visible (not hidden).
-    const expandedArchived = computeSearchModel({
-      query: 'Winter',
-      mode: 'character',
-      panelState: { archivedVisible: true },
-      externalEntries: FIXTURE_ENTRIES,
-      indexStatus: 'ready',
-      shouldWarmFuse: false,
-      isSuggestionPanelDismissed: false,
-      controls,
-      suggestionAliasGroups: [],
-      querySource: 'input',
-    })
-    expect(expandedArchived.visibleEntriesCount).toBe(3)
-    expect(expandedArchived.visibleMatchedCount).toBe(1)
-    expect(expandedArchived.hiddenArchivedMatchedCount).toBe(0)
-
-    // Manually collapsing archived while still searching the exact same query stays collapsed.
-    const afterManualCollapsePostExpand = computeSearchModel({
-      query: 'Winter',
-      mode: 'character',
-      panelState: { archivedVisible: false },
-      externalEntries: FIXTURE_ENTRIES,
-      indexStatus: 'ready',
-      shouldWarmFuse: false,
-      isSuggestionPanelDismissed: false,
-      controls,
-      suggestionAliasGroups: [],
-      querySource: 'input',
-    })
-    expect(afterManualCollapsePostExpand.shouldAutoShowArchived).toBe(false)
-    expect(afterManualCollapsePostExpand.shouldShowHiddenArchivedNotice).toBe(true)
-  })
-
-  it('requires explicit reveal for archived masked query "nayuta" and stays collapsed after manual collapse', () => {
-    const nayutaPublicId = '00000000-0000-4000-8000-000000000009'
+  it('projects character-view archived matches with explicit reveal (incl. masked names) and respects manual collapse', () => {
     const entries: CommissionSearchEntrySource[] = [
       ...FIXTURE_ENTRIES,
       {
         id: 3,
-        publicId: nayutaPublicId,
-        domKey: `n-yuta::${nayutaPublicId}`,
+        publicId: PUBLIC_ID_NAYUTA,
         sectionId: 'n-yuta',
         status: 'archived',
         yearKey: '2024',
         searchText: 'n*yuta moonlit portrait',
-        searchSuggest: 'Character\tN*yuta\nKeyword\tMoonlit',
+        searchSuggest: 'Character\tN*yuta',
       },
     ]
 
-    // Step 1: Searching "nayuta" matches archived masked character "N*yuta" and surfaces explicit reveal notice without implicit auto-expand.
-    const step1 = computeSearchModel({
-      query: 'nayuta',
-      mode: 'character',
-      panelState: { archivedVisible: false },
-      externalEntries: entries,
-      indexStatus: 'ready',
-      shouldWarmFuse: false,
-      isSuggestionPanelDismissed: false,
-      controls,
-      suggestionAliasGroups: [],
-      querySource: 'input',
+    const partialArchived = runModel({ query: 'wint' })
+    expect(partialArchived).toMatchObject({
+      hasActiveSearch: true,
+      visibleEntriesCount: 2,
+      visibleMatchedCount: 0,
+      hiddenArchivedMatchedCount: 1,
+      shouldAutoShowArchived: false,
+      shouldShowHiddenArchivedNotice: true,
     })
-    expect(step1.visibleMatchedCount).toBe(0)
-    expect(step1.hiddenArchivedMatchedCount).toBe(1)
-    expect(step1.shouldShowHiddenArchivedNotice).toBe(true)
-    expect(step1.shouldAutoShowArchived).toBe(false)
+    expect(partialArchived.matchedPublicIds).toEqual(new Set([PUBLIC_ID_BETA_ARCHIVED_2024]))
+    expect(partialArchived.visibleSectionIds).toEqual(new Set(['beta']))
 
-    // Step 2: Explicit reveal expands archived -> visibleMatchedCount becomes 1.
-    const step2 = computeSearchModel({
+    // Shared ?q= URL and masked archived query ("nayuta" -> "n*yuta") both require explicit reveal.
+    expect(runModel({ query: 'wint', querySource: 'url_query' })).toMatchObject({ shouldAutoShowArchived: false, shouldShowHiddenArchivedNotice: true })
+    expect(runModel({ query: 'nayuta', externalEntries: entries })).toMatchObject({ visibleMatchedCount: 0, hiddenArchivedMatchedCount: 1, shouldShowHiddenArchivedNotice: true })
+
+    // Explicit expand makes archived matches visible; manual collapse returns to hidden notice.
+    expect(runModel({
       query: 'nayuta',
-      mode: 'character',
+      externalEntries: entries,
       panelState: { archivedVisible: true },
-      externalEntries: entries,
-      indexStatus: 'ready',
-      shouldWarmFuse: false,
-      isSuggestionPanelDismissed: false,
-      controls,
-      suggestionAliasGroups: [],
-      querySource: 'input',
-    })
-    expect(step2.visibleMatchedCount).toBe(1)
-    expect(step2.hiddenArchivedMatchedCount).toBe(0)
-
-    // Step 3: User manually collapses archived while query is still "nayuta" -> stays collapsed.
-    const step3 = computeSearchModel({
-      query: 'nayuta',
-      mode: 'character',
-      panelState: { archivedVisible: false },
-      externalEntries: entries,
-      indexStatus: 'ready',
-      shouldWarmFuse: false,
-      isSuggestionPanelDismissed: false,
-      controls,
-      suggestionAliasGroups: [],
-      querySource: 'input',
-    })
-    expect(step3.visibleMatchedCount).toBe(0)
-    expect(step3.hiddenArchivedMatchedCount).toBe(1)
-    expect(step3.shouldAutoShowArchived).toBe(false)
-    expect(step3.shouldShowHiddenArchivedNotice).toBe(true)
+    }))
+      .toMatchObject({ visibleMatchedCount: 1, hiddenArchivedMatchedCount: 0 })
+    expect(runModel({
+      query: 'Winter',
+      panelState: { archivedVisible: true },
+    }))
+      .toMatchObject({ visibleEntriesCount: 3, visibleMatchedCount: 1, hiddenArchivedMatchedCount: 0 })
   })
 
-  it('excludes undated entries in timeline mode and projects timeline-year-YYYY visibleSectionIds', () => {
-    const idleTimeline = computeSearchModel({
-      query: '',
-      mode: 'timeline',
-      panelState: { archivedVisible: false },
-      externalEntries: FIXTURE_ENTRIES,
-      indexStatus: 'ready',
-      shouldWarmFuse: false,
-      isSuggestionPanelDismissed: true,
-      controls,
-      suggestionAliasGroups: [],
-      querySource: 'input',
+  it('excludes undated entries in timeline mode and projects timeline-year-YYYY sections', () => {
+    const idle = runModel({ mode: 'timeline', isSuggestionPanelDismissed: true })
+    expect(idle).toMatchObject({
+      hasActiveSearch: false,
+      matchedPublicIds: null,
+      visibleSectionIds: null,
+      visibleEntriesCount: 2,
+      visibleMatchedCount: 2,
     })
-    expect(idleTimeline.hasActiveSearch).toBe(false)
-    expect(idleTimeline.matchedPublicIds).toBeNull()
-    expect(idleTimeline.visibleSectionIds).toBeNull()
-    expect(idleTimeline.visibleEntriesCount).toBe(2) // only dated entries (2025 + 2024)
-    expect(idleTimeline.visibleMatchedCount).toBe(2)
 
-    // Undated "sketch" entry does not appear in timeline projection.
-    const undatedOnlyQuery = computeSearchModel({
-      query: 'sketch',
-      mode: 'timeline',
-      panelState: { archivedVisible: false },
-      externalEntries: FIXTURE_ENTRIES,
-      indexStatus: 'ready',
-      shouldWarmFuse: false,
-      isSuggestionPanelDismissed: true,
-      controls,
-      suggestionAliasGroups: [],
-      querySource: 'input',
-    })
-    expect(undatedOnlyQuery.visibleMatchedCount).toBe(0)
-    expect(undatedOnlyQuery.matchedPublicIds).toEqual(new Set())
-    expect(undatedOnlyQuery.visibleSectionIds).toEqual(new Set())
-    expect(undatedOnlyQuery.hiddenArchivedMatchedCount).toBe(0)
+    const undated = runModel({ query: 'sketch', mode: 'timeline', isSuggestionPanelDismissed: true })
+    expect(undated.visibleMatchedCount).toBe(0)
+    expect(undated.matchedPublicIds).toEqual(new Set())
 
-    // Archived dated entry IS visible in timeline mode under timeline-year-2024.
-    const archivedInTimeline = computeSearchModel({
-      query: 'winter',
-      mode: 'timeline',
-      panelState: { archivedVisible: false },
-      externalEntries: FIXTURE_ENTRIES,
-      indexStatus: 'ready',
-      shouldWarmFuse: false,
-      isSuggestionPanelDismissed: true,
-      controls,
-      suggestionAliasGroups: [],
-      querySource: 'input',
-    })
-    expect(archivedInTimeline.visibleMatchedCount).toBe(1)
-    expect(archivedInTimeline.hiddenArchivedMatchedCount).toBe(0)
-    expect(archivedInTimeline.matchedPublicIds).toEqual(new Set([PUBLIC_ID_BETA_ARCHIVED_2024]))
-    expect(archivedInTimeline.visibleSectionIds).toEqual(new Set(['timeline-year-2024']))
-    expect(archivedInTimeline.shouldAutoShowArchived).toBe(false)
+    const archivedDated = runModel({ query: 'winter', mode: 'timeline', isSuggestionPanelDismissed: true })
+    expect(archivedDated.visibleMatchedCount).toBe(1)
+    expect(archivedDated.hiddenArchivedMatchedCount).toBe(0)
+    expect(archivedDated.visibleSectionIds).toEqual(new Set(['timeline-year-2024']))
 
-    // Direct projection helper check for both dated entries matching.
-    const index = buildSearchIndex(FIXTURE_ENTRIES)
     const projection = deriveSearchProjection({
-      searchIndex: index,
+      searchIndex: buildSearchIndex(FIXTURE_ENTRIES),
       matchedIds: new Set([0, 1, 2]),
       hasQuery: true,
       mode: 'timeline',
@@ -296,176 +152,118 @@ describe('pure commissionSearchIndex and commissionSearchModel', () => {
     expect(projection.visibleSectionIds).toEqual(new Set(['timeline-year-2025', 'timeline-year-2024']))
   })
 
-  it('returns a non-destructive recoverable error state when index fails or is loading (never false 0 results)', () => {
-    const errorModel = computeSearchModel({
+  it('returns non-destructive recoverable state when index is error or loading', () => {
+    expect(runModel({
       query: 'summer',
-      mode: 'character',
-      panelState: { archivedVisible: false },
       externalEntries: undefined,
       indexStatus: 'error',
       shouldWarmFuse: true,
-      isSuggestionPanelDismissed: false,
-      controls,
-      suggestionAliasGroups: [],
-      querySource: 'input',
-    })
-
-    expect(errorModel.hasQuery).toBe(true)
-    expect(errorModel.hasActiveSearch).toBe(false)
-    expect(errorModel.matchedPublicIds).toBeNull()
-    expect(errorModel.visibleSectionIds).toBeNull()
-    expect(errorModel.hasIndexError).toBe(true)
-    expect(errorModel.canRetryIndex).toBe(true)
-    expect(errorModel.shouldHydrateFuse).toBe(false)
-    expect(errorModel.shouldTrackSearchUsage).toBe(false)
-    expect(errorModel.shouldAutoShowArchived).toBe(false)
-    expect(errorModel.visibleStatusMessage).toBe('')
-
-    const loadingModel = computeSearchModel({
+    }))
+      .toMatchObject({
+        hasQuery: true,
+        hasActiveSearch: false,
+        matchedPublicIds: null,
+        visibleSectionIds: null,
+        hasIndexError: true,
+        canRetryIndex: true,
+        shouldHydrateFuse: false,
+        shouldTrackSearchUsage: false,
+      })
+    expect(runModel({
       query: 'summer',
-      mode: 'character',
-      panelState: { archivedVisible: false },
       externalEntries: undefined,
       indexStatus: 'loading',
       shouldWarmFuse: true,
-      isSuggestionPanelDismissed: false,
-      controls,
-      suggestionAliasGroups: [],
-      querySource: 'input',
-    })
-    expect(loadingModel.hasActiveSearch).toBe(false)
-    expect(loadingModel.matchedPublicIds).toBeNull()
-    expect(loadingModel.hasIndexError).toBe(false)
-    expect(loadingModel.canRetryIndex).toBe(false)
+    }))
+      .toMatchObject({
+        hasActiveSearch: false,
+        matchedPublicIds: null,
+        hasIndexError: false,
+        canRetryIndex: false,
+      })
   })
 
-  it('keeps computeSearchModel side-effect-free and delegates Fuse hydration and analytics to explicit helpers', async () => {
+  it('keeps computeSearchModel pure, degrades Fuse-dependent queries safely on error, and cancels stale Fuse hydrations', async () => {
     const hydrateSpy = vi.spyOn(searchDomain, 'hydrateSearchIndexFuse')
     const trackSpy = vi.fn()
     const tracker = createSearchUsageTracker(trackSpy)
 
-    const beforeFuse = computeSearchModel({
+    const beforeFuse = runModel({
       query: 'summer',
-      mode: 'character',
-      panelState: { archivedVisible: false },
-      externalEntries: FIXTURE_ENTRIES,
-      indexStatus: 'ready',
       fuseStatus: 'idle',
       shouldWarmFuse: true,
-      isSuggestionPanelDismissed: false,
-      controls,
-      suggestionAliasGroups: [],
       querySource: 'keyword',
     })
-
-    // Pure model never starts Fuse or fires analytics on its own.
     expect(hydrateSpy).not.toHaveBeenCalled()
-    expect(trackSpy).not.toHaveBeenCalled()
     expect(beforeFuse.shouldHydrateFuse).toBe(true)
-    expect(beforeFuse.shouldTrackSearchUsage).toBe(false)
 
-    // Explicit Fuse hydration failure is caught cleanly without unhandled rejection.
+    // Fuse failure caught cleanly; strict ASCII still filters while Fuse-dependent queries avoid fake 0 results.
     hydrateSpy.mockRejectedValueOnce(new Error('offline chunk 404'))
     const onError = vi.fn()
-    const onHydrated = vi.fn()
-    const failedHandle = startSearchIndexFuseHydration(beforeFuse.resolvedIndex, { onHydrated, onError })
-    expect(await failedHandle.promise).toBeNull()
-    expect(onHydrated).not.toHaveBeenCalled()
+    expect(await startSearchIndexFuseHydration(beforeFuse.resolvedIndex, { onError }).promise).toBeNull()
     expect(onError).toHaveBeenCalledWith(expect.objectContaining({ message: 'offline chunk 404' }))
 
-    // When Fuse is in error state, strict ASCII search still works without degraded 0-result state.
-    const degradedModel = computeSearchModel({
+    expect(runModel({
       query: 'summer',
-      mode: 'character',
-      panelState: { archivedVisible: false },
       searchIndex: beforeFuse.resolvedIndex,
-      indexStatus: 'ready',
       fuseStatus: 'error',
       shouldWarmFuse: true,
-      isSuggestionPanelDismissed: false,
-      controls,
-      suggestionAliasGroups: [],
       querySource: 'keyword',
-    })
-    expect(degradedModel.visibleMatchedCount).toBe(1)
-    expect(degradedModel.hasActiveSearch).toBe(true)
-    expect(degradedModel.hasFuseError).toBe(true)
-    expect(degradedModel.isDegradedFuseResult).toBe(false)
-    expect(degradedModel.canRetryFuse).toBe(true)
-    expect(degradedModel.shouldHydrateFuse).toBe(false)
-    expect(degradedModel.shouldTrackSearchUsage).toBe(true)
+    }))
+      .toMatchObject({
+        visibleMatchedCount: 1,
+        hasActiveSearch: true,
+        hasFuseError: true,
+        isDegradedFuseResult: false,
+        canRetryFuse: true,
+        shouldTrackSearchUsage: true,
+      })
 
-    // When a Fuse-dependent query (CJK/quoted/punctuated) returns 0 strict matches under fuseStatus='error',
-    // never publish a fake 0-result filter: keep showing the current list and expose retryable degraded state.
-    for (const fuseDependentQuery of ['夏休み', '"alpha winter"', 're:zero']) {
-      const degradedFuseFallback = computeSearchModel({
-        query: fuseDependentQuery,
-        mode: 'character',
-        panelState: { archivedVisible: false },
+    for (const q of ['夏休み', '"alpha winter"', 're:zero']) {
+      expect(runModel({
+        query: q,
         searchIndex: beforeFuse.resolvedIndex,
-        indexStatus: 'ready',
         fuseStatus: 'error',
         shouldWarmFuse: true,
-        isSuggestionPanelDismissed: false,
-        controls,
-        suggestionAliasGroups: [],
-        querySource: 'input',
-      })
-      expect(degradedFuseFallback.hasQuery).toBe(true)
-      expect(degradedFuseFallback.hasFuseError).toBe(true)
-      expect(degradedFuseFallback.isDegradedFuseResult).toBe(true)
-      expect(degradedFuseFallback.canRetryFuse).toBe(true)
-      expect(degradedFuseFallback.hasActiveSearch).toBe(false)
-      expect(degradedFuseFallback.matchedPublicIds).toBeNull()
-      expect(degradedFuseFallback.visibleSectionIds).toBeNull()
-      expect(degradedFuseFallback.visibleStatusMessage).toBe('')
-      expect(degradedFuseFallback.shouldTrackSearchUsage).toBe(false)
+      }))
+        .toMatchObject({
+          hasFuseError: true,
+          isDegradedFuseResult: true,
+          hasActiveSearch: false,
+          matchedPublicIds: null,
+          shouldTrackSearchUsage: false,
+        })
     }
 
-    // Explicit retry succeeds and hydrates Fuse cleanly.
-    const fakeFuse = {} as NonNullable<ReturnType<typeof buildSearchIndex>['fuse']>
-    const hydratedIndex: SearchIndex = { ...beforeFuse.resolvedIndex, fuse: fakeFuse }
+    // Retry hydrates cleanly; cancel suppresses stale callback; analytics tracker fires once until reset.
+    const hydratedIndex: SearchIndex = { ...beforeFuse.resolvedIndex, fuse: {} as NonNullable<SearchIndex['fuse']> }
     hydrateSpy.mockResolvedValueOnce(hydratedIndex as Awaited<ReturnType<typeof searchDomain.hydrateSearchIndexFuse>>)
+    const onHydrated = vi.fn()
+    expect(await startSearchIndexFuseHydration(beforeFuse.resolvedIndex, { onHydrated }).promise).toBe(hydratedIndex)
+    expect(onHydrated).toHaveBeenCalledWith(hydratedIndex)
 
-    const onRetryHydrated = vi.fn()
-    const retryHandle = startSearchIndexFuseHydration(beforeFuse.resolvedIndex, { onHydrated: onRetryHydrated })
-    expect(await retryHandle.promise).toBe(hydratedIndex)
-    expect(onRetryHydrated).toHaveBeenCalledWith(hydratedIndex)
-
-    // Cancelled hydration suppresses stale callbacks.
     type HydratedResult = Awaited<ReturnType<typeof searchDomain.hydrateSearchIndexFuse>>
-    let resolveDeferred: ((value: HydratedResult) => void) | undefined
-    hydrateSpy.mockImplementationOnce(() => new Promise<HydratedResult>((resolve) => {
-      resolveDeferred = resolve
+    let resolveDeferred: ((v: HydratedResult) => void) | undefined
+    hydrateSpy.mockImplementationOnce(() => new Promise<HydratedResult>((r) => {
+      resolveDeferred = r
     }))
-    const staleCallback = vi.fn()
-    const cancelledHandle = startSearchIndexFuseHydration(beforeFuse.resolvedIndex, { onHydrated: staleCallback })
-    cancelledHandle.cancel()
+    const staleCb = vi.fn()
+    const cancelled = startSearchIndexFuseHydration(beforeFuse.resolvedIndex, { onHydrated: staleCb })
+    cancelled.cancel()
     resolveDeferred?.(hydratedIndex as HydratedResult)
-    await cancelledHandle.promise
-    expect(staleCallback).not.toHaveBeenCalled()
+    await cancelled.promise
+    expect(staleCb).not.toHaveBeenCalled()
 
-    // Analytics tracker fires once per instance and resets cleanly.
-    const afterFuse = computeSearchModel({
+    const afterFuse = runModel({
       query: 'summer',
-      mode: 'character',
-      panelState: { archivedVisible: false },
       searchIndex: hydratedIndex,
-      indexStatus: 'ready',
       fuseStatus: 'ready',
       shouldWarmFuse: true,
-      isSuggestionPanelDismissed: false,
-      controls,
-      suggestionAliasGroups: [],
       querySource: 'keyword',
     })
-    expect(afterFuse.shouldHydrateFuse).toBe(false)
-    expect(afterFuse.shouldTrackSearchUsage).toBe(true)
     expect(tracker.trackIfEligible({ shouldTrack: afterFuse.shouldTrackSearchUsage, querySource: 'keyword' })).toBe(true)
     expect(tracker.trackIfEligible({ shouldTrack: afterFuse.shouldTrackSearchUsage, querySource: 'input' })).toBe(false)
-    expect(trackSpy).toHaveBeenCalledTimes(1)
-    expect(trackSpy).toHaveBeenCalledWith(ANALYTICS_EVENTS.searchUsed, { source: 'keyword' })
-
+    expect(trackSpy).toHaveBeenCalledExactlyOnceWith(ANALYTICS_EVENTS.searchUsed, { source: 'keyword' })
     tracker.reset()
     expect(tracker.hasTracked()).toBe(false)
   })

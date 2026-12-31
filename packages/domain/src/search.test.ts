@@ -309,40 +309,79 @@ describe('search strict and fuzzy matching', () => {
 })
 
 describe('search suggestions and date helpers', () => {
-  it('parses suggestion input states including operators, quotes, full-width spaces, and blanks', () => {
-    expect(parseSuggestionInputState('lucia b')).toEqual({
-      suggestionQuery: 'b',
-      suggestionContextQuery: 'lucia',
-      suggestionOperator: 'and',
-      suggestionIsExclusion: false,
-    })
-    expect(parseSuggestionInputState('lucia | b')).toMatchObject({
-      suggestionOperator: 'or',
-      suggestionContextQuery: 'lucia |',
-    })
-    expect(parseSuggestionInputState('lucia !b').suggestionIsExclusion).toBe(true)
-    expect(parseSuggestionInputState('!b')).toEqual({
-      suggestionQuery: 'b',
-      suggestionContextQuery: '',
-      suggestionOperator: 'exclude',
-      suggestionIsExclusion: true,
-    })
-    expect(parseSuggestionInputState('lucia "red dragon"').suggestionQuery).toBe('red dragon')
-    expect(parseSuggestionInputState('アリア　ク')).toEqual({
-      suggestionQuery: 'ク',
-      suggestionContextQuery: 'アリア',
-      suggestionOperator: 'and',
-      suggestionIsExclusion: false,
-    })
-    expect(parseSuggestionInputState('')).toEqual({
-      suggestionQuery: '',
-      suggestionContextQuery: '',
-      suggestionOperator: null,
-      suggestionIsExclusion: false,
-    })
-    for (const trailing of ['lucia ', 'lucia !', '|']) {
-      expect(parseSuggestionInputState(trailing).suggestionQuery).toBe('')
-    }
+  it.each([
+    [
+      'lucia b',
+      {
+        suggestionQuery: 'b',
+        suggestionContextQuery: 'lucia',
+        suggestionOperator: 'and',
+        suggestionIsExclusion: false,
+      },
+    ],
+    [
+      'lucia | b',
+      {
+        suggestionQuery: 'b',
+        suggestionContextQuery: 'lucia |',
+        suggestionOperator: 'or',
+        suggestionIsExclusion: false,
+      },
+    ],
+    [
+      'lucia !b',
+      {
+        suggestionQuery: 'b',
+        suggestionContextQuery: 'lucia',
+        suggestionOperator: 'exclude',
+        suggestionIsExclusion: true,
+      },
+    ],
+    [
+      '!b',
+      {
+        suggestionQuery: 'b',
+        suggestionContextQuery: '',
+        suggestionOperator: 'exclude',
+        suggestionIsExclusion: true,
+      },
+    ],
+    [
+      'lucia "red dragon"',
+      { suggestionQuery: 'red dragon' },
+    ],
+    [
+      'アリア　ク',
+      {
+        suggestionQuery: 'ク',
+        suggestionContextQuery: 'アリア',
+        suggestionOperator: 'and',
+        suggestionIsExclusion: false,
+      },
+    ],
+    [
+      '',
+      {
+        suggestionQuery: '',
+        suggestionContextQuery: '',
+        suggestionOperator: null,
+        suggestionIsExclusion: false,
+      },
+    ],
+    [
+      'lucia ',
+      { suggestionQuery: '' },
+    ],
+    [
+      'lucia !',
+      { suggestionQuery: '' },
+    ],
+    [
+      '|',
+      { suggestionQuery: '' },
+    ],
+  ])('parses suggestion input state for %j', (input, expected) => {
+    expect(parseSuggestionInputState(input)).toMatchObject(expected)
   })
 
   it('parses suggestion rows, strips suffixes, applies multi-word suggestions, and round-trips negated phrases', () => {
@@ -417,12 +456,19 @@ describe('search suggestions and date helpers', () => {
     ])
 
     const allIds = new Set([1, 2, 3])
-    expect(filterSuggestions({
+    const runFilter = (
+      suggestionQuery: string,
+      suggestionContextMatchedIds: Set<number> = allIds,
+      extra?: Partial<Parameters<typeof filterSuggestions>[0]>,
+    ) => filterSuggestions({
       entries,
       suggestions,
-      suggestionQuery: 'ka',
-      suggestionContextMatchedIds: allIds,
-    })).toEqual([
+      suggestionQuery,
+      suggestionContextMatchedIds,
+      ...extra,
+    })
+
+    expect(runFilter('ka')).toEqual([
       {
         term: 'Karin',
         count: 2,
@@ -430,25 +476,9 @@ describe('search suggestions and date helpers', () => {
         matchedCount: 2,
       },
     ])
-    expect(filterSuggestions({
-      entries,
-      suggestions,
-      suggestionQuery: '',
-      suggestionContextMatchedIds: allIds,
-    })).toEqual([])
-    expect(filterSuggestions({
-      entries,
-      suggestions,
-      suggestionQuery: 'ka',
-      suggestionContextMatchedIds: allIds,
-      limit: 0,
-    })).toEqual([])
-    expect(filterSuggestions({
-      entries,
-      suggestions,
-      suggestionQuery: 'ma',
-      suggestionContextMatchedIds: new Set([1, 2]),
-    })).toEqual([
+    expect(runFilter('')).toEqual([])
+    expect(runFilter('ka', allIds, { limit: 0 })).toEqual([])
+    expect(runFilter('ma', new Set([1, 2]))).toEqual([
       {
         term: 'Maid',
         count: 2,
@@ -456,13 +486,7 @@ describe('search suggestions and date helpers', () => {
         matchedCount: 1,
       },
     ])
-    expect(filterSuggestions({
-      entries,
-      suggestions,
-      suggestionQuery: 'ka',
-      suggestionContextMatchedIds: new Set([1, 3]),
-      isExclusionSuggestion: true,
-    })).toEqual([
+    expect(runFilter('ka', new Set([1, 3]), { isExclusionSuggestion: true })).toEqual([
       {
         term: 'Karin',
         count: 2,
@@ -470,12 +494,7 @@ describe('search suggestions and date helpers', () => {
         matchedCount: 1,
       },
     ])
-    expect(filterSuggestions({
-      entries,
-      suggestions,
-      suggestionQuery: 'lu',
-      suggestionContextMatchedIds: new Set([2]),
-    })).toEqual([])
+    expect(runFilter('lu', new Set([2]))).toEqual([])
 
     const dateSuggestions: Suggestion[] = [
       {
@@ -603,26 +622,46 @@ describe('search suggestions and date helpers', () => {
   })
 
   it('parses date search inputs and builds date tokens', () => {
-    expect(parseDateSearchInput('20240315')).toEqual({ year: '2024', month: '03' })
-    expect(parseDateSearchInput('2024-03')).toEqual({ year: '2024', month: '03' })
-    expect(parseDateSearchInput('2024/3')).toEqual({ year: '2024', month: '03' })
-    expect(parseDateSearchInput('2024.03')).toEqual({ year: '2024', month: '03' })
-    expect(parseDateSearchInput('3-2024')).toEqual({ year: '2024', month: '03' })
-    expect(parseDateSearchInput('03/2024')).toEqual({ year: '2024', month: '03' })
-    expect(parseDateSearchInput('2024')).toEqual({ year: '2024' })
-
-    for (const invalid of [
-      '20241315',
-      '2024-13',
-      '2024-00',
-      '999-01',
-      '999901',
-      '',
-      '   ',
-      'abc',
-      '2024-MM',
-    ]) {
-      expect(parseDateSearchInput(invalid)).toBeNull()
+    for (const [input, expected] of [
+      [
+        '20240315',
+        { year: '2024', month: '03' },
+      ],
+      [
+        '2024-03',
+        { year: '2024', month: '03' },
+      ],
+      [
+        '2024/3',
+        { year: '2024', month: '03' },
+      ],
+      [
+        '2024.03',
+        { year: '2024', month: '03' },
+      ],
+      [
+        '3-2024',
+        { year: '2024', month: '03' },
+      ],
+      [
+        '03/2024',
+        { year: '2024', month: '03' },
+      ],
+      [
+        '2024',
+        { year: '2024' },
+      ],
+      ['20241315', null],
+      ['2024-13', null],
+      ['2024-00', null],
+      ['999-01', null],
+      ['999901', null],
+      ['', null],
+      ['   ', null],
+      ['abc', null],
+      ['2024-MM', null],
+    ] as const) {
+      expect(parseDateSearchInput(input)).toEqual(expected)
     }
 
     expect(buildDateSearchTokensFromCompactDate('20240315')).toEqual(['date_y_2024', 'date_ym_2024_03'])

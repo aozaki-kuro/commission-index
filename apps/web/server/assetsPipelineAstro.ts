@@ -9,7 +9,7 @@ import {
   getGeneratedSourceImageManifest,
 } from '../data/generatedFactSource'
 import { collectStaticModuleImports, injectModulePreloadsIntoHtml } from './modulePreload'
-import { LAZY_UI_SCOPE_SELECTOR, NOT_FOUND_SCOPE_SELECTOR, scopeUtilitiesLayerCss } from './scopeLazyCss'
+import { NOT_FOUND_SCOPE_SELECTOR, scopeUtilitiesLayerCss } from './scopeLazyCss'
 
 const GENERATED_SOURCE_IMAGE_PATH_PATTERN = /(?:^|\/)(generated\/source-images\/.+\.(?:jpe?g|png))$/
 const GENERATED_FACT_SOURCE_PATH_PATTERN = /(?:^|\/)generated\/fact-source\/.+\.json$/
@@ -104,17 +104,10 @@ function scopeLazyCssPlugin(): VitePlugin {
     name: 'scope-lazy-css-utilities',
     transform(code, id) {
       const normalized = id.replaceAll('\\', '/').split('?', 1)[0] ?? ''
-      let scopeSelector: string | null = null
-      if (normalized.endsWith('/apps/web/src/styles/lazyUi.css')) {
-        scopeSelector = LAZY_UI_SCOPE_SELECTOR
-      }
-      else if (normalized.endsWith('/apps/web/src/components/shared/notFound.css')) {
-        scopeSelector = NOT_FOUND_SCOPE_SELECTOR
-      }
-      if (!scopeSelector || !code.includes('@layer utilities'))
+      if (!normalized.endsWith('/apps/web/src/components/shared/notFound.css') || !code.includes('@layer utilities'))
         return null
 
-      const scoped = scopeUtilitiesLayerCss(code, scopeSelector)
+      const scoped = scopeUtilitiesLayerCss(code, NOT_FOUND_SCOPE_SELECTOR)
       if (scoped === code)
         return null
       return { code: scoped, map: null }

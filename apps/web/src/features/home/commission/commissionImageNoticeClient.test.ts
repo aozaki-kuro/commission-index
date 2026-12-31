@@ -1,15 +1,12 @@
 // @vitest-environment jsdom
-import { homeUiStore } from '@features/home/store/homeUiStoreCore'
-import { act } from 'react'
+import { AGE_GATE_STATE_EVENT } from '@features/home/warning/ageGate'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mountCommissionImageNoticeClient } from './commissionImageNoticeClient'
 import { buildNoticeFromContextMenu } from './commissionImageNoticeShared'
 
-describe('imageCopyrightNotice & mountCommissionImageNoticeClient', () => {
+describe('commissionImageNoticeClient', () => {
   beforeEach(() => {
-    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
     vi.useFakeTimers()
-    homeUiStore.reset()
     document.documentElement.dataset.ageConfirmed = 'true'
     document.body.innerHTML = `
       <div data-commission-image="true" data-commission-alt="© Artist &amp; Crystallize">
@@ -24,12 +21,11 @@ describe('imageCopyrightNotice & mountCommissionImageNoticeClient', () => {
 
   afterEach(() => {
     vi.useRealTimers()
-    homeUiStore.reset()
     delete document.documentElement.dataset.ageConfirmed
     document.body.innerHTML = ''
   })
 
-  it('suppresses contextmenu notice while age confirmation is still locked', () => {
+  it('suppresses contextmenu notice while locked and drops queued initialNotice if revoked', () => {
     delete document.documentElement.dataset.ageConfirmed
     const img = document.querySelector('img')!
     const event = new MouseEvent('contextmenu', {
@@ -40,28 +36,12 @@ describe('imageCopyrightNotice & mountCommissionImageNoticeClient', () => {
     })
     Object.defineProperty(event, 'target', { value: img })
 
-    const notice = buildNoticeFromContextMenu(event, window)
-    expect(notice).toBeNull()
+    expect(buildNoticeFromContextMenu(event, window)).toBeNull()
     expect(event.defaultPrevented).toBe(false)
-  })
 
-  it('drops a queued initialNotice if age confirmation was revoked while the client module loaded', async () => {
-    delete document.documentElement.dataset.ageConfirmed
-    let cleanup: (() => void) | null = null
-
-    await act(async () => {
-      cleanup = mountCommissionImageNoticeClient({
-        left: 64,
-        top: 92,
-        text: '© Artist & Crystallize',
-      })
-    })
-
+    const cleanup = mountCommissionImageNoticeClient({ left: 64, top: 92, text: '© Artist & Crystallize' })
     expect(document.querySelector('[data-commission-image-notice="true"]')).toBeNull()
-
-    await act(async () => {
-      cleanup?.()
-    })
+    cleanup()
   })
 
   it('clamps contextmenu coordinates inside the viewport', () => {
@@ -74,11 +54,7 @@ describe('imageCopyrightNotice & mountCommissionImageNoticeClient', () => {
     })
     Object.defineProperty(event, 'target', { value: img })
 
-    const notice = buildNoticeFromContextMenu(event, {
-      innerWidth: 500,
-      innerHeight: 400,
-    } as Window)
-
+    const notice = buildNoticeFromContextMenu(event, { innerWidth: 500, innerHeight: 400 } as Window)
     expect(event.defaultPrevented).toBe(true)
     expect(notice).toEqual({
       left: 500 - 356,
@@ -88,61 +64,78 @@ describe('imageCopyrightNotice & mountCommissionImageNoticeClient', () => {
     })
   })
 
-  it('mounts a positioned frosted bookmark-slip status notice, auto-hides after 2200ms + 180ms fade, and dismisses on scroll', async () => {
-    let cleanup: (() => void) | null = null
-
-    await act(async () => {
-      cleanup = mountCommissionImageNoticeClient({
-        left: 64,
-        top: 92,
-        text: '© Artist & Crystallize',
-      })
+  it('renders status notice, auto-hides after 2200ms + 180ms fade, and dismisses on scroll or age-gate lock', () => {
+    const cleanup = mountCommissionImageNoticeClient({
+      left: 64,
+      top: 92,
+      text: '© Artist & Crystallize',
+      transformOrigin: '14px 14px',
     })
 
     const noticeEl = document.querySelector<HTMLElement>('[data-commission-image-notice="true"]')
     expect(noticeEl).not.toBeNull()
     expect(noticeEl?.getAttribute('role')).toBe('status')
-    expect(noticeEl?.className).toBe('copyright-notice is-open')
+    expect(noticeEl?.getAttribute('aria-live')).toBe('polite')
     expect(noticeEl?.dataset.state).toBe('open')
     expect(noticeEl?.style.left).toBe('64px')
     expect(noticeEl?.style.top).toBe('92px')
-    expect(noticeEl?.style.background).toBe('')
-    expect(noticeEl?.style.opacity).toBe('')
+    expect(noticeEl?.style.transformOrigin).toBe('14px 14px')
     expect(noticeEl?.textContent).toBe('© Artist & Crystallize')
 
-    // Auto-hide starts at 2200ms (flips to closed state) and unmounts after 180ms fade.
-    await act(async () => {
-      vi.advanceTimersByTime(2200)
+    // Re-triggering with identical text skips redundant textContent writes (avoids duplicate live-region announcements).
+    const textSetter = vi.fn()
+    const origDesc = Object.getOwnPropertyDescriptor(Node.prototype, 'textContent')!
+    Object.defineProperty(noticeEl!, 'textContent', {
+      configurable: true,
+      get() {
+        return origDesc.get!.call(this)
+      },
+      set(value: string) {
+        textSetter(value)
+        origDesc.set!.call(this, value)
+      },
     })
-    expect(noticeEl?.dataset.state).toBe('closed')
-    expect(noticeEl?.className).toBe('copyright-notice')
+    document.querySelector('img')!.dispatchEvent(new MouseEvent('contextmenu', {
+      bubbles: true,
+      cancelable: true,
+      clientX: 40,
+      clientY: 50,
+    }))
+    expect(textSetter).not.toHaveBeenCalled()
+    delete (noticeEl as unknown as Record<string, unknown>).textContent
 
-    await act(async () => {
-      vi.advanceTimersByTime(180)
-    })
+    vi.advanceTimersByTime(2200)
+    expect(noticeEl?.dataset.state).toBe('closed')
+
+    vi.advanceTimersByTime(180)
     expect(document.querySelector('[data-commission-image-notice="true"]')).toBeNull()
 
-    // Subsequent contextmenu over [data-commission-image] reopens notice and scroll dismisses it.
     const img = document.querySelector('img')!
-    await act(async () => {
-      img.dispatchEvent(new MouseEvent('contextmenu', {
-        bubbles: true,
-        cancelable: true,
-        clientX: 40,
-        clientY: 50,
-      }))
-    })
+    img.dispatchEvent(new MouseEvent('contextmenu', {
+      bubbles: true,
+      cancelable: true,
+      clientX: 40,
+      clientY: 50,
+    }))
     expect(document.querySelector('[data-commission-image-notice="true"]')?.textContent).toBe('© Artist & Crystallize')
 
-    await act(async () => {
-      window.dispatchEvent(new Event('scroll'))
-      vi.advanceTimersByTime(180)
-    })
+    window.dispatchEvent(new Event('scroll'))
+    vi.advanceTimersByTime(180)
     expect(document.querySelector('[data-commission-image-notice="true"]')).toBeNull()
 
-    await act(async () => {
-      cleanup?.()
-    })
+    img.dispatchEvent(new MouseEvent('contextmenu', {
+      bubbles: true,
+      cancelable: true,
+      clientX: 40,
+      clientY: 50,
+    }))
+    window.dispatchEvent(new CustomEvent(AGE_GATE_STATE_EVENT, {
+      detail: { open: true },
+    }))
+    vi.advanceTimersByTime(180)
+    expect(document.querySelector('[data-commission-image-notice="true"]')).toBeNull()
+
+    cleanup()
     expect(document.querySelector('[data-commission-image-notice-host="true"]')).toBeNull()
   })
 })

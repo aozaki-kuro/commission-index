@@ -4,10 +4,10 @@ import type {
   ToastManagerUpdateOptions,
   ToastObject,
 } from '@base-ui/react/toast'
-import type { ReactNode } from 'react'
+import type { ReactNode, RefObject } from 'react'
 import { Toast as ToastPrimitive } from '@base-ui/react/toast'
 import { IconAlertCircle, IconAlertTriangle, IconCheck, IconX } from '@tabler/icons-react'
-import { createContext, use, useMemo } from 'react'
+import { createContext, use, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { cn, focusOutlineClass, mergeClassName } from '../lib/cn'
 
 export type ToastTone = 'neutral' | 'success' | 'error' | 'warning'
@@ -154,12 +154,30 @@ function resolveToastTone(toast: ToastObject<ToastData>): ToastTone {
   return 'neutral'
 }
 
+const useIsomorphicLayoutEffect = typeof document !== 'undefined'
+  ? useLayoutEffect
+  : useEffect
+
+interface ToastStoreActions {
+  add: ReturnType<typeof ToastPrimitive.useToastManager<ToastData>>['add']
+  close: ReturnType<typeof ToastPrimitive.useToastManager<ToastData>>['close']
+  update: ReturnType<typeof ToastPrimitive.useToastManager<ToastData>>['update']
+}
+
 function ToastViewportRenderer({
+  actionsRef,
   className,
 }: {
+  actionsRef: RefObject<ToastStoreActions | null>
   className?: ToastPrimitive.Viewport.Props['className']
 }) {
-  const { toasts } = ToastPrimitive.useToastManager<ToastData>()
+  const { toasts, add, close, update } = ToastPrimitive.useToastManager<ToastData>()
+
+  // Sync imperative store actions into the provider ref before sibling children effects run,
+  // keeping ToastProvider and its children unsubscribed from `toasts` state changes.
+  useIsomorphicLayoutEffect(() => {
+    actionsRef.current = { add, close, update }
+  }, [actionsRef, add, close, update])
 
   return (
     <ToastPrimitive.Portal>
@@ -250,34 +268,6 @@ function ToastViewportRenderer({
   )
 }
 
-function ToastBridge({
-  children,
-  defaultTimeout,
-  viewportClassName: customViewportClassName,
-}: {
-  children: ReactNode
-  defaultTimeout: number
-  viewportClassName?: ToastPrimitive.Viewport.Props['className']
-}) {
-  const { add, close, update } = ToastPrimitive.useToastManager<ToastData>()
-
-  const actions = useMemo<ToastActions>(
-    () => ({
-      push: options => add(toBaseToastAddOptions(options, defaultTimeout)),
-      dismiss: id => close(id),
-      update: (id, options) => update(id, prev => toBaseToastUpdateOptions(options, prev.data)),
-    }),
-    [add, close, defaultTimeout, update],
-  )
-
-  return (
-    <ToastActionsContext value={actions}>
-      {children}
-      <ToastViewportRenderer className={customViewportClassName} />
-    </ToastActionsContext>
-  )
-}
-
 export interface ToastProviderProps {
   children: ReactNode
   /** Default auto-dismiss delay (ms) for top-right transient toasts. Defaults to 2500. */
@@ -286,7 +276,10 @@ export interface ToastProviderProps {
   limit?: number
   /** Optional external Base UI toast manager. */
   toastManager?: ToastManager<ToastData>
-  /** Retained as a no-op compatibility prop; bottom-right page notices are mounted by the app. */
+  /**
+   * @deprecated Persistent notices are now rendered via local Notice / FloatingNotice slots;
+   * retained as a no-op for backward compatibility.
+   */
   enablePersistentNotices?: boolean
   viewportClassName?: ToastPrimitive.Viewport.Props['className']
 }
@@ -298,11 +291,23 @@ export function ToastProvider({
   toastManager,
   viewportClassName: customViewportClassName,
 }: ToastProviderProps) {
+  const actionsRef = useRef<ToastStoreActions | null>(null)
+
+  const actions = useMemo<ToastActions>(
+    () => ({
+      push: options => actionsRef.current?.add(toBaseToastAddOptions(options, timeout)) ?? options.id ?? '',
+      dismiss: id => actionsRef.current?.close(id),
+      update: (id, options) => actionsRef.current?.update(id, prev => toBaseToastUpdateOptions(options, prev.data)),
+    }),
+    [timeout],
+  )
+
   return (
     <ToastPrimitive.Provider timeout={timeout} limit={limit} toastManager={toastManager}>
-      <ToastBridge defaultTimeout={timeout} viewportClassName={customViewportClassName}>
+      <ToastActionsContext value={actions}>
+        <ToastViewportRenderer actionsRef={actionsRef} className={customViewportClassName} />
         {children}
-      </ToastBridge>
+      </ToastActionsContext>
     </ToastPrimitive.Provider>
   )
 }

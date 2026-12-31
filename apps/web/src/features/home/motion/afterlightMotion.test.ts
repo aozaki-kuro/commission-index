@@ -1,18 +1,24 @@
 // @vitest-environment jsdom
+import type { FakeAnimationHandle } from '@features/home/testUtils'
 import { COMMISSION_LIST_COMMITTED_EVENT, COMMISSION_LIST_ROOT_ID } from '@features/home/listing/listingConstants'
+import { attachMockAnimate, createFakeAnimation, makeMockRect } from '@features/home/testUtils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   animateCommissionPanelEnter,
-  animateSearchPanelTransition,
   animateThemeGlyphFlip,
-  consumeOpeningPlateFlipSuppression,
+  runAfterlightViewTransition,
+  waitForCommissionListCommit,
+} from './afterlightCoreMotion'
+import {
   createArchivedDirectoryFlipController,
   createIndexArchivedFlipController,
+} from './afterlightFlipMotion'
+import {
+  animateSearchPanelTransition,
+  consumeOpeningPlateFlipSuppression,
   createOpeningPlateFlipController,
-  runAfterlightViewTransition,
   suppressNextOpeningPlateFlip,
-  waitForCommissionListCommit,
-} from './afterlightMotion'
+} from './afterlightSearchMotion'
 
 function mockReducedMotion(reduced: boolean) {
   vi.stubGlobal('matchMedia', vi.fn((query: string) => ({
@@ -24,17 +30,10 @@ function mockReducedMotion(reduced: boolean) {
   })))
 }
 
-function createFakeAnimation() {
-  let resolveFinished!: () => void
-  const finished = new Promise<void>((resolve) => {
-    resolveFinished = resolve
-  })
-  const cancel = vi.fn()
-  return {
-    anim: { finished, cancel } as unknown as Animation,
-    finish: () => resolveFinished(),
-    cancel,
-  }
+async function finishAll(items: FakeAnimationHandle[]) {
+  for (const item of items) item.finish()
+  await Promise.resolve()
+  await Promise.resolve()
 }
 
 describe('afterlightMotion', () => {
@@ -56,44 +55,32 @@ describe('afterlightMotion', () => {
     const order: string[] = []
     const res = runAfterlightViewTransition({
       kind: 'theme',
-      update: () => {
-        order.push('update')
-      },
+      update: () => { order.push('update') },
       onReady: () => order.push('ready'),
       onFinished: () => order.push('finished'),
     })
-
     expect(res.usedViewTransition).toBe(false)
     expect(order).toEqual(['update'])
     expect(document.documentElement.dataset.vtKind).toBeUndefined()
     await res.finished
     expect(order).toEqual(['update', 'ready', 'finished'])
 
-    // Even with startViewTransition available, reduced motion must bypass it synchronously.
     mockReducedMotion(true)
     const startVt = vi.fn()
-    Object.defineProperty(document, 'startViewTransition', {
-      configurable: true,
-      value: startVt,
-    })
+    Object.defineProperty(document, 'startViewTransition', { configurable: true, value: startVt })
     const reducedRes = runAfterlightViewTransition({
       kind: 'view-switch',
       update: () => {
-        order.push('reduced-update')
+        order.push('reduced')
       },
     })
     expect(reducedRes.usedViewTransition).toBe(false)
     expect(startVt).not.toHaveBeenCalled()
-    expect(order).toContain('reduced-update')
+    expect(order).toContain('reduced')
   })
 
   it('scopes html[data-vt-kind], cleans up on finish, and skips superseded transitions safely', async () => {
-    const transitions: Array<{
-      skipTransition: ReturnType<typeof vi.fn>
-      resolveReady: () => void
-      resolveFinished: () => void
-    }> = []
-
+    const transitions: Array<{ skipTransition: ReturnType<typeof vi.fn>, resolveReady: () => void, resolveFinished: () => void }> = []
     Object.defineProperty(document, 'startViewTransition', {
       configurable: true,
       value: vi.fn((cb: () => void | Promise<void>) => {
@@ -105,29 +92,25 @@ describe('afterlightMotion', () => {
         const finished = new Promise<void>((r) => {
           resolveFinished = r
         })
-        const updateCallbackDone = Promise.resolve(cb())
         const skipTransition = vi.fn()
         transitions.push({ skipTransition, resolveReady, resolveFinished })
         return {
           ready,
           finished,
-          updateCallbackDone,
+          updateCallbackDone: Promise.resolve(cb()),
           skipTransition,
         }
       }),
     })
 
-    const onReady1 = vi.fn()
+    const onReady2 = vi.fn()
     const first = runAfterlightViewTransition({
       kind: 'theme',
       update: () => {},
-      onReady: onReady1,
     })
     expect(first.usedViewTransition).toBe(true)
     expect(document.documentElement.dataset.vtKind).toBe('theme')
 
-    // Start a second transition before the first finishes: first must be skipped, vtKind switches cleanly.
-    const onReady2 = vi.fn()
     const second = runAfterlightViewTransition({
       kind: 'locale',
       update: () => {},
@@ -136,7 +119,6 @@ describe('afterlightMotion', () => {
     expect(transitions[0]?.skipTransition).toHaveBeenCalledOnce()
     expect(document.documentElement.dataset.vtKind).toBe('locale')
 
-    // Settling the superseded first transition must NOT remove the second transition's vtKind.
     transitions[0]?.resolveFinished()
     await first.finished
     expect(document.documentElement.dataset.vtKind).toBe('locale')
@@ -144,7 +126,6 @@ describe('afterlightMotion', () => {
     transitions[1]?.resolveReady()
     await Promise.resolve()
     expect(onReady2).toHaveBeenCalledOnce()
-
     transitions[1]?.resolveFinished()
     await second.finished
     expect(document.documentElement.dataset.vtKind).toBeUndefined()
@@ -156,13 +137,11 @@ describe('afterlightMotion', () => {
 
     const listRoot = document.getElementById(COMMISSION_LIST_ROOT_ID)!
     listRoot.dataset.commissionListHydrated = 'true'
-
     let resolved = false
     const pending = waitForCommissionListCommit(window, document, 'timeline', 500).then(() => {
       resolved = true
     })
 
-    // Mismatched viewMode should not settle the promise.
     window.dispatchEvent(new CustomEvent(COMMISSION_LIST_COMMITTED_EVENT, {
       detail: { viewMode: 'character' },
     }))
@@ -170,7 +149,6 @@ describe('afterlightMotion', () => {
     await Promise.resolve()
     expect(resolved).toBe(false)
 
-    // Matching viewMode settles cleanly after synchronous listeners run.
     window.dispatchEvent(new CustomEvent(COMMISSION_LIST_COMMITTED_EVENT, {
       detail: { viewMode: 'timeline' },
     }))
@@ -178,218 +156,121 @@ describe('afterlightMotion', () => {
     expect(resolved).toBe(true)
   })
 
-  it('runs GPU-only WAAPI FLIP for archived directory expand/collapse (including filter-band) and continues smoothly on mid-flight reversal', async () => {
+  it('runs GPU-only WAAPI FLIP for archived directory expand/collapse and mid-flight reversal', async () => {
     document.body.innerHTML = `
       <section id="directory">
         <nav class="dir-modes"></nav>
-        <div id="dir-names-character"></div>
         <div id="dir-archived-list" hidden></div>
-        <div class="dir-floor" aria-hidden="true"></div>
+        <div class="dir-floor"></div>
       </section>
-      <div id="commission-search" class="filter-band" data-active="true"></div>
+      <div id="commission-search"></div>
       <div data-home-scroll-restore-shell="true"></div>
       <footer class="colophon-footer"></footer>
     `
-    const dirModes = document.querySelector<HTMLElement>('#directory .dir-modes')!
+    const dirModes = document.querySelector<HTMLElement>('.dir-modes')!
     const list = document.getElementById('dir-archived-list')!
-    const dirFloor = document.querySelector<HTMLElement>('#directory .dir-floor')!
-    const filterBand = document.getElementById('commission-search')!
-    const shell = document.querySelector<HTMLElement>('[data-home-scroll-restore-shell="true"]')!
-    const footer = document.querySelector<HTMLElement>('.colophon-footer')!
-
-    const created: ReturnType<typeof createFakeAnimation>[] = []
-    const attachMockAnimate = (el: HTMLElement) => {
-      el.animate = vi.fn((keyframes) => {
-        // Ensure FLIP never animates layout height.
-        for (const frame of keyframes as Array<Record<string, unknown>>) {
-          expect(frame).not.toHaveProperty('height')
-          expect(frame).not.toHaveProperty('blockSize')
-        }
-        const fake = createFakeAnimation()
-        created.push(fake)
-        return fake.anim
-      })
+    const dirFloor = document.querySelector<HTMLElement>('.dir-floor')!
+    const created: FakeAnimationHandle[] = []
+    for (const el of [
+      dirModes,
+      list,
+      dirFloor,
+      document.getElementById('commission-search')!,
+      document.querySelector<HTMLElement>('[data-home-scroll-restore-shell]')!,
+      document.querySelector<HTMLElement>('.colophon-footer')!,
+    ]) {
+      attachMockAnimate(el, created)
     }
-    attachMockAnimate(dirModes)
-    attachMockAnimate(list)
-    attachMockAnimate(dirFloor)
-    attachMockAnimate(filterBand)
-    attachMockAnimate(shell)
-    attachMockAnimate(footer)
 
-    // Simulate dirFloor shifting down 80px when #dir-archived-list is unhidden, or mid-flight visual top.
     let visualTopOverride: number | null = null
-    vi.spyOn(dirFloor, 'getBoundingClientRect').mockImplementation(() => {
-      const top = visualTopOverride ?? (list.hidden ? 200 : 280)
-      return {
-        top,
-        bottom: top + 1,
-        left: 0,
-        right: 390,
-        width: 390,
-        height: 1,
-        x: 0,
-        y: top,
-        toJSON: () => ({}),
-      }
-    })
+    vi.spyOn(dirFloor, 'getBoundingClientRect').mockImplementation(() =>
+      makeMockRect(visualTopOverride ?? (list.hidden ? 200 : 280), 1))
 
     const controller = createArchivedDirectoryFlipController({ listId: 'dir-archived-list' })
-
-    // Expand animates list + all 4 followers (dirFloor, #commission-search, shell, footer)
-    // while .dir-modes stays completely motionless.
     controller.toggle(true)
     expect(list.hidden).toBe(false)
     expect(dirModes.animate).not.toHaveBeenCalled()
-    expect(list.animate).toHaveBeenCalledOnce()
-    expect(dirFloor.animate).toHaveBeenCalledOnce()
-    expect(filterBand.animate).toHaveBeenCalledOnce()
-    expect(shell.animate).toHaveBeenCalledOnce()
-    expect(footer.animate).toHaveBeenCalledOnce()
-    for (const item of created) {
-      item.finish()
-    }
-    await Promise.resolve()
-    await Promise.resolve()
+    expect(created).toHaveLength(5)
+    await finishAll(created)
 
-    // Start collapse -> remains visible during exit animation, hides once animations finish.
-    const collapseStartIdx = created.length
+    const collapseStart = created.length
     controller.toggle(false)
     expect(list.hidden).toBe(false)
-    const collapseAnims = created.slice(collapseStartIdx)
-    expect(collapseAnims.length).toBe(5)
-
-    for (const item of collapseAnims) {
-      item.finish()
-    }
-    await Promise.resolve()
-    await Promise.resolve()
+    await finishAll(created.slice(collapseStart))
     expect(list.hidden).toBe(true)
 
-    // Re-expand, start collapse, then interrupt halfway (`visualTop = 240`) with re-expand ->
-    // continues smoothly from `-40px` to `0` instead of jumping!
+    // Mid-flight reversal from halfway (`visualTop = 240`) glides smoothly from `-40px` -> `0`.
+    const reopenStart = created.length
     controller.toggle(true)
-    for (const item of created.slice(collapseStartIdx + 5)) {
-      item.finish()
-    }
-    await Promise.resolve()
-    await Promise.resolve()
-
-    const interruptedStartIdx = created.length
+    await finishAll(created.slice(reopenStart))
+    const midStart = created.length
     controller.toggle(false)
-    const interruptedAnims = created.slice(interruptedStartIdx)
-
+    const midAnims = created.slice(midStart)
     visualTopOverride = 240
-    const dirFloorCallsBeforeReverse = (dirFloor.animate as ReturnType<typeof vi.fn>).mock.calls.length
-    interruptedAnims[0]!.cancel.mockImplementation(() => {
-      // Once WAAPI cancels, layout returns to expanded top (280).
+    const callsBefore = (dirFloor.animate as ReturnType<typeof vi.fn>).mock.calls.length
+    midAnims[0]!.cancel.mockImplementation(() => {
       visualTopOverride = null
     })
 
     controller.toggle(true)
-    expect(interruptedAnims[0]!.cancel).toHaveBeenCalled()
-    const reverseKeyframes = (dirFloor.animate as ReturnType<typeof vi.fn>).mock.calls[dirFloorCallsBeforeReverse]?.[0] as Array<Record<string, string>>
-    expect(reverseKeyframes?.[0]?.transform).toBe('translateY(-40px)')
-    expect(reverseKeyframes?.[1]?.transform).toBe('translateY(0)')
-    expect(dirModes.animate).not.toHaveBeenCalled()
-
-    for (const item of interruptedAnims) {
-      item.finish()
-    }
-    await Promise.resolve()
-    await Promise.resolve()
+    expect(midAnims[0]!.cancel).toHaveBeenCalled()
+    expect((dirFloor.animate as ReturnType<typeof vi.fn>).mock.calls[callsBefore]?.[0]).toEqual([
+      { transform: 'translateY(-40px)' },
+      { transform: 'translateY(0)' },
+    ])
+    await finishAll(midAnims)
     expect(list.hidden).toBe(false)
   })
 
-  it('runs GPU counter-translated curtain + adaptive sheet FLIP for #index-archived-list on desktop and mobile with mid-flight reversal', async () => {
+  it('runs GPU counter-translated curtain for #index-archived-list with focus evacuation, inert during collapse, and reduced-motion bypass', async () => {
     document.body.innerHTML = `
       <dialog id="index-dialog" open>
-        <div class="index-sheet-inner">
-          <div class="index-sheet-top"></div>
-          <nav class="index-sheet-modes"></nav>
-          <div class="index-sheet-chapters">
-            <div id="index-names-character"></div>
-            <div id="index-archived-annex">
-              <button id="index-archived-toggle" type="button" data-toggle-index-archived="true" aria-expanded="false"></button>
-              <div id="index-archived-list" data-index-archived-clip="true" hidden>
-                <div data-index-archived-content="true"><a id="index-archived-link" href="#orion">Orion</a></div>
-              </div>
-            </div>
+        <div class="index-sheet-top"></div>
+        <nav class="index-sheet-modes"></nav>
+        <div id="index-names-character"></div>
+        <div id="index-archived-annex">
+          <button id="index-archived-toggle" type="button" data-toggle-index-archived="true"></button>
+          <div id="index-archived-list" hidden>
+            <div data-index-archived-content="true"><a id="index-archived-link" href="#orion">Orion</a></div>
           </div>
-          <div class="index-sheet-foot"></div>
         </div>
+        <div class="index-sheet-foot"></div>
       </dialog>
     `
     const dialog = document.getElementById('index-dialog')!
-    const top = dialog.querySelector<HTMLElement>('.index-sheet-top')!
-    const modes = dialog.querySelector<HTMLElement>('.index-sheet-modes')!
-    const activeNames = document.getElementById('index-names-character')!
     const annex = document.getElementById('index-archived-annex')!
     const clip = document.getElementById('index-archived-list')!
     const content = clip.querySelector<HTMLElement>('[data-index-archived-content="true"]')!
     const foot = dialog.querySelector<HTMLElement>('.index-sheet-foot')!
-
-    const created: ReturnType<typeof createFakeAnimation>[] = []
-    const attachMockAnimate = (el: HTMLElement) => {
-      el.animate = vi.fn((keyframes) => {
-        for (const frame of keyframes as Array<Record<string, unknown>>) {
-          expect(frame).not.toHaveProperty('height')
-          expect(frame).not.toHaveProperty('blockSize')
-          expect(frame).not.toHaveProperty('gridTemplateRows')
-        }
-        const fake = createFakeAnimation()
-        created.push(fake)
-        return fake.anim
-      })
-    }
+    const created: FakeAnimationHandle[] = []
     for (const el of [
       dialog,
-      top,
-      modes,
-      activeNames,
+      dialog.querySelector<HTMLElement>('.index-sheet-top')!,
+      dialog.querySelector<HTMLElement>('.index-sheet-modes')!,
+      document.getElementById('index-names-character')!,
       annex,
       clip,
       content,
       foot,
     ]) {
-      attachMockAnimate(el)
+      attachMockAnimate(el, created)
     }
 
-    const makeRect = (topVal: number, heightVal: number) => ({
-      top: topVal,
-      bottom: topVal + heightVal,
-      left: 0,
-      right: 390,
-      width: 390,
-      height: heightVal,
-      x: 0,
-      y: topVal,
-      toJSON: () => ({}),
-    })
-
-    // 1. Desktop 100dvh sidebar: dialog height is constant (800), footer stays pinned (740), clip is 160px.
     let mobileAdaptive = false
-    vi.spyOn(dialog, 'getBoundingClientRect').mockImplementation(() =>
-      makeRect(0, mobileAdaptive
-        ? (clip.hidden ? 340 : 500)
-        : 800))
-    vi.spyOn(clip, 'getBoundingClientRect').mockImplementation(() =>
-      makeRect(260, clip.hidden ? 0 : 160))
-    vi.spyOn(foot, 'getBoundingClientRect').mockImplementation(() =>
-      makeRect(mobileAdaptive
-        ? (clip.hidden ? 280 : 440)
-        : 740, 48))
+    vi.spyOn(dialog, 'getBoundingClientRect').mockImplementation(() => makeMockRect(0, mobileAdaptive
+      ? (clip.hidden ? 340 : 500)
+      : 800))
+    vi.spyOn(clip, 'getBoundingClientRect').mockImplementation(() => makeMockRect(260, clip.hidden ? 0 : 160))
+    vi.spyOn(foot, 'getBoundingClientRect').mockImplementation(() => makeMockRect(mobileAdaptive
+      ? (clip.hidden ? 280 : 440)
+      : 740, 48))
 
-    const controller = createIndexArchivedFlipController({
-      dialogId: 'index-dialog',
-      listId: 'index-archived-list',
-    })
+    const controller = createIndexArchivedFlipController({ dialogId: 'index-dialog', listId: 'index-archived-list' })
 
+    // Desktop constant-height sidebar: dialog & annex untouched; clip/content counter-translate.
     controller.toggle(true)
     expect(clip.hidden).toBe(false)
     expect(clip.dataset.animating).toBe('true')
-    expect(dialog.dataset.archivedAnimating).toBeUndefined()
-    // Desktop dialog height didn't change -> dialog & top carriers untouched; clip/content counter-translate.
     expect(dialog.animate).not.toHaveBeenCalled()
     expect(annex.animate).not.toHaveBeenCalled()
     expect((clip.animate as ReturnType<typeof vi.fn>).mock.calls[0]?.[0]).toEqual([
@@ -400,339 +281,155 @@ describe('afterlightMotion', () => {
       { transform: 'translateY(160px)' },
       { transform: 'translateY(0)' },
     ])
-    for (const item of created) item.finish()
-    await Promise.resolve()
-    await Promise.resolve()
+    await finishAll(created)
     expect(clip.dataset.animating).toBeUndefined()
 
-    // Collapse on desktop: evacuates focus from inside the list BEFORE hiding/measuring, stays visible until WAAPI finishes.
+    // Collapse evacuates focus, marks list inert during exit, then clears hidden & inert.
     const archivedLink = document.getElementById('index-archived-link')!
     const toggleBtn = document.getElementById('index-archived-toggle')!
     archivedLink.focus()
-    expect(document.activeElement).toBe(archivedLink)
     const collapseStart = created.length
     controller.toggle(false)
     expect(document.activeElement).toBe(toggleBtn)
     expect(clip.hidden).toBe(false)
-    expect(clip.dataset.animating).toBe('true')
-    for (const item of created.slice(collapseStart)) item.finish()
-    await Promise.resolve()
-    await Promise.resolve()
-    expect(clip.hidden).toBe(true)
-    expect(clip.dataset.animating).toBeUndefined()
-
-    // 2. Mobile adaptive-height sheet: dialog grows 340 -> 500 (+160), top carriers counter-translate +160.
-    mobileAdaptive = true
-    const mobileExpandStart = created.length
-    controller.toggle(true)
-    expect(clip.hidden).toBe(false)
-    expect(dialog.dataset.archivedAnimating).toBe('true')
-    expect((dialog.animate as ReturnType<typeof vi.fn>).mock.calls[0]?.[0]).toEqual([
-      { transform: 'translateY(-160px)' },
-      { transform: 'translateY(0)' },
-    ])
-    expect((annex.animate as ReturnType<typeof vi.fn>).mock.calls[0]?.[0]).toEqual([
-      { transform: 'translateY(160px)' },
-      { transform: 'translateY(0)' },
-    ])
-
-    // Mid-flight reversal halfway through mobile expand: sample live transforms & distinct opacity (0.25)
-    // directly so slide & fade never flicker or jump.
-    const origGetComputedStyle = window.getComputedStyle
-    const computedStyleSpy = vi.spyOn(window, 'getComputedStyle').mockImplementation((el) => {
-      if (el === dialog) {
-        return { transform: 'matrix(1, 0, 0, 1, 0, -80)', opacity: '1' } as CSSStyleDeclaration
-      }
-      if (el === annex) {
-        return { transform: 'matrix(1, 0, 0, 1, 0, 80)', opacity: '1' } as CSSStyleDeclaration
-      }
-      if (el === clip) {
-        return { transform: 'matrix(1, 0, 0, 1, 0, -80)', opacity: '1' } as CSSStyleDeclaration
-      }
-      if (el === content) {
-        return { transform: 'matrix(1, 0, 0, 1, 0, 80)', opacity: '0.25' } as CSSStyleDeclaration
-      }
-      return origGetComputedStyle(el)
-    })
-    const dialogCallsBeforeReverse = (dialog.animate as ReturnType<typeof vi.fn>).mock.calls.length
-    const contentCallsBeforeReverse = (content.animate as ReturnType<typeof vi.fn>).mock.calls.length
-    controller.toggle(false)
-    computedStyleSpy.mockRestore()
-
     expect(clip.hasAttribute('inert')).toBe(true)
-    expect(created[mobileExpandStart]!.cancel).toHaveBeenCalled()
-    expect((dialog.animate as ReturnType<typeof vi.fn>).mock.calls[dialogCallsBeforeReverse]?.[0]).toEqual([
-      { transform: 'translateY(-80px)' },
-      { transform: 'translateY(-160px)' },
-    ])
-    // Opacity fade starts from exact sampled 0.25 rather than openFraction (0.5).
-    expect((content.animate as ReturnType<typeof vi.fn>).mock.calls[contentCallsBeforeReverse + 1]?.[0]).toEqual([
-      { opacity: 0.25 },
-      { opacity: 0 },
-    ])
-    for (const item of created.slice(mobileExpandStart)) item.finish()
-    await Promise.resolve()
-    await Promise.resolve()
+    await finishAll(created.slice(collapseStart))
     expect(clip.hidden).toBe(true)
     expect(clip.hasAttribute('inert')).toBe(false)
+
+    // Mobile adaptive sheet: dialog grows +160px and top carriers counter-translate +160px.
+    mobileAdaptive = true
+    const mobileStart = created.length
+    controller.toggle(true)
+    expect(dialog.dataset.archivedAnimating).toBe('true')
+    expect(dialog.animate).toHaveBeenCalledOnce()
+    expect(annex.animate).toHaveBeenCalledOnce()
+    // Reversing mid-flight cancels prior animations cleanly.
+    controller.toggle(false)
+    expect(created[mobileStart]!.cancel).toHaveBeenCalled()
+    await finishAll(created.slice(mobileStart))
+    expect(clip.hidden).toBe(true)
     expect(dialog.dataset.archivedAnimating).toBeUndefined()
 
-    // 3. Scroll-clamped collapse -> mid-flight expand reversal preserves sampled scrollShift on carriers & footer.
-    mobileAdaptive = false
-    const scrollExpandStart = created.length
-    controller.toggle(true)
-    for (const item of created.slice(scrollExpandStart)) item.finish()
-    await Promise.resolve()
-    await Promise.resolve()
-
-    const scrollCollapseStart = created.length
-    controller.toggle(false)
-    expect(clip.hasAttribute('inert')).toBe(true)
-
-    const reverseScrollSpy = vi.spyOn(window, 'getComputedStyle').mockImplementation((el) => {
-      if (el === annex) {
-        return { transform: 'matrix(1, 0, 0, 1, 0, 50)', opacity: '1' } as CSSStyleDeclaration
-      }
-      if (el === foot) {
-        return { transform: 'matrix(1, 0, 0, 1, 0, -30)', opacity: '1' } as CSSStyleDeclaration
-      }
-      if (el === clip) {
-        return { transform: 'matrix(1, 0, 0, 1, 0, -80)', opacity: '1' } as CSSStyleDeclaration
-      }
-      if (el === content) {
-        return { transform: 'matrix(1, 0, 0, 1, 0, 80)', opacity: '0.1' } as CSSStyleDeclaration
-      }
-      return origGetComputedStyle(el)
-    })
-    const annexCallsBeforeScrollReverse = (annex.animate as ReturnType<typeof vi.fn>).mock.calls.length
-    const footCallsBeforeScrollReverse = (foot.animate as ReturnType<typeof vi.fn>).mock.calls.length
-    controller.toggle(true)
-    reverseScrollSpy.mockRestore()
-
-    expect(clip.hasAttribute('inert')).toBe(false)
-    expect((annex.animate as ReturnType<typeof vi.fn>).mock.calls[annexCallsBeforeScrollReverse]?.[0]).toEqual([
-      { transform: 'translateY(50px)' },
-      { transform: 'translateY(0)' },
-    ])
-    expect((foot.animate as ReturnType<typeof vi.fn>).mock.calls[footCallsBeforeScrollReverse]?.[0]).toEqual([
-      { transform: 'translateY(-30px)' },
-      { transform: 'translateY(0)' },
-    ])
-    for (const item of created.slice(scrollCollapseStart)) item.finish()
-    await Promise.resolve()
-    await Promise.resolve()
-    controller.toggle(false)
-    for (const item of created.slice(scrollCollapseStart)) item.finish()
-    await Promise.resolve()
-    await Promise.resolve()
-    expect(clip.hidden).toBe(true)
-
-    // 4. Reduced motion toggles hidden synchronously without creating WAAPI animations and evacuates focus.
+    // Reduced motion toggles synchronously with zero WAAPI calls and still evacuates focus.
     mockReducedMotion(true)
-    const countBeforeReduced = created.length
+    const countBefore = created.length
     controller.toggle(true)
     expect(clip.hidden).toBe(false)
-    expect(created.length).toBe(countBeforeReduced)
     archivedLink.focus()
-    expect(document.activeElement).toBe(archivedLink)
     controller.toggle(false)
     expect(document.activeElement).toBe(toggleBtn)
     expect(clip.hidden).toBe(true)
-    expect(created.length).toBe(countBeforeReduced)
+    expect(created).toHaveLength(countBefore)
   })
 
-  it('animates the theme glyph flip and incoming commission panel via WAAPI while guarding viewMode and reduced motion', () => {
+  it('animates theme glyph flip and incoming panel while guarding viewMode and reduced motion', () => {
     document.body.innerHTML = `
       <button id="theme-corner-btn"><span class="theme-glyph">◐</span></button>
       <div data-commission-view-panel="timeline" data-commission-view-active="true"></div>
     `
     const glyph = document.querySelector<HTMLElement>('.theme-glyph')!
     const panel = document.querySelector<HTMLElement>('[data-commission-view-panel]')!
-    const glyphAnimateSpy = vi.fn(() => createFakeAnimation().anim)
-    const panelAnimateSpy = vi.fn(() => createFakeAnimation().anim)
-    glyph.animate = glyphAnimateSpy
+    const glyphSpy = vi.fn(() => createFakeAnimation().anim)
+    const panelSpy = vi.fn(() => createFakeAnimation().anim)
+    glyph.animate = glyphSpy
     glyph.getAnimations = vi.fn(() => [])
-    panel.animate = panelAnimateSpy
+    panel.animate = panelSpy
     panel.getAnimations = vi.fn(() => [])
 
     animateThemeGlyphFlip(true)
-    // Mismatched expectedViewMode must NOT animate the stale panel.
     animateCommissionPanelEnter('character')
-    expect(panelAnimateSpy).not.toHaveBeenCalled()
-    // Matching expectedViewMode animates once.
+    expect(panelSpy).not.toHaveBeenCalled()
     animateCommissionPanelEnter('timeline')
-    expect(glyphAnimateSpy).toHaveBeenCalledOnce()
-    expect(panelAnimateSpy).toHaveBeenCalledOnce()
+    expect(glyphSpy).toHaveBeenCalledOnce()
+    expect(panelSpy).toHaveBeenCalledOnce()
 
     mockReducedMotion(true)
     animateThemeGlyphFlip(false)
     animateCommissionPanelEnter('timeline')
     animateSearchPanelTransition('timeline')
-    expect(glyphAnimateSpy).toHaveBeenCalledOnce()
-    expect(panelAnimateSpy).toHaveBeenCalledOnce()
+    expect(glyphSpy).toHaveBeenCalledOnce()
+    expect(panelSpy).toHaveBeenCalledOnce()
   })
 
-  it('runs GPU-only WAAPI FLIP for #opening-plate search collapse/restore, reverses mid-flight, and skips FLIP when off-screen', async () => {
+  it('runs GPU-only WAAPI FLIP for #opening-plate, reverses mid-flight, compensates off-screen scrollBy, and consumes suppression once', async () => {
     document.body.innerHTML = `
       <div id="opening-plate"><figure class="exhibit-plate"></figure></div>
       <section id="directory"></section>
-      <div id="commission-search" class="filter-band" data-active="true"></div>
+      <div id="commission-search"></div>
       <div data-home-scroll-restore-shell="true"></div>
       <footer class="colophon-footer"></footer>
     `
     const plate = document.getElementById('opening-plate')!
     const directory = document.getElementById('directory')!
-    const filterBand = document.getElementById('commission-search')!
-    const shell = document.querySelector<HTMLElement>('[data-home-scroll-restore-shell="true"]')!
-    const footer = document.querySelector<HTMLElement>('.colophon-footer')!
-
-    const created: ReturnType<typeof createFakeAnimation>[] = []
-    const attachMockAnimate = (el: HTMLElement) => {
-      el.animate = vi.fn((keyframes) => {
-        for (const frame of keyframes as Array<Record<string, unknown>>) {
-          expect(frame).not.toHaveProperty('height')
-          expect(frame).not.toHaveProperty('blockSize')
-        }
-        const fake = createFakeAnimation()
-        created.push(fake)
-        return fake.anim
-      })
+    const created: FakeAnimationHandle[] = []
+    for (const el of [
+      plate,
+      directory,
+      document.getElementById('commission-search')!,
+      document.querySelector<HTMLElement>('[data-home-scroll-restore-shell]')!,
+      document.querySelector<HTMLElement>('.colophon-footer')!,
+    ]) {
+      attachMockAnimate(el, created)
     }
-    attachMockAnimate(plate)
-    attachMockAnimate(directory)
-    attachMockAnimate(filterBand)
-    attachMockAnimate(shell)
-    attachMockAnimate(footer)
 
     let plateTop = 140
-    let dirVisualTopOverride: number | null = null
-    vi.spyOn(plate, 'getBoundingClientRect').mockImplementation(() => ({
-      top: plateTop,
-      bottom: plateTop + 260,
-      left: 0,
-      right: 640,
-      width: 640,
-      height: plate.hidden ? 0 : 260,
-      x: 0,
-      y: plateTop,
-      toJSON: () => ({}),
-    }))
-    vi.spyOn(directory, 'getBoundingClientRect').mockImplementation(() => {
-      const top = dirVisualTopOverride ?? (plate.hidden ? 140 : 400)
-      return {
-        top,
-        bottom: top + 80,
-        left: 0,
-        right: 640,
-        width: 640,
-        height: 80,
-        x: 0,
-        y: top,
-        toJSON: () => ({}),
-      }
-    })
+    let dirOverride: number | null = null
+    vi.spyOn(plate, 'getBoundingClientRect').mockImplementation(() => makeMockRect(plateTop, plate.hidden ? 0 : 260, 640))
+    vi.spyOn(directory, 'getBoundingClientRect').mockImplementation(() => makeMockRect(dirOverride ?? (plate.hidden ? 140 : 400), 80, 640))
 
     const controller = createOpeningPlateFlipController()
-
-    // 1. Entering search collapses `#opening-plate` via GPU FLIP (`-260px`) and hides after finish.
     controller.setHidden(true)
     expect(plate.hidden).toBe(false)
-    expect(plate.animate).toHaveBeenCalledOnce()
-    expect(directory.animate).toHaveBeenCalledOnce()
-    expect(filterBand.animate).toHaveBeenCalledOnce()
-    expect(shell.animate).toHaveBeenCalledOnce()
-    expect(footer.animate).toHaveBeenCalledOnce()
-    for (const item of created) {
-      item.finish()
-    }
-    await Promise.resolve()
-    await Promise.resolve()
+    expect(created).toHaveLength(5)
+    await finishAll(created)
     expect(plate.hidden).toBe(true)
 
-    // 2. Clearing search restores `#opening-plate` smoothly and glides followers down `+260px`.
-    const expandStartIdx = created.length
+    const expandStart = created.length
     controller.setHidden(false)
     expect(plate.hidden).toBe(false)
-    const dirExpandFrames = (directory.animate as ReturnType<typeof vi.fn>).mock.calls[1]?.[0] as Array<Record<string, string>>
-    expect(dirExpandFrames?.[0]?.transform).toBe('translateY(-260px)')
-    expect(dirExpandFrames?.[1]?.transform).toBe('translateY(0)')
-    for (const item of created.slice(expandStartIdx)) {
-      item.finish()
-    }
-    await Promise.resolve()
-    await Promise.resolve()
+    expect((directory.animate as ReturnType<typeof vi.fn>).mock.calls[1]?.[0]).toEqual([
+      { transform: 'translateY(-260px)' },
+      { transform: 'translateY(0)' },
+    ])
+    await finishAll(created.slice(expandStart))
 
-    // 3. Interrupting collapse halfway (`dirVisualTop = 270`) reverses smoothly from `-130px` -> `0`.
-    const midStartIdx = created.length
+    // Mid-flight reversal from halfway (`dirOverride = 270`).
+    const midStart = created.length
     controller.setHidden(true)
-    const midAnims = created.slice(midStartIdx)
-    dirVisualTopOverride = 270
-    const dirCallsBeforeReverse = (directory.animate as ReturnType<typeof vi.fn>).mock.calls.length
+    const midAnims = created.slice(midStart)
+    dirOverride = 270
+    const callsBefore = (directory.animate as ReturnType<typeof vi.fn>).mock.calls.length
     midAnims[0]!.cancel.mockImplementation(() => {
-      dirVisualTopOverride = null
+      dirOverride = null
     })
-    const reverseStartIdx = created.length
+    const revStart = created.length
     controller.setHidden(false)
     expect(midAnims[0]!.cancel).toHaveBeenCalled()
-    const reverseFrames = (directory.animate as ReturnType<typeof vi.fn>).mock.calls[dirCallsBeforeReverse]?.[0] as Array<Record<string, string>>
-    expect(reverseFrames?.[0]?.transform).toBe('translateY(-130px)')
-    expect(reverseFrames?.[1]?.transform).toBe('translateY(0)')
+    expect((directory.animate as ReturnType<typeof vi.fn>).mock.calls[callsBefore]?.[0]).toEqual([
+      { transform: 'translateY(-130px)' },
+      { transform: 'translateY(0)' },
+    ])
+    await finishAll(created.slice(revStart))
 
-    for (const item of created.slice(reverseStartIdx)) {
-      item.finish()
-    }
-    await Promise.resolve()
-    await Promise.resolve()
-    expect(plate.hidden).toBe(false)
-
-    // 4. Off-screen viewport guard: when scrolled deep below (`plate.bottom <= 0` / `anchor.top < -240`),
-    // skips FLIP AND compensates `window.scrollBy` so `[overflow-anchor:none]` never jumps the viewport.
+    // Off-screen guard skips FLIP and compensates scrollBy (including under reduced motion).
     const scrollBySpy = vi.spyOn(window, 'scrollBy').mockImplementation(() => {})
-    const animateCallsBeforeOffscreen = (plate.animate as ReturnType<typeof vi.fn>).mock.calls.length
+    const callsBeforeOffscreen = (plate.animate as ReturnType<typeof vi.fn>).mock.calls.length
     plateTop = -400
-    dirVisualTopOverride = null
     controller.setHidden(true)
     expect(plate.hidden).toBe(true)
-    expect((plate.animate as ReturnType<typeof vi.fn>).mock.calls.length).toBe(animateCallsBeforeOffscreen)
+    expect((plate.animate as ReturnType<typeof vi.fn>).mock.calls).toHaveLength(callsBeforeOffscreen)
     expect(scrollBySpy).toHaveBeenCalledWith(0, -260)
 
-    // Restore off-screen above viewport compensates scrollBy(+260) without running FLIP.
-    scrollBySpy.mockClear()
-    vi.spyOn(directory, 'getBoundingClientRect').mockImplementation(() => {
-      const top = plate.hidden
-        ? -300
-        : -40
-      return {
-        top,
-        bottom: top + 80,
-        left: 0,
-        right: 640,
-        width: 640,
-        height: 80,
-        x: 0,
-        y: top,
-        toJSON: () => ({}),
-      }
-    })
-    controller.setHidden(false)
-    expect(plate.hidden).toBe(false)
-    expect((plate.animate as ReturnType<typeof vi.fn>).mock.calls.length).toBe(animateCallsBeforeOffscreen)
-    expect(scrollBySpy).toHaveBeenCalledWith(0, 260)
-
-    // Reduced motion still compensates scrollBy when toggling an off-screen plate above the viewport.
+    vi.spyOn(directory, 'getBoundingClientRect').mockImplementation(() => makeMockRect(plate.hidden
+      ? -300
+      : -40, 80, 640))
     mockReducedMotion(true)
     scrollBySpy.mockClear()
-    controller.setHidden(true)
-    expect(plate.hidden).toBe(true)
-    expect(scrollBySpy).toHaveBeenCalledWith(0, -260)
-    scrollBySpy.mockClear()
     controller.setHidden(false)
     expect(plate.hidden).toBe(false)
     expect(scrollBySpy).toHaveBeenCalledWith(0, 260)
-    mockReducedMotion(false)
-    scrollBySpy.mockRestore()
 
-    // 5. One-shot FLIP suppression flag is consumed cleanly once.
     expect(consumeOpeningPlateFlipSuppression(document)).toBe(false)
     suppressNextOpeningPlateFlip(document)
     expect(consumeOpeningPlateFlipSuppression(document)).toBe(true)

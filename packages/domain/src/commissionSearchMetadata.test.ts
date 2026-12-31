@@ -3,9 +3,15 @@ import {
   buildCharacterAliasesMap,
   buildCommissionSearchDomKey,
   buildCommissionSearchMetadata,
+  buildCommissionSuggestionRows,
   buildCreatorAliasesMap,
   buildKeywordAliasesMap,
 } from './commissionSearchMetadata'
+import {
+  buildPopularKeywordPoolFromSuggestionRows,
+  buildPopularKeywordPoolFromSuggestTexts,
+} from './popularKeywords'
+import { parseSuggestionRows } from './search'
 
 function buildMetadata(overrides: Partial<Parameters<typeof buildCommissionSearchMetadata>[0]> = {}) {
   return buildCommissionSearchMetadata({
@@ -147,5 +153,85 @@ describe('commissionSearchMetadata', () => {
         aliases: ['Azure'],
       },
     ]).get('blue sky')).toEqual(['Azure'])
+  })
+
+  it('produces identical suggestion rows and keyword rankings to parseSuggestionRows(searchSuggestionText)', () => {
+    const inputs = [
+      {
+        characterName: 'Sky (preview)',
+        commissionDate: '2025-04-01',
+        creatorName: 'Artist (part 2)',
+        keyword: 'Sky, Sky (preview), Sunset (part 1), Sunset',
+        characterAliasesMap: buildCharacterAliasesMap([
+          {
+            characterName: 'Sky (preview)',
+            aliases: ['Sky', 'Azure (part 3)'],
+          },
+        ]),
+        creatorAliasesMap: buildCreatorAliasesMap([
+          {
+            creatorName: 'Artist',
+            aliases: ['Artist (preview)', 'ArtAlias'],
+          },
+        ]),
+        keywordAliasesMap: buildKeywordAliasesMap([
+          {
+            baseKeyword: 'Sunset',
+            aliases: ['Dusk (preview)', 'Dusk'],
+          },
+        ]),
+        creatorSuggestionMode: 'raw' as const,
+      },
+      {
+        characterName: 'Moon',
+        commissionDate: '2025-04-02',
+        creatorName: 'Artist',
+        keyword: 'Sky, Dusk',
+        creatorSuggestionMode: 'normalized' as const,
+      },
+      {
+        characterName: 'Alpha\nBeta',
+        commissionDate: '2025-04-03',
+        creatorName: 'Creator\r\nLine',
+        keyword: 'Tag',
+        characterAliasesMap: buildCharacterAliasesMap([
+          {
+            characterName: 'Alpha\nBeta',
+            aliases: ['AliasOne\nAliasTwo'],
+          },
+        ]),
+        creatorSuggestionMode: 'normalized' as const,
+      },
+    ]
+
+    for (const input of inputs) {
+      const fromDirect = buildCommissionSuggestionRows(input)
+      const fromParsed = parseSuggestionRows(buildCommissionSearchMetadata(input).searchSuggestionText)
+      expect([
+        ...fromDirect.entries(),
+      ]).toEqual([
+        ...fromParsed.entries(),
+      ])
+    }
+    expect(buildCommissionSuggestionRows(inputs[2]).has('alpha')).toBe(true)
+    expect(buildCommissionSuggestionRows(inputs[2]).has('alpha\nbeta')).toBe(false)
+
+    // First-seen source wins after suffix cleanup (`Character\tSky (preview)` beats `Keyword\tSky`).
+    const firstRows = buildCommissionSuggestionRows(inputs[0])
+    expect(firstRows.get('sky')).toEqual({ source: 'Character', term: 'Sky' })
+    expect(firstRows.get('sunset')).toEqual({ source: 'Keyword', term: 'Sunset' })
+    expect(firstRows.get('dusk')).toEqual({ source: 'Keyword', term: 'Dusk' })
+    expect(firstRows.get('artist')).toEqual({ source: 'Creator', term: 'Artist' })
+
+    // Popular keyword ranking matches 1:1 between direct rows and suggestText parsing.
+    const directPool = buildPopularKeywordPoolFromSuggestionRows(
+      inputs.map(input => buildCommissionSuggestionRows(input)),
+      20,
+    )
+    const textPool = buildPopularKeywordPoolFromSuggestTexts(
+      inputs.map(input => buildCommissionSearchMetadata(input).searchSuggestionText),
+      20,
+    )
+    expect(directPool).toEqual(textPool)
   })
 })

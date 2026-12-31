@@ -94,7 +94,15 @@ function CommissionThumbnail({
   const imageSrc = useMemo(() => getCommissionSourceImageUrl(commissionId, 0, sourceImageHash), [commissionId, sourceImageHash])
   const [cardRef, isNearViewport] = useNearViewport<HTMLDivElement>()
 
-  const [imageVersion, setImageVersion] = useState(() => readPreviewImageVersion(commissionId))
+  const [imageVersion, setImageVersion] = useState(() => readPreviewImageVersion(commissionId, sourceImageHash))
+  const [lastSourceImageHash, setLastSourceImageHash] = useState(() => sourceImageHash)
+  if (lastSourceImageHash !== sourceImageHash) {
+    setLastSourceImageHash(sourceImageHash)
+    const resolvedVersion = readPreviewImageVersion(commissionId, sourceImageHash)
+    if (resolvedVersion !== imageVersion) {
+      setImageVersion(resolvedVersion)
+    }
+  }
 
   useEffect(() => subscribePreviewImageVersion(commissionId, (version) => {
     setErrorSrc(null)

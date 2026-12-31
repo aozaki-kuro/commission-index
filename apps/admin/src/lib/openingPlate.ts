@@ -171,17 +171,25 @@ export function resolveAutoOpeningPlate(
   return sorted[0] ?? null
 }
 
+export interface OpeningPlatePrecomputed {
+  autoCommission?: AdminCommissionSearchRow | null
+  rowById?: ReadonlyMap<number, AdminCommissionSearchRow>
+}
+
 export function resolveOpeningPlateState(
   rows: readonly AdminCommissionSearchRow[],
   curatedCommissionIds: readonly number[] | number | null,
   characters: readonly CharacterRow[] = [],
+  precomputed?: OpeningPlatePrecomputed,
 ): OpeningPlateState {
-  const autoCommission = resolveAutoOpeningPlate(rows, characters)
+  const autoCommission = precomputed && 'autoCommission' in precomputed
+    ? (precomputed.autoCommission ?? null)
+    : resolveAutoOpeningPlate(rows, characters)
   const requestedIds = typeof curatedCommissionIds === 'number' || curatedCommissionIds === null
     ? normalizeOpeningPlateCommissionIds(undefined, curatedCommissionIds)
     : normalizeOpeningPlateCommissionIds(curatedCommissionIds)
 
-  const rowById = new Map(rows.map(row => [row.id, row] as const))
+  const rowById = precomputed?.rowById ?? new Map(rows.map(row => [row.id, row] as const))
   const curatedCommissions: AdminCommissionSearchRow[] = []
   const ineligibleIds: number[] = []
 

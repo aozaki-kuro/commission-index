@@ -214,11 +214,12 @@ function buildStyleExamples(
 
 function buildCreatorLinksByName(
   rows: Array<{ creatorName: string | null, links: string | null }>,
+  targetCreators?: ReadonlySet<string>,
 ): Map<string, string[]> {
   const linksByCreator = new Map<string, string[]>()
   for (const row of rows) {
     const creatorName = normalizeCreatorName(row.creatorName ?? '')
-    if (!creatorName) {
+    if (!creatorName || (targetCreators && !targetCreators.has(creatorName))) {
       continue
     }
     const parsedLinks = parseCommissionLinksJson(row.links, { dropBlank: true })
@@ -247,6 +248,20 @@ async function loadSuggestionContext(
   let linksByCreator = new Map<string, string[]>()
 
   if (kind === 'creator') {
+    // `terms` are already canonical API creator terms; do not double-strip `(part N)` suffixes,
+    // and let SQL return a strict superset so JS `normalizeCreatorName` handles Unicode whitespace identically.
+    const targetCreators = new Set(terms.filter(Boolean))
+    const linkQuery = {
+      query: `
+        SELECT creator_name as creatorName, links
+        FROM commissions
+        WHERE creator_name IS NOT NULL
+          AND links IS NOT NULL
+          AND links != ''
+          AND links != '[]'
+      `,
+    }
+
     const [characterRows, characterAliasRows, styleExampleRows, linkRows] = await queryBatch(db, [
       { query: 'SELECT name FROM characters' },
       { query: 'SELECT character_name as characterName, aliases as aliasesJson FROM character_aliases' },
@@ -254,16 +269,7 @@ async function loadSuggestionContext(
         query: 'SELECT creator_name as term, aliases as aliasesJson FROM creator_aliases WHERE aliases != \'[]\' ORDER BY creator_name ASC LIMIT ?',
         values: [STYLE_EXAMPLE_QUERY_LIMIT],
       },
-      {
-        query: `
-          SELECT creator_name as creatorName, links
-          FROM commissions
-          WHERE creator_name IS NOT NULL
-            AND links IS NOT NULL
-            AND links != ''
-            AND links != '[]'
-        `,
-      },
+      linkQuery,
     ]) as [
       Array<{ name: string }>,
       Array<{ characterName: string, aliasesJson: string }>,
@@ -273,7 +279,9 @@ async function loadSuggestionContext(
 
     blockedKeys = buildBlockedCollisionKeys(characterRows, characterAliasRows, [], [])
     examples = buildStyleExamples('creator', styleExampleRows)
-    linksByCreator = buildCreatorLinksByName(linkRows)
+    linksByCreator = buildCreatorLinksByName(linkRows, targetCreators.size > 0
+      ? targetCreators
+      : undefined)
   }
   else {
     const [characterRows, characterAliasRows, creatorRows, creatorAliasRows, styleExampleRows] = await queryBatch(db, [

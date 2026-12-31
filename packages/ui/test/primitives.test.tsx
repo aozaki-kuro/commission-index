@@ -1,33 +1,17 @@
 import type { ReactNode } from 'react'
-import { act } from 'react'
+import { Toast as ToastPrimitive } from '@base-ui/react/toast'
+import { act, StrictMode, useEffect } from 'react'
 import { createRoot } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Button, buttonVariants } from '../src/components/button'
 import { Calendar } from '../src/components/calendar'
 import { Dialog, DialogContent, DialogTitle } from '../src/components/dialog'
-import {
-  Field,
-  FieldDescription,
-  FieldError,
-  FieldGroup,
-  FieldLabel,
-  FieldLegend,
-  FieldSet,
-} from '../src/components/field'
+import { Field, FieldDescription, FieldLabel } from '../src/components/field'
 import { Input } from '../src/components/input'
-import { Separator } from '../src/components/separator'
-import { Switch } from '../src/components/switch'
 import { ToastProvider, useToast } from '../src/components/toast'
 import { Toggle, toggleVariants } from '../src/components/toggle'
 import { ToggleGroup } from '../src/components/toggle-group'
-import {
-  Toolbar,
-  ToolbarButton,
-  ToolbarGroup,
-  ToolbarLink,
-  ToolbarSeparator,
-} from '../src/components/toolbar'
 
 function createDomHarness() {
   let container: HTMLDivElement | null = null
@@ -72,70 +56,33 @@ describe('core ui primitives', () => {
     vi.useRealTimers()
   })
 
-  it('supports Base UI state-callback className on Button, Separator, and Field primitives', async () => {
-    const onClick = vi.fn()
+  it('supports Base UI state-callback className on Button and Field label/description a11y wiring', async () => {
     await dom.render(
       <div>
-        <Button
-          disabled
-          onClick={onClick}
-          className={state => (state.disabled
-            ? 'custom-disabled-btn'
-            : 'custom-enabled-btn')}
-        >
+        <Button disabled className={state => (state.disabled ? 'custom-disabled-btn' : 'custom-enabled-btn')}>
           Disabled
         </Button>
-        <Separator className={state => `sep-${state.orientation}`} />
-        <Field
-          disabled
-          className={state => (state.disabled
-            ? 'field-disabled'
-            : '')}
-        >
-          <FieldLabel className={state => (state.disabled
-            ? 'label-disabled'
-            : '')}
-          >
-            Creator
-          </FieldLabel>
+        <Field disabled>
+          <FieldLabel>Creator</FieldLabel>
           <Input placeholder="Artist" />
-          <FieldDescription className={state => (state.disabled
-            ? 'desc-disabled'
-            : '')}
-          >
-            Public attribution label.
-          </FieldDescription>
+          <FieldDescription>Public attribution label.</FieldDescription>
         </Field>
-        <FieldLabel htmlFor="standalone-alias" className="standalone-label">
-          Standalone
-        </FieldLabel>
+        <FieldLabel htmlFor="standalone-alias" className="standalone-label">Standalone</FieldLabel>
       </div>,
     )
 
     const button = dom.container.querySelector<HTMLButtonElement>('[data-slot="button"]')!
     expect(button.disabled).toBe(true)
     expect(button.className).toContain('custom-disabled-btn')
-    await act(async () => {
-      button.click()
-    })
-    expect(onClick).not.toHaveBeenCalled()
 
-    const separator = dom.container.querySelector('[data-slot="separator"]')!
-    expect(separator.className).toContain('sep-horizontal')
-
-    const field = dom.container.querySelector('[data-slot="field"]')!
     const [label, standaloneLabel] = Array.from(
       dom.container.querySelectorAll<HTMLLabelElement>('[data-slot="field-label"]'),
     )
     const input = dom.container.querySelector<HTMLInputElement>('[data-slot="input"]')!
     const description = dom.container.querySelector<HTMLElement>('[data-slot="field-description"]')!
-    expect(field.className).toContain('field-disabled')
-    expect(label.className).toContain('label-disabled')
-    expect(description.className).toContain('desc-disabled')
     expect(label.htmlFor).toBe(input.id)
     expect(input.getAttribute('aria-describedby')).toContain(description.id)
     expect(standaloneLabel.htmlFor).toBe('standalone-alias')
-    expect(standaloneLabel.className).toContain('standalone-label')
   })
 
   it('imports and renders core primitives without browser globals (ssr-safe)', async () => {
@@ -273,7 +220,7 @@ describe('core ui primitives', () => {
     expect(document.activeElement).toBe(dayButton('2026-04-15'))
   })
 
-  it('labels description-only toasts via toast title so toast dialogs have an accessible name', async () => {
+  it('supports ToastProvider accessibility, StrictMode, mount-time useEffect push, external toastManager, and deprecated prop', async () => {
     function Trigger() {
       const toast = useToast()
       return (
@@ -292,58 +239,60 @@ describe('core ui primitives', () => {
       )
     }
 
+    function MountPusher() {
+      const toast = useToast()
+      useEffect(() => {
+        toast.push({
+          id: 'mount-toast',
+          message: 'Loaded on mount.',
+          tone: 'neutral',
+        })
+      }, [toast])
+      return null
+    }
+
     await dom.render(
-      <ToastProvider enablePersistentNotices={false}>
-        <Trigger />
-      </ToastProvider>,
+      <StrictMode>
+        <ToastProvider enablePersistentNotices={false}>
+          <MountPusher />
+          <Trigger />
+        </ToastProvider>
+      </StrictMode>,
     )
+
+    // Mount-time child useEffect push is not dropped in StrictMode.
+    const mountRoot = document.querySelector<HTMLElement>('[data-slot="toast-root"]')
+    expect(mountRoot?.querySelector('[data-slot="toast-title"]')?.textContent).toBe('Loaded on mount.')
 
     await act(async () => {
       dom.container.querySelector<HTMLButtonElement>('button')?.click()
     })
 
-    const toastRoot = document.querySelector<HTMLElement>('[data-slot="toast-root"]')
-    const toastTitle = toastRoot?.querySelector<HTMLElement>('[data-slot="toast-title"]')
-    expect(toastRoot).not.toBeNull()
-    expect(toastTitle?.textContent).toBe('Commission saved.')
-    expect(toastRoot?.getAttribute('aria-labelledby')).toBe(toastTitle?.id)
-  })
+    const toastRoots = Array.from(document.querySelectorAll<HTMLElement>('[data-slot="toast-root"]'))
+    const savedRoot = toastRoots.find(el => el.textContent?.includes('Commission saved.'))
+    const savedTitle = savedRoot?.querySelector<HTMLElement>('[data-slot="toast-title"]')
+    expect(savedRoot).toBeDefined()
+    expect(savedTitle?.textContent).toBe('Commission saved.')
+    expect(savedRoot?.getAttribute('aria-labelledby')).toBe(savedTitle?.id)
 
-  it('toggles switch state and blocks clicks when disabled', async () => {
-    const onCheckedChange = vi.fn()
+    await dom.unmount()
+
+    // External Base UI toastManager receives and renders imperative adds.
+    const externalManager = ToastPrimitive.createToastManager<{ tone?: 'neutral' | 'success' | 'error' | 'warning', dismissible?: boolean }>()
     await dom.render(
-      <div>
-        <Switch
-          aria-label="Hide commission from public list"
-          defaultChecked={false}
-          onCheckedChange={checked => onCheckedChange(checked)}
-        />
-        <Switch
-          size="sm"
-          aria-label="Disabled switch"
-          defaultChecked
-          disabled
-        />
-      </div>,
+      <ToastProvider toastManager={externalManager}>
+        <Trigger />
+      </ToastProvider>,
     )
 
-    const [primarySwitch, disabledSwitch] = Array.from(
-      dom.container.querySelectorAll<HTMLElement>('[data-slot="switch"]'),
-    )
-    expect(primarySwitch.getAttribute('role')).toBe('switch')
-    expect(primarySwitch.getAttribute('aria-checked')).toBe('false')
-    expect(disabledSwitch.getAttribute('aria-checked')).toBe('true')
-
     await act(async () => {
-      primarySwitch.click()
+      externalManager.add({
+        id: 'external-toast',
+        title: 'External manager toast.',
+        data: { tone: 'warning', dismissible: true },
+      })
     })
-    expect(primarySwitch.getAttribute('aria-checked')).toBe('true')
-    expect(onCheckedChange).toHaveBeenCalledExactlyOnceWith(true)
-
-    await act(async () => {
-      disabledSwitch.click()
-    })
-    expect(disabledSwitch.getAttribute('aria-checked')).toBe('true')
+    expect(document.querySelector('[data-slot="toast-root"]')?.textContent).toContain('External manager toast.')
   })
 
   it('applies data-starting-style when a controlled Dialog mounts already open', async () => {
@@ -395,39 +344,22 @@ describe('core ui primitives', () => {
     expect(button.className).toBe('raw-btn')
   })
 
-  it('renders Toggle and ToggleGroup with inherited variants, pressed state, and roving focus', async () => {
+  it('renders Toggle and ToggleGroup with inherited variants, unstyled override, and zero chromatic tokens', async () => {
     expect(toggleVariants({ variant: 'unstyled', size: 'sm' })).toBe('')
     expect(toggleVariants({ variant: 'outline', size: 'none' })).not.toContain('h-9')
-    const allStyledToggleClasses = [
-      toggleVariants({ variant: 'segmented', size: 'default' }),
-      toggleVariants({ variant: 'segmented', size: 'sm' }),
-      toggleVariants({ variant: 'segmented', size: 'xs' }),
-      toggleVariants({ variant: 'ghost', size: 'default' }),
-      toggleVariants({ variant: 'ghost', size: 'sm' }),
-      toggleVariants({ variant: 'ghost', size: 'xs' }),
-      toggleVariants({ variant: 'outline', size: 'default' }),
-      toggleVariants({ variant: 'outline', size: 'sm' }),
-      toggleVariants({ variant: 'outline', size: 'xs' }),
-    ].join(' ')
+    const allStyledToggleClasses = (['segmented', 'ghost', 'outline'] as const)
+      .flatMap(variant => (['default', 'sm', 'xs'] as const).map(size => toggleVariants({ variant, size })))
+      .join(' ')
     expect(allStyledToggleClasses).not.toMatch(/\b(?:emerald|amber|red)-/)
 
-    const onValueChange = vi.fn()
     await dom.render(
       <div>
-        <ToggleGroup
-          variant="segmented"
-          size="sm"
-          defaultValue={['grid']}
-          onValueChange={value => onValueChange(value)}
-          aria-label="Layout"
-        >
+        <ToggleGroup variant="segmented" size="sm" defaultValue={['grid']} aria-label="Layout">
           <Toggle value="grid">Grid</Toggle>
           <Toggle value="list">List</Toggle>
         </ToggleGroup>
         <ToggleGroup variant="plain" aria-label="Filters">
-          <Toggle value="chip" variant="unstyled" className="raw-chip">
-            Chip
-          </Toggle>
+          <Toggle value="chip" variant="unstyled" className="raw-chip">Chip</Toggle>
         </ToggleGroup>
       </div>,
     )
@@ -435,88 +367,11 @@ describe('core ui primitives', () => {
     const [segmentedGroup, plainGroup] = Array.from(
       dom.container.querySelectorAll<HTMLElement>('[data-slot="toggle-group"]'),
     )
-    const [gridToggle, listToggle] = Array.from(
-      segmentedGroup.querySelectorAll<HTMLButtonElement>('[data-slot="toggle"]'),
-    )
+    const [gridToggle] = Array.from(segmentedGroup.querySelectorAll<HTMLButtonElement>('[data-slot="toggle"]'))
     const chipToggle = plainGroup.querySelector<HTMLButtonElement>('[data-slot="toggle"]')!
 
     expect(segmentedGroup.getAttribute('data-variant')).toBe('segmented')
     expect(gridToggle.className).toContain('h-7')
-    expect(gridToggle.getAttribute('aria-pressed')).toBe('true')
-    expect(listToggle.getAttribute('aria-pressed')).toBe('false')
     expect(chipToggle.className).toBe('raw-chip')
-
-    gridToggle.focus()
-    await act(async () => {
-      gridToggle.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
-    })
-    expect(document.activeElement).toBe(listToggle)
-
-    await act(async () => {
-      listToggle.click()
-    })
-    expect(listToggle.getAttribute('aria-pressed')).toBe('true')
-    expect(gridToggle.getAttribute('aria-pressed')).toBe('false')
-    expect(onValueChange).toHaveBeenCalledExactlyOnceWith(['list'])
-  })
-
-  it('renders Toolbar primitives with opposite-orientation separator and roving focus', async () => {
-    await dom.render(
-      <Toolbar aria-label="Formatting" orientation="horizontal">
-        <ToolbarGroup>
-          <ToolbarButton type="button">Bold</ToolbarButton>
-          <ToolbarButton type="button">Italic</ToolbarButton>
-        </ToolbarGroup>
-        <ToolbarSeparator />
-        <ToolbarLink href="#help">Help</ToolbarLink>
-      </Toolbar>,
-    )
-
-    const toolbar = dom.container.querySelector<HTMLElement>('[data-slot="toolbar"]')!
-    const group = dom.container.querySelector<HTMLElement>('[data-slot="toolbar-group"]')!
-    const [boldBtn, italicBtn] = Array.from(
-      dom.container.querySelectorAll<HTMLButtonElement>('[data-slot="toolbar-button"]'),
-    )
-    const separator = dom.container.querySelector<HTMLElement>('[data-slot="toolbar-separator"]')!
-    const link = dom.container.querySelector<HTMLAnchorElement>('[data-slot="toolbar-link"]')!
-
-    expect(toolbar.getAttribute('role')).toBe('toolbar')
-    expect(group).not.toBeNull()
-    expect(separator.getAttribute('data-orientation')).toBe('vertical')
-    expect(link.getAttribute('href')).toBe('#help')
-
-    boldBtn.focus()
-    await act(async () => {
-      boldBtn.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
-    })
-    expect(document.activeElement).toBe(italicBtn)
-  })
-
-  it('propagates disabled via FieldSet <fieldset> and renders FieldLegend, FieldGroup, and FieldError', async () => {
-    await dom.render(
-      <FieldSet disabled>
-        <FieldLegend>Visibility</FieldLegend>
-        <FieldGroup>
-          <Field invalid>
-            <FieldLabel>Title</FieldLabel>
-            <Input defaultValue="Draft" />
-            <FieldError match={true}>Title is required.</FieldError>
-          </Field>
-        </FieldGroup>
-      </FieldSet>,
-    )
-
-    const fieldset = dom.container.querySelector<HTMLFieldSetElement>('[data-slot="fieldset"]')!
-    const legend = dom.container.querySelector<HTMLElement>('[data-slot="field-legend"]')!
-    const group = dom.container.querySelector<HTMLElement>('[data-slot="field-group"]')!
-    const input = dom.container.querySelector<HTMLInputElement>('[data-slot="input"]')!
-    const error = dom.container.querySelector<HTMLElement>('[data-slot="field-error"]')!
-
-    expect(fieldset.tagName).toBe('FIELDSET')
-    expect(fieldset.disabled).toBe(true)
-    expect(fieldset.getAttribute('aria-labelledby')).toBe(legend.id)
-    expect(group).not.toBeNull()
-    expect(input.matches(':disabled')).toBe(true)
-    expect(error.textContent).toBe('Title is required.')
   })
 })

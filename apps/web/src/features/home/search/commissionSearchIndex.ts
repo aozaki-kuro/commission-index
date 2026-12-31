@@ -22,7 +22,6 @@ export type SearchEntryStatus = 'active' | 'archived'
 export interface CommissionSearchEntrySource {
   readonly id: number
   readonly publicId: string
-  readonly domKey?: string
   readonly sectionId: string
   readonly status: SearchEntryStatus
   readonly yearKey: string | null
@@ -33,7 +32,6 @@ export interface CommissionSearchEntrySource {
 export type Entry = SearchEntryLike
   & SuggestionEntryLike & {
     readonly publicId: string
-    readonly domKey?: string
     readonly sectionId: string
     readonly status: SearchEntryStatus
     readonly yearKey: string | null
@@ -67,7 +65,6 @@ function getCachedEntries(externalEntries: readonly CommissionSearchEntrySource[
   const nextEntries: Entry[] = externalEntries.map(entry => Object.freeze({
     id: entry.id,
     publicId: entry.publicId,
-    domKey: entry.domKey,
     sectionId: entry.sectionId,
     status: entry.status,
     yearKey: entry.yearKey,

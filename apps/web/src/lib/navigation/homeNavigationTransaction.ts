@@ -117,28 +117,63 @@ function findViewportAnchor(doc: Document, win: Window): {
   anchorOffset: number | null
   anchorInArchived: boolean
 } {
-  const root: ParentNode = doc.querySelector<HTMLElement>(ACTIVE_VIEW_PANEL_SELECTOR) ?? doc
-  const entries = root.querySelectorAll<HTMLElement>(COMMISSION_ENTRY_SELECTOR)
+  const activePanel = doc.querySelector<HTMLElement>(ACTIVE_VIEW_PANEL_SELECTOR)
+  const root: ParentNode = activePanel ?? doc
   const viewportHeight = win.innerHeight || doc.documentElement?.clientHeight || 0
+  const archivedContainer = activePanel?.querySelector<HTMLElement>('[data-archived-sections-container="true"]') ?? null
+  const archivedCollapsed = Boolean(archivedContainer?.classList.contains('hidden'))
 
+  const tryEntry = (entry: HTMLElement, inArchived: boolean) => {
+    const rect = entry.getBoundingClientRect()
+    if (rect.height <= 0 || rect.bottom <= 0)
+      return null
+    const publicId = extractEntryPublicId(entry)
+    if (!publicId)
+      return null
+    const intersectsViewport = viewportHeight > 0
+      ? rect.top < viewportHeight
+      : rect.top <= 0
+    return {
+      anchorPublicId: publicId,
+      anchorOffset: Math.round(rect.top),
+      anchorInArchived: intersectsViewport && inArchived,
+    }
+  }
+
+  // Fast path: walk visible sections directly instead of running 4× ancestor `.closest()` per card,
+  // skipping sections that lie completely above the viewport fold.
+  const sections = root.querySelectorAll<HTMLElement>('section[data-character-section="true"]:not(.hidden)')
+  if (sections.length > 0) {
+    for (const section of sections) {
+      const inArchived = Boolean(archivedContainer && archivedContainer.contains(section))
+      if (inArchived && archivedCollapsed)
+        continue
+      const sectionRect = section.getBoundingClientRect()
+      if (sectionRect.height > 0 && sectionRect.bottom <= 0)
+        continue
+      for (const entry of section.querySelectorAll<HTMLElement>(COMMISSION_ENTRY_SELECTOR)) {
+        if (entry.classList.contains('hidden'))
+          continue
+        const hit = tryEntry(entry, inArchived)
+        if (hit)
+          return hit
+      }
+    }
+    return { anchorPublicId: null, anchorOffset: null, anchorInArchived: false }
+  }
+
+  const entries = root.querySelectorAll<HTMLElement>(COMMISSION_ENTRY_SELECTOR)
   for (const entry of entries) {
     if (!isEntryVisibleForAnchoring(entry))
       continue
-    const rect = entry.getBoundingClientRect()
-    if (rect.height <= 0 || rect.bottom <= 0)
-      continue
-    const publicId = extractEntryPublicId(entry)
-    if (publicId) {
-      const intersectsViewport = viewportHeight > 0
-        ? rect.top < viewportHeight
-        : rect.top <= 0
-      return {
-        anchorPublicId: publicId,
-        anchorOffset: Math.round(rect.top),
-        anchorInArchived: intersectsViewport
-          && Boolean(entry.closest('[data-archived-sections-container="true"]')),
-      }
-    }
+    const hit = tryEntry(
+      entry,
+      Boolean(archivedContainer
+        ? archivedContainer.contains(entry)
+        : entry.closest('[data-archived-sections-container="true"]')),
+    )
+    if (hit)
+      return hit
   }
 
   return { anchorPublicId: null, anchorOffset: null, anchorInArchived: false }

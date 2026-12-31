@@ -439,7 +439,7 @@ describe('admin persistence and D1 transactions', () => {
     expect(() => database.exec(`UPDATE commissions SET work_group_id = '${groupId}' WHERE file_name = 'legacy-writer'`)).toThrow()
     expect(() => database.exec(`DELETE FROM commission_groups WHERE id = '${groupId}'`)).toThrow()
 
-    // Populated database upgrade across migration 0005: conserves rows, backfills distinct UUIDs, and groups 6 known part pairs.
+    // Populated database upgrade across migration 0005: conserves rows, backfills distinct UUIDs, and groups part pairs.
     const upgradeDb = new DatabaseSync(':memory:')
     onTestFinished(() => upgradeDb.close())
     upgradeDb.exec('PRAGMA foreign_keys = ON')
@@ -616,9 +616,9 @@ describe('admin persistence and D1 transactions', () => {
       { commission_id: 14 },
     ])
 
-    // Rollback atomicity: fail on the WRITE batch (batch 3, after read batch 1 and ensure batch 2)
+    // Rollback atomicity: fail on the WRITE batch (batch 2, after read batch 1, since tables already exist)
     // so statement 1 (UPDATE commissions SET hidden = 1) actually executes and rolls back with statement 2.
-    const rollbackCase = createSQLiteD1({ failAtBatchCall: 3, failAtBatchStatement: 2 })
+    const rollbackCase = createSQLiteD1({ failAtBatchCall: 2, failAtBatchStatement: 2 })
     rollbackCase.database.exec(`
       INSERT INTO characters (id, name, status, sort_order) VALUES (1, 'Alice', 'active', 1);
       INSERT INTO commissions (id, character_id, file_name, commission_date, creator_name, links, hidden)
@@ -640,7 +640,7 @@ describe('admin persistence and D1 transactions', () => {
       links: [],
       hidden: true,
     })).rejects.toThrow('Injected batch')
-    expect(rollbackCase.batchCallCount()).toBe(3)
+    expect(rollbackCase.batchCallCount()).toBe(2)
     expect(rollbackCase.database.prepare('SELECT hidden FROM commissions WHERE id = 10').get()).toEqual({ hidden: 0 })
     expect(rollbackCase.database.prepare('SELECT commission_id FROM home_opening_plate_pool').all()).toEqual([
       { commission_id: 10 },
@@ -734,5 +734,125 @@ describe('admin persistence and D1 transactions', () => {
     expect(() => database.prepare(
       'INSERT INTO home_opening_plate_pool (sort_order, commission_id, updated_at) VALUES (-1, 13, \'2025-03-01T00:00:00.000Z\')',
     ).run()).toThrow(/CHECK constraint failed/)
+
+    // Unrelated missing table errors must NOT trigger DDL/seed/retry in withEnsuredTables.
+    let batchInvocations = 0
+    const throwMissing = async (): Promise<never> => {
+      throw new Error('no such table: unrelated_table')
+    }
+    const stmt: {
+      bind: () => typeof stmt
+      all: typeof throwMissing
+      run: typeof throwMissing
+    } = {
+      bind: () => stmt,
+      all: throwMissing,
+      run: throwMissing,
+    }
+    const unrelatedMissingDb = {
+      prepare: () => stmt,
+      batch: async () => {
+        batchInvocations += 1
+        throw new Error('no such table: unrelated_table')
+      },
+    }
+    await expect(saveHomeOpeningPlate(unrelatedMissingDb, [])).rejects.toThrow('no such table: unrelated_table')
+    expect(batchInvocations).toBe(1)
+
+    // Deleting a non-existent commission is a zero-side-effect no-op and preserves legacy-only home_opening_plate rows.
+    const legacyCase = createSQLiteD1()
+    legacyCase.database.exec(`
+      INSERT INTO characters (id, name, status, sort_order) VALUES
+        (1, 'Alice', 'active', 1),
+        (2, 'Beta', 'active', 2);
+      INSERT INTO commissions (id, character_id, file_name, commission_date, creator_name, links, hidden)
+        VALUES
+          (10, 1, 'shared-fn', '2025-03-01', 'A', '[]', 0),
+          (11, 1, 'other-fn', '2025-03-02', 'B', '[]', 0),
+          (12, 1, 'hide-me', '2025-03-03', 'C', '[]', 0),
+          (13, 2, 'beta-work', '2025-03-04', 'D', '[]', 0);
+      INSERT INTO source_images (commission_file_name, commission_id, object_key, mime_type, byte_size, sha256)
+        VALUES
+          ('shared-fn', 11, 'source-images/11.jpg', 'image/jpeg', 10, 'h11'),
+          ('hide-me', 12, 'source-images/12.jpg', 'image/jpeg', 10, 'h12'),
+          ('beta-work', 13, 'source-images/13.jpg', 'image/jpeg', 10, 'h13');
+      INSERT INTO home_opening_plate (singleton_id, commission_id, updated_at)
+        VALUES (1, 11, '2026-08-01T00:00:00.000Z');
+    `)
+    await deleteCommission(legacyCase.db, 9999)
+    expect(legacyCase.batchCallCount()).toBe(0)
+    expect(legacyCase.database.prepare('SELECT commission_id FROM home_opening_plate').all()).toEqual([
+      { commission_id: 11 },
+    ])
+
+    // Deleting unrelated commission 10 seeds and preserves legacy-only opening plate 11, and
+    // must NOT remove a source_images row whose filename matches 10 but is owned by commission 11.
+    await deleteCommission(legacyCase.db, 10)
+    expect(legacyCase.database.prepare('SELECT commission_file_name, commission_id FROM source_images WHERE commission_id = 11').all()).toEqual([
+      { commission_file_name: 'shared-fn', commission_id: 11 },
+    ])
+    expect(legacyCase.database.prepare('SELECT commission_id FROM home_opening_plate').all()).toEqual([
+      { commission_id: 11 },
+    ])
+    expect(legacyCase.database.prepare('SELECT commission_id FROM home_opening_plate_pool').all()).toEqual([
+      { commission_id: 11 },
+    ])
+
+    // Hiding unrelated commission 12 with an empty pool table still preserves legacy opening plate 11.
+    legacyCase.database.exec('DELETE FROM home_opening_plate_pool')
+    await updateCommission(legacyCase.db, {
+      id: 12,
+      characterId: 1,
+      commissionDate: '2025-03-03',
+      creatorName: 'C',
+      workGroupId: null,
+      partNumber: null,
+      links: [],
+      hidden: true,
+    })
+    expect(legacyCase.database.prepare('SELECT commission_id FROM home_opening_plate').all()).toEqual([
+      { commission_id: 11 },
+    ])
+    expect(legacyCase.database.prepare('SELECT commission_id FROM home_opening_plate_pool').all()).toEqual([
+      { commission_id: 11 },
+    ])
+
+    // Deleting unrelated character 2 with an empty pool table still preserves legacy opening plate 11.
+    legacyCase.database.exec('DELETE FROM home_opening_plate_pool')
+    await deleteCharacter(legacyCase.db, 2)
+    expect(legacyCase.database.prepare('SELECT commission_id FROM home_opening_plate').all()).toEqual([
+      { commission_id: 11 },
+    ])
+    expect(legacyCase.database.prepare('SELECT commission_id FROM home_opening_plate_pool').all()).toEqual([
+      { commission_id: 11 },
+    ])
+
+    // saveHomeOpeningPlate with an empty pool table and legacy opening plate 11:
+    // expectedCommissionIds: [] throws 409 carrying [11], while expectedCommissionIds: [11] succeeds.
+    legacyCase.database.exec(`
+      DELETE FROM home_opening_plate_pool;
+      INSERT INTO commissions (id, character_id, file_name, commission_date, creator_name, links, hidden)
+        VALUES (14, 1, 'next-plate', '2025-03-05', 'E', '[]', 0);
+      INSERT INTO source_images (commission_file_name, commission_id, object_key, mime_type, byte_size, sha256)
+        VALUES ('next-plate', 14, 'source-images/14.jpg', 'image/jpeg', 10, 'h14');
+    `)
+    let legacyConflict: unknown = null
+    try {
+      await saveHomeOpeningPlate(legacyCase.db, [14], { expectedCommissionIds: [] })
+    }
+    catch (error) {
+      legacyConflict = error
+    }
+    expect(legacyConflict).toBeInstanceOf(HomeOpeningPlateConflictError)
+    expect((legacyConflict as HomeOpeningPlateConflictError).homeOpeningPlate.commissionIds).toEqual([11])
+
+    legacyCase.database.exec('DELETE FROM home_opening_plate_pool')
+    const savedFromLegacy = await saveHomeOpeningPlate(legacyCase.db, [14], {
+      expectedCommissionIds: [11],
+    })
+    expect(savedFromLegacy.commissionIds).toEqual([14])
+    expect(legacyCase.database.prepare('SELECT commission_id FROM home_opening_plate').all()).toEqual([
+      { commission_id: 14 },
+    ])
   })
 })

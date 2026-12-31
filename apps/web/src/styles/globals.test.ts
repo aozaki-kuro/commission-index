@@ -5,20 +5,9 @@ import { describe, expect, it } from 'vitest'
 
 const stylesDir = path.dirname(fileURLToPath(import.meta.url))
 const webSrcDir = path.resolve(stylesDir, '..')
-const uiPkgDir = path.resolve(stylesDir, '../../../../packages/ui')
-const uiPkgJsonPath = path.join(uiPkgDir, 'package.json')
 const globalsCssPath = path.join(stylesDir, 'globals.css')
-const lazyUiCssPath = path.join(stylesDir, 'lazyUi.css')
-
-function extractUiSources(css: string): Set<string> {
-  return new Set(
-    [
-      ...css.matchAll(/@source\s+['"]([^'"]*packages\/ui\/src\/[^'"]+)['"];/g),
-    ]
-      .map(match => match[1]!)
-      .filter(Boolean),
-  )
-}
+const notFoundCssPath = path.join(webSrcDir, 'components/shared/notFound.css')
+const baseLayoutPath = path.join(webSrcDir, 'layouts/BaseLayout.astro')
 
 function collectSourceFiles(dir: string): string[] {
   const results: string[] = []
@@ -38,106 +27,52 @@ function collectSourceFiles(dir: string): string[] {
   return results
 }
 
-function readUiExports(): Record<string, string> {
-  const pkg = JSON.parse(fs.readFileSync(uiPkgJsonPath, 'utf8')) as {
-    exports?: Record<string, string>
-  }
-  return pkg.exports ?? {}
-}
+describe('apps/web critical CSS boundaries', () => {
+  it('keeps globals.css free of Tailwind/Admin UI bloat and isolated from /404', () => {
+    const globalsCss = fs.readFileSync(globalsCssPath, 'utf8')
+    const notFoundCss = fs.readFileSync(notFoundCssPath, 'utf8')
+    const baseLayout = fs.readFileSync(baseLayoutPath, 'utf8')
 
-function collectWebUiSourcePaths(): Set<string> {
-  const uiExports = readUiExports()
-  const usedSubpaths = new Set<string>()
-  for (const filePath of collectSourceFiles(webSrcDir)) {
-    const content = fs.readFileSync(filePath, 'utf8')
-    for (const match of content.matchAll(/@commission-index\/ui\/([a-z0-9/_-]+)/g)) {
-      const subpath = match[1]
-      if (subpath && !subpath.startsWith('styles/')) {
-        usedSubpaths.add(subpath)
-      }
-    }
-  }
+    // Home globals.css is pure Afterlight semantic CSS (zero Tailwind v4 scan or @commission-index/ui theme leak).
+    expect(globalsCss).not.toMatch(/@import\s+['"]tailwindcss/)
+    expect(globalsCss).not.toMatch(/@import\s+['"]@commission-index\/ui/)
+    expect(globalsCss).not.toMatch(/@source\s+['"][^'"]*packages\/ui\/src/)
 
-  const resolvedFiles = new Set<string>()
-  const queue: string[] = []
+    // Preserves essential Preflight / utility primitives required by Home templates.
+    expect(globalsCss).toContain('[hidden]:where(:not([hidden=\'until-found\']))')
+    expect(globalsCss).toContain('.hidden {')
+    expect(globalsCss).toContain('.sr-only {')
+    expect(globalsCss).toContain('-webkit-tap-highlight-color: transparent;')
+    expect(globalsCss).toContain('::-webkit-search-decoration')
 
-  for (const subpath of usedSubpaths) {
-    const exportKey = `./${subpath}`
-    const exportedRel = uiExports[exportKey]
-    expect(exportedRel, `Unknown @commission-index/ui export "${exportKey}"`).toBeTruthy()
-    const candidate = path.resolve(uiPkgDir, exportedRel!)
-    expect(fs.existsSync(candidate), `Missing @commission-index/ui export file: ${candidate}`).toBe(true)
-    queue.push(candidate)
-  }
+    // BaseLayout stays free of Home globals.css and preloads Home fonts only when loadHomeFonts is true.
+    expect(baseLayout).not.toContain('@styles/globals.css')
+    expect(baseLayout).toContain('--font-zen-kaku-gothic-new')
 
-  // Follow relative imports inside packages/ui/src (e.g. alert-dialog -> button & lib/cn).
-  while (queue.length > 0) {
-    const current = queue.shift()!
-    if (resolvedFiles.has(current))
-      continue
-    resolvedFiles.add(current)
+    // /404 Tailwind stylesheet scans ONLY NotFoundPage.astro and preserves typography, selection, scrollbar & desktop gutter parity.
+    expect(notFoundCss).toMatch(/@source\s+['"]\.\/NotFoundPage\.astro['"];/)
+    expect(notFoundCss).not.toMatch(/@source\s+['"][^'"]*packages\/ui\/src\/\*\*/)
+    expect(notFoundCss).toContain('--font-sans:')
+    expect(notFoundCss).toContain('--text-sm: 0.8125rem;')
+    expect(notFoundCss).toContain('--text-base: 0.9375rem;')
+    expect(notFoundCss).toContain('scrollbar-color: var(--thumb) transparent;')
+    expect(notFoundCss).toContain('::selection')
+    expect(notFoundCss).toContain('padding-bottom: calc(4rem + var(--safe-b));')
+    expect(notFoundCss).toContain('padding-inline-start: 3.75rem;')
+    expect(notFoundCss).toContain('max-inline-size: calc(48rem + 2 * var(--gutter));')
 
-    const content = fs.readFileSync(current, 'utf8')
-    for (const match of content.matchAll(/^\s*import\s(?!type\b)[^;'"]+from\s+['"](\.[^'"]+)['"]/gm)) {
-      const spec = match[1]
-      if (!spec)
-        continue
-      const base = path.resolve(path.dirname(current), spec)
-      let resolved: string | null = null
-      for (const ext of ['', '.ts', '.tsx']) {
-        const candidate = `${base}${ext}`
-        if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
-          resolved = candidate
-          break
+    // Guard against re-introducing @commission-index/ui component imports without explicit CSS scoping.
+    const uiComponentImports: string[] = []
+    for (const filePath of collectSourceFiles(webSrcDir)) {
+      const content = fs.readFileSync(filePath, 'utf8')
+      for (const match of content.matchAll(/@commission-index\/ui\/([a-z0-9/_-]+)/g)) {
+        const subpath = match[1]
+        if (subpath && !subpath.startsWith('styles/')) {
+          uiComponentImports.push(`${path.relative(webSrcDir, filePath)} -> ${subpath}`)
         }
       }
-      expect(resolved, `Unresolved relative import "${spec}" in ${current}`).not.toBeNull()
-      queue.push(resolved!)
     }
-  }
-
-  return new Set(
-    [...resolvedFiles].map(file =>
-      path.relative(stylesDir, file).split(path.sep).join('/'),
-    ),
-  )
-}
-
-describe('apps/web/src/styles/globals.css Tailwind @source scope', () => {
-  it('scans every @commission-index/ui file used by apps/web across globals.css + lazyUi.css without Admin glob bloat', () => {
-    const globalsCss = fs.readFileSync(globalsCssPath, 'utf8')
-    const lazyUiCss = fs.readFileSync(lazyUiCssPath, 'utf8')
-
-    // Keep base scan scoped to apps/web/src and exclude unit tests.
-    expect(globalsCss).toMatch(/@import\s+['"]tailwindcss['"]\s+source\(['"]\.\.\/['"]\);/)
-    expect(globalsCss).toMatch(/@source\s+not\s+['"]\.\.\/\*\*\/\*\.test\.\{ts,tsx\}['"];/)
-
-    // Never re-introduce a wildcard glob over all of packages/ui/src (pulls Admin-only components into <head>).
-    expect(globalsCss).not.toMatch(/@source\s+['"][^'"]*packages\/ui\/src\/\*\*/)
-    expect(lazyUiCss).not.toMatch(/@source\s+['"][^'"]*packages\/ui\/src\/\*\*/)
-
-    const globalsUiSources = extractUiSources(globalsCss)
-    const lazyUiSources = extractUiSources(lazyUiCss)
-
-    // Closed-modal primitives must never enter SSR <head> globals.css.
-    for (const lazyOnly of [
-      '../../../../packages/ui/src/components/combobox.tsx',
-      '../../../../packages/ui/src/components/dialog.tsx',
-      '../../../../packages/ui/src/components/toggle.tsx',
-    ]) {
-      expect(globalsUiSources.has(lazyOnly)).toBe(false)
-    }
-
-    // No duplicate @commission-index/ui @source entries across both sheets.
-    const overlap = [...globalsUiSources].filter(source => lazyUiSources.has(source))
-    expect(overlap).toEqual([])
-
-    const combinedUiSources = new Set([
-      ...globalsUiSources,
-      ...lazyUiSources,
-    ])
-    const expectedUiSources = collectWebUiSourcePaths()
-    expect([...combinedUiSources].sort()).toEqual([...expectedUiSources].sort())
+    expect(uiComponentImports).toEqual([])
   })
 
   it('keeps -webkit-backdrop-filter before backdrop-filter for Vite 8 LightningCSS', () => {

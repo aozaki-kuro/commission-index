@@ -94,9 +94,7 @@ function buildMinimalJpegHeaderBytes(
     const le = options.littleEndian ?? false
     const tiff = new Uint8Array(26)
     const view = new DataView(tiff.buffer)
-    tiff[0] = le
-      ? 0x49
-      : 0x4D
+    tiff[0] = le ? 0x49 : 0x4D
     tiff[1] = tiff[0]
     view.setUint16(2, 42, le)
     view.setUint32(4, 8, le)

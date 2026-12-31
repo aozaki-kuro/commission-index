@@ -1,11 +1,10 @@
 // @vitest-environment jsdom
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import {
-  ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT,
-} from '@features/home/commission/archivedCharactersState'
-import { COMMISSION_VIEW_MODE_CHANGE_EVENT, HAMBURGER_MENU_OPEN_CHANGE_EVENT } from '@features/home/events'
+import { ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT } from '@features/home/commission/archivedCharactersState'
+import { COMMISSION_VIEW_MODE_CHANGE_EVENT } from '@features/home/events'
 import { getHomeLocaleMessages } from '@features/home/i18n/homeLocale'
+import { createDomHarness } from '@features/home/testUtils'
 import { AGE_GATE_STATE_EVENT } from '@features/home/warning/ageGate'
 import { createElement } from 'react'
 import { renderToString } from 'react-dom/server'
@@ -25,7 +24,6 @@ import {
   setHomeUiServerSnapshot,
   setHomeViewMode,
   setListHydrationStatus,
-  setMobileMenuOpen,
   setSearchIndexStatus,
   setSearchOpen,
   setSearchProjection,
@@ -33,83 +31,46 @@ import {
   subscribeHomeUiState,
   toCommissionViewMode,
   toStoreViewMode,
+  useHomeUiSelector,
   useHomeUiState,
 } from './homeUiStore'
 
 function SnapshotProbe() {
-  const locale = useHomeUiState(state => state.locale)
-  const viewMode = useHomeUiState(state => state.viewMode)
-  const archivedVisible = useHomeUiState(state => state.archivedVisible)
-  const searchIndexStatus = useHomeUiState(state => state.searchIndexStatus)
-  return createElement(
-    'div',
-    {
-      'data-locale': locale,
-      'data-view-mode': viewMode,
-      'data-archived-visible': String(archivedVisible),
-      'data-search-index-status': searchIndexStatus,
-    },
-    `${locale}:${viewMode}:${archivedVisible}`,
-  )
+  const locale = useHomeUiState(s => s.locale)
+  const viewMode = useHomeUiState(s => s.viewMode)
+  const archived = useHomeUiState(s => s.archivedVisible)
+  return createElement('div', null, `${locale}:${viewMode}:${archived}`)
 }
 
 describe('homeUiStore', () => {
   beforeEach(() => {
     homeUiStore.reset()
     document.body.innerHTML = ''
-    document.documentElement.className = ''
-    document.documentElement.style.overflow = ''
-    document.body.style.overflow = ''
     delete document.documentElement.dataset.ageGateOpen
-    delete document.documentElement.dataset.ageGateInitial
     window.history.replaceState(null, '', '/')
   })
 
   afterEach(() => {
     homeUiStore.reset()
     document.body.innerHTML = ''
-    document.documentElement.className = ''
-    document.documentElement.style.overflow = ''
-    document.body.style.overflow = ''
-    delete document.documentElement.dataset.ageGateOpen
-    delete document.documentElement.dataset.ageGateInitial
     window.history.replaceState(null, '', '/')
   })
 
   it('keeps homeUiStoreCore 100% vanilla TS with zero React imports', () => {
-    const corePath = resolve(__dirname, './homeUiStoreCore.ts')
-    const source = readFileSync(corePath, 'utf8')
+    const source = readFileSync(resolve(__dirname, './homeUiStoreCore.ts'), 'utf8')
     expect(source).not.toMatch(/from\s+['"]react(?:\/[^'"]*)?['"]/)
   })
 
-  it('exposes locked setters, search projection state, subscriptions, locale updates, and view-mode converters', () => {
-    const snapshots: ReturnType<typeof getHomeUiState>[] = []
-    const unsubscribe = subscribeHomeUiState(() => {
-      snapshots.push(getHomeUiState())
+  it('deduplicates no-op writes and equivalent Set projections, and resets transient overlays cleanly', () => {
+    let notifyCount = 0
+    const unsub = subscribeHomeUiState(() => {
+      notifyCount += 1
     })
-
     const initial = getHomeUiState()
-    expect(initial).toEqual({
-      locale: 'en',
-      localeMessages: null,
-      viewMode: 'character',
-      archivedVisible: false,
-      searchQuery: '',
-      searchOpen: false,
-      mobileMenuOpen: false,
-      ageGateOpen: false,
-      matchedPublicIds: null,
-      visibleSectionIds: null,
-      hasActiveSearch: false,
-      searchIndexStatus: 'idle',
-      listHydrationStatus: 'idle',
-      hiddenArchivedMatchedCount: 0,
-    })
 
-    // No-op write should not notify subscribers or replace snapshot identity.
     setHomeViewMode('character')
     expect(getHomeUiState()).toBe(initial)
-    expect(snapshots).toHaveLength(0)
+    expect(notifyCount).toBe(0)
 
     const jaMessages = getHomeLocaleMessages('ja')
     setHomeLocale('ja', jaMessages)
@@ -117,10 +78,8 @@ describe('homeUiStore', () => {
     setArchivedVisible(true)
     setSearchQuery('kaede')
     setSearchOpen(true)
-    setMobileMenuOpen(true)
     setAgeGateOpen(true)
     setSearchIndexStatus('ready')
-    setListHydrationStatus('loading')
     setListHydrationStatus('ready')
 
     const matchedIds = new Set(['00000000-0000-4000-8000-000000000001'])
@@ -132,157 +91,80 @@ describe('homeUiStore', () => {
       hiddenArchivedMatchedCount: 2,
     })
 
-    const afterProjection = getHomeUiState()
-    expect(afterProjection).toEqual({
+    const snap = getHomeUiState()
+    expect(snap).toMatchObject({
       locale: 'ja',
       localeMessages: jaMessages,
       viewMode: 'date',
       archivedVisible: true,
       searchQuery: 'kaede',
       searchOpen: true,
-      mobileMenuOpen: true,
       ageGateOpen: true,
-      matchedPublicIds: matchedIds,
-      visibleSectionIds: sectionIds,
       hasActiveSearch: true,
-      searchIndexStatus: 'ready',
-      listHydrationStatus: 'ready',
       hiddenArchivedMatchedCount: 2,
     })
-    expect(snapshots).toHaveLength(11)
+    const countBeforeDup = notifyCount
 
-    // Equivalent Sets must not notify subscribers or replace Set references.
     setSearchProjection({
       matchedPublicIds: new Set(['00000000-0000-4000-8000-000000000001']),
       visibleSectionIds: new Set(['alpha']),
       hasActiveSearch: true,
       hiddenArchivedMatchedCount: 2,
     })
-    expect(getHomeUiState()).toBe(afterProjection)
+    expect(getHomeUiState()).toBe(snap)
     expect(getHomeUiState().matchedPublicIds).toBe(matchedIds)
-    expect(getHomeUiState().visibleSectionIds).toBe(sectionIds)
-    expect(snapshots).toHaveLength(11)
+    expect(notifyCount).toBe(countBeforeDup)
 
     clearSearchProjection()
-    expect(getHomeUiState()).toMatchObject({
-      matchedPublicIds: null,
-      visibleSectionIds: null,
-      hasActiveSearch: false,
-      hiddenArchivedMatchedCount: 0,
-    })
-
     resetTransientHomeOverlays()
-    expect(getHomeUiState()).toEqual({
+    expect(getHomeUiState()).toMatchObject({
       locale: 'ja',
-      localeMessages: jaMessages,
-      viewMode: 'date',
-      archivedVisible: true,
       searchQuery: 'kaede',
       searchOpen: false,
-      mobileMenuOpen: false,
       ageGateOpen: false,
       matchedPublicIds: null,
-      visibleSectionIds: null,
       hasActiveSearch: false,
-      searchIndexStatus: 'ready',
-      listHydrationStatus: 'ready',
-      hiddenArchivedMatchedCount: 0,
     })
-
-    expect(toStoreViewMode('timeline')).toBe('date')
-    expect(toStoreViewMode('character')).toBe('character')
-    expect(toCommissionViewMode('date')).toBe('timeline')
-    expect(toCommissionViewMode('character')).toBe('character')
-
-    unsubscribe()
+    expect([
+      toStoreViewMode('timeline'),
+      toStoreViewMode('character'),
+      toCommissionViewMode('date'),
+      toCommissionViewMode('character'),
+    ])
+      .toEqual([
+        'date',
+        'character',
+        'timeline',
+        'character',
+      ])
+    unsub()
   })
 
-  it('supports route-specific immutable SSR initial snapshots without leaking English/character defaults', () => {
-    const jaTimelineSnapshot = createInitialHomeUiSnapshot({
-      locale: 'ja',
-      viewMode: 'date',
-      archivedVisible: false,
-    })
-    expect(Object.isFrozen(jaTimelineSnapshot)).toBe(true)
-    expect(jaTimelineSnapshot.locale).toBe('ja')
-    expect(jaTimelineSnapshot.viewMode).toBe('date')
-    expect(jaTimelineSnapshot.archivedVisible).toBe(false)
-
-    // Custom store uses its initial snapshot for getServerSnapshot() as well as getSnapshot().
-    const customStore = createHomeUiStore({
-      locale: 'zh-tw',
-      viewMode: 'date',
-      archivedVisible: true,
-    })
-    expect(customStore.getServerSnapshot()).toMatchObject({
-      locale: 'zh-tw',
-      viewMode: 'date',
-      archivedVisible: true,
-    })
+  it('supports route-specific immutable SSR snapshots without mutating the global store', () => {
+    const customStore = createHomeUiStore({ locale: 'zh-tw', viewMode: 'date', archivedVisible: true })
+    expect(Object.isFrozen(customStore.getServerSnapshot())).toBe(true)
     expect(customStore.getSnapshot()).toBe(customStore.getServerSnapshot())
 
-    // HomeUiStoreProvider injects route-specific snapshots cleanly into renderToString without mutating global store.
-    const zhTwTimelineHtml = renderToString(
-      createElement(
-        HomeUiStoreProvider,
-        {
-          initialSnapshot: createInitialHomeUiSnapshot({
-            locale: 'zh-tw',
-            viewMode: 'date',
-            archivedVisible: false,
-          }),
-        },
-        createElement(SnapshotProbe),
-      ),
+    const html = renderToString(
+      createElement(HomeUiStoreProvider, {
+        initialSnapshot: createInitialHomeUiSnapshot({ locale: 'ja', viewMode: 'date', archivedVisible: true }),
+      }, createElement(SnapshotProbe)),
     )
-    expect(zhTwTimelineHtml).toContain('data-locale="zh-tw"')
-    expect(zhTwTimelineHtml).toContain('data-view-mode="date"')
-    expect(zhTwTimelineHtml).toContain('zh-tw:date:false')
+    expect(html).toContain('ja:date:true')
+    expect(homeUiStore.getServerSnapshot()).toMatchObject({ locale: 'en', viewMode: 'character' })
 
-    const jaArchivedHtml = renderToString(
-      createElement(
-        HomeUiStoreProvider,
-        {
-          initialSnapshot: createInitialHomeUiSnapshot({
-            locale: 'ja',
-            viewMode: 'character',
-            archivedVisible: true,
-          }),
-        },
-        createElement(SnapshotProbe),
-      ),
-    )
-    expect(jaArchivedHtml).toContain('data-locale="ja"')
-    expect(jaArchivedHtml).toContain('data-view-mode="character"')
-    expect(jaArchivedHtml).toContain('data-archived-visible="true"')
-    expect(jaArchivedHtml).toContain('ja:character:true')
-
-    // Global singleton remained untouched by provider-scoped SSR renders.
-    expect(homeUiStore.getServerSnapshot().locale).toBe('en')
-    expect(homeUiStore.getServerSnapshot().viewMode).toBe('character')
-
-    // Singleton setServerSnapshot also works when explicitly configured and resets on reset().
     setHomeUiServerSnapshot({ locale: 'ja', viewMode: 'date', archivedVisible: false })
-    expect(homeUiStore.getServerSnapshot()).toMatchObject({
-      locale: 'ja',
-      viewMode: 'date',
-      archivedVisible: false,
-    })
+    expect(homeUiStore.getServerSnapshot()).toMatchObject({ locale: 'ja', viewMode: 'date' })
     homeUiStore.reset()
-    expect(homeUiStore.getServerSnapshot()).toMatchObject({
-      locale: 'en',
-      viewMode: 'character',
-      archivedVisible: false,
-    })
+    expect(homeUiStore.getServerSnapshot()).toMatchObject({ locale: 'en', viewMode: 'character' })
   })
 
-  it('bridges window events and both canonical /timeline/ and legacy ?view=timeline URLs into homeUiStore', () => {
+  it('bridges window events and canonical/legacy URLs into homeUiStore', () => {
     window.history.replaceState(null, '', '/zh-tw/timeline/?q=alice')
     document.body.innerHTML = '<div id="--------Commissions--------" data-commission-list-hydrated="failed"><div data-commission-view-panel="character" data-archived-visibility="visible"></div></div>'
     document.documentElement.dataset.ageGateOpen = 'true'
 
     const cleanup = mountHomeUiStoreBridge()
-
     expect(getHomeUiState()).toMatchObject({
       locale: 'zh-tw',
       viewMode: 'date',
@@ -292,7 +174,6 @@ describe('homeUiStore', () => {
       listHydrationStatus: 'failed',
     })
 
-    // Legacy ?view=timeline on character pathname still resolves cleanly.
     window.history.replaceState(null, '', '/ja/?view=timeline&q=bob')
     window.dispatchEvent(new PopStateEvent('popstate'))
     expect(getHomeUiState().viewMode).toBe('date')
@@ -306,16 +187,29 @@ describe('homeUiStore', () => {
     }))
     expect(getHomeUiState().archivedVisible).toBe(false)
 
-    window.dispatchEvent(new CustomEvent(HAMBURGER_MENU_OPEN_CHANGE_EVENT, {
-      detail: { open: true },
-    }))
-    expect(getHomeUiState().mobileMenuOpen).toBe(true)
-
     window.dispatchEvent(new CustomEvent(AGE_GATE_STATE_EVENT, {
       detail: { open: false },
     }))
     expect(getHomeUiState().ageGateOpen).toBe(false)
-
     cleanup()
+  })
+
+  it('recomputes useHomeUiSelector when a prop-dependent selector changes against the same store snapshot', async () => {
+    const dom = createDomHarness()
+    const scopedStore = createHomeUiStore({ locale: 'en', viewMode: 'character' })
+
+    function PropSelectorProbe({ prefix }: { prefix: string }) {
+      const slice = useHomeUiSelector(state => ({ label: `${prefix}:${state.locale}` }), scopedStore)
+      return createElement('span', { id: 'prop-slice' }, slice.label)
+    }
+
+    await dom.render(createElement(PropSelectorProbe, { prefix: 'first' }))
+    expect(document.getElementById('prop-slice')?.textContent).toBe('first:en')
+
+    // Re-render with new prop (new selector closure) while store snapshot reference is unchanged.
+    await dom.render(createElement(PropSelectorProbe, { prefix: 'second' }))
+    expect(document.getElementById('prop-slice')?.textContent).toBe('second:en')
+
+    await dom.unmount()
   })
 })

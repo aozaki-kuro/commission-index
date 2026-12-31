@@ -28,7 +28,13 @@ describe('downloadR2Object', () => {
       wranglerConfigPath: '/tmp/wrangler.jsonc',
     })
 
-    expect(result).toEqual({ message: '', missing: false, ok: true })
+    expect(result).toEqual({
+      byteSize: 4,
+      message: '',
+      missing: false,
+      ok: true,
+      sha256: '9f64a747e1b97f131fabb6b447296c9b6f0201e79fb3c5356e6c77e89b6a806a',
+    })
     expect(spawnSpy).not.toHaveBeenCalled()
     expect(fetchMock).toHaveBeenCalledTimes(1)
     expect(fetchMock).toHaveBeenCalledWith(

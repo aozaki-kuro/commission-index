@@ -126,8 +126,6 @@ export function mountHomeHashTarget({
           archivedDetails.open = true
         }
         archivedContainer.classList.remove('hidden')
-        panel.querySelector('[data-archived-divider="true"]')?.classList.remove('hidden')
-        panel.querySelector('[data-archived-sections-placeholder="true"]')?.classList.add('hidden')
         panel.dataset.archivedVisibility = 'visible'
       }
       homeUiStore.setArchivedVisible(true)

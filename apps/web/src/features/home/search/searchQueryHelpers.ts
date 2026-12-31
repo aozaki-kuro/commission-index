@@ -92,14 +92,6 @@ export function shouldUseTapLikeFocus(
   return hasTouchPoints || hasCoarsePointer
 }
 
-export function isAppleDesktopPlatform(nav: Navigator = navigator): boolean {
-  const platform = (nav as Navigator & { userAgentData?: { platform?: string } }).userAgentData?.platform
-    || nav.platform
-    || nav.userAgent
-    || ''
-  return /mac|iphone|ipad|ipod/i.test(platform)
-}
-
 export function isEditableElement(target: EventTarget | null): boolean {
   if (!(target instanceof Element))
     return false

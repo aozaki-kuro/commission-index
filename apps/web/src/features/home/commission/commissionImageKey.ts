@@ -124,46 +124,6 @@ export function isImageActuallyLoaded(img: HTMLImageElement): boolean {
   return hasSrc && img.complete
 }
 
-const LIGHT_VEIL_SCRIM_ALPHA = 0.45
-const DARK_FROST_LUMINANCE_THRESHOLD = 0.21
-
-function parseCompactHexChannel(ch: string): number {
-  const parsed = Number.parseInt(ch, 16)
-  return Number.isNaN(parsed)
-    ? 0x88
-    : parsed * 17
-}
-
-function linearizeSrgb(byte: number): number {
-  const s = byte / 255
-  return s <= 0.03928
-    ? s / 12.92
-    : ((s + 0.055) / 1.055) ** 2.4
-}
-
-/**
- * Computes whether a 4-quadrant `#rgb` frost palette stays dark enough under the light-mode
- * 45% white veil scrim that the borderless `eye-off 18+` indicator needs light ink for contrast.
- */
-export function isDarkFrostPalette(palette?: readonly [string, string, string, string] | null): boolean {
-  if (!palette || palette.length < 4)
-    return false
-
-  let luminanceSum = 0
-  let count = 0
-  for (const hex of palette) {
-    if (hex.length !== 4 || hex[0] !== '#')
-      continue
-    const r = parseCompactHexChannel(hex[1]!) * (1 - LIGHT_VEIL_SCRIM_ALPHA) + 255 * LIGHT_VEIL_SCRIM_ALPHA
-    const g = parseCompactHexChannel(hex[2]!) * (1 - LIGHT_VEIL_SCRIM_ALPHA) + 255 * LIGHT_VEIL_SCRIM_ALPHA
-    const b = parseCompactHexChannel(hex[3]!) * (1 - LIGHT_VEIL_SCRIM_ALPHA) + 255 * LIGHT_VEIL_SCRIM_ALPHA
-    luminanceSum += 0.2126 * linearizeSrgb(r) + 0.7152 * linearizeSrgb(g) + 0.0722 * linearizeSrgb(b)
-    count += 1
-  }
-
-  return count > 0 && (luminanceSum / count) < DARK_FROST_LUMINANCE_THRESHOLD
-}
-
 function resolveSlotContainerActiveIndex(slotEl: HTMLElement): number {
   const parent = slotEl.parentElement
   const slots = parent

@@ -1,29 +1,33 @@
-import type { SuggestionSource } from './search'
+import type { SuggestionRows, SuggestionSource } from './search'
 import { normalizeCharacterAliasKey } from './characterAliases'
 import { normalizeCreatorName } from './creatorAliases'
 import { buildDateSearchTokensFromCompactDate } from './dateSearch'
 import { normalizeKeywordAliasKey, splitKeywordTerms } from './keywordAliases'
+import { appendNormalizedSuggestionRow, parseSuggestionRows } from './search'
 
 type CreatorMode = 'normalized' | 'raw'
 type CreatorSearchTextMode = CreatorMode | 'both'
 
-interface BuildCommissionSearchMetadataInput {
+export interface BuildCommissionSuggestionRowsInput {
   characterName: string
   commissionDate: string | null
   creatorName: string | null
-  // Optional: admin search indexes the internal asset key, the public site does not (its identity is publicId).
-  fileName?: string
-  design?: string | null
-  description?: string | null
   keyword?: string | null
   characterAliasesMap?: Map<string, string[]>
   creatorAliasesMap?: Map<string, string[]>
   keywordAliasesMap?: Map<string, string[]>
   creatorSuggestionMode?: CreatorMode
+  caseInsensitiveCreatorAliases?: boolean
+}
+
+interface BuildCommissionSearchMetadataInput extends BuildCommissionSuggestionRowsInput {
+  // Optional: admin search indexes the internal asset key, the public site does not (its identity is publicId).
+  fileName?: string
+  design?: string | null
+  description?: string | null
   creatorSearchTextMode?: CreatorSearchTextMode
   includeDelimitedDate?: boolean
   includeSuggestions?: boolean
-  caseInsensitiveCreatorAliases?: boolean
 }
 
 interface CommissionSearchMetadata {
@@ -111,33 +115,30 @@ export function buildCommissionSearchDomKey(sectionId: string, publicId: string)
   return `${sectionId}::${publicId}`
 }
 
-export function buildCommissionSearchMetadata({
+function resolveCommissionAliasTerms({
   characterName,
-  commissionDate,
   creatorName,
-  fileName,
-  design,
-  description,
   keyword,
   characterAliasesMap,
   creatorAliasesMap,
   keywordAliasesMap,
-  creatorSuggestionMode = 'normalized',
-  creatorSearchTextMode = 'normalized',
-  includeDelimitedDate = false,
-  includeSuggestions = true,
   caseInsensitiveCreatorAliases = false,
-}: BuildCommissionSearchMetadataInput): CommissionSearchMetadata {
-  const compactDate = commissionDate?.replaceAll('-', '') ?? ''
+}: Pick<
+  BuildCommissionSuggestionRowsInput,
+  | 'characterName'
+  | 'creatorName'
+  | 'keyword'
+  | 'characterAliasesMap'
+  | 'creatorAliasesMap'
+  | 'keywordAliasesMap'
+  | 'caseInsensitiveCreatorAliases'
+>) {
   const characterAliasKey = normalizeCharacterAliasKey(characterName)
   const characterAliases
     = characterAliasKey && characterAliasesMap
       ? (characterAliasesMap.get(characterAliasKey) ?? [])
       : []
   const rawCreatorName = creatorName?.trim() || null
-  const legacyIdentitySearchTerm = fileName && /^\d{8}(?:_|$)/.test(fileName)
-    ? fileName
-    : ''
   const normalizedCreatorName = rawCreatorName
     ? normalizeCreatorName(rawCreatorName)
     : null
@@ -162,6 +163,191 @@ export function buildCommissionSearchMetadata({
         ),
       ]
     : []
+
+  return {
+    characterAliases,
+    rawCreatorName,
+    normalizedCreatorName,
+    creatorAliases,
+    keywordTerms,
+    keywordAliasTerms,
+  }
+}
+
+function collectCommissionSuggestionTerms({
+  characterName,
+  commissionDate,
+  characterAliases,
+  rawCreatorName,
+  normalizedCreatorName,
+  creatorAliases,
+  keywordTerms,
+  keywordAliasTerms,
+  creatorSuggestionMode = 'normalized',
+}: {
+  characterName: string
+  commissionDate: string | null
+  characterAliases: string[]
+  rawCreatorName: string | null
+  normalizedCreatorName: string | null
+  creatorAliases: string[]
+  keywordTerms: string[]
+  keywordAliasTerms: string[]
+  creatorSuggestionMode?: CreatorMode
+}, emit: (source: SuggestionSource, term: string) => void) {
+  const year = commissionDate?.slice(0, 4) ?? ''
+  const month = commissionDate?.slice(5, 7) ?? ''
+  const creatorSuggestionTerm = resolveCreatorSuggestionTerm(
+    rawCreatorName,
+    normalizedCreatorName,
+    creatorSuggestionMode,
+  )
+
+  emit('Character', characterName)
+  for (const alias of characterAliases) emit('Character', alias)
+  if (year && month)
+    emit('Date', `${year}/${month}`)
+  if (creatorSuggestionTerm)
+    emit('Creator', creatorSuggestionTerm)
+  for (const alias of creatorAliases) emit('Creator', alias)
+  for (const term of keywordTerms) emit('Keyword', term)
+  for (const term of keywordAliasTerms) emit('Keyword', term)
+}
+
+function buildRawSuggestionRowsFromResolvedTerms(
+  input: Parameters<typeof collectCommissionSuggestionTerms>[0],
+): SuggestionRows {
+  const uniqueSuggestions = new Map<string, { source: SuggestionSource, term: string }>()
+  collectCommissionSuggestionTerms(input, (source, term) => {
+    const normalizedTerm = normalizeSuggestionKey(term)
+    if (!normalizedTerm || uniqueSuggestions.has(normalizedTerm))
+      return
+    uniqueSuggestions.set(normalizedTerm, { source, term })
+  })
+  return uniqueSuggestions
+}
+
+function buildNormalizedSuggestionRowsFromResolvedTerms(
+  input: Parameters<typeof collectCommissionSuggestionTerms>[0],
+): SuggestionRows {
+  // Mirrors `parseSuggestionRows(buildCommissionSearchMetadata(...).searchSuggestionText)`:
+  // first-seen wins after `normalizeSuggestionTerm` suffix cleanup.
+  const uniqueSuggestions = new Map<string, { source: SuggestionSource, term: string }>()
+  collectCommissionSuggestionTerms(input, (source, term) => {
+    appendNormalizedSuggestionRow(uniqueSuggestions, source, term)
+  })
+  return uniqueSuggestions
+}
+
+const LINE_BREAK_PATTERN = /[\r\n]/
+
+function hasLineBreakInTerms(
+  characterName: string,
+  commissionDate: string | null,
+  rawCreatorName: string | null,
+  normalizedCreatorName: string | null,
+  characterAliases: string[],
+  creatorAliases: string[],
+  keywordTerms: string[],
+  keywordAliasTerms: string[],
+) {
+  if (
+    LINE_BREAK_PATTERN.test(characterName)
+    || (commissionDate !== null && LINE_BREAK_PATTERN.test(commissionDate))
+    || (rawCreatorName !== null && LINE_BREAK_PATTERN.test(rawCreatorName))
+    || (normalizedCreatorName !== null && LINE_BREAK_PATTERN.test(normalizedCreatorName))
+  ) {
+    return true
+  }
+  return characterAliases.some(term => LINE_BREAK_PATTERN.test(term))
+    || creatorAliases.some(term => LINE_BREAK_PATTERN.test(term))
+    || keywordTerms.some(term => LINE_BREAK_PATTERN.test(term))
+    || keywordAliasTerms.some(term => LINE_BREAK_PATTERN.test(term))
+}
+
+export function buildCommissionSuggestionRows(input: BuildCommissionSuggestionRowsInput): SuggestionRows {
+  const {
+    characterName,
+    commissionDate,
+    creatorName,
+    keyword,
+    characterAliasesMap,
+    creatorAliasesMap,
+    keywordAliasesMap,
+    creatorSuggestionMode = 'normalized',
+    caseInsensitiveCreatorAliases = false,
+  } = input
+  const resolved = resolveCommissionAliasTerms({
+    characterName,
+    creatorName,
+    keyword,
+    characterAliasesMap,
+    creatorAliasesMap,
+    keywordAliasesMap,
+    caseInsensitiveCreatorAliases,
+  })
+
+  // Fall back to line-delimited serialization + parsing if any term contains a line break so
+  // `buildCommissionSuggestionRows` stays 100% equivalent to `parseSuggestionRows(searchSuggestionText)`.
+  if (hasLineBreakInTerms(
+    characterName,
+    commissionDate,
+    resolved.rawCreatorName,
+    resolved.normalizedCreatorName,
+    resolved.characterAliases,
+    resolved.creatorAliases,
+    resolved.keywordTerms,
+    resolved.keywordAliasTerms,
+  )) {
+    return parseSuggestionRows(buildCommissionSearchMetadata(input).searchSuggestionText)
+  }
+
+  return buildNormalizedSuggestionRowsFromResolvedTerms({
+    characterName,
+    commissionDate,
+    ...resolved,
+    creatorSuggestionMode,
+  })
+}
+
+export function buildCommissionSearchMetadata({
+  characterName,
+  commissionDate,
+  creatorName,
+  fileName,
+  design,
+  description,
+  keyword,
+  characterAliasesMap,
+  creatorAliasesMap,
+  keywordAliasesMap,
+  creatorSuggestionMode = 'normalized',
+  creatorSearchTextMode = 'normalized',
+  includeDelimitedDate = false,
+  includeSuggestions = true,
+  caseInsensitiveCreatorAliases = false,
+}: BuildCommissionSearchMetadataInput): CommissionSearchMetadata {
+  const compactDate = commissionDate?.replaceAll('-', '') ?? ''
+  const legacyIdentitySearchTerm = fileName && /^\d{8}(?:_|$)/.test(fileName)
+    ? fileName
+    : ''
+  const resolved = resolveCommissionAliasTerms({
+    characterName,
+    creatorName,
+    keyword,
+    characterAliasesMap,
+    creatorAliasesMap,
+    keywordAliasesMap,
+    caseInsensitiveCreatorAliases,
+  })
+  const {
+    characterAliases,
+    rawCreatorName,
+    normalizedCreatorName,
+    creatorAliases,
+    keywordTerms,
+    keywordAliasTerms,
+  } = resolved
   const keywordSearchText = keywordTerms.join(' ')
   const keywordAliasesSearchText = keywordAliasTerms.join(' ')
   const searchableDateTerms = commissionDate
@@ -181,30 +367,12 @@ export function buildCommissionSearchMetadata({
 
   let searchSuggestionText = ''
   if (includeSuggestions) {
-    const year = commissionDate?.slice(0, 4) ?? ''
-    const month = commissionDate?.slice(5, 7) ?? ''
-    const creatorSuggestionTerm = resolveCreatorSuggestionTerm(
-      rawCreatorName,
-      normalizedCreatorName,
+    const uniqueSuggestions = buildRawSuggestionRowsFromResolvedTerms({
+      characterName,
+      commissionDate,
+      ...resolved,
       creatorSuggestionMode,
-    )
-    const uniqueSuggestions = new Map<string, { source: SuggestionSource, term: string }>()
-    const addSuggestion = (source: SuggestionSource, term: string) => {
-      const normalizedTerm = normalizeSuggestionKey(term)
-      if (!normalizedTerm || uniqueSuggestions.has(normalizedTerm))
-        return
-      uniqueSuggestions.set(normalizedTerm, { source, term })
-    }
-
-    addSuggestion('Character', characterName)
-    for (const alias of characterAliases) addSuggestion('Character', alias)
-    if (year && month)
-      addSuggestion('Date', `${year}/${month}`)
-    if (creatorSuggestionTerm)
-      addSuggestion('Creator', creatorSuggestionTerm)
-    for (const alias of creatorAliases) addSuggestion('Creator', alias)
-    for (const term of keywordTerms) addSuggestion('Keyword', term)
-    for (const term of keywordAliasTerms) addSuggestion('Keyword', term)
+    })
 
     searchSuggestionText = Array.from(uniqueSuggestions.values(), entry => `${entry.source}\t${entry.term}`)
       .join('\n')

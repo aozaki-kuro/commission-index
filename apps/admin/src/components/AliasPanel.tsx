@@ -7,7 +7,7 @@ import { Skeleton } from '@commission-index/ui/skeleton'
 import { Toggle } from '@commission-index/ui/toggle'
 import { ToggleGroup } from '@commission-index/ui/toggle-group'
 import { IconSparkles } from '@tabler/icons-react'
-import { useActionState, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, useActionState, useCallback, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useHasOpened } from '../hooks/useHasOpened'
 import { useToast } from '../hooks/useToast'
 import { suggestAdminAliases } from '../lib/adminApi'
@@ -50,6 +50,99 @@ interface AliasPanelProps {
 
 const ALIAS_GRID_CLASSES = 'grid grid-cols-1 gap-x-6 @min-[54rem]/aliases:grid-cols-2 @min-[82rem]/aliases:grid-cols-3'
 
+interface AliasRowItemProps {
+  rowKey: string
+  count: number
+  inputId: string
+  value: string
+  isDirty: boolean
+  placeholder?: string
+  disabled: boolean
+  showSuggestionControl: boolean
+  suggestion: { item: AliasSuggestionItem, notice: string | null } | undefined
+  isPopoverOpen: boolean
+  isSuggesting: boolean
+  onDraftChange: (rowKey: string, value: string) => void
+  onPopoverOpenChange: (rowKey: string, open: boolean) => void
+  onRequestSuggest: (rowKey: string) => void
+  onAcceptSuggestion: (rowKey: string) => void
+  onDismissSuggestion: (rowKey: string) => void
+}
+
+function AliasRowItemBase({
+  rowKey,
+  count,
+  inputId,
+  value,
+  isDirty,
+  placeholder,
+  disabled,
+  showSuggestionControl,
+  suggestion,
+  isPopoverOpen,
+  isSuggesting,
+  onDraftChange,
+  onPopoverOpenChange,
+  onRequestSuggest,
+  onAcceptSuggestion,
+  onDismissSuggestion,
+}: AliasRowItemProps) {
+  return (
+    <div className="min-w-0 scroll-mt-48 border-b border-gray-200 py-3 md:scroll-mt-28 dark:border-gray-800">
+      <div className="mb-1.5 grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-2">
+        <FieldLabel htmlFor={inputId} className="min-w-0 text-sm font-medium [overflow-wrap:anywhere] text-gray-900 dark:text-gray-100">
+          {rowKey}
+          <span className="sr-only"> aliases</span>
+        </FieldLabel>
+        <span className="shrink-0 tabular-nums text-caption text-gray-500 dark:text-gray-400">
+          {count}
+          {' '}
+          {count === 1
+            ? 'work'
+            : 'works'}
+        </span>
+      </div>
+
+      <div className="flex min-w-0 items-center gap-1.5">
+        <div className="relative min-w-0 flex-1">
+          <Input
+            id={inputId}
+            type="text"
+            value={value}
+            disabled={disabled}
+            title={isDirty
+              ? 'Unsaved change'
+              : undefined}
+            onChange={event => onDraftChange(rowKey, event.target.value)}
+            className="scroll-mt-48 pr-8 md:scroll-mt-28"
+            placeholder={placeholder}
+          />
+          {isDirty && (
+            <span className="pointer-events-none absolute top-1/2 right-3 size-1.5 -translate-y-1/2 rounded-full bg-amber-600 dark:bg-amber-400">
+              <span className="sr-only">Unsaved change</span>
+            </span>
+          )}
+        </div>
+        {showSuggestionControl && (
+          <AliasSuggestionPopover
+            term={rowKey}
+            open={isPopoverOpen}
+            onOpenChange={nextOpen => onPopoverOpenChange(rowKey, nextOpen)}
+            suggestion={suggestion}
+            isSuggesting={isSuggesting}
+            disabled={disabled}
+            onRequestSuggest={() => onRequestSuggest(rowKey)}
+            onAccept={() => onAcceptSuggestion(rowKey)}
+            onDismiss={() => onDismissSuggestion(rowKey)}
+          />
+        )}
+      </div>
+    </div>
+  )
+}
+
+const AliasRowItem = memo(AliasRowItemBase)
+
 export function AliasPanel({
   rows,
   formAction,
@@ -91,14 +184,18 @@ export function AliasPanel({
   const suggestMissingButtonRef = useRef<HTMLButtonElement | null>(null)
   const batchSessionIdRef = useRef(0)
   const activeControllersRef = useRef<Set<AbortController>>(new Set())
+  const rowControllersRef = useRef<Map<string, AbortController>>(new Map())
+  const rowRequestSeqRef = useRef<Map<string, number>>(new Map())
 
   useEffect(() => {
     const controllers = activeControllersRef.current
+    const rowControllers = rowControllersRef.current
     return () => {
       for (const controller of controllers) {
         controller.abort()
       }
       controllers.clear()
+      rowControllers.clear()
     }
   }, [])
 
@@ -138,8 +235,14 @@ export function AliasPanel({
     [preparedSearchRows],
   )
   const missingDraftRows = useMemo(
-    () => rows.filter(row => values[row.key].trim() === ''),
-    [rows, values],
+    () => (suggestionKind
+      ? rows.filter(row => values[row.key].trim() === '')
+      : []),
+    [rows, suggestionKind, values],
+  )
+  const rowsJson = useMemo(
+    () => buildPayload(changedRows, values),
+    [buildPayload, changedRows, values],
   )
   const normalizedQuery = deferredQuery.trim().toLocaleLowerCase()
   const visibleRows = useMemo(
@@ -187,6 +290,29 @@ export function AliasPanel({
         }
         return next
       })
+      for (const key of Object.keys(submitted)) {
+        const nextSeq = (rowRequestSeqRef.current.get(key) ?? 0) + 1
+        rowRequestSeqRef.current.set(key, nextSeq)
+        const controller = rowControllersRef.current.get(key)
+        if (controller) {
+          rowControllersRef.current.delete(key)
+          activeControllersRef.current.delete(controller)
+          controller.abort()
+        }
+      }
+      setSuggestingKeys((current) => {
+        const next = { ...current }
+        let changed = false
+        for (const key of Object.keys(submitted)) {
+          if (Object.hasOwn(next, key)) {
+            delete next[key]
+            changed = true
+          }
+        }
+        return changed
+          ? next
+          : current
+      })
       setSuggestions((current) => {
         const next = { ...current }
         for (const key of Object.keys(submitted)) {
@@ -204,19 +330,72 @@ export function AliasPanel({
     return result
   }, INITIAL_FORM_STATE)
 
-  async function handleSuggestRow(rowKey: string) {
-    if (!suggestionKind || isLoading || isUnavailable || pending || suggestingKeys[rowKey]) {
+  const suggestionsRef = useRef(suggestions)
+  const suggestingKeysRef = useRef(suggestingKeys)
+  const suggestGuardRef = useRef({ isLoading, isUnavailable, pending })
+  useLayoutEffect(() => {
+    suggestionsRef.current = suggestions
+    suggestingKeysRef.current = suggestingKeys
+    suggestGuardRef.current = { isLoading, isUnavailable, pending }
+  }, [
+    isLoading,
+    isUnavailable,
+    pending,
+    suggestingKeys,
+    suggestions,
+  ])
+
+  const cancelRowSuggestionRequest = useCallback((rowKey: string) => {
+    const nextSeq = (rowRequestSeqRef.current.get(rowKey) ?? 0) + 1
+    rowRequestSeqRef.current.set(rowKey, nextSeq)
+    const controller = rowControllersRef.current.get(rowKey)
+    if (controller) {
+      rowControllersRef.current.delete(rowKey)
+      activeControllersRef.current.delete(controller)
+      controller.abort()
+    }
+    setSuggestingKeys((current) => {
+      if (!current[rowKey]) {
+        return current
+      }
+      const next = { ...current }
+      delete next[rowKey]
+      return next
+    })
+  }, [])
+
+  const handleDraftChange = useCallback((rowKey: string, value: string) => {
+    setDrafts(current => ({ ...current, [rowKey]: value }))
+  }, [])
+
+  const handlePopoverOpenChange = useCallback((rowKey: string, nextOpen: boolean) => {
+    if (!nextOpen) {
+      cancelRowSuggestionRequest(rowKey)
+    }
+    setOpenPopoverKey(nextOpen
+      ? rowKey
+      : null)
+  }, [cancelRowSuggestionRequest])
+
+  const handleSuggestRow = useCallback(async (rowKey: string) => {
+    const { isLoading: loadingNow, isUnavailable: unavailableNow, pending: pendingNow } = suggestGuardRef.current
+    if (!suggestionKind || loadingNow || unavailableNow || pendingNow || suggestingKeysRef.current[rowKey]) {
       return
     }
 
+    const requestSeq = (rowRequestSeqRef.current.get(rowKey) ?? 0) + 1
+    rowRequestSeqRef.current.set(rowKey, requestSeq)
     const controller = new AbortController()
     activeControllersRef.current.add(controller)
+    rowControllersRef.current.set(rowKey, controller)
     setSuggestingKeys(current => ({ ...current, [rowKey]: true }))
     setSuggestError(null)
 
+    const isStale = () => controller.signal.aborted || rowRequestSeqRef.current.get(rowKey) !== requestSeq
+
     try {
       const response = await suggestAdminAliases(suggestionKind, [rowKey], controller.signal)
-      if (controller.signal.aborted) {
+      if (isStale()) {
         return
       }
       const matched = response.suggestions.find(item => item.term === rowKey) ?? response.suggestions[0]
@@ -270,7 +449,7 @@ export function AliasPanel({
       setOpenPopoverKey(rowKey)
     }
     catch (error) {
-      if (controller.signal.aborted) {
+      if (isStale()) {
         return
       }
       setSuggestError(error instanceof Error
@@ -279,7 +458,10 @@ export function AliasPanel({
     }
     finally {
       activeControllersRef.current.delete(controller)
-      if (!controller.signal.aborted) {
+      if (rowControllersRef.current.get(rowKey) === controller) {
+        rowControllersRef.current.delete(rowKey)
+      }
+      if (!isStale()) {
         setSuggestingKeys((current) => {
           const next = { ...current }
           delete next[rowKey]
@@ -287,17 +469,18 @@ export function AliasPanel({
         })
       }
     }
-  }
+  }, [suggestionKind, toast])
 
-  function handleAcceptSuggestion(rowKey: string) {
+  const handleAcceptSuggestion = useCallback((rowKey: string) => {
+    cancelRowSuggestionRequest(rowKey)
     if (!suggestionKind) {
       return
     }
-    const entry = suggestions[rowKey]
+    const entry = suggestionsRef.current[rowKey]
     if (!entry || entry.item.aliases.length === 0) {
       return
     }
-    const nextValue = mergeSuggestedAliases(values[rowKey] ?? '', entry.item.aliases, suggestionKind)
+    const nextValue = mergeSuggestedAliases(valuesRef.current[rowKey] ?? '', entry.item.aliases, suggestionKind)
     setDrafts(current => ({ ...current, [rowKey]: nextValue }))
     setSuggestions((current) => {
       const next = { ...current }
@@ -305,9 +488,10 @@ export function AliasPanel({
       return next
     })
     setOpenPopoverKey(null)
-  }
+  }, [cancelRowSuggestionRequest, suggestionKind])
 
-  function handleDismissSuggestion(rowKey: string) {
+  const handleDismissSuggestion = useCallback((rowKey: string) => {
+    cancelRowSuggestionRequest(rowKey)
     setSuggestions((current) => {
       const next = { ...current }
       delete next[rowKey]
@@ -316,11 +500,14 @@ export function AliasPanel({
     setOpenPopoverKey(current => (current === rowKey
       ? null
       : current))
-  }
+  }, [cancelRowSuggestionRequest])
 
   function handleApplyBatchSuggestions(entries: Array<{ key: string, aliases: string[] }>) {
     if (!suggestionKind || entries.length === 0) {
       return
+    }
+    for (const { key } of entries) {
+      cancelRowSuggestionRequest(key)
     }
     setDrafts((current) => {
       const next = { ...current }
@@ -341,7 +528,7 @@ export function AliasPanel({
 
   return (
     <form action={action} className="min-w-0 rounded-xl border border-gray-200 bg-card text-sm text-card-foreground dark:border-gray-800" aria-busy={isLoading || pending}>
-      <input type="hidden" name="rowsJson" value={buildPayload(changedRows, values)} />
+      <input type="hidden" name="rowsJson" value={rowsJson} />
       <h2 className="sr-only">{title}</h2>
 
       <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2.5 rounded-t-xl border-b border-gray-200/80 bg-white/85 px-4 py-3 backdrop-blur-xl sm:px-6 dark:border-gray-800 dark:bg-card/85">
@@ -448,67 +635,27 @@ export function AliasPanel({
                 )
               : (
                   <div className={ALIAS_GRID_CLASSES}>
-                    {visibleRows.map((row) => {
-                      const inputId = `${id}-${encodeURIComponent(row.key)}`
-                      const suggestion = suggestions[row.key]
-                      const isSuggestingRow = Boolean(suggestingKeys[row.key])
-                      const isDirty = values[row.key] !== baseline[row.key]
-
-                      return (
-                        <div key={row.key} className="min-w-0 scroll-mt-48 border-b border-gray-200 py-3 md:scroll-mt-28 dark:border-gray-800">
-                          <div className="mb-1.5 grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-2">
-                            <FieldLabel htmlFor={inputId} className="min-w-0 text-sm font-medium [overflow-wrap:anywhere] text-gray-900 dark:text-gray-100">
-                              {row.key}
-                              <span className="sr-only"> aliases</span>
-                            </FieldLabel>
-                            <span className="shrink-0 tabular-nums text-caption text-gray-500 dark:text-gray-400">
-                              {row.count}
-                              {' '}
-                              {row.count === 1
-                                ? 'work'
-                                : 'works'}
-                            </span>
-                          </div>
-
-                          <div className="flex min-w-0 items-center gap-1.5">
-                            <div className="relative min-w-0 flex-1">
-                              <Input
-                                id={inputId}
-                                type="text"
-                                value={values[row.key]}
-                                disabled={pending}
-                                title={isDirty
-                                  ? 'Unsaved change'
-                                  : undefined}
-                                onChange={event => setDrafts(current => ({ ...current, [row.key]: event.target.value }))}
-                                className="scroll-mt-48 pr-8 md:scroll-mt-28"
-                                placeholder={placeholder}
-                              />
-                              {isDirty && (
-                                <span className="pointer-events-none absolute top-1/2 right-3 size-1.5 -translate-y-1/2 rounded-full bg-amber-600 dark:bg-amber-400">
-                                  <span className="sr-only">Unsaved change</span>
-                                </span>
-                              )}
-                            </div>
-                            {suggestionKind && (
-                              <AliasSuggestionPopover
-                                term={row.key}
-                                open={openPopoverKey === row.key}
-                                onOpenChange={nextOpen => setOpenPopoverKey(nextOpen
-                                  ? row.key
-                                  : null)}
-                                suggestion={suggestion}
-                                isSuggesting={isSuggestingRow}
-                                disabled={pending}
-                                onRequestSuggest={() => handleSuggestRow(row.key)}
-                                onAccept={() => handleAcceptSuggestion(row.key)}
-                                onDismiss={() => handleDismissSuggestion(row.key)}
-                              />
-                            )}
-                          </div>
-                        </div>
-                      )
-                    })}
+                    {visibleRows.map(row => (
+                      <AliasRowItem
+                        key={row.key}
+                        rowKey={row.key}
+                        count={row.count}
+                        inputId={`${id}-${encodeURIComponent(row.key)}`}
+                        value={values[row.key]}
+                        isDirty={values[row.key] !== baseline[row.key]}
+                        placeholder={placeholder}
+                        disabled={pending}
+                        showSuggestionControl={Boolean(suggestionKind)}
+                        suggestion={suggestions[row.key]}
+                        isPopoverOpen={openPopoverKey === row.key}
+                        isSuggesting={Boolean(suggestingKeys[row.key])}
+                        onDraftChange={handleDraftChange}
+                        onPopoverOpenChange={handlePopoverOpenChange}
+                        onRequestSuggest={handleSuggestRow}
+                        onAcceptSuggestion={handleAcceptSuggestion}
+                        onDismissSuggestion={handleDismissSuggestion}
+                      />
+                    ))}
                   </div>
                 )}
       </div>

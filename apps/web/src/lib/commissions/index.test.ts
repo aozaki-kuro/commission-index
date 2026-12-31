@@ -1,18 +1,10 @@
 import type { CharacterAliasEntry, CharacterCommissions, CharacterRecord, Commission, KeywordAliasEntry } from '@commission-index/domain'
 import type { CommissionWithCharacter } from './index'
 import { buildCommissionData } from '@data/commissionData'
-import {
-  buildCreatorBrowseTerms,
-  buildKeywordBrowseGroups,
-  buildTagBrowseTerms,
-} from '@lib/home/keywordBrowseGroups'
+import { buildTagBrowseTerms } from '@lib/home/keywordBrowseGroups'
 import { buildHomeUpdateSummary, isMilestoneCommissionCount } from '@lib/home/updateSummary'
 import { describe, expect, it } from 'vitest'
-import {
-  collectUniqueCommissions,
-  filterHiddenCommissions,
-  flattenCommissions,
-} from './index'
+import { collectUniqueCommissions, filterHiddenCommissions, flattenCommissions } from './index'
 
 function makeCommission(overrides: Partial<Commission> = {}): CommissionWithCharacter {
   return {
@@ -38,42 +30,25 @@ describe('commissions aggregation and hidden filtering', () => {
         status: 'active',
         sortOrder: 0,
         commissions: [
-          {
-            id: 1,
-            publicId: '00000000-0000-4000-8000-000000000001',
-            fileName: 'visible',
-            commissionDate: '2026-01-02',
-            creatorName: 'Artist A',
-            workGroupId: null,
-            partNumber: null,
-            Links: [],
-          },
-          {
+          makeCommission({ id: 1, fileName: 'visible', commissionDate: '2026-01-02' }),
+          makeCommission({
             id: 2,
             publicId: '00000000-0000-4000-8000-000000000002',
             fileName: 'hidden',
-            commissionDate: '2026-01-03',
-            creatorName: 'Artist B',
-            workGroupId: null,
-            partNumber: null,
-            Links: [],
             Hidden: true,
-          },
+          }),
         ],
       },
     ]
-
     const built = buildCommissionData(records)
-    expect(built).toHaveLength(1)
-    expect(built[0].Commissions.map(item => item.id)).toEqual([1])
-    expect(filterHiddenCommissions(built)[0].Commissions.map(item => item.id)).toEqual([1])
+    expect(built[0]!.Commissions.map(i => i.id)).toEqual([1])
+    expect(filterHiddenCommissions(built)[0]!.Commissions.map(i => i.id)).toEqual([1])
   })
 
   it('keeps independent workGroupId parts separate while deduping legacy series and previews', () => {
     const unique = collectUniqueCommissions([
       makeCommission({
         id: 1,
-        publicId: '00000000-0000-4000-8000-000000000001',
         workGroupId: '11111111-1111-4111-8111-111111111111',
         partNumber: 1,
         commissionDate: '2026-01-01',
@@ -116,8 +91,7 @@ describe('commissions aggregation and hidden filtering', () => {
         commissionDate: '2024-01-01',
       }),
     ])
-
-    expect(unique.map(item => item.id)).toEqual([2, 1, 4, 6])
+    expect(unique.map(i => i.id)).toEqual([2, 1, 4, 6])
     expect(flattenCommissions([
       { Character: 'Alpha', Commissions: unique },
     ])).toHaveLength(4)
@@ -146,7 +120,6 @@ describe('commissions aggregation and hidden filtering', () => {
         ],
       },
     ]
-
     const summary = buildHomeUpdateSummary(data, ['Alpha', 'Beta'])
     expect(summary.totalCommissions).toBe(5)
     expect(summary.entries).toEqual([
@@ -173,25 +146,23 @@ describe('commissions aggregation and hidden filtering', () => {
     expect(isMilestoneCommissionCount(50)).toBe(true)
   })
 
-  it('groups browse keywords by character, collapses aliases, separates co-characters, and ranks creators', () => {
+  it('builds secondary tag browse counts collapsing keyword aliases and excluding characters and character aliases', () => {
     const characters: CharacterCommissions[] = [
       {
         Character: 'Blue',
         Commissions: [
-          makeCommission({ id: 1, creatorName: 'Artist A', Keyword: 'Blue, 水手服, Red, cafe' }),
-          makeCommission({ id: 2, creatorName: 'Artist B', Keyword: 'Sailor Uniform, Red alias' }),
+          makeCommission({ id: 1, Keyword: 'Blue, 水手服, Red, cafe' }),
+          makeCommission({ id: 2, Keyword: 'Sailor Uniform, Red alias' }),
+          makeCommission({ id: 4, Keyword: 'crimson-tag' }),
         ],
       },
       {
         Character: 'Red',
         Commissions: [
-          makeCommission({ id: 3, creatorName: 'Artist A (part 2)', Keyword: 'Blue, café' }),
+          makeCommission({ id: 3, Keyword: 'Blue, café' }),
         ],
       },
-      {
-        Character: 'EmptyChar',
-        Commissions: [],
-      },
+      { Character: 'EmptyChar', Commissions: [] },
     ]
     const keywordAliases: KeywordAliasEntry[] = [
       {
@@ -213,32 +184,7 @@ describe('commissions aggregation and hidden filtering', () => {
         aliases: ['Red alias'],
       },
     ]
-
-    expect(buildKeywordBrowseGroups(characters, keywordAliases, characterAliases)).toEqual([
-      {
-        character: 'Blue',
-        coCharacters: ['Red'],
-        keywords: ['Sailor Uniform', 'cafe'],
-      },
-      {
-        character: 'Red',
-        coCharacters: ['Blue'],
-        keywords: ['cafe'],
-      },
-    ])
-    expect(buildCreatorBrowseTerms(characters)).toEqual(['Artist A', 'Artist B'])
-    // Also excludes a keyword alias whose canonical baseKeyword resolves to a character name.
-    const withCrossAlias: CharacterCommissions[] = [
-      {
-        Character: 'Blue',
-        Commissions: [
-          ...characters[0]!.Commissions,
-          makeCommission({ id: 4, creatorName: 'Artist B', Keyword: 'crimson-tag' }),
-        ],
-      },
-      ...characters.slice(1),
-    ]
-    expect(buildTagBrowseTerms(withCrossAlias, keywordAliases, characterAliases)).toEqual([
+    expect(buildTagBrowseTerms(characters, keywordAliases, characterAliases)).toEqual([
       { name: 'cafe', count: 2 },
       { name: 'Sailor Uniform', count: 2 },
     ])
