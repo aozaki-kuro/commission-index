@@ -23,6 +23,7 @@ export {
   createSeededRandom,
   dedupeKeywords,
   filterSuggestions,
+  foldJapaneseKana,
   getMatchedEntryIds,
   getPopularKeywordBatch,
   hydrateSearchIndexFuse,

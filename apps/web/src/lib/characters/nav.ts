@@ -4,10 +4,6 @@ import process from 'node:process'
 import { getGeneratedFactSourceContent, resolveGeneratedFactSourcePath } from '@data/generatedFactSource'
 import { kebabCase } from '@lib/utils/strings'
 
-interface CharacterEntry {
-  DisplayName: string
-}
-
 interface CharacterIdentity {
   id: number
   name: string
@@ -74,13 +70,14 @@ function formatCommissionShortHash(publicId: string): string {
 export const getCharacterSlug = (name: string): string => kebabCase(name)
 
 /**
- * Assigns every character a non-empty, unique section id. A character keeps its slug (public deep links) unless
- * the slug is empty (no ASCII letters/digits) or an earlier character already holds it; those fall back to
- * `character-<id>`, which survives renames.
+ * Assigns every character a non-empty, unique section id keyed by canonical `character.id`.
+ * Slugs are derived strictly from the English canonical `character.name` so every existing
+ * `#slug` and RSS permalink remains 100% stable across locales; empty/colliding slugs fall back
+ * to `character-<id>`, which survives renames.
  */
-export function buildCharacterSectionIds(characters: readonly CharacterIdentity[]): Map<string, string> {
+export function buildCharacterSectionIds(characters: readonly CharacterIdentity[]): Map<number, string> {
   const ordered = characters.toSorted((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0))
-  const ids = new Map<string, string>()
+  const ids = new Map<number, string>()
   const taken = new Set<string>()
   const needsFallback: CharacterIdentity[] = []
 
@@ -88,7 +85,7 @@ export function buildCharacterSectionIds(characters: readonly CharacterIdentity[
     const slug = getCharacterSlug(character.name)
     if (slug && !taken.has(slug)) {
       taken.add(slug)
-      ids.set(character.name, slug)
+      ids.set(character.id, slug)
     }
     else {
       needsFallback.push(character)
@@ -102,7 +99,7 @@ export function buildCharacterSectionIds(characters: readonly CharacterIdentity[
       id = `${base}-${suffix}`
     }
     taken.add(id)
-    ids.set(character.name, id)
+    ids.set(character.id, id)
   }
   return ids
 }
@@ -114,7 +111,7 @@ export function buildCharacterSectionIds(characters: readonly CharacterIdentity[
  */
 function buildCommissionShortHashes(
   characters: readonly CharacterCommissionAnchorInput[],
-  existingSectionIds?: ReadonlyMap<string, string>,
+  existingSectionIds?: ReadonlyMap<number, string>,
 ): Map<string, string> {
   const sectionIds = existingSectionIds ?? buildCharacterSectionIds(characters)
   const reservedIds = new Set<string>(STATIC_PAGE_IDS)
@@ -126,7 +123,7 @@ function buildCommissionShortHashes(
   }> = []
 
   for (const character of characters) {
-    const sectionId = sectionIds.get(character.name) ?? fallbackSectionId(character.name)
+    const sectionId = sectionIds.get(character.id) ?? fallbackSectionId(character.name)
     reservedIds.add(sectionId)
     reservedIds.add(`title-${sectionId}`)
 
@@ -214,7 +211,7 @@ export function buildCommissionEntryAnchorIds(
   const anchors = new Map<string, string>()
 
   for (const character of characters) {
-    const sectionId = sectionIds.get(character.name) ?? fallbackSectionId(character.name)
+    const sectionId = sectionIds.get(character.id) ?? fallbackSectionId(character.name)
     for (const commission of character.commissions) {
       if (commission.Hidden === true)
         continue
@@ -230,18 +227,24 @@ export function buildCommissionEntryAnchorIds(
 
 const EMPTY_FACT_SOURCE_ANCHORS = {
   key: '',
-  sectionIds: new Map<string, string>(),
+  sectionIdsById: new Map<number, string>(),
+  sectionIdsByName: new Map<string, string>(),
   shortHashes: new Map<string, string>(),
 }
 let cachedFactSourceAnchors: {
   key: string
-  sectionIds: Map<string, string>
+  sectionIdsById: Map<number, string>
+  sectionIdsByName: Map<string, string>
   shortHashes: Map<string, string>
 } | null = null
 
 const isDevelopment = process.env.NODE_ENV === 'development'
 
 function readFactSourceAnchors() {
+  // Unit tests pass synthetic character lists/IDs and must never read ambient on-disk fact-source files.
+  if (process.env.VITEST) {
+    return EMPTY_FACT_SOURCE_ANCHORS
+  }
   if (!isDevelopment && cachedFactSourceAnchors) {
     return cachedFactSourceAnchors
   }
@@ -256,11 +259,19 @@ function readFactSourceAnchors() {
     : contentPath
   if (cachedFactSourceAnchors?.key !== key) {
     const characters = getGeneratedFactSourceContent().characters
-    const sectionIds = buildCharacterSectionIds(characters)
+    const sectionIdsById = buildCharacterSectionIds(characters)
+    const sectionIdsByName = new Map<string, string>()
+    for (const character of characters) {
+      const sectionId = sectionIdsById.get(character.id)
+      if (sectionId) {
+        sectionIdsByName.set(character.name, sectionId)
+      }
+    }
     cachedFactSourceAnchors = {
       key,
-      sectionIds,
-      shortHashes: buildCommissionShortHashes(characters, sectionIds),
+      sectionIdsById,
+      sectionIdsByName,
+      shortHashes: buildCommissionShortHashes(characters, sectionIdsById),
     }
   }
   return cachedFactSourceAnchors
@@ -275,11 +286,44 @@ function fallbackSectionId(name: string): string {
 }
 
 /**
+ * Canonical character section id lookup by integer `characterId`.
+ */
+export function getCharacterSectionIdById(characterId: number, fallbackName?: string): string {
+  const fromFactSource = readFactSourceAnchors().sectionIdsById.get(characterId)
+  if (fromFactSource)
+    return fromFactSource
+  return fallbackName
+    ? fallbackSectionId(fallbackName)
+    : `character-${characterId}`
+}
+
+export function getCharacterTitleIdById(characterId: number, fallbackName?: string): string {
+  return `title-${getCharacterSectionIdById(characterId, fallbackName)}`
+}
+
+export function getCharacterSectionHashById(characterId: number, fallbackName?: string): string {
+  return `#${getCharacterSectionIdById(characterId, fallbackName)}`
+}
+
+/**
+ * Canonical entry anchor lookup by integer `characterId` + `publicId`.
+ */
+export function getCommissionEntryAnchorIdByCharacterId(
+  characterId: number,
+  publicId: string,
+  fallbackName?: string,
+): string {
+  const sectionId = getCharacterSectionIdById(characterId, fallbackName)
+  const shortHash = readFactSourceAnchors().shortHashes.get(publicId) ?? formatCommissionShortHash(publicId)
+  return `${sectionId}-${shortHash}`
+}
+
+/**
  * Section id corresponds to the wrapper element id. The only producer of character anchor ids: title ids, hashes,
  * entry anchors and RSS links all derive from it.
  */
 export function getCharacterSectionId(name: string): string {
-  return readFactSourceAnchors().sectionIds.get(name) ?? fallbackSectionId(name)
+  return readFactSourceAnchors().sectionIdsByName.get(name) ?? fallbackSectionId(name)
 }
 
 /**
@@ -302,16 +346,15 @@ export function getCommissionEntryAnchorId(characterName: string, publicId: stri
 }
 
 /**
- * Normalize character entries to navigation metadata.
+ * Normalize character entries to navigation metadata keyed by canonical `character.id`.
  */
-export function buildCharacterNavItems(characters: CharacterEntry[]): CharacterNavItem[] {
+export function buildCharacterNavItems(characters: readonly CharacterIdentity[]): CharacterNavItem[] {
   return characters.map((character) => {
-    const displayName = character.DisplayName
-    const sectionId = getCharacterSectionId(displayName)
-    const titleId = getCharacterTitleId(displayName)
+    const sectionId = getCharacterSectionIdById(character.id, character.name)
+    const titleId = `title-${sectionId}`
 
     return {
-      displayName,
+      displayName: character.name,
       sectionId,
       titleId,
       sectionHash: `#${sectionId}`,

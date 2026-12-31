@@ -1,6 +1,7 @@
 import type { CommissionViewMode } from '@features/home/commission/viewModeState'
 import type {
   CommissionSearchEntrySource,
+  SearchCharacterMetadata,
   SearchIndex,
   SearchSuggestionAliasGroup,
 } from '@features/home/search/commissionSearchIndex'
@@ -11,6 +12,8 @@ import type {
   SearchQuerySource,
 } from '@features/home/search/commissionSearchModel'
 import type {
+  ResolvedSearchCharacterItem,
+  SearchCharacterIndexItem,
   SearchIndexCountItem,
   SearchSpotlightDialogView,
   SearchSyntaxExample,
@@ -18,6 +21,7 @@ import type {
 import type { SearchIndexStatus } from '@features/home/store/homeUiStore'
 import type { OpenCommissionSearchPanelDetail } from '@lib/navigation/jumpToCommissionSearch'
 import type { CompositionEvent, FormEvent, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from 'react'
+import { resolveCharacterDisplayName } from '@commission-index/domain'
 import { normalizeWebLocale } from '@config/locales'
 import {
   ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT,
@@ -30,6 +34,7 @@ import { notifyInitialSearchQueryReady } from '@features/home/homeScrollRestore'
 import { resolveHomeSearchControls } from '@features/home/i18n/homeSearchControls'
 import { COMMISSION_LIST_RETRY_EVENT, COMMISSION_LIST_ROOT_ID } from '@features/home/listing/listingConstants'
 import {
+  getCachedHomeSearchCharacters,
   getCachedHomeSearchEntries,
   loadHomeSearchEntriesSafe,
   retryHomeSearchEntries,
@@ -123,7 +128,7 @@ export interface SearchSpotlightIslandProps {
   viewMode?: CommissionViewMode
   suggestionAliasGroups?: SearchSuggestionAliasGroup[]
   tagIndexItems?: SearchIndexCountItem[]
-  characterIndexItems?: SearchIndexCountItem[]
+  characterIndexItems?: SearchCharacterIndexItem[]
   artistIndexItems?: SearchIndexCountItem[]
 }
 
@@ -161,6 +166,36 @@ export function SearchSpotlightIsland({
     ? storeLocale
     : locale)
   const controls = useMemo(() => resolveHomeSearchControls(activeLocale), [activeLocale])
+  const localizedCharacterItems = useMemo<ResolvedSearchCharacterItem[]>(() => {
+    const grouped = new Map<string, ResolvedSearchCharacterItem>()
+    for (const item of characterIndexItems) {
+      const resolved = resolveCharacterDisplayName(item, activeLocale)
+      const displayKey = resolved.text.trim().toLowerCase()
+      const fallbackLang = activeLocale !== 'en' && resolved.lang === 'en'
+        ? 'en'
+        : undefined
+      const existing = grouped.get(displayKey)
+      if (existing) {
+        grouped.set(displayKey, {
+          key: existing.key,
+          name: existing.name,
+          lang: existing.lang === 'en' && fallbackLang === 'en'
+            ? 'en'
+            : undefined,
+          count: existing.count + item.count,
+        })
+      }
+      else {
+        grouped.set(displayKey, {
+          key: item.sectionId || String(item.id),
+          name: resolved.text,
+          lang: fallbackLang,
+          count: item.count,
+        })
+      }
+    }
+    return Array.from(grouped.values())
+  }, [characterIndexItems, activeLocale])
 
   const findHeading = storeMessages?.controls.find ?? controls.findHeading
   const closeLabel = storeMessages?.controls.close ?? controls.closeSearchPanel
@@ -196,6 +231,7 @@ export function SearchSpotlightIsland({
   const inputQueryRef = useRef<string | null>(null)
   const shouldWarmFuseRef = useRef(false)
   const externalEntriesRef = useRef<CommissionSearchEntrySource[] | null>(null)
+  const externalCharactersRef = useRef<SearchCharacterMetadata[]>([])
   const searchIndexRef = useRef<SearchIndex | null>(null)
   const querySourceRef = useRef<SearchQuerySource>('url_query')
   const modeRef = useRef<CommissionViewMode>(initialViewMode)
@@ -251,9 +287,13 @@ export function SearchSpotlightIsland({
     setSearchQuery(value)
   }, [])
 
-  const applyLoadedEntries = useCallback((entries: CommissionSearchEntrySource[]) => {
+  const applyLoadedEntries = useCallback((
+    entries: CommissionSearchEntrySource[],
+    characters: SearchCharacterMetadata[] = [],
+  ) => {
     externalEntriesRef.current = entries
-    searchIndexRef.current = buildSearchIndex(entries)
+    externalCharactersRef.current = characters
+    searchIndexRef.current = buildSearchIndex(entries, characters)
     fuseStatusRef.current = 'idle'
     fuseHydrationHandleRef.current?.cancel()
     fuseHydrationHandleRef.current = null
@@ -263,6 +303,7 @@ export function SearchSpotlightIsland({
 
   const revalidateLoadedSearchEntries = useCallback(async (
     provisionalEntries?: CommissionSearchEntrySource[],
+    provisionalCharacters?: SearchCharacterMetadata[],
   ) => {
     if (disposedRef.current)
       return
@@ -285,14 +326,14 @@ export function SearchSpotlightIsland({
       if (!expectedPublicIds) {
         if (provisionalEntries) {
           hasPendingUnverifiedFallbackRef.current = false
-          applyLoadedEntries(provisionalEntries)
+          applyLoadedEntries(provisionalEntries, provisionalCharacters ?? getCachedHomeSearchCharacters())
           return
         }
         if (hasPendingUnverifiedFallbackRef.current) {
           hasPendingUnverifiedFallbackRef.current = false
           const cached = getCachedHomeSearchEntries()
           if (cached) {
-            applyLoadedEntries(cached)
+            applyLoadedEntries(cached, getCachedHomeSearchCharacters())
             return
           }
         }
@@ -305,14 +346,14 @@ export function SearchSpotlightIsland({
       if (revalidation.ok) {
         if (provisionalEntries) {
           hasPendingUnverifiedFallbackRef.current = false
-          applyLoadedEntries(provisionalEntries)
+          applyLoadedEntries(provisionalEntries, provisionalCharacters ?? getCachedHomeSearchCharacters())
           return
         }
         if (hasPendingUnverifiedFallbackRef.current) {
           hasPendingUnverifiedFallbackRef.current = false
           const verifiedEntries = getCachedHomeSearchEntries()
           if (verifiedEntries) {
-            applyLoadedEntries(verifiedEntries)
+            applyLoadedEntries(verifiedEntries, getCachedHomeSearchCharacters())
             return
           }
         }
@@ -322,6 +363,7 @@ export function SearchSpotlightIsland({
       console.error(revalidation.error)
       hasPendingUnverifiedFallbackRef.current = false
       externalEntriesRef.current = null
+      externalCharactersRef.current = []
       searchIndexRef.current = null
       fuseHydrationHandleRef.current?.cancel()
       fuseHydrationHandleRef.current = null
@@ -380,7 +422,7 @@ export function SearchSpotlightIsland({
           const currentListStatus = getHomeUiState().listHydrationStatus
           if (currentListStatus === 'ready') {
             hasPendingUnverifiedFallbackRef.current = result.isUnverifiedFallback
-            void revalidateLoadedSearchEntries(result.entries)
+            void revalidateLoadedSearchEntries(result.entries, result.characters)
             return
           }
           const hasCatalogContainer = typeof document !== 'undefined'
@@ -393,7 +435,7 @@ export function SearchSpotlightIsland({
           }
         }
         hasPendingUnverifiedFallbackRef.current = false
-        applyLoadedEntries(result.entries)
+        applyLoadedEntries(result.entries, result.characters)
       })
   }, [applyLoadedEntries, revalidateLoadedSearchEntries, updateIndexStatus])
 
@@ -453,9 +495,11 @@ export function SearchSpotlightIsland({
     const model = computeSearchModel({
       query: queryRef.current,
       mode: modeRef.current,
+      locale: activeLocale,
       panelState: panelStateRef.current,
       searchIndex: searchIndexRef.current ?? undefined,
       externalEntries: externalEntriesRef.current ?? undefined,
+      externalCharacters: externalCharactersRef.current,
       indexStatus: indexStatusRef.current,
       fuseStatus: fuseStatusRef.current,
       shouldWarmFuse: shouldWarmFuseRef.current,
@@ -570,6 +614,7 @@ export function SearchSpotlightIsland({
       activePositiveTerms: extractActivePositiveTerms(queryRef.current),
     })
   }, [
+    activeLocale,
     controls,
     scheduleAddressSync,
     suggestionAliasGroups,
@@ -602,6 +647,12 @@ export function SearchSpotlightIsland({
   useEffect(() => {
     scheduleRecomputeRef.current = scheduleRecompute
   }, [scheduleRecompute])
+
+  useEffect(() => {
+    if (indexStatusRef.current === 'ready') {
+      scheduleRecompute({ immediate: true })
+    }
+  }, [activeLocale, scheduleRecompute])
 
   const clearDialogEntering = useCallback(() => {
     if (enterTimerIdRef.current) {
@@ -1569,7 +1620,7 @@ export function SearchSpotlightIsland({
         isListHydrationFailed={isListHydrationFailed}
         artistItems={artistIndexItems}
         tagItems={tagIndexItems}
-        characterItems={characterIndexItems}
+        characterItems={localizedCharacterItems}
         onRequestClose={closeDialog}
         onFormSubmit={handleFormSubmit}
         onInputChange={handleInputChange}

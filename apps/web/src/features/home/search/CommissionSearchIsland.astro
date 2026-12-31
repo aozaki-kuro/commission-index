@@ -1,7 +1,10 @@
 ---
 import type { CommissionViewMode } from '@features/home/commission/viewModeState'
 import type { SearchSuggestionAliasGroup } from '@features/home/search/commissionSearchIndex'
-import type { SearchIndexCountItem } from '@features/home/search/SearchSpotlightDialog'
+import type {
+  SearchCharacterIndexItem,
+  SearchIndexCountItem,
+} from '@features/home/search/SearchSpotlightDialog'
 import { SearchSpotlightIsland } from '@features/home/search/SearchSpotlightIsland'
 
 interface Props {
@@ -9,7 +12,7 @@ interface Props {
   viewMode?: CommissionViewMode
   suggestionAliasGroups?: SearchSuggestionAliasGroup[]
   tagIndexItems?: SearchIndexCountItem[]
-  characterIndexItems?: SearchIndexCountItem[]
+  characterIndexItems?: SearchCharacterIndexItem[]
   artistIndexItems?: SearchIndexCountItem[]
   skipPreBootFallback?: boolean
 }

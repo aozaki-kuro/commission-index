@@ -1,19 +1,21 @@
 ---
-import type { Props as CommissionData } from '@commission-index/domain'
+import type { CharacterRecord } from '@commission-index/domain'
 import type { HomeUpdateSummary } from '@lib/home/updateSummary'
+import { buildCharacterNameSpanProps } from '@features/home/i18n/characterNameAttrs'
 import { getHomeLocaleMessages, normalizeHomeLocale } from '@features/home/i18n/homeLocale'
 import { buildHomeUpdateSummary } from '@lib/home/updateSummary'
 
 interface Props {
   locale?: string
-  commissionData: CommissionData
-  activeCharacters: string[]
+  characterRecords?: CharacterRecord[]
+  activeCharacterIds?: number[]
   summary?: HomeUpdateSummary
 }
 
-const { locale, commissionData, activeCharacters, summary } = Astro.props as Props
-const messages = getHomeLocaleMessages(normalizeHomeLocale(locale))
-const resolvedSummary = summary ?? buildHomeUpdateSummary(commissionData, activeCharacters)
+const { locale, characterRecords = [], activeCharacterIds, summary } = Astro.props as Props
+const resolvedLocale = normalizeHomeLocale(locale)
+const messages = getHomeLocaleMessages(resolvedLocale)
+const resolvedSummary = summary ?? buildHomeUpdateSummary(characterRecords, activeCharacterIds)
 ---
 
 <div id="updates-pop" class="updates-pop" popover="auto" role="region" aria-labelledby="updates-heading" data-home-update-links="true">
@@ -28,14 +30,20 @@ const resolvedSummary = summary ?? buildHomeUpdateSummary(commissionData, active
       : (
           <ul id="updates-list">
             {
-              resolvedSummary.entries.map(entry => (
-                <li>
-                  <a href={entry.href} data-home-update-link="true">
-                    <span>{entry.character}</span>
-                    <span class="updates-pop-date num">{entry.dateLabel}</span>
-                  </a>
-                </li>
-              ))
+              resolvedSummary.entries.map((entry) => {
+                const { text, ...nameSpanAttrs } = buildCharacterNameSpanProps(
+                  entry.characterNames,
+                  resolvedLocale,
+                )
+                return (
+                  <li>
+                    <a href={entry.href} data-home-update-link="true">
+                      <span {...nameSpanAttrs}>{text}</span>
+                      <span class="updates-pop-date num">{entry.dateLabel}</span>
+                    </a>
+                  </li>
+                )
+              })
             }
           </ul>
         )

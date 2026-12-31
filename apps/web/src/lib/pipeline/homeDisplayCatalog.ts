@@ -1,12 +1,13 @@
-import type { CharacterStatus, Commission, TimelineYearGroup } from '@commission-index/domain'
+import type { CharacterRecord, CharacterStatus, Commission, TimelineYearGroup } from '@commission-index/domain'
 import type {
+  CharacterNames,
   CommissionDisplayModel,
   FrostPalette,
   HomeDisplayCatalog,
   ListingSectionProjection,
   OptimizedImageDescriptor,
 } from '@lib/home/listingDisplayModel'
-import type { SitePayload } from '@lib/sitePayload'
+import type { CharacterDisplay, SitePayload } from '@lib/sitePayload'
 import type { GetImageResult, ImageMetadata, UnresolvedImageTransform } from 'astro'
 import { cachedOutsideDev } from '@data/cachedOutsideDev'
 import {
@@ -15,10 +16,10 @@ import {
   COMMISSION_INLINE_IMAGE_WIDTHS,
 } from '@features/home/commission/commissionImageConstants'
 import {
-  getCharacterSectionHash,
-  getCharacterSectionId,
-  getCharacterTitleId,
-  getCommissionEntryAnchorId,
+  getCharacterSectionHashById,
+  getCharacterSectionIdById,
+  getCharacterTitleIdById,
+  getCommissionEntryAnchorIdByCharacterId,
 } from '@lib/characters/nav'
 import { getHomePageSharedData } from '@lib/home/buildSitePayload'
 import {
@@ -48,7 +49,8 @@ export type CommissionImageOptimizer = (
 ) => Promise<Pick<GetImageResult, 'src' | 'srcSet' | 'attributes' | 'options'>>
 
 export interface HomeDisplayCatalogDeps {
-  readonly payload: Pick<SitePayload, 'characterStatus' | 'commissionMap' | 'timelineGroups'> & {
+  readonly payload: Pick<SitePayload, 'characterStatus' | 'timelineGroups'> & {
+    readonly characterRecordMap: ReadonlyMap<number, Pick<CharacterRecord, 'id' | 'name' | 'nameJa' | 'nameZhTw' | 'commissions'>>
     readonly openingPlatePublicIds?: readonly string[] | null
     readonly openingPlatePublicId?: string | null
   }
@@ -56,10 +58,10 @@ export interface HomeDisplayCatalogDeps {
   readonly resolveSourceImageFilePath?: (commissionId: number) => string | null
   readonly sampleFrostPalette?: (filePath: string) => Promise<FrostPalette | undefined>
   readonly optimizeImage: CommissionImageOptimizer
-  readonly getSectionId?: (characterName: string) => string
-  readonly getTitleId?: (characterName: string) => string
-  readonly getSectionHash?: (characterName: string) => string
-  readonly getEntryAnchorId?: (characterName: string, publicId: string) => string
+  readonly getSectionId?: (characterId: number, characterName: string) => string
+  readonly getTitleId?: (characterId: number, characterName: string) => string
+  readonly getSectionHash?: (characterId: number, characterName: string) => string
+  readonly getEntryAnchorId?: (characterId: number, publicId: string, characterName: string) => string
 }
 
 /**
@@ -107,7 +109,9 @@ export async function optimizeCommissionSourceImage(
 }
 
 interface OrderedPublicCommissionEntry {
+  readonly characterId: number
   readonly characterName: string
+  readonly characterNames: CharacterNames
   readonly characterStatus: CharacterStatus
   readonly characterSectionId: string
   readonly elementId: string
@@ -115,7 +119,8 @@ interface OrderedPublicCommissionEntry {
 }
 
 function buildCharacterSectionProjection(input: {
-  readonly characterName: string
+  readonly characterId: number
+  readonly characterNames: CharacterNames
   readonly status: CharacterStatus
   readonly sectionId: string
   readonly titleId: string
@@ -128,7 +133,9 @@ function buildCharacterSectionProjection(input: {
     titleId: input.titleId,
     sectionHash: input.sectionHash,
     titleHash: `#${input.titleId}`,
-    displayName: input.characterName,
+    displayName: input.characterNames.name,
+    characterId: input.characterId,
+    characterNames: input.characterNames,
     status: input.status,
     commissionPublicIds: input.commissionPublicIds,
     totalCommissions: input.commissionPublicIds.length,
@@ -172,10 +179,10 @@ export async function createHomeDisplayCatalogArtifact(
     resolveSourceImageFilePath,
     sampleFrostPalette = sampleImageFrostPalette,
     optimizeImage,
-    getSectionId = getCharacterSectionId,
-    getTitleId = getCharacterTitleId,
-    getSectionHash = getCharacterSectionHash,
-    getEntryAnchorId = getCommissionEntryAnchorId,
+    getSectionId = getCharacterSectionIdById,
+    getTitleId = getCharacterTitleIdById,
+    getSectionHash = getCharacterSectionHashById,
+    getEntryAnchorId = getCommissionEntryAnchorIdByCharacterId,
   } = deps
 
   const orderedEntries: OrderedPublicCommissionEntry[] = []
@@ -183,24 +190,31 @@ export async function createHomeDisplayCatalogArtifact(
   const archivedCharacterSections: ListingSectionProjection[] = []
 
   const collectStatusGroup = (
-    characters: ReadonlyArray<{ readonly DisplayName: string }>,
+    characters: ReadonlyArray<Pick<CharacterDisplay, 'id' | 'name' | 'nameJa' | 'nameZhTw'>>,
     status: CharacterStatus,
     targetSections: ListingSectionProjection[],
   ) => {
     for (const character of characters) {
-      const characterName = character.DisplayName
-      const sectionId = getSectionId(characterName)
-      const titleId = getTitleId(characterName)
-      const sectionHash = getSectionHash(characterName)
-      const rawCommissions = payload.commissionMap.get(characterName)?.Commissions ?? []
+      const characterId = character.id
+      const characterNames: CharacterNames = {
+        name: character.name,
+        nameJa: character.nameJa,
+        nameZhTw: character.nameZhTw,
+      }
+      const sectionId = getSectionId(characterId, character.name)
+      const titleId = getTitleId(characterId, character.name)
+      const sectionHash = getSectionHash(characterId, character.name)
+      const rawCommissions = payload.characterRecordMap.get(characterId)?.commissions ?? []
       const visibleCommissions = rawCommissions.filter(commission => commission.Hidden !== true)
       const commissionPublicIds: string[] = []
 
       for (const commission of visibleCommissions) {
-        const elementId = getEntryAnchorId(characterName, commission.publicId)
+        const elementId = getEntryAnchorId(characterId, commission.publicId, character.name)
         commissionPublicIds.push(commission.publicId)
         orderedEntries.push({
-          characterName,
+          characterId,
+          characterName: character.name,
+          characterNames,
           characterStatus: status,
           characterSectionId: sectionId,
           elementId,
@@ -209,7 +223,8 @@ export async function createHomeDisplayCatalogArtifact(
       }
 
       targetSections.push(buildCharacterSectionProjection({
-        characterName,
+        characterId,
+        characterNames,
         status,
         sectionId,
         titleId,
@@ -253,7 +268,9 @@ export async function createHomeDisplayCatalogArtifact(
 
       return createCommissionDisplayModel({
         publicId: entry.commission.publicId,
+        characterId: entry.characterId,
         characterName: entry.characterName,
+        characterNames: entry.characterNames,
         characterStatus: entry.characterStatus,
         characterSectionId: entry.characterSectionId,
         elementId: entry.elementId,

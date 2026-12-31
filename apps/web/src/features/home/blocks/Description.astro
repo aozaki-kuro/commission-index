@@ -1,5 +1,5 @@
 ---
-import type { Props as CommissionData } from '@commission-index/domain'
+import type { CharacterRecord } from '@commission-index/domain'
 import type { HomeUpdateSummary } from '@lib/home/updateSummary'
 import Update from '@features/home/blocks/Update.astro'
 import { getHomeLocaleMessages, normalizeHomeLocale } from '@features/home/i18n/homeLocale'
@@ -7,21 +7,21 @@ import { buildHomeUpdateSummary } from '@lib/home/updateSummary'
 
 interface CommissionDescriptionProps {
   locale?: string
-  commissionData: CommissionData
-  activeCharacters: string[]
+  characterRecords: CharacterRecord[]
+  activeCharacterIds?: number[]
   updateSummary?: HomeUpdateSummary
 }
 
-const { locale, commissionData, activeCharacters, updateSummary }
+const { locale, characterRecords, activeCharacterIds, updateSummary }
   = Astro.props as CommissionDescriptionProps
 const resolvedLocale = normalizeHomeLocale(locale)
 const messages = getHomeLocaleMessages(resolvedLocale)
-const resolvedSummary = updateSummary ?? buildHomeUpdateSummary(commissionData, activeCharacters)
+const resolvedSummary = updateSummary ?? buildHomeUpdateSummary(characterRecords, activeCharacterIds)
 
 let minYear = Number.POSITIVE_INFINITY
 let maxYear = Number.NEGATIVE_INFINITY
-for (const group of commissionData) {
-  for (const commission of group.Commissions) {
+for (const record of characterRecords) {
+  for (const commission of record.commissions) {
     if (commission.Hidden === true)
       continue
     const rawYear = commission.commissionDate?.slice(0, 4)
@@ -75,7 +75,7 @@ const yearSpan = Number.isFinite(minYear) && Number.isFinite(maxYear)
 
 <Update
   locale={resolvedLocale}
-  commissionData={commissionData}
-  activeCharacters={activeCharacters}
+  characterRecords={characterRecords}
+  activeCharacterIds={activeCharacterIds}
   summary={resolvedSummary}
 />

@@ -148,7 +148,9 @@ export function createTestCatalog(catalogVersion = TEST_CATALOG_VERSION): HomeDi
     commissions: [
       {
         publicId: '11111111-1111-4111-8111-111111111111',
+        characterId: 1,
         characterName: 'Alice',
+        characterNames: { name: 'Alice', nameJa: 'アリス', nameZhTw: '愛麗絲' },
         characterStatus: 'active',
         characterSectionId: 'alice',
         elementId: 'alice-1111111',
@@ -176,7 +178,9 @@ export function createTestCatalog(catalogVersion = TEST_CATALOG_VERSION): HomeDi
       },
       {
         publicId: '22222222-2222-4222-8222-222222222222',
+        characterId: 1,
         characterName: 'Alice',
+        characterNames: { name: 'Alice', nameJa: 'アリス', nameZhTw: '愛麗絲' },
         characterStatus: 'active',
         characterSectionId: 'alice',
         elementId: 'alice-2222222',
@@ -198,7 +202,9 @@ export function createTestCatalog(catalogVersion = TEST_CATALOG_VERSION): HomeDi
       },
       {
         publicId: '33333333-3333-4333-8333-333333333333',
+        characterId: 1,
         characterName: 'Alice',
+        characterNames: { name: 'Alice', nameJa: 'アリス', nameZhTw: '愛麗絲' },
         characterStatus: 'active',
         characterSectionId: 'alice',
         elementId: 'alice-3333333',
@@ -214,7 +220,9 @@ export function createTestCatalog(catalogVersion = TEST_CATALOG_VERSION): HomeDi
       },
       {
         publicId: '44444444-4444-4444-8444-444444444444',
+        characterId: 3,
         characterName: 'Bob Archived',
+        characterNames: { name: 'Bob Archived', nameJa: 'ボブ', nameZhTw: null },
         characterStatus: 'archived',
         characterSectionId: 'bob-archived',
         elementId: 'bob-archived-4444444',
@@ -250,6 +258,8 @@ export function createTestCatalog(catalogVersion = TEST_CATALOG_VERSION): HomeDi
           sectionHash: '#alice',
           titleHash: '#title-alice',
           displayName: 'Alice',
+          characterId: 1,
+          characterNames: { name: 'Alice', nameJa: 'アリス', nameZhTw: '愛麗絲' },
           status: 'active',
           commissionPublicIds: [
             '11111111-1111-4111-8111-111111111111',
@@ -265,6 +275,8 @@ export function createTestCatalog(catalogVersion = TEST_CATALOG_VERSION): HomeDi
           sectionHash: '#upcoming',
           titleHash: '#title-upcoming',
           displayName: 'Upcoming',
+          characterId: 2,
+          characterNames: { name: 'Upcoming', nameJa: null, nameZhTw: null },
           status: 'active',
           commissionPublicIds: [],
           totalCommissions: 0,
@@ -278,6 +290,8 @@ export function createTestCatalog(catalogVersion = TEST_CATALOG_VERSION): HomeDi
           sectionHash: '#bob-archived',
           titleHash: '#title-bob-archived',
           displayName: 'Bob Archived',
+          characterId: 3,
+          characterNames: { name: 'Bob Archived', nameJa: 'ボブ', nameZhTw: null },
           status: 'archived',
           commissionPublicIds: ['44444444-4444-4444-8444-444444444444'],
           totalCommissions: 1,

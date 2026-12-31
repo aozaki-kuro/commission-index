@@ -120,6 +120,7 @@ const commissionListHtml = renderCommissionListServer({
 
 const directoryActiveCharacters = catalogArtifact.catalog.projection.activeCharacterSections.map(section => ({
   displayName: section.displayName,
+  characterNames: section.characterNames,
   sectionId: section.sectionId,
   sectionHash: section.sectionHash,
   count: section.totalCommissions,
@@ -127,6 +128,7 @@ const directoryActiveCharacters = catalogArtifact.catalog.projection.activeChara
 
 const directoryArchivedCharacters = catalogArtifact.catalog.projection.archivedCharacterSections.map(section => ({
   displayName: section.displayName,
+  characterNames: section.characterNames,
   sectionId: section.sectionId,
   sectionHash: section.sectionHash,
   count: section.totalCommissions,
@@ -139,11 +141,17 @@ const directoryTimelineYears = catalogArtifact.catalog.projection.timelineSectio
   count: section.totalCommissions,
 }))
 
+// Pass ONLY formal localized display names to SSR <astro-island props>; searchAliases stay
+// exclusively inside the lazy `/search/home-search-entries.<v>.json` payload.
 const characterIndexItems = [
   ...catalogArtifact.catalog.projection.activeCharacterSections,
   ...catalogArtifact.catalog.projection.archivedCharacterSections,
 ].map(section => ({
-  name: section.displayName,
+  id: section.characterId!,
+  sectionId: section.sectionId,
+  name: section.characterNames?.name ?? section.displayName,
+  nameJa: section.characterNames?.nameJa ?? null,
+  nameZhTw: section.characterNames?.nameZhTw ?? null,
   count: section.totalCommissions,
 }))
 
@@ -757,8 +765,8 @@ catch {
   <main class="gallery-canvas" id="top">
     <CommissionDescription
       locale={resolvedLocale}
-      commissionData={payload.commissionData}
-      activeCharacters={payload.activeCharacterNames}
+      characterRecords={payload.characterRecords}
+      activeCharacterIds={payload.activeCharacterIds}
       updateSummary={homeUpdateSummary}
     />
 

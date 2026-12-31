@@ -3,6 +3,7 @@ import {
   ARCHIVED_CHARACTERS_SHOW_REQUEST_EVENT,
   ARCHIVED_CHARACTERS_STATE_CHANGE_EVENT,
 } from '@features/home/commission/archivedCharactersState'
+import { getHomeLocaleMessages } from '@features/home/i18n/homeLocale'
 import { COMMISSION_LIST_RETRY_EVENT } from '@features/home/listing/listingContracts'
 import {
   getHomeUiState,
@@ -69,8 +70,22 @@ const DEFAULT_PROPS = {
     { name: 'Rain', count: 1 },
   ],
   characterIndexItems: [
-    { name: 'Alpha', count: 2 },
-    { name: 'Beta', count: 1 },
+    {
+      id: 1,
+      sectionId: 'alpha',
+      name: 'Alpha',
+      nameJa: 'アルファ',
+      nameZhTw: '阿爾法',
+      count: 2,
+    },
+    {
+      id: 2,
+      sectionId: 'beta',
+      name: 'Beta',
+      nameJa: 'ベータ',
+      nameZhTw: null,
+      count: 1,
+    },
   ],
 }
 
@@ -361,5 +376,127 @@ describe('searchSpotlightIsland (Afterlight full-paper Find workbench)', () => {
       await Promise.resolve()
     })
     expect(filterBand.style.getPropertyValue('--filter-band-exit-offset')).toBe('')
+  })
+
+  it('renders strictly monolingual #s-chars and dropdown suggestions with silent cross-language recall', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        entries: [
+          {
+            publicId: PUBLIC_ID_1,
+            sectionId: 'alpha',
+            characterId: 1,
+            status: 'active',
+            yearKey: '2026',
+            searchText: 'alpha アルファ 阿爾法 summer artist',
+            searchSuggest: 'Keyword\tSummer\nCreator\tArtist',
+          },
+          {
+            publicId: PUBLIC_ID_2,
+            sectionId: 'alpha',
+            characterId: 1,
+            status: 'active',
+            yearKey: '2025',
+            searchText: 'alpha アルファ 阿爾法 snow',
+            searchSuggest: 'Keyword\tSnow',
+          },
+          {
+            publicId: PUBLIC_ID_3,
+            sectionId: 'beta',
+            characterId: 2,
+            status: 'archived',
+            yearKey: '2024',
+            searchText: 'beta ベータ rain',
+            searchSuggest: 'Keyword\tRain',
+          },
+        ],
+        characters: [
+          {
+            id: 1,
+            sectionId: 'alpha',
+            name: 'Alpha',
+            nameJa: 'アルファ',
+            nameZhTw: '阿爾法',
+            searchAliases: ['アル'],
+          },
+          {
+            id: 2,
+            sectionId: 'beta',
+            name: 'Beta',
+            nameJa: 'ベータ',
+            nameZhTw: null,
+            searchAliases: [],
+          },
+        ],
+      }),
+    })))
+
+    await dom.render(<SearchSpotlightIsland {...DEFAULT_PROPS} />)
+    const input = document.getElementById('commission-search-input') as HTMLInputElement
+
+    // Collapsed #s-chars shows strictly English names on /en/.
+    const charButtonsEn = Array.from(document.querySelectorAll('#s-chars button')).map(b => b.getAttribute('data-q'))
+    expect(charButtonsEn).toEqual(['Alpha', 'Beta'])
+
+    // Typing hiragana `あるふぁ` on English page filters live and suggests ONLY `Alpha` with zero parentheses.
+    await act(async () => {
+      openCommissionSearchPanel({ focusInput: true })
+    })
+    await act(async () => {
+      setNativeInput(input, 'あるふぁ')
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    await vi.waitFor(() => expect(document.querySelector('#search-suggestion-list [data-suggestion-term]')).not.toBeNull())
+    const suggestionButtons = Array.from(document.querySelectorAll('#search-suggestion-list [data-suggestion-term]'))
+    expect(suggestionButtons.map(b => b.getAttribute('data-suggestion-term'))).toEqual(['Alpha'])
+    expect(suggestionButtons[0]?.textContent).not.toContain('(')
+    expect(suggestionButtons[0]?.textContent).not.toContain('アルファ')
+
+    // In-place locale switch to zh-tw updates #s-chars monolingually (Beta falls back to English with lang="en", never ja).
+    await act(async () => {
+      homeUiStore.setLocale('zh-tw', getHomeLocaleMessages('zh-tw'))
+    })
+    const charButtonsZh = Array.from(document.querySelectorAll('#s-chars button'))
+    expect(charButtonsZh.map(b => b.getAttribute('data-q'))).toEqual(['阿爾法', 'Beta'])
+    expect(charButtonsZh[0]?.querySelector('span')?.hasAttribute('lang')).toBe(false)
+    expect(charButtonsZh[1]?.querySelector('span')?.getAttribute('lang')).toBe('en')
+  })
+
+  it('aggregates duplicate localized character names in #s-chars so counts match clicked results', () => {
+    const html = renderToStaticMarkup(
+      <SearchSpotlightIsland
+        locale="ja"
+        suggestionAliasGroups={[]}
+        artistIndexItems={[]}
+        tagIndexItems={[]}
+        characterIndexItems={[
+          {
+            id: 1,
+            sectionId: 'alice-a',
+            name: 'Alice A',
+            nameJa: 'アリス',
+            nameZhTw: null,
+            count: 2,
+          },
+          {
+            id: 2,
+            sectionId: 'alice-b',
+            name: 'Alice B',
+            nameJa: 'アリス',
+            nameZhTw: null,
+            count: 3,
+          },
+        ]}
+      />,
+    )
+    const host = document.createElement('div')
+    host.innerHTML = html
+    const buttons = Array.from(host.querySelectorAll('#s-chars button'))
+    expect(buttons).toHaveLength(1)
+    expect(buttons[0]?.getAttribute('data-q')).toBe('アリス')
+    expect(buttons[0]?.querySelector('.num')?.textContent).toBe('5')
   })
 })

@@ -254,20 +254,46 @@ async function main() {
   ]
 
   if (searchVersion) {
-    const ptrPath = path.join(distDir, 'search/home-search-version.json')
+    const ptrPath = path.join(distDir, 'search/home-search-version-v2.json')
     if (!(await exists(ptrPath)) || (await readJson(ptrPath) as { v?: unknown }).v !== searchVersion)
-      fail('SEARCH_POINTER', 'search/home-search-version.json', `Missing or mismatched version pointer for "${searchVersion}"`)
-    const searchRel = `search/home-search-entries.${searchVersion}.json`
+      fail('SEARCH_POINTER', 'search/home-search-version-v2.json', `Missing or mismatched v2 version pointer for "${searchVersion}"`)
+    const searchRel = `search/home-search-entries-v2.${searchVersion}.json`
     const searchPath = path.join(distDir, searchRel)
     if (!(await exists(searchPath))) {
       fail('SEARCH_MISSING', searchRel, `Missing /${searchRel}`)
     }
     else {
-      const parsed = await readJson(searchPath)
-      if (!Array.isArray(parsed))
-        fail('SEARCH_SHAPE', searchRel, 'Search index must be a JSON array')
+      const parsed = await readJson(searchPath) as { entries?: unknown, characters?: unknown }
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || !Array.isArray(parsed.entries) || !Array.isArray(parsed.characters))
+        fail('SEARCH_SHAPE', searchRel, 'Search index v2 must be a `{ entries, characters }` JSON object')
       else
-        checkSetEqual(new Set(parsed.filter(e => e && typeof e === 'object' && typeof (e as { publicId?: unknown }).publicId === 'string').map(e => (e as { publicId: string }).publicId)), expectedPublicIds, m => fail('SEARCH_SET', searchRel, m), 'Search index')
+        checkSetEqual(new Set(parsed.entries.filter(e => e && typeof e === 'object' && typeof (e as { publicId?: unknown }).publicId === 'string').map(e => (e as { publicId: string }).publicId)), expectedPublicIds, m => fail('SEARCH_SET', searchRel, m), 'Search index v2')
+    }
+
+    // Legacy v1 array endpoint must remain valid for stale `origin/master` tabs recovering across deploys.
+    const legacyPtrPath = path.join(distDir, 'search/home-search-version.json')
+    if (!(await exists(legacyPtrPath))) {
+      fail('SEARCH_LEGACY_POINTER', 'search/home-search-version.json', 'Missing legacy v1 search version pointer')
+    }
+    else {
+      const legacyVersion = (await readJson(legacyPtrPath) as { v?: unknown }).v
+      if (typeof legacyVersion !== 'string' || !legacyVersion) {
+        fail('SEARCH_LEGACY_POINTER', 'search/home-search-version.json', 'Invalid legacy v1 search version pointer')
+      }
+      else {
+        const legacyRel = `search/home-search-entries.${legacyVersion}.json`
+        const legacyPath = path.join(distDir, legacyRel)
+        if (!(await exists(legacyPath))) {
+          fail('SEARCH_LEGACY_MISSING', legacyRel, `Missing /${legacyRel}`)
+        }
+        else {
+          const legacyParsed = await readJson(legacyPath)
+          if (!Array.isArray(legacyParsed))
+            fail('SEARCH_LEGACY_SHAPE', legacyRel, 'Legacy v1 search index must be a JSON array')
+          else
+            checkSetEqual(new Set(legacyParsed.filter(e => e && typeof e === 'object' && typeof (e as { publicId?: unknown }).publicId === 'string').map(e => (e as { publicId: string }).publicId)), expectedPublicIds, m => fail('SEARCH_LEGACY_SET', legacyRel, m), 'Legacy search index')
+        }
+      }
     }
   }
 

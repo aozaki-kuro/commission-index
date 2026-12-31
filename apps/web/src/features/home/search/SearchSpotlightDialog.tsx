@@ -15,6 +15,22 @@ export interface SearchIndexCountItem {
   count: number
 }
 
+export interface SearchCharacterIndexItem {
+  id: number
+  sectionId: string
+  name: string
+  nameJa: string | null
+  nameZhTw: string | null
+  count: number
+}
+
+export interface ResolvedSearchCharacterItem {
+  key: string
+  name: string
+  lang?: 'en'
+  count: number
+}
+
 export interface SearchSyntaxExample {
   query: string
   desc: string
@@ -57,7 +73,7 @@ export interface SearchSpotlightDialogProps {
   isListHydrationFailed: boolean
   artistItems: readonly SearchIndexCountItem[]
   tagItems: readonly SearchIndexCountItem[]
-  characterItems: readonly SearchIndexCountItem[]
+  characterItems: readonly ResolvedSearchCharacterItem[]
   onRequestClose: () => void
   onFormSubmit: (event: FormEvent<HTMLFormElement>) => void
   onInputChange: (nextValue: string) => void
@@ -315,7 +331,7 @@ export function SearchSpotlightDialog({
                     {operatorBadge && (
                       <span className="paper-op-badge">{operatorBadge}</span>
                     )}
-                    <span>{vm.term}</span>
+                    <span lang={vm.lang}>{vm.term}</span>
                     {vm.relatedTerms.length > 0 && (
                       <span style={COUNT_SPAN_STYLE}>
                         (
@@ -415,7 +431,7 @@ export function SearchSpotlightDialog({
                 const isActive = panelView.activePositiveTerms.has(item.name.trim().toLowerCase())
                 return (
                   <button
-                    key={item.name}
+                    key={item.key}
                     type="button"
                     className="paper-word"
                     data-q={item.name}
@@ -426,7 +442,7 @@ export function SearchSpotlightDialog({
                     aria-pressed={isActive}
                     onClick={event => onPickBrowseTerm(event, item.name)}
                   >
-                    <span>{item.name}</span>
+                    <span lang={item.lang}>{item.name}</span>
                     {item.count > 0 && (
                       <span className="num" style={COUNT_SPAN_STYLE}>
                         {item.count}

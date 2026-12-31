@@ -1,5 +1,6 @@
-import type { CharacterAliasEntry, CharacterCommissions, KeywordAliasEntry } from '@commission-index/domain'
+import type { CharacterRecord, KeywordAliasEntry } from '@commission-index/domain'
 import {
+  collectCharacterSearchTerms,
   normalizeCharacterAliasKey,
   normalizeKeywordAliasKey,
   splitKeywordTerms,
@@ -22,12 +23,12 @@ function countTerm(counts: TermCounts, key: string, term: string) {
 
 /**
  * Lists non-character secondary tags across all visible works, collapsing keyword aliases to
- * their base keyword and excluding character names / character aliases, ranked by work count then name.
+ * their base keyword and excluding canonical/localized character names and search aliases,
+ * ranked by work count then name.
  */
 export function buildTagBrowseTerms(
-  orderedCharacters: CharacterCommissions[],
+  orderedCharacters: readonly CharacterRecord[],
   keywordAliases: KeywordAliasEntry[],
-  characterAliases: CharacterAliasEntry[] = [],
 ): BrowseTermCount[] {
   const baseKeywordByKey = new Map<string, string>()
   for (const row of keywordAliases) {
@@ -38,19 +39,17 @@ export function buildTagBrowseTerms(
     }
   }
 
-  const visibleCharacters = orderedCharacters.filter(character => character.Commissions.length > 0)
+  const visibleCharacters = orderedCharacters
+    .map(character => ({
+      ...character,
+      commissions: character.commissions.filter(commission => !commission.Hidden),
+    }))
+    .filter(character => character.commissions.length > 0)
+
   const characterKeySet = new Set<string>()
   for (const character of visibleCharacters) {
-    const key = normalizeCharacterAliasKey(character.Character)
-    if (key)
-      characterKeySet.add(key)
-  }
-  for (const row of characterAliases) {
-    const baseKey = normalizeCharacterAliasKey(row.characterName)
-    if (!baseKey || !characterKeySet.has(baseKey))
-      continue
-    for (const alias of row.aliases) {
-      const key = normalizeCharacterAliasKey(alias)
+    for (const term of collectCharacterSearchTerms(character)) {
+      const key = normalizeCharacterAliasKey(term)
       if (key)
         characterKeySet.add(key)
     }
@@ -58,7 +57,7 @@ export function buildTagBrowseTerms(
 
   const counts: TermCounts = new Map()
   for (const character of visibleCharacters) {
-    for (const commission of character.Commissions) {
+    for (const commission of character.commissions) {
       const seen = new Set<string>()
       for (const term of splitKeywordTerms(commission.Keyword)) {
         if (characterKeySet.has(normalizeCharacterAliasKey(term) ?? ''))

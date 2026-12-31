@@ -1,14 +1,20 @@
-import type { Props } from '@commission-index/domain'
-import { getCommissionEntryAnchorId } from '@lib/characters/nav'
+import type { CharacterRecord } from '@commission-index/domain'
+import type { CharacterNames } from '@lib/home/listingDisplayModel'
+import {
+  buildCommissionEntryAnchorIds,
+  getCommissionEntryAnchorIdByCharacterId,
+} from '@lib/characters/nav'
 import {
   collectUniqueCommissions,
-  flattenCommissions,
+  flattenCharacterRecords,
 } from '@lib/commissions'
 import { formatCommissionDate } from '@lib/date/format'
 
-interface HomeUpdateEntry {
+export interface HomeUpdateEntry {
   key: string
+  characterId: number
   character: string
+  characterNames: CharacterNames
   href: string
   dateLabel: string
 }
@@ -20,19 +26,34 @@ export interface HomeUpdateSummary {
 
 export const isMilestoneCommissionCount = (num: number): boolean => num > 0 && num % 50 === 0
 
-export function buildHomeUpdateSummary(commissionData: Props, activeCharacters: string[]): HomeUpdateSummary {
-  const activeCharacterSet = new Set(activeCharacters)
+export function buildHomeUpdateSummary(
+  records: readonly CharacterRecord[],
+  activeCharacterIds?: readonly number[],
+): HomeUpdateSummary {
+  const activeCharacterIdSet = activeCharacterIds
+    ? new Set(activeCharacterIds)
+    : null
 
-  const totalCommissions = collectUniqueCommissions(flattenCommissions(commissionData)).length
+  const totalCommissions = collectUniqueCommissions(flattenCharacterRecords(records)).length
 
-  const latestEntries = flattenCommissions(commissionData, ({ Character }) =>
-    activeCharacterSet.has(Character))
+  const latestEntries = flattenCharacterRecords(records, record => (
+    activeCharacterIdSet
+      ? activeCharacterIdSet.has(record.id)
+      : record.status === 'active'
+  ))
   const uniqueEntries = collectUniqueCommissions(latestEntries)
+  const anchorIds = buildCommissionEntryAnchorIds(records)
 
   const entries = uniqueEntries.slice(0, 3).map(commission => ({
     key: commission.publicId,
+    characterId: commission.characterId,
     character: commission.character,
-    href: `#${getCommissionEntryAnchorId(commission.character, commission.publicId)}`,
+    characterNames: {
+      name: commission.character,
+      nameJa: commission.characterNameJa,
+      nameZhTw: commission.characterNameZhTw,
+    },
+    href: `#${anchorIds.get(commission.publicId) ?? getCommissionEntryAnchorIdByCharacterId(commission.characterId, commission.publicId, commission.character)}`,
     dateLabel: formatCommissionDate(commission.commissionDate),
   }))
 

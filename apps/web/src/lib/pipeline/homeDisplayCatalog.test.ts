@@ -1,4 +1,4 @@
-import type { Commission } from '@commission-index/domain'
+import type { CharacterRecord, Commission } from '@commission-index/domain'
 import type { ImageMetadata } from 'astro'
 import { buildCommissionTimeline } from '@commission-index/domain'
 import {
@@ -88,41 +88,55 @@ describe('homeDisplayCatalog', () => {
     })
     const archivedWork = makeCommission({ id: 50, publicId: '44444444-4444-4444-8444-444444444444', commissionDate: '2025-11-10' })
 
-    const commissionMap = new Map([
-      [
-        'Alice',
-        {
-          Character: 'Alice',
-          Commissions: [activeFirst, activeSameDay, hiddenWork],
-        },
-      ],
-      [
-        'Bob',
-        {
-          Character: 'Bob',
-          Commissions: [activeUndated],
-        },
-      ],
-      [
-        'Empty',
-        { Character: 'Empty', Commissions: [] },
-      ],
-      [
-        'Clara',
-        {
-          Character: 'Clara',
-          Commissions: [archivedWork],
-        },
-      ],
-    ])
+    const characterRecords: CharacterRecord[] = [
+      {
+        id: 1,
+        name: 'Empty',
+        nameJa: null,
+        nameZhTw: null,
+        searchAliases: [],
+        status: 'active' as const,
+        sortOrder: 0,
+        commissions: [],
+      },
+      {
+        id: 2,
+        name: 'Alice',
+        nameJa: 'アリス',
+        nameZhTw: '愛麗絲',
+        searchAliases: ['Ali'],
+        status: 'active' as const,
+        sortOrder: 1,
+        commissions: [activeFirst, activeSameDay, hiddenWork],
+      },
+      {
+        id: 3,
+        name: 'Bob',
+        nameJa: 'ボブ',
+        nameZhTw: null,
+        searchAliases: [],
+        status: 'active' as const,
+        sortOrder: 2,
+        commissions: [activeUndated],
+      },
+      {
+        id: 4,
+        name: 'Clara',
+        nameJa: null,
+        nameZhTw: null,
+        searchAliases: [],
+        status: 'archived' as const,
+        sortOrder: 3,
+        commissions: [archivedWork],
+      },
+    ]
+    const characterRecordMap = new Map(characterRecords.map(record => [record.id, record] as const))
     const timeline = buildCommissionTimeline(new Map(
-      [
-        ...commissionMap.entries(),
-      ].map(([k, g]) => [
-        k,
+      characterRecords.map(record => [
+        record.name,
         {
-          Character: g.Character,
-          Commissions: g.Commissions.filter(c => c.Hidden !== true),
+          Character: record.name,
+          Commissions: record.commissions.filter(c => c.Hidden !== true),
         },
       ]),
     ))
@@ -145,24 +159,18 @@ describe('homeDisplayCatalog', () => {
     const deps = {
       payload: {
         characterStatus: {
-          active: [
-            { DisplayName: 'Empty' },
-            { DisplayName: 'Alice' },
-            { DisplayName: 'Bob' },
-          ],
-          archived: [
-            { DisplayName: 'Clara' },
-          ],
+          active: characterRecords.filter(r => r.status === 'active'),
+          archived: characterRecords.filter(r => r.status === 'archived'),
         },
-        commissionMap,
+        characterRecordMap,
         timelineGroups: timeline.groups,
       },
       resolveSourceImage,
       optimizeImage: optimizeImage as never,
-      getSectionId: (n: string) => n.toLowerCase(),
-      getTitleId: (n: string) => `title-${n.toLowerCase()}`,
-      getSectionHash: (n: string) => `#${n.toLowerCase()}`,
-      getEntryAnchorId: (n: string, pid: string) => `${n.toLowerCase()}-${pid.slice(0, 7)}`,
+      getSectionId: (_id: number, n: string) => n.toLowerCase(),
+      getTitleId: (_id: number, n: string) => `title-${n.toLowerCase()}`,
+      getSectionHash: (_id: number, n: string) => `#${n.toLowerCase()}`,
+      getEntryAnchorId: (_id: number, pid: string, n: string) => `${n.toLowerCase()}-${pid.slice(0, 7)}`,
     }
 
     const artifact = await createHomeDisplayCatalogArtifact(deps)
@@ -175,6 +183,7 @@ describe('homeDisplayCatalog', () => {
         sizes: COMMISSION_IMAGE_SIZES,
       })
     }
+    expect(artifact.schemaVersion).toBe(2)
     expect(artifact.catalogVersion).toMatch(/^[\da-f]{12}$/)
     expect(artifact.catalogVersion).toBe((await createHomeDisplayCatalogArtifact(deps)).catalogVersion)
     expect(artifact.catalog.commissions.map(i => i.publicId)).toEqual([
@@ -183,14 +192,25 @@ describe('homeDisplayCatalog', () => {
       activeUndated.publicId,
       archivedWork.publicId,
     ])
+    expect(artifact.catalog.commissions[0]).toMatchObject({
+      characterId: 2,
+      characterName: 'Alice',
+      characterNames: { name: 'Alice', nameJa: 'アリス', nameZhTw: '愛麗絲' },
+    })
+    expect(artifact.catalog.projection.activeCharacterSections[1]).toMatchObject({
+      characterId: 2,
+      displayName: 'Alice',
+      characterNames: { name: 'Alice', nameJa: 'アリス', nameZhTw: '愛麗絲' },
+    })
     expect(resolveSourceImage).not.toHaveBeenCalledWith(999)
 
-    // Same-day dedup + zero Hidden/id/fileName leak + valid schema.
+    // Same-day dedup + zero Hidden/id/fileName/searchAliases leak + valid schema.
     expect(artifact.catalog.commissions[0]!.legacyDateAnchorId).toBe('alice-20260501')
     expect(artifact.catalog.commissions[1]!.legacyDateAnchorId).toBeNull()
     expect(artifact.serialized).not.toContain(hiddenWork.publicId)
     expect(artifact.serialized).not.toContain('secret_filename_')
     expect(artifact.serialized).not.toContain('/generated/source-images/')
+    expect(artifact.serialized).not.toContain('"searchAliases"')
     const parsed = JSON.parse(artifact.serialized)
     expect(isValidHomeDisplayCatalog(parsed, artifact.catalogVersion)).toBe(true)
     for (const item of parsed.commissions) {
@@ -243,13 +263,13 @@ describe('homeDisplayCatalog', () => {
       ...deps,
       payload: {
         ...deps.payload,
-        commissionMap: new Map([
-          ...commissionMap,
+        characterRecordMap: new Map([
+          ...characterRecordMap,
           [
-            'Bob',
+            3,
             {
-              Character: 'Bob',
-              Commissions: [
+              ...characterRecordMap.get(3)!,
+              commissions: [
                 { ...activeUndated, Description: 'Updated' },
               ],
             },
@@ -265,7 +285,7 @@ describe('homeDisplayCatalog', () => {
     const fakeArtifact = {
       catalogVersion: 'deadbeef1234',
       schemaVersion: HOME_DISPLAY_CATALOG_SCHEMA_VERSION,
-      serialized: '{"schemaVersion":1,"catalogVersion":"deadbeef1234"}',
+      serialized: '{"schemaVersion":2,"catalogVersion":"deadbeef1234"}',
       catalog: {} as never,
     }
     vi.doMock('@lib/pipeline/homeDisplayCatalog', () => ({

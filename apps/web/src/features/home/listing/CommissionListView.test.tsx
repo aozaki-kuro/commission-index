@@ -459,7 +459,13 @@ describe('commissionListView SSR & zero-mismatch hydration', () => {
       ...catalog,
       commissions: catalog.commissions.map(entry =>
         entry.publicId === ID_3
-          ? { ...entry, characterName: 'Upcoming', characterSectionId: 'upcoming' }
+          ? {
+              ...entry,
+              characterId: 2,
+              characterName: 'Upcoming',
+              characterNames: { name: 'Upcoming', nameJa: null, nameZhTw: null },
+              characterSectionId: 'upcoming',
+            }
           : entry,
       ),
       projection: {
@@ -1092,6 +1098,88 @@ describe('commissionListView SSR & zero-mismatch hydration', () => {
     expect(timelineSearchDateLink.textContent).toBe('2025/05/01')
     expect(timelineSearchDateLink.getAttribute('title')).toBeNull()
     expect(timelineSearchDateLink.getAttribute('aria-label')).toBeNull()
+
+    await act(async () => handle.dispose())
+    openingEl.remove()
+    container.remove()
+  })
+
+  it('renders strictly monolingual character names with lang="en" fallback across h2, OpeningLeadPlate, Timeline cards, and unlocked image alt', async () => {
+    const catalog = createTestCatalog()
+
+    // 1. SSR on /ja/: Alice -> アリス, Upcoming -> Upcoming (lang="en"), locked alt stays neutral.
+    const jaHtml = renderCommissionListServer({
+      catalog,
+      locale: 'ja',
+      viewMode: 'character',
+      archivedVisible: true,
+    })
+    const jaHost = document.createElement('div')
+    jaHost.innerHTML = jaHtml
+    expect(jaHost.querySelector('#title-alice')?.textContent).toBe('アリス')
+    expect(jaHost.querySelector('#title-alice')?.hasAttribute('lang')).toBe(false)
+    expect(jaHost.querySelector('#title-upcoming')?.textContent).toBe('Upcoming')
+    expect(jaHost.querySelector('#title-upcoming')?.getAttribute('lang')).toBe('en')
+    expect(jaHost.querySelector('#title-bob-archived')?.textContent).toBe('ボブ')
+    expect(jaHost.querySelector('#title-bob-archived')?.hasAttribute('lang')).toBe(false)
+    expect(jaHost.querySelector('#alice-1111111 img')?.getAttribute('alt')).toBe(getHomeLocaleMessages('ja').warning.lockedPreviewAlt)
+    expect(jaHost.querySelector('#alice-1111111 img')?.getAttribute('data-img-a')).toContain('アリス')
+    expect(jaHost.querySelector('#alice-1111111 img')?.getAttribute('data-img-a')).not.toContain('Alice')
+
+    // 2. SSR on /zh-tw/ timeline: Alice -> 愛麗絲, Bob Archived (nameZhTw: null) -> English fallback with lang="en" (NEVER `ボブ`!).
+    const zhTimelineHtml = renderCommissionListServer({
+      catalog,
+      locale: 'zh-tw',
+      viewMode: 'timeline',
+    })
+    const zhHost = document.createElement('div')
+    zhHost.innerHTML = zhTimelineHtml
+    const aliceCharLink = zhHost.querySelector('#alice-1111111 .label-char')
+    const bobCharLink = zhHost.querySelector('#bob-archived-4444444 .label-char')
+    expect(aliceCharLink?.textContent).toBe('愛麗絲')
+    expect(aliceCharLink?.hasAttribute('lang')).toBe(false)
+    expect(aliceCharLink?.getAttribute('href')).toBe('/zh-tw/#alice')
+    expect(bobCharLink?.textContent).toBe('Bob Archived')
+    expect(bobCharLink?.getAttribute('lang')).toBe('en')
+    expect(bobCharLink?.getAttribute('href')).toBe('/zh-tw/#bob-archived')
+    expect(zhHost.textContent).not.toContain('ボブ')
+
+    // 3. Hydrated in-place locale switch updates h2, OpeningLeadPlate link, and unlocked alt without tearing down <img>.
+    document.documentElement.dataset.ageConfirmed = 'true'
+    const openingEl = mountOpeningPlateContainer(catalog, ID_1)
+    promoteLockedCommissionDom(openingEl)
+    const container = mountSsrContainer({
+      catalog,
+      locale: 'en',
+      viewMode: 'character',
+      hasExternalOpeningPlate: true,
+    })
+    promoteLockedCommissionDom(container)
+    const store = createHomeUiStore({
+      locale: 'en',
+      localeMessages: getHomeLocaleMessages('en'),
+      viewMode: 'character',
+      archivedVisible: false,
+      ageGateOpen: false,
+    })
+    const handle = await hydrateInAct({
+      container,
+      openingPlateContainer: openingEl,
+      store,
+      fetchImpl: createCatalogFetchMock(catalog),
+    })
+
+    const leadImgBefore = openingEl.querySelector('img')
+    expect(openingEl.querySelector('.label-char')?.textContent).toBe('Alice')
+    expect(container.querySelector('#title-alice')?.textContent).toBe('Alice')
+
+    await act(async () => store.setLocale('ja', getHomeLocaleMessages('ja')))
+    expect(openingEl.querySelector('img')).toBe(leadImgBefore)
+    expect(openingEl.querySelector('.label-char')?.textContent).toBe('アリス')
+    expect(openingEl.querySelector('img')?.getAttribute('alt')).toContain('アリス')
+    expect(openingEl.querySelector('img')?.getAttribute('alt')).not.toContain('Alice')
+    expect(container.querySelector('#title-alice')?.textContent).toBe('アリス')
+    expect(container.querySelector('#title-upcoming')?.getAttribute('lang')).toBe('en')
 
     await act(async () => handle.dispose())
     openingEl.remove()

@@ -1,18 +1,28 @@
-import type { CommissionSearchEntrySource, SearchEntryStatus } from '@features/home/search/commissionSearchIndex'
+import type {
+  CommissionSearchEntrySource,
+  SearchCharacterMetadata,
+  SearchEntryStatus,
+} from '@features/home/search/commissionSearchIndex'
 import { CANONICAL_UUID_PATTERN } from '@commission-index/domain'
 import { COMMISSION_LIST_ROOT_ID } from '@features/home/listing/listingConstants'
 
-const HOME_SEARCH_VERSION_URL = '/search/home-search-version.json'
+const HOME_SEARCH_VERSION_URL = '/search/home-search-version-v2.json'
 const PUBLIC_ID_PATTERN = CANONICAL_UUID_PATTERN
 const YEAR_KEY_PATTERN = /^\d{4}$/
 
 export interface HomeSearchEntryPayload {
   publicId: string
   sectionId: string
+  characterId?: number
   status: SearchEntryStatus
   yearKey: string | null
   searchText: string
   searchSuggest?: string
+}
+
+export interface HomeSearchIndexData {
+  readonly entries: CommissionSearchEntrySource[]
+  readonly characters: SearchCharacterMetadata[]
 }
 
 export type SearchIndexLoadErrorKind = 'network' | 'version-mismatch' | 'invalid-payload'
@@ -30,6 +40,7 @@ export type SearchIndexLoadResult
   = | {
     readonly status: 'ready'
     readonly entries: CommissionSearchEntrySource[]
+    readonly characters: SearchCharacterMetadata[]
     readonly isUnverifiedFallback: boolean
   }
   | {
@@ -78,16 +89,18 @@ function buildHomeSearchIndexUrl(version: string | null = readHomeSearchIndexVer
   // No unversioned route exists, so a missing version must fail loudly rather than 404 later.
   if (!version)
     throw new Error('Search index version is unavailable.')
-  return `/search/home-search-entries.${version}.json`
+  return `/search/home-search-entries-v2.${version}.json`
 }
 
 interface LoadedSearchEntries {
   entries: CommissionSearchEntrySource[]
+  characters: SearchCharacterMetadata[]
   fromFallback: boolean
 }
 
 let searchEntriesRequestGeneration = 0
 let cachedHomeSearchEntries: CommissionSearchEntrySource[] | null = null
+let cachedHomeSearchCharacters: SearchCharacterMetadata[] = []
 let cachedFromUnverifiedFallback = false
 let inFlightHomeSearchEntriesPromise: Promise<LoadedSearchEntries> | null = null
 let inFlightHomeSearchEntriesGeneration = 0
@@ -96,6 +109,7 @@ let lastHomeSearchIndexError: Error | null = null
 function clearSearchEntriesCacheAndInFlight(): void {
   searchEntriesRequestGeneration += 1
   cachedHomeSearchEntries = null
+  cachedHomeSearchCharacters = []
   cachedFromUnverifiedFallback = false
   inFlightHomeSearchEntriesPromise = null
   inFlightHomeSearchEntriesGeneration = 0
@@ -107,6 +121,14 @@ function isValidStatus(value: unknown): value is SearchEntryStatus {
 
 function isValidYearKey(value: unknown): value is string | null {
   return value === null || (typeof value === 'string' && YEAR_KEY_PATTERN.test(value))
+}
+
+function isPositiveSafeInteger(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0
+}
+
+function isNullableString(value: unknown): value is string | null {
+  return value === null || typeof value === 'string'
 }
 
 export function entriesMatchExpectedPublicIds(
@@ -125,7 +147,7 @@ export function entriesMatchExpectedPublicIds(
   return seen.size === expectedPublicIds.size
 }
 
-export function parseHomeSearchEntries(value: unknown): CommissionSearchEntrySource[] {
+function parseEntryArray(value: unknown): CommissionSearchEntrySource[] {
   if (!Array.isArray(value)) {
     throw new TypeError('Search index has an invalid entries list.')
   }
@@ -142,6 +164,7 @@ export function parseHomeSearchEntries(value: unknown): CommissionSearchEntrySou
       || Object.hasOwn(payload, 'fileName')
       || typeof payload.sectionId !== 'string'
       || payload.sectionId.length === 0
+      || (payload.characterId !== undefined && !isPositiveSafeInteger(payload.characterId))
       || !isValidStatus(payload.status)
       || !isValidYearKey(payload.yearKey)
       || typeof payload.searchText !== 'string'
@@ -154,6 +177,9 @@ export function parseHomeSearchEntries(value: unknown): CommissionSearchEntrySou
       id,
       publicId: payload.publicId,
       sectionId: payload.sectionId,
+      ...(payload.characterId !== undefined
+        ? { characterId: payload.characterId }
+        : {}),
       status: payload.status,
       yearKey: payload.yearKey,
       searchText: payload.searchText,
@@ -162,8 +188,72 @@ export function parseHomeSearchEntries(value: unknown): CommissionSearchEntrySou
   })
 }
 
+function parseCharactersArray(value: unknown): SearchCharacterMetadata[] {
+  if (!Array.isArray(value)) {
+    throw new TypeError('Search index has an invalid characters list.')
+  }
+
+  const seenIds = new Set<number>()
+  return value.map((item) => {
+    if (typeof item !== 'object' || item === null) {
+      throw new TypeError('Search index has an invalid character metadata entry.')
+    }
+    const row = item as Partial<SearchCharacterMetadata>
+    if (
+      !isPositiveSafeInteger(row.id)
+      || seenIds.has(row.id)
+      || typeof row.sectionId !== 'string'
+      || row.sectionId.length === 0
+      || typeof row.name !== 'string'
+      || row.name.length === 0
+      || !isNullableString(row.nameJa)
+      || !isNullableString(row.nameZhTw)
+      || !Array.isArray(row.searchAliases)
+      || row.searchAliases.some(alias => typeof alias !== 'string')
+    ) {
+      throw new TypeError('Search index has an invalid character metadata entry.')
+    }
+    seenIds.add(row.id)
+    return {
+      id: row.id,
+      sectionId: row.sectionId,
+      name: row.name,
+      nameJa: row.nameJa,
+      nameZhTw: row.nameZhTw,
+      searchAliases: [...row.searchAliases],
+    }
+  })
+}
+
+export function parseHomeSearchIndexPayload(value: unknown): HomeSearchIndexData {
+  if (Array.isArray(value)) {
+    return {
+      entries: parseEntryArray(value),
+      characters: [],
+    }
+  }
+  if (typeof value !== 'object' || value === null) {
+    throw new TypeError('Search index has an invalid payload shape.')
+  }
+  const obj = value as { entries?: unknown, characters?: unknown }
+  return {
+    entries: parseEntryArray(obj.entries),
+    characters: obj.characters === undefined
+      ? []
+      : parseCharactersArray(obj.characters),
+  }
+}
+
+export function parseHomeSearchEntries(value: unknown): CommissionSearchEntrySource[] {
+  return parseHomeSearchIndexPayload(value).entries
+}
+
 export function getCachedHomeSearchEntries(): CommissionSearchEntrySource[] | null {
   return cachedHomeSearchEntries
+}
+
+export function getCachedHomeSearchCharacters(): SearchCharacterMetadata[] {
+  return cachedHomeSearchCharacters
 }
 
 export function isHomeSearchEntriesUnverifiedFallback(): boolean {
@@ -231,8 +321,10 @@ function assertExpectedPublicIdsCompatibility(
 async function loadHomeSearchEntries(): Promise<LoadedSearchEntries> {
   const response = await fetch(buildHomeSearchIndexUrl())
   if (response.ok) {
+    const parsed = parseHomeSearchIndexPayload(await response.json())
     return {
-      entries: parseHomeSearchEntries(await response.json()),
+      entries: parsed.entries,
+      characters: parsed.characters,
       fromFallback: false,
     }
   }
@@ -249,15 +341,21 @@ async function loadHomeSearchEntries(): Promise<LoadedSearchEntries> {
   if (!retryResponse.ok) {
     throw new Error(`Failed to load search index: ${retryResponse.status}`)
   }
+  const parsed = parseHomeSearchIndexPayload(await retryResponse.json())
   return {
-    entries: parseHomeSearchEntries(await retryResponse.json()),
+    entries: parsed.entries,
+    characters: parsed.characters,
     fromFallback: true,
   }
 }
 
 function ensureHomeSearchEntriesWithMeta(
   options?: LoadHomeSearchEntriesOptions,
-): Promise<{ entries: CommissionSearchEntrySource[], isUnverifiedFallback: boolean }> {
+): Promise<{
+  entries: CommissionSearchEntrySource[]
+  characters: SearchCharacterMetadata[]
+  isUnverifiedFallback: boolean
+}> {
   const expectedPublicIds = options?.expectedPublicIds
 
   if (cachedHomeSearchEntries) {
@@ -277,6 +375,7 @@ function ensureHomeSearchEntriesWithMeta(
     }
     return Promise.resolve({
       entries: cachedHomeSearchEntries,
+      characters: cachedHomeSearchCharacters,
       isUnverifiedFallback: cachedFromUnverifiedFallback,
     })
   }
@@ -311,7 +410,7 @@ function ensureHomeSearchEntriesWithMeta(
     activePromise = inFlightHomeSearchEntriesPromise
   }
 
-  return activePromise.then(({ entries, fromFallback }) => {
+  return activePromise.then(({ entries, characters, fromFallback }) => {
     let verified = false
     try {
       if (fromFallback || (expectedPublicIds && expectedPublicIds.size > 0)) {
@@ -332,6 +431,7 @@ function ensureHomeSearchEntriesWithMeta(
     const isUnverifiedFallback = fromFallback && !verified
     if (requestGen === searchEntriesRequestGeneration) {
       cachedHomeSearchEntries = entries
+      cachedHomeSearchCharacters = characters
       cachedFromUnverifiedFallback = isUnverifiedFallback
       if (inFlightHomeSearchEntriesPromise === activePromise) {
         inFlightHomeSearchEntriesPromise = null
@@ -339,7 +439,7 @@ function ensureHomeSearchEntriesWithMeta(
       }
       lastHomeSearchIndexError = null
     }
-    return { entries, isUnverifiedFallback }
+    return { entries, characters, isUnverifiedFallback }
   })
 }
 
@@ -358,10 +458,11 @@ export async function loadHomeSearchEntriesSafe(
   options?: LoadHomeSearchEntriesOptions,
 ): Promise<SearchIndexLoadResult> {
   try {
-    const { entries, isUnverifiedFallback } = await ensureHomeSearchEntriesWithMeta(options)
+    const { entries, characters, isUnverifiedFallback } = await ensureHomeSearchEntriesWithMeta(options)
     return {
       status: 'ready',
       entries,
+      characters,
       isUnverifiedFallback,
     }
   }

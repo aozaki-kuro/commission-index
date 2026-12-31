@@ -1,6 +1,12 @@
 import type { WebLocale } from '@config/locales'
 import type { HomeLocaleMessages } from '@features/home/i18n/homeLocale'
-import type { CommissionDisplayLinks, CommissionPresentation, ListingViewMode } from './listingContracts'
+import type {
+  CharacterNames,
+  CommissionDisplayLinks,
+  CommissionPresentation,
+  ListingViewMode,
+} from './listingContracts'
+import { resolveCharacterDisplayName } from '@commission-index/domain'
 import { COMMISSION_LINK_TEXT_CLASS } from '@features/home/commission/linkDisplay'
 import { memo } from 'react'
 import { InterestButton } from './InterestButton'
@@ -14,6 +20,7 @@ export interface CommissionAttributionProps {
   readonly viewMode?: ListingViewMode
   readonly dateMode?: WallLabelDateMode
   readonly characterName?: string
+  readonly characterNames?: CharacterNames
   readonly characterSectionId?: string
   readonly showCharacterLink?: boolean
   readonly description?: string
@@ -59,6 +66,7 @@ function CommissionAttributionBase({
   viewMode = 'character',
   dateMode = 'full',
   characterName,
+  characterNames,
   characterSectionId,
   showCharacterLink = false,
   description,
@@ -72,6 +80,11 @@ function CommissionAttributionBase({
   const characterHref = characterSectionId
     ? buildCharacterSectionLinkHref(locale, viewMode, characterSectionId)
     : ''
+  const resolvedCharacterName = characterNames
+    ? resolveCharacterDisplayName(characterNames, locale)
+    : (characterName
+        ? resolveCharacterDisplayName({ name: characterName }, locale)
+        : null)
   const displayedDate = formatWallLabelDate(presentation.formattedDate, dateMode)
   const dateTitle = displayedDate && displayedDate !== presentation.formattedDate
     ? presentation.formattedDate
@@ -83,10 +96,16 @@ function CommissionAttributionBase({
   return (
     <figcaption className="wall-label">
       <div className="label-left">
-        {showCharacterLink && characterName && characterHref
+        {showCharacterLink && resolvedCharacterName && characterHref
           ? (
-              <a className="label-char" href={characterHref}>
-                {characterName}
+              <a
+                className="label-char"
+                href={characterHref}
+                lang={locale !== 'en' && resolvedCharacterName.lang === 'en'
+                  ? 'en'
+                  : undefined}
+              >
+                {resolvedCharacterName.text}
               </a>
             )
           : null}

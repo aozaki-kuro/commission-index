@@ -6,8 +6,10 @@ import {
   buildCharacterNavItems,
   buildCharacterSectionIds,
   buildCommissionEntryAnchorIds,
+  getCharacterSectionIdById,
   getCharacterSlug,
   getCommissionEntryAnchorId,
+  getCommissionEntryAnchorIdByCharacterId,
 } from './nav'
 
 const pagesDir = fileURLToPath(new URL('../../pages', import.meta.url))
@@ -21,7 +23,7 @@ describe('characters nav', () => {
       expect(existsSync(`${pagesDir}/${locale}/index.astro`), `missing pages/${locale}/index.astro`).toBe(true)
     }
   })
-  it('assigns unique slugs, falls back to character-<id> on collisions/CJK, and avoids clobbering explicit character-<n> slugs', () => {
+  it('assigns unique slugs keyed by character id, falls back to character-<id> on collisions/CJK, and avoids clobbering explicit character-<n> slugs', () => {
     const ids = buildCharacterSectionIds([
       { id: 1, name: 'Kanaut', sortOrder: 0 },
       { id: 2, name: 'Kanaut!', sortOrder: 1 },
@@ -30,15 +32,15 @@ describe('characters nav', () => {
     ])
 
     expect(getCharacterSlug('Kanaut')).toBe('kanaut')
-    expect(ids.get('Kanaut')).toBe('kanaut')
-    expect(ids.get('Kanaut!')).toBe('character-2-2')
-    expect(ids.get('水着キャラ')).toBe('character-3')
-    expect(ids.get('character-2')).toBe('character-2')
+    expect(ids.get(1)).toBe('kanaut')
+    expect(ids.get(2)).toBe('character-2-2')
+    expect(ids.get(3)).toBe('character-3')
+    expect(ids.get(4)).toBe('character-2')
   })
 
-  it('builds character nav items and entry anchors consistently', () => {
+  it('builds character nav items and entry anchors consistently by characterId', () => {
     expect(buildCharacterNavItems([
-      { DisplayName: 'Kanaut' },
+      { id: 1, name: 'Kanaut' },
     ])).toEqual([
       {
         displayName: 'Kanaut',
@@ -48,6 +50,9 @@ describe('characters nav', () => {
         titleHash: '#title-kanaut',
       },
     ])
+    expect(getCharacterSectionIdById(999, 'Kanaut')).toBe('kanaut')
+    expect(getCharacterSectionIdById(999)).toBe('character-999')
+    expect(getCommissionEntryAnchorIdByCharacterId(999, '89624188-2054-4ad7-975a-e025e8baa6b3', 'Kanaut')).toBe('kanaut-8962418')
     expect(getCommissionEntryAnchorId('Kanaut', '89624188-2054-4ad7-975a-e025e8baa6b3')).toBe('kanaut-8962418')
     expect(getCommissionEntryAnchorId('Kanaut', 'abc-123')).toBe('kanaut-abc123')
   })
