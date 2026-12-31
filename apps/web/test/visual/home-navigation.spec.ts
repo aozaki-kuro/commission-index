@@ -230,6 +230,20 @@ test.describe('desktop book spine, gallery invariants, and deep links', () => {
     await expect(archivedToggle).toHaveAttribute('aria-expanded', 'false')
     await expect(archivedList).toBeHidden()
 
+    const desktopOrder = await archivedToggle.evaluate((btn) => {
+      const label = btn.querySelector<HTMLElement>('[data-i18n-control="archivedCharacters"]')!.getBoundingClientRect()
+      const count = btn.querySelector<HTMLElement>('.num')!.getBoundingClientRect()
+      const cue = btn.querySelector<HTMLElement>('.disclosure-cue')!.getBoundingClientRect()
+      return {
+        labelBeforeCount: label.right <= count.left + 0.5,
+        countBeforeCue: count.right <= cue.left + 0.5,
+      }
+    })
+    expect(desktopOrder).toEqual({
+      labelBeforeCount: true,
+      countBeforeCue: true,
+    })
+
     await archivedToggle.click()
     await expect(archivedToggle).toHaveAttribute('aria-expanded', 'true')
     await expect(archivedList).toBeVisible()
@@ -456,6 +470,24 @@ test.describe('mobile bare corners, narrow-viewport layout guards, scroll restor
     const cornerRight = page.locator('#corner-right')
     await expect(cornerLeft).toHaveClass(/is-directory-visible/)
     await expect(cornerRight).not.toHaveClass(/is-scrolled/)
+
+    const mobileArchivedOrder = await page.locator('#dir-names-character').evaluate((strip) => {
+      const btn = strip.querySelector<HTMLElement>('button[data-toggle-archived-dir="true"]')!
+      const firstCharNum = strip.querySelector<HTMLElement>('a[data-dir-section-id] .num')!.getBoundingClientRect()
+      const label = btn.querySelector<HTMLElement>('[data-i18n-control="archivedCharacters"]')!.getBoundingClientRect()
+      const cue = btn.querySelector<HTMLElement>('.disclosure-cue')!.getBoundingClientRect()
+      const count = btn.querySelector<HTMLElement>('.num')!.getBoundingClientRect()
+      return {
+        labelBeforeCue: label.right <= cue.left + 0.5,
+        cueBeforeCount: cue.right <= count.left + 0.5,
+        countAlignedWithColumn: Math.abs(count.right - firstCharNum.right) <= 1,
+      }
+    })
+    expect(mobileArchivedOrder).toEqual({
+      labelBeforeCue: true,
+      cueBeforeCount: true,
+      countAlignedWithColumn: true,
+    })
 
     await page.evaluate(() => window.scrollTo(0, 40))
     await expect(cornerRight).toHaveClass(/is-scrolled/)

@@ -2671,6 +2671,15 @@ html[data-theme='dark'],
       padding-block: 0;
     }
 
+    /* Desktop inline directory has no right-aligned count column; keep `Archived N ⌄` order. */
+    .directory-band .dir-archived-toggle .dir-archived-label {
+      display: contents;
+    }
+
+    .directory-band .dir-archived-toggle .disclosure-cue {
+      order: 1;
+    }
+
     .directory-band .dir-archived-names {
       margin-block-start: 0.625rem;
       display: grid;
