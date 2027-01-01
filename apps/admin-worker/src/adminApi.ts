@@ -9,6 +9,7 @@ import type {
 import {
   ALIAS_SPLIT_PATTERN,
   MAX_OPENING_PLATE_POOL_SIZE,
+  normalizeCharacterAliasKey,
   normalizeCharacterLocalizedName,
   normalizeCreatorName,
   normalizeKeywordAliasKey,
@@ -1225,8 +1226,8 @@ function parseAliasSuggestionRequest(body: Record<string, unknown>):
   | { ok: true, kind: AliasSuggestionKind, items: string[] }
   | { ok: false, message: string } {
   const kind = body.kind
-  if (kind !== 'creator' && kind !== 'keyword') {
-    return { ok: false, message: 'Suggestion kind must be "creator" or "keyword".' }
+  if (kind !== 'character' && kind !== 'creator' && kind !== 'keyword') {
+    return { ok: false, message: 'Suggestion kind must be "character", "creator", or "keyword".' }
   }
 
   if (!Array.isArray(body.items) || body.items.length === 0) {
@@ -1246,9 +1247,11 @@ function parseAliasSuggestionRequest(body: Record<string, unknown>):
       return { ok: false, message: 'Each suggestion item must be valid text.' }
     }
 
-    const normalized = kind === 'creator'
-      ? normalizeCreatorName(rawItem)
-      : normalizeKeywordBaseTerm(rawItem)
+    const normalized = kind === 'character'
+      ? (normalizeCharacterLocalizedName(rawItem) ?? '')
+      : kind === 'creator'
+        ? normalizeCreatorName(rawItem)
+        : normalizeKeywordBaseTerm(rawItem)
     if (!normalized) {
       return { ok: false, message: 'Each suggestion item must be a non-empty string.' }
     }
@@ -1256,9 +1259,11 @@ function parseAliasSuggestionRequest(body: Record<string, unknown>):
       return { ok: false, message: `Each suggestion item must be ${MAX_ALIAS_TERM_LENGTH} characters or fewer.` }
     }
 
-    const dedupeKey = kind === 'creator'
-      ? normalized
-      : (normalizeKeywordAliasKey(normalized) ?? normalized.toLowerCase())
+    const dedupeKey = kind === 'character'
+      ? (normalizeCharacterAliasKey(normalized) ?? normalized.toLowerCase())
+      : kind === 'creator'
+        ? normalized
+        : (normalizeKeywordAliasKey(normalized) ?? normalized.toLowerCase())
     if (!deduped.has(dedupeKey)) {
       deduped.set(dedupeKey, normalized)
     }

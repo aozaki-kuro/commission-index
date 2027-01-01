@@ -1,4 +1,4 @@
-import type { CharacterAliasRow } from '@commission-index/domain'
+import type { AliasSuggestionItem, CharacterAliasRow } from '@commission-index/domain'
 import type { CharacterNameBatchRow } from '../lib/adminActions'
 import type { FormState } from '../lib/formState'
 import {
@@ -7,25 +7,38 @@ import {
   normalizeCharacterLocalizedName,
   normalizeCharacterSearchAliases,
 } from '@commission-index/domain'
+import { Button } from '@commission-index/ui/button'
 import { FieldLabel } from '@commission-index/ui/field'
 import { Input } from '@commission-index/ui/input'
 import { Skeleton } from '@commission-index/ui/skeleton'
 import { Switch } from '@commission-index/ui/switch'
 import { Toggle } from '@commission-index/ui/toggle'
 import { ToggleGroup } from '@commission-index/ui/toggle-group'
-import { IconArchiveFilled } from '@tabler/icons-react'
+import { IconArchiveFilled, IconSparkles } from '@tabler/icons-react'
 import { memo, useActionState, useCallback, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useHasOpened } from '../hooks/useHasOpened'
+import { useToast } from '../hooks/useToast'
 import { saveCharacterNamesBatch } from '../lib/adminActions'
+import { suggestAdminAliases } from '../lib/adminApi'
 import { cn, focusOutlineClass } from '../lib/cn'
 import { notifyDataUpdate } from '../lib/dataUpdateSignal'
 import { INITIAL_FORM_STATE } from '../lib/formState'
+import { createLazyComponentLoader, useLazyComponent } from '../lib/lazyComponent'
 import { markPendingRebuild } from '../lib/pendingRebuildSignal'
 import { safeStorageSet } from '../lib/storageHelper'
+import { AliasSuggestionPopover } from './AliasSuggestionPopover'
+import { hasNewSuggestedAliases, mergeSuggestedAliases } from './aliasSuggestionUtils'
+import { FloatingNotice } from './FloatingNotice'
 import { FormStatusIndicator } from './FormStatusIndicator'
 import { SearchInput } from './SearchInput'
 import { SubmitButton } from './SubmitButton'
 
+const aliasSuggestionsDialogLoader = createLazyComponentLoader(() =>
+  import('./AliasSuggestionsDialog').then(m => m.AliasSuggestionsDialog),
+)
+
 const SHOW_ZH_TW_STORAGE_KEY = 'admin:character-names:show-zh-tw'
+const CHARACTER_GRID_CLASSES = 'grid grid-cols-1 gap-x-6 @min-[54rem]/aliases:grid-cols-2 @min-[82rem]/aliases:grid-cols-3'
 
 interface CharacterNameValues {
   nameJa: string
@@ -65,9 +78,6 @@ const NO_FLAGS: CharacterRowFieldFlags = {
   nameZhTw: false,
   searchAliases: false,
 }
-
-const GRID_COLS_THREE = '@min-[52rem]/aliases:grid-cols-[minmax(11rem,1.05fr)_minmax(0,1fr)_minmax(0,1.25fr)]'
-const GRID_COLS_FOUR = '@min-[52rem]/aliases:grid-cols-[minmax(10rem,0.95fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.2fr)]'
 
 function readStoredShowZhTw(): boolean {
   if (typeof window === 'undefined') {
@@ -113,20 +123,6 @@ function updateRowFieldDraft(
   }
 }
 
-interface CharacterNameRowItemProps {
-  character: CharacterAliasRow
-  idPrefix: string
-  values: CharacterNameValues
-  dirty: CharacterRowFieldFlags
-  conflicts: CharacterRowFieldFlags
-  showZhTwInput: boolean
-  showZhTwColumn: boolean
-  gridColsClass: string
-  disabled: boolean
-  onFieldChange: (characterId: number, field: CharacterNameFieldKey, value: string) => void
-  onPromoteFirstAlias: (characterId: number) => void
-}
-
 function DirtyDot() {
   return (
     <span className="pointer-events-none absolute top-1/2 right-3 size-1.5 -translate-y-1/2 rounded-full bg-amber-600 dark:bg-amber-400">
@@ -147,6 +143,25 @@ function FieldConflictNotice() {
   )
 }
 
+interface CharacterNameRowItemProps {
+  character: CharacterAliasRow
+  idPrefix: string
+  values: CharacterNameValues
+  dirty: CharacterRowFieldFlags
+  conflicts: CharacterRowFieldFlags
+  showZhTwInput: boolean
+  disabled: boolean
+  suggestion: { item: AliasSuggestionItem, notice: string | null } | undefined
+  isPopoverOpen: boolean
+  isSuggesting: boolean
+  onFieldChange: (characterId: number, field: CharacterNameFieldKey, value: string) => void
+  onPromoteFirstAlias: (characterId: number) => void
+  onPopoverOpenChange: (characterId: number, open: boolean) => void
+  onRequestSuggest: (characterId: number) => void
+  onAcceptSuggestion: (characterId: number) => void
+  onDismissSuggestion: (characterId: number) => void
+}
+
 function CharacterNameRowItemBase({
   character,
   idPrefix,
@@ -154,11 +169,16 @@ function CharacterNameRowItemBase({
   dirty,
   conflicts,
   showZhTwInput,
-  showZhTwColumn,
-  gridColsClass,
   disabled,
+  suggestion,
+  isPopoverOpen,
+  isSuggesting,
   onFieldChange,
   onPromoteFirstAlias,
+  onPopoverOpenChange,
+  onRequestSuggest,
+  onAcceptSuggestion,
+  onDismissSuggestion,
 }: CharacterNameRowItemProps) {
   const isArchived = character.status === 'archived'
   const firstAlias = values.nameJa.trim() === ''
@@ -167,20 +187,17 @@ function CharacterNameRowItemBase({
 
   const jaInputId = `${idPrefix}-${character.id}-ja`
   const zhTwInputId = `${idPrefix}-${character.id}-zh-tw`
-  const aliasesInputId = `${idPrefix}-${character.id}-aliases`
 
   return (
     <div
       data-character-name-row={character.id}
       data-character-status={character.status}
-      className={cn(
-        'grid min-w-0 scroll-mt-48 grid-cols-1 gap-x-4 gap-y-3 px-4 py-4 md:scroll-mt-28 @min-[52rem]/aliases:items-start sm:px-6',
-        gridColsClass,
-      )}
+      className="min-w-0 scroll-mt-48 border-b border-gray-200 py-3 md:scroll-mt-28 dark:border-gray-800"
     >
-      <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-2 gap-y-1 @min-[52rem]/aliases:flex-col @min-[52rem]/aliases:justify-start @min-[52rem]/aliases:pt-1.5">
+      <div className="mb-1.5 grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-2">
         <div className="flex min-w-0 items-center gap-1.5">
-          <span
+          <FieldLabel
+            htmlFor={jaInputId}
             className={cn(
               'min-w-0 text-sm font-medium [overflow-wrap:anywhere]',
               isArchived
@@ -189,7 +206,8 @@ function CharacterNameRowItemBase({
             )}
           >
             {character.name}
-          </span>
+            <span className="sr-only"> Japanese name</span>
+          </FieldLabel>
           {isArchived && (
             <IconArchiveFilled
               data-character-status-icon="true"
@@ -210,27 +228,8 @@ function CharacterNameRowItemBase({
         </span>
       </div>
 
-      <div className="flex min-w-0 flex-col">
-        <div className="mb-1.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 @min-[52rem]/aliases:contents">
-          <FieldLabel htmlFor={jaInputId} className="@min-[52rem]/aliases:sr-only">
-            Japanese name
-            <span className="sr-only">{` for ${character.name}`}</span>
-          </FieldLabel>
-          {firstAlias && (
-            <button
-              type="button"
-              disabled={disabled}
-              onClick={() => onPromoteFirstAlias(character.id)}
-              className={cn(
-                'inline-flex max-w-full items-center rounded-sm text-left text-caption font-medium text-gray-600 underline decoration-gray-400/70 decoration-1 underline-offset-2 transition-colors hover:text-gray-950 disabled:pointer-events-none disabled:opacity-50 pointer-coarse:min-h-11 @min-[52rem]/aliases:order-2 @min-[52rem]/aliases:mt-1.5 @min-[52rem]/aliases:self-start dark:text-gray-400 dark:decoration-gray-600 dark:hover:text-gray-100',
-                focusOutlineClass,
-              )}
-            >
-              <span className="truncate">{`Use "${firstAlias}"`}</span>
-            </button>
-          )}
-        </div>
-        <div className="relative min-w-0 @min-[52rem]/aliases:order-1">
+      <div className="flex min-w-0 items-center gap-1.5">
+        <div className="relative min-w-0 flex-1">
           <Input
             id={jaInputId}
             type="text"
@@ -240,69 +239,64 @@ function CharacterNameRowItemBase({
               ? 'Unsaved change'
               : undefined}
             onChange={event => onFieldChange(character.id, 'nameJa', event.target.value)}
-            placeholder="Falls back to English"
+            placeholder="Japanese name…"
             className="scroll-mt-48 pr-8 md:scroll-mt-28"
           />
           {dirty.nameJa && <DirtyDot />}
         </div>
-        {conflicts.nameJa && (
-          <div className="@min-[52rem]/aliases:order-3">
-            <FieldConflictNotice />
+        <AliasSuggestionPopover
+          term={character.name}
+          itemLabel="Japanese name"
+          open={isPopoverOpen}
+          onOpenChange={nextOpen => onPopoverOpenChange(character.id, nextOpen)}
+          suggestion={suggestion}
+          isSuggesting={isSuggesting}
+          disabled={disabled}
+          onRequestSuggest={() => onRequestSuggest(character.id)}
+          onAccept={() => onAcceptSuggestion(character.id)}
+          onDismiss={() => onDismissSuggestion(character.id)}
+        />
+      </div>
+
+      {firstAlias && (
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => onPromoteFirstAlias(character.id)}
+          className={cn(
+            'mt-1.5 inline-flex max-w-full items-center rounded-sm text-left text-caption font-medium text-gray-600 underline decoration-gray-400/70 decoration-1 underline-offset-2 transition-colors hover:text-gray-950 disabled:pointer-events-none disabled:opacity-50 pointer-coarse:min-h-11 dark:text-gray-400 dark:decoration-gray-600 dark:hover:text-gray-100',
+            focusOutlineClass,
+          )}
+        >
+          <span className="truncate">{`Use "${firstAlias}"`}</span>
+        </button>
+      )}
+      {conflicts.nameJa && <FieldConflictNotice />}
+
+      {showZhTwInput && (
+        <div className="mt-2.5 space-y-1">
+          <FieldLabel htmlFor={zhTwInputId} className="text-caption font-medium text-gray-500 dark:text-gray-400">
+            Traditional Chinese
+            <span className="sr-only">{` name for ${character.name}`}</span>
+          </FieldLabel>
+          <div className="relative min-w-0">
+            <Input
+              id={zhTwInputId}
+              type="text"
+              value={values.nameZhTw}
+              disabled={disabled}
+              title={dirty.nameZhTw
+                ? 'Unsaved change'
+                : undefined}
+              onChange={event => onFieldChange(character.id, 'nameZhTw', event.target.value)}
+              placeholder="Falls back to English"
+              className="scroll-mt-48 pr-8 md:scroll-mt-28"
+            />
+            {dirty.nameZhTw && <DirtyDot />}
           </div>
-        )}
-      </div>
-
-      {showZhTwInput
-        ? (
-            <div className="flex min-w-0 flex-col gap-1.5 @min-[52rem]/aliases:gap-0">
-              <FieldLabel htmlFor={zhTwInputId} className="@min-[52rem]/aliases:sr-only">
-                Traditional Chinese name
-                <span className="sr-only">{` for ${character.name}`}</span>
-              </FieldLabel>
-              <div className="relative min-w-0">
-                <Input
-                  id={zhTwInputId}
-                  type="text"
-                  value={values.nameZhTw}
-                  disabled={disabled}
-                  title={dirty.nameZhTw
-                    ? 'Unsaved change'
-                    : undefined}
-                  onChange={event => onFieldChange(character.id, 'nameZhTw', event.target.value)}
-                  placeholder="Falls back to English"
-                  className="scroll-mt-48 pr-8 md:scroll-mt-28"
-                />
-                {dirty.nameZhTw && <DirtyDot />}
-              </div>
-              {conflicts.nameZhTw && <FieldConflictNotice />}
-            </div>
-          )
-        : showZhTwColumn
-          ? <div aria-hidden="true" className="hidden @min-[52rem]/aliases:block" />
-          : null}
-
-      <div className="flex min-w-0 flex-col gap-1.5 @min-[52rem]/aliases:gap-0">
-        <FieldLabel htmlFor={aliasesInputId} className="@min-[52rem]/aliases:sr-only">
-          Search aliases
-          <span className="sr-only">{` for ${character.name}`}</span>
-        </FieldLabel>
-        <div className="relative min-w-0">
-          <Input
-            id={aliasesInputId}
-            type="text"
-            value={values.searchAliases}
-            disabled={disabled}
-            title={dirty.searchAliases
-              ? 'Unsaved change'
-              : undefined}
-            onChange={event => onFieldChange(character.id, 'searchAliases', event.target.value)}
-            placeholder="Comma-separated nicknames or readings…"
-            className="scroll-mt-48 pr-8 md:scroll-mt-28"
-          />
-          {dirty.searchAliases && <DirtyDot />}
+          {conflicts.nameZhTw && <FieldConflictNotice />}
         </div>
-        {conflicts.searchAliases && <FieldConflictNotice />}
-      </div>
+      )}
     </div>
   )
 }
@@ -323,6 +317,7 @@ export function CharacterNamesPanel({
   onSaved,
 }: CharacterNamesPanelProps) {
   const id = useId()
+  const toast = useToast()
   const [query, setQuery] = useState('')
   const [missingOnly, setMissingOnly] = useState(false)
   const [showZhTw, setShowZhTw] = useState(readStoredShowZhTw)
@@ -331,12 +326,42 @@ export function CharacterNamesPanel({
     characters: CharacterAliasRow[]
     values: Record<number, Partial<CharacterNameValues>>
   }>({ characters, values: {} })
+  const [suggestions, setSuggestions] = useState<Record<number, { item: AliasSuggestionItem, notice: string | null }>>({})
+  const [openPopoverId, setOpenPopoverId] = useState<number | null>(null)
+  const [suggestingIds, setSuggestingIds] = useState<Record<number, boolean>>({})
+  const [batchDialogOpen, setBatchDialogOpen] = useState(false)
+  const hasOpenedBatchDialog = useHasOpened(batchDialogOpen)
+  const [batchSession, setBatchSession] = useState<{
+    id: number
+    targets: string[]
+    currentValues: Record<string, string>
+  } | null>(null)
+  const batchDialogLoad = useLazyComponent(aliasSuggestionsDialogLoader, batchDialogOpen, batchSession?.id ?? 0)
+  const [suggestError, setSuggestError] = useState<string | null>(null)
 
   const deferredQuery = useDeferredValue(query)
   const latestCharactersRef = useRef(characters)
   useEffect(() => {
     latestCharactersRef.current = characters
   }, [characters])
+
+  const suggestMissingButtonRef = useRef<HTMLButtonElement | null>(null)
+  const batchSessionIdRef = useRef(0)
+  const activeControllersRef = useRef<Set<AbortController>>(new Set())
+  const rowControllersRef = useRef<Map<number, AbortController>>(new Map())
+  const rowRequestSeqRef = useRef<Map<number, number>>(new Map())
+
+  useEffect(() => {
+    const controllers = activeControllersRef.current
+    const rowControllers = rowControllersRef.current
+    return () => {
+      for (const controller of controllers) {
+        controller.abort()
+      }
+      controllers.clear()
+      rowControllers.clear()
+    }
+  }, [])
 
   const orderedCharacters = useMemo(
     () => characters.toSorted((left, right) => left.sortOrder - right.sortOrder || left.id - right.id),
@@ -345,6 +370,11 @@ export function CharacterNamesPanel({
 
   const characterById = useMemo(
     () => new Map(orderedCharacters.map(character => [character.id, character])),
+    [orderedCharacters],
+  )
+
+  const characterByName = useMemo(
+    () => new Map(orderedCharacters.map(character => [character.name, character])),
     [orderedCharacters],
   )
 
@@ -430,11 +460,20 @@ export function CharacterNamesPanel({
   }, [baseline, drafts, orderedCharacters])
 
   const baselineRef = useRef(baseline)
+  const valuesRef = useRef(values)
   const characterByIdRef = useRef(characterById)
+  const characterByNameRef = useRef(characterByName)
   useLayoutEffect(() => {
     baselineRef.current = baseline
+    valuesRef.current = values
     characterByIdRef.current = characterById
-  }, [baseline, characterById])
+    characterByNameRef.current = characterByName
+  }, [
+    baseline,
+    characterById,
+    characterByName,
+    values,
+  ])
 
   const changedRows = useMemo(
     () => orderedCharacters.filter(character => rowFlagsById.dirtyMap.has(character.id)),
@@ -467,6 +506,11 @@ export function CharacterNamesPanel({
     [preparedRows],
   )
 
+  const missingDraftCharacters = useMemo(
+    () => orderedCharacters.filter(character => (values[character.id]?.nameJa ?? '').trim() === ''),
+    [orderedCharacters, values],
+  )
+
   const normalizedQuery = foldJapaneseKana(deferredQuery.trim().toLocaleLowerCase())
   const visibleRows = useMemo(
     () => preparedRows
@@ -478,18 +522,24 @@ export function CharacterNamesPanel({
     [missingOnly, normalizedQuery, preparedRows],
   )
 
-  const anyVisibleRowHasZhTw = useMemo(
-    () => visibleRows.some((character) => {
-      const base = baseline[character.id] ?? EMPTY_VALUES
-      const current = values[character.id] ?? EMPTY_VALUES
-      return base.nameZhTw.trim() !== '' || current.nameZhTw.trim() !== ''
-    }),
-    [baseline, values, visibleRows],
-  )
-  const showZhTwColumn = showZhTw || anyVisibleRowHasZhTw
-  const gridColsClass = showZhTwColumn
-    ? GRID_COLS_FOUR
-    : GRID_COLS_THREE
+  const cancelRowSuggestionRequest = useCallback((characterId: number) => {
+    const nextSeq = (rowRequestSeqRef.current.get(characterId) ?? 0) + 1
+    rowRequestSeqRef.current.set(characterId, nextSeq)
+    const controller = rowControllersRef.current.get(characterId)
+    if (controller) {
+      rowControllersRef.current.delete(characterId)
+      activeControllersRef.current.delete(controller)
+      controller.abort()
+    }
+    setSuggestingIds((current) => {
+      if (!current[characterId]) {
+        return current
+      }
+      const next = { ...current }
+      delete next[characterId]
+      return next
+    })
+  }, [])
 
   const handleShowZhTwChange = useCallback((next: boolean) => {
     setShowZhTw(next)
@@ -524,6 +574,7 @@ export function CharacterNamesPanel({
   }, [])
 
   const handlePromoteFirstAlias = useCallback((characterId: number) => {
+    cancelRowSuggestionRequest(characterId)
     setDrafts((current) => {
       const base = baselineRef.current[characterId] ?? EMPTY_VALUES
       const existingRow = current[characterId]
@@ -566,7 +617,18 @@ export function CharacterNamesPanel({
         [characterId]: nextRow,
       }
     })
-  }, [])
+    setSuggestions((current) => {
+      if (!Object.hasOwn(current, characterId)) {
+        return current
+      }
+      const next = { ...current }
+      delete next[characterId]
+      return next
+    })
+    setOpenPopoverId(current => (current === characterId
+      ? null
+      : current))
+  }, [cancelRowSuggestionRequest])
 
   const [state, action, pending] = useActionState(async (previous: FormState): Promise<FormState> => {
     if (changedRows.length === 0) {
@@ -625,6 +687,7 @@ export function CharacterNamesPanel({
     }
 
     if (result.status === 'success') {
+      const submittedIds = Object.keys(submittedRaw).map(Number)
       setSaved((current) => {
         const baseValues = current.characters === latestCharactersRef.current
           ? current.values
@@ -665,6 +728,19 @@ export function CharacterNamesPanel({
         }
         return next
       })
+      for (const numericId of submittedIds) {
+        cancelRowSuggestionRequest(numericId)
+      }
+      setSuggestions((current) => {
+        const next = { ...current }
+        for (const numericId of submittedIds) {
+          delete next[numericId]
+        }
+        return next
+      })
+      setOpenPopoverId(current => (current !== null && Object.hasOwn(submittedRaw, current)
+        ? null
+        : current))
       notifyDataUpdate()
       markPendingRebuild()
       onSaved?.()
@@ -672,6 +748,192 @@ export function CharacterNamesPanel({
 
     return result
   }, INITIAL_FORM_STATE)
+
+  const suggestionsRef = useRef(suggestions)
+  const suggestingIdsRef = useRef(suggestingIds)
+  const suggestGuardRef = useRef({ isLoading, isUnavailable, pending })
+  useLayoutEffect(() => {
+    suggestionsRef.current = suggestions
+    suggestingIdsRef.current = suggestingIds
+    suggestGuardRef.current = { isLoading, isUnavailable, pending }
+  }, [
+    isLoading,
+    isUnavailable,
+    pending,
+    suggestingIds,
+    suggestions,
+  ])
+
+  const handlePopoverOpenChange = useCallback((characterId: number, nextOpen: boolean) => {
+    if (!nextOpen) {
+      cancelRowSuggestionRequest(characterId)
+    }
+    setOpenPopoverId(nextOpen
+      ? characterId
+      : null)
+  }, [cancelRowSuggestionRequest])
+
+  const handleSuggestRow = useCallback(async (characterId: number) => {
+    const { isLoading: loadingNow, isUnavailable: unavailableNow, pending: pendingNow } = suggestGuardRef.current
+    const character = characterByIdRef.current.get(characterId)
+    if (!character || loadingNow || unavailableNow || pendingNow || suggestingIdsRef.current[characterId]) {
+      return
+    }
+
+    const requestSeq = (rowRequestSeqRef.current.get(characterId) ?? 0) + 1
+    rowRequestSeqRef.current.set(characterId, requestSeq)
+    const controller = new AbortController()
+    activeControllersRef.current.add(controller)
+    rowControllersRef.current.set(characterId, controller)
+    setSuggestingIds(current => ({ ...current, [characterId]: true }))
+    setSuggestError(null)
+
+    const isStale = () => controller.signal.aborted || rowRequestSeqRef.current.get(characterId) !== requestSeq
+
+    try {
+      const response = await suggestAdminAliases('character', [character.name], controller.signal)
+      if (isStale()) {
+        return
+      }
+      const matched = response.suggestions.find(item => item.term === character.name) ?? response.suggestions[0]
+      if (!matched) {
+        return
+      }
+
+      if (matched.aliases.length === 0) {
+        setSuggestions((current) => {
+          const next = { ...current }
+          delete next[characterId]
+          return next
+        })
+        setOpenPopoverId(current => (current === characterId
+          ? null
+          : current))
+        toast.push({
+          id: `character-suggest:${characterId}`,
+          tone: 'neutral',
+          message: matched.reason
+            ? `${character.name}: No Japanese name suggested (${matched.reason}).`
+            : `${character.name}: No Japanese name suggested.`,
+        })
+        return
+      }
+
+      const currentNameJa = valuesRef.current[characterId]?.nameJa ?? ''
+      if (!hasNewSuggestedAliases(currentNameJa, matched.aliases, 'character')) {
+        setSuggestions((current) => {
+          const next = { ...current }
+          delete next[characterId]
+          return next
+        })
+        setOpenPopoverId(current => (current === characterId
+          ? null
+          : current))
+        toast.push({
+          id: `character-suggest:${characterId}`,
+          tone: 'neutral',
+          message: `${character.name} already uses ${matched.aliases[0]}.`,
+        })
+        return
+      }
+
+      setSuggestions(current => ({
+        ...current,
+        [characterId]: {
+          item: matched,
+          notice: response.notice,
+        },
+      }))
+      setOpenPopoverId(characterId)
+    }
+    catch (error) {
+      if (isStale()) {
+        return
+      }
+      setSuggestError(error instanceof Error
+        ? error.message
+        : 'Unable to generate Japanese name suggestion.')
+    }
+    finally {
+      activeControllersRef.current.delete(controller)
+      if (rowControllersRef.current.get(characterId) === controller) {
+        rowControllersRef.current.delete(characterId)
+      }
+      if (!isStale()) {
+        setSuggestingIds((current) => {
+          const next = { ...current }
+          delete next[characterId]
+          return next
+        })
+      }
+    }
+  }, [toast])
+
+  const handleAcceptSuggestion = useCallback((characterId: number) => {
+    cancelRowSuggestionRequest(characterId)
+    const entry = suggestionsRef.current[characterId]
+    if (!entry || entry.item.aliases.length === 0) {
+      return
+    }
+    const nextValue = mergeSuggestedAliases(valuesRef.current[characterId]?.nameJa ?? '', entry.item.aliases, 'character')
+    handleFieldChange(characterId, 'nameJa', nextValue)
+    setSuggestions((current) => {
+      const next = { ...current }
+      delete next[characterId]
+      return next
+    })
+    setOpenPopoverId(null)
+  }, [cancelRowSuggestionRequest, handleFieldChange])
+
+  const handleDismissSuggestion = useCallback((characterId: number) => {
+    cancelRowSuggestionRequest(characterId)
+    setSuggestions((current) => {
+      const next = { ...current }
+      delete next[characterId]
+      return next
+    })
+    setOpenPopoverId(current => (current === characterId
+      ? null
+      : current))
+  }, [cancelRowSuggestionRequest])
+
+  function handleApplyBatchSuggestions(entries: Array<{ key: string, aliases: string[] }>) {
+    if (entries.length === 0) {
+      return
+    }
+    const appliedIds: number[] = []
+    setDrafts((current) => {
+      const next = { ...current }
+      for (const { key, aliases } of entries) {
+        const character = characterByNameRef.current.get(key)
+        if (!character) {
+          continue
+        }
+        appliedIds.push(character.id)
+        const base = baselineRef.current[character.id] ?? EMPTY_VALUES
+        const existingValue = next[character.id]?.nameJa?.value ?? base.nameJa
+        const nextNameJa = mergeSuggestedAliases(existingValue, aliases, 'character')
+        const updatedRow = updateRowFieldDraft(next[character.id], 'nameJa', nextNameJa, base.nameJa)
+        if (!updatedRow) {
+          delete next[character.id]
+        }
+        else {
+          next[character.id] = updatedRow
+        }
+      }
+      return next
+    })
+    for (const characterId of appliedIds) {
+      cancelRowSuggestionRequest(characterId)
+    }
+    setSuggestions((current) => {
+      const next = { ...current }
+      for (const characterId of appliedIds) {
+        delete next[characterId]
+      }
+      return next
+    })
+  }
 
   return (
     <form
@@ -689,7 +951,7 @@ export function CharacterNamesPanel({
             value={query}
             onValueChange={setQuery}
             disabled={isLoading || isUnavailable}
-            placeholder="Filter character or alias"
+            placeholder="Filter character or name"
             preventEnterSubmit
             className="w-full min-w-0 sm:w-56"
           />
@@ -740,6 +1002,29 @@ export function CharacterNamesPanel({
         </div>
 
         <div className="flex w-full max-w-full flex-wrap items-center gap-2 sm:w-auto">
+          <Button
+            ref={suggestMissingButtonRef}
+            type="button"
+            variant="secondary"
+            onMouseEnter={() => void aliasSuggestionsDialogLoader.load().catch(() => {})}
+            onFocus={() => void aliasSuggestionsDialogLoader.load().catch(() => {})}
+            onClick={() => {
+              batchSessionIdRef.current += 1
+              setBatchSession({
+                id: batchSessionIdRef.current,
+                targets: missingDraftCharacters.map(character => character.name),
+                currentValues: Object.fromEntries(
+                  orderedCharacters.map(character => [character.name, values[character.id]?.nameJa ?? '']),
+                ),
+              })
+              setBatchDialogOpen(true)
+            }}
+            disabled={pending || isLoading || isUnavailable || missingDraftCharacters.length === 0}
+            className="grow tabular-nums sm:grow-0"
+          >
+            <IconSparkles className="size-4 shrink-0" stroke={1.8} aria-hidden="true" />
+            <span>{`Suggest missing (${missingDraftCharacters.length})`}</span>
+          </Button>
           <SubmitButton
             disabled={pending || isLoading || isUnavailable || changedRows.length === 0}
             className="grow sm:grow-0"
@@ -749,30 +1034,26 @@ export function CharacterNamesPanel({
         </div>
       </div>
 
-      <div className="@container/aliases">
+      <div className="@container/aliases p-4 sm:p-6">
         {isLoading
           ? (
-              <div aria-hidden="true" className="divide-y divide-gray-200 dark:divide-gray-800">
-                {[0, 1, 2, 3].map(index => (
+              <div aria-hidden="true" className={CHARACTER_GRID_CLASSES}>
+                {[0, 1, 2, 3, 4, 5].map(index => (
                   <div
                     key={index}
-                    className={cn(
-                      'grid grid-cols-1 gap-x-4 gap-y-3 px-4 py-4 sm:px-6',
-                      GRID_COLS_THREE,
-                    )}
+                    className="border-b border-gray-200 py-3 dark:border-gray-800"
                   >
-                    <Skeleton animated className="h-5 w-32 rounded" />
-                    <Skeleton animated className="h-9 w-full rounded-lg pointer-coarse:min-h-11" />
+                    <Skeleton animated className="mb-1.5 h-5 w-32 rounded" />
                     <Skeleton animated className="h-9 w-full rounded-lg pointer-coarse:min-h-11" />
                   </div>
                 ))}
               </div>
             )
           : isUnavailable
-            ? <p className="px-4 py-6 text-sm text-gray-500 sm:px-6 dark:text-gray-400">Character name data is unavailable. Use the retry notice to load it.</p>
+            ? <p className="py-4 text-sm text-gray-500 dark:text-gray-400">Character name data is unavailable. Use the retry notice to load it.</p>
             : visibleRows.length === 0
               ? (
-                  <p className="px-4 py-6 text-sm text-gray-500 sm:px-6 dark:text-gray-400">
+                  <p className="py-4 text-sm text-gray-500 dark:text-gray-400">
                     {orderedCharacters.length === 0
                       ? 'No characters available.'
                       : missingOnly && !normalizedQuery
@@ -781,48 +1062,82 @@ export function CharacterNamesPanel({
                   </p>
                 )
               : (
-                  <>
-                    <div
-                      aria-hidden="true"
-                      className={cn(
-                        'hidden items-center gap-x-4 border-b border-gray-200 px-4 py-2.5 text-caption font-medium text-gray-500 @min-[52rem]/aliases:grid sm:px-6 dark:border-gray-800 dark:text-gray-400',
-                        gridColsClass,
-                      )}
-                    >
-                      <span>Character</span>
-                      <span>Japanese name</span>
-                      {showZhTwColumn && <span>Traditional Chinese</span>}
-                      <span>Search aliases</span>
-                    </div>
-                    <div className="divide-y divide-gray-200 dark:divide-gray-800">
-                      {visibleRows.map((character) => {
-                        const rowBaseline = baseline[character.id] ?? EMPTY_VALUES
-                        const rowValues = values[character.id] ?? EMPTY_VALUES
-                        const showZhTwInput = showZhTw
-                          || rowBaseline.nameZhTw.trim() !== ''
-                          || rowValues.nameZhTw.trim() !== ''
-                        return (
-                          <CharacterNameRowItem
-                            key={character.id}
-                            character={character}
-                            idPrefix={id}
-                            values={rowValues}
-                            dirty={rowFlagsById.dirtyMap.get(character.id) ?? NO_FLAGS}
-                            conflicts={rowFlagsById.conflictMap.get(character.id) ?? NO_FLAGS}
-                            showZhTwInput={showZhTwInput}
-                            showZhTwColumn={showZhTwColumn}
-                            gridColsClass={gridColsClass}
-                            disabled={pending}
-                            onFieldChange={handleFieldChange}
-                            onPromoteFirstAlias={handlePromoteFirstAlias}
-                          />
-                        )
-                      })}
-                    </div>
-                  </>
+                  <div className={CHARACTER_GRID_CLASSES}>
+                    {visibleRows.map((character) => {
+                      const rowBaseline = baseline[character.id] ?? EMPTY_VALUES
+                      const rowValues = values[character.id] ?? EMPTY_VALUES
+                      const showZhTwInput = showZhTw
+                        || rowBaseline.nameZhTw.trim() !== ''
+                        || rowValues.nameZhTw.trim() !== ''
+                      return (
+                        <CharacterNameRowItem
+                          key={character.id}
+                          character={character}
+                          idPrefix={id}
+                          values={rowValues}
+                          dirty={rowFlagsById.dirtyMap.get(character.id) ?? NO_FLAGS}
+                          conflicts={rowFlagsById.conflictMap.get(character.id) ?? NO_FLAGS}
+                          showZhTwInput={showZhTwInput}
+                          disabled={pending}
+                          suggestion={suggestions[character.id]}
+                          isPopoverOpen={openPopoverId === character.id}
+                          isSuggesting={Boolean(suggestingIds[character.id])}
+                          onFieldChange={handleFieldChange}
+                          onPromoteFirstAlias={handlePromoteFirstAlias}
+                          onPopoverOpenChange={handlePopoverOpenChange}
+                          onRequestSuggest={handleSuggestRow}
+                          onAcceptSuggestion={handleAcceptSuggestion}
+                          onDismissSuggestion={handleDismissSuggestion}
+                        />
+                      )
+                    })}
+                  </div>
                 )}
       </div>
 
+      {(() => {
+        const AliasSuggestionsDialog = aliasSuggestionsDialogLoader.cache.Component
+        if (!batchSession || !hasOpenedBatchDialog || !batchDialogLoad.isLoaded || !AliasSuggestionsDialog) {
+          return null
+        }
+        return (
+          <AliasSuggestionsDialog
+            open={batchDialogOpen}
+            onOpenChange={setBatchDialogOpen}
+            kind="character"
+            session={batchSession}
+            onApply={handleApplyBatchSuggestions}
+            returnFocusRef={suggestMissingButtonRef}
+          />
+        )
+      })()}
+
+      {batchDialogOpen && batchDialogLoad.error !== null && (
+        <FloatingNotice
+          tone="error"
+          onDismiss={() => {
+            batchDialogLoad.clearError()
+            setBatchDialogOpen(false)
+          }}
+        >
+          <p className="text-inherit">Could not load the suggestion review dialog. Try again.</p>
+          <Button
+            type="button"
+            variant="link"
+            size="xs"
+            onClick={batchDialogLoad.retry}
+            className="mt-2 text-inherit decoration-current/60 pointer-coarse:min-h-11"
+          >
+            Try again
+          </Button>
+        </FloatingNotice>
+      )}
+
+      {suggestError && (
+        <FloatingNotice tone="error" onDismiss={() => setSuggestError(null)}>
+          {suggestError}
+        </FloatingNotice>
+      )}
       <FormStatusIndicator
         status={state.status}
         message={state.message}

@@ -182,7 +182,7 @@ test('alias errors float without shifting 320px form geometry and Popover/Dialog
         return true
       }
       if (method === 'POST' && pathname.endsWith('/aliases/suggest')) {
-        const body = route.request().postDataJSON() as { kind: 'creator' | 'keyword', items: string[] }
+        const body = route.request().postDataJSON() as { kind: 'character' | 'creator' | 'keyword', items: string[] }
         await route.fulfill({
           json: {
             kind: body.kind,
@@ -191,11 +191,15 @@ test('alias errors float without shifting 320px form geometry and Popover/Dialog
             notice: null,
             suggestions: body.items.map(term => ({
               term,
-              aliases: body.kind === 'creator'
-                ? ['UnoRyoku']
-                : ['星街すいせい'],
+              aliases: body.kind === 'character'
+                ? ['明石繆']
+                : body.kind === 'creator'
+                  ? ['UnoRyoku']
+                  : ['星街すいせい'],
               source: 'web_search',
-              reason: 'Official romanization',
+              reason: body.kind === 'character'
+                ? 'Official Japanese name'
+                : 'Official romanization',
             })),
           },
         })
@@ -263,7 +267,7 @@ test.describe('alias toolbar layout across mobile touch (390/320px) and narrow d
       aliases: () => payload,
     })
     await page.goto('/aliases')
-    await expect(page.getByLabel('Japanese name for Ak*shi Myu', { exact: true })).toBeVisible()
+    await expect(page.getByLabel('Ak*shi Myu Japanese name', { exact: true })).toBeVisible()
 
     for (const [width, height, fullWidth] of [
       [390, 844, true],
@@ -301,7 +305,8 @@ test.describe('alias toolbar layout across mobile touch (390/320px) and narrow d
 
     await page.goto('/aliases')
     const panel = page.locator('#aliases-panel-character')
-    await expect(panel.getByLabel('Japanese name for Ak*shi Myu', { exact: true })).toBeVisible()
+    await expect(panel.getByLabel('Ak*shi Myu Japanese name', { exact: true })).toBeVisible()
+    await expect(panel.getByLabel('Search aliases', { exact: false })).toHaveCount(0)
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
 
     // Traditional Chinese defaults off; row with existing nameZhTw auto-shows while row without stays hidden.
@@ -322,13 +327,12 @@ test.describe('alias toolbar layout across mobile touch (390/320px) and narrow d
     await panel.getByRole('button', { name: 'All', exact: true }).click()
     await expect(panel.locator('[data-character-name-row]')).toHaveCount(3)
 
-    // Promote first alias into Japanese name and save dirty-only row.
+    // Promote first alias into Japanese name and save dirty-only row (Search aliases input is removed).
     const promoteButton = panel.getByRole('button', { name: 'Use "明石繆"', exact: true })
     await expect(promoteButton).toBeVisible()
     await promoteButton.click()
     await expect(promoteButton).toHaveCount(0)
-    await expect(panel.getByLabel('Japanese name for Ak*shi Myu', { exact: true })).toHaveValue('明石繆')
-    await expect(panel.getByLabel('Search aliases for Ak*shi Myu', { exact: true })).toHaveValue('Myuu')
+    await expect(panel.getByLabel('Ak*shi Myu Japanese name', { exact: true })).toHaveValue('明石繆')
 
     const saveButton = panel.getByRole('button', { name: 'Save character names', exact: true })
     await expect(saveButton).toBeEnabled()

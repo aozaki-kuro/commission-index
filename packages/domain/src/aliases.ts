@@ -21,7 +21,7 @@ export interface KeywordAliasRow extends KeywordAliasEntry {
   commissionCount: number
 }
 
-export type AliasSuggestionKind = 'creator' | 'keyword'
+export type AliasSuggestionKind = 'character' | 'creator' | 'keyword'
 
 export type AliasSuggestionSource = 'link_handle' | 'kana' | 'web_search' | 'llm' | 'none'
 

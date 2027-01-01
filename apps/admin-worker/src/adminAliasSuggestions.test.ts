@@ -316,4 +316,101 @@ describe('admin alias suggestions engine', () => {
       },
     })
   })
+
+  it('suggests official Japanese character names capped at 1 while excluding masked characters from style examples', async () => {
+    const { database, db } = createSQLiteD1()
+    database.exec(`
+      INSERT INTO characters (id, name, name_ja, name_zh_tw, search_aliases, status, sort_order) VALUES
+        (1, 'Ak*shi Myu', '明石繆', NULL, '[]', 'active', 1),
+        (2, 'Kanaut Nishe', '銀海渡ニシェ', NULL, '[]', 'active', 2),
+        (3, 'Hanabasami Kyo', NULL, NULL, '["花鋏キョウ"]', 'active', 3),
+        (4, 'AZKi', NULL, NULL, '[]', 'active', 4);
+    `)
+
+    const noKeyFetch = vi.fn()
+    vi.stubGlobal('fetch', noKeyFetch)
+    expect(await suggestAliases(db, {}, {
+      kind: 'character',
+      items: ['Hanabasami Kyo'],
+    })).toMatchObject({
+      ok: true,
+      data: {
+        kind: 'character',
+        mode: 'deterministic_only',
+        suggestions: [
+          {
+            term: 'Hanabasami Kyo',
+            aliases: [],
+            source: 'none',
+            reason: 'Requires LLM connection',
+          },
+        ],
+      },
+    })
+    expect(noKeyFetch).not.toHaveBeenCalled()
+
+    const llmFetch = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => responsesJson({
+      suggestions: [
+        {
+          term: 'Hanabasami Kyo',
+          aliases: ['Hanabasami Kyo', '花鋏キョウ', '花鋏きょう'],
+          reason: 'Official VTuber Japanese name',
+        },
+        {
+          term: 'AZKi',
+          aliases: ['AZKi'],
+          reason: 'Official name uses Latin script',
+        },
+      ],
+    }, true))
+    vi.stubGlobal('fetch', llmFetch)
+
+    const result = await suggestAliases(db, {
+      ALIAS_LLM_API_KEY: 'secret-key',
+      ALIAS_LLM_WEB_SEARCH: 'true',
+    }, {
+      kind: 'character',
+      items: ['Hanabasami Kyo', 'AZKi'],
+    })
+
+    expect(result).toEqual({
+      ok: true,
+      data: {
+        kind: 'character',
+        mode: 'llm_web_search',
+        webSearchFallback: false,
+        notice: null,
+        suggestions: [
+          {
+            term: 'Hanabasami Kyo',
+            aliases: ['花鋏キョウ'],
+            source: 'web_search',
+            reason: 'Official VTuber Japanese name',
+          },
+          {
+            term: 'AZKi',
+            aliases: [],
+            source: 'none',
+            reason: 'Official name uses Latin script',
+          },
+        ],
+      },
+    })
+
+    const requestBody = JSON.parse(String(llmFetch.mock.calls[0]?.[1]?.body)) as { input: string }
+    const parsedInput = JSON.parse(requestBody.input) as {
+      kind: string
+      styleExamples: Array<{ term: string, aliases: string[] }>
+      items: Array<{ term: string }>
+    }
+    expect(parsedInput.kind).toBe('character')
+    expect(parsedInput.styleExamples).toEqual([
+      {
+        term: 'Kanaut Nishe',
+        aliases: ['銀海渡ニシェ'],
+      },
+    ])
+    expect(requestBody.input).not.toContain('Ak*shi Myu')
+    expect(requestBody.input).not.toContain('明石繆')
+  })
 })

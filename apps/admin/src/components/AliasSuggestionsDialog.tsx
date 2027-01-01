@@ -258,9 +258,14 @@ function AliasSuggestionsDialogBody({
     })
   }
 
-  const dialogTitle = kind === 'creator'
-    ? 'Suggest missing creator aliases'
-    : 'Suggest missing keyword aliases'
+  const dialogTitle = kind === 'character'
+    ? 'Suggest missing Japanese names'
+    : kind === 'creator'
+      ? 'Suggest missing creator aliases'
+      : 'Suggest missing keyword aliases'
+  const dialogDescription = kind === 'character'
+    ? 'Review suggested Japanese names before adding them to your unsaved drafts.'
+    : 'Review suggested aliases before adding them to your unsaved drafts.'
 
   return (
     <>
@@ -274,7 +279,7 @@ function AliasSuggestionsDialogBody({
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain">
         <div className="shrink-0 space-y-3 border-b border-gray-200 px-5 py-4 dark:border-gray-800">
           <DialogDescription>
-            Review suggested aliases before adding them to your unsaved drafts.
+            {dialogDescription}
           </DialogDescription>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="tabular-nums text-sm font-medium text-gray-700 dark:text-gray-200" aria-live="polite">

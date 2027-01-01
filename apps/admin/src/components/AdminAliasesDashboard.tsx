@@ -103,7 +103,7 @@ export function AdminAliasesDashboard({
   const tabs: AliasTabMeta[] = [
     {
       label: 'Character',
-      description: 'Edit Japanese and Traditional Chinese display names and search-only aliases. Character names take top priority over creator and keyword aliases.',
+      description: 'Edit Japanese and Traditional Chinese display names. Character names take top priority over creator and keyword aliases.',
       count: characters.length,
       tab: 'character',
     },

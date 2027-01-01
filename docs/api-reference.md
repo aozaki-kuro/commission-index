@@ -704,25 +704,25 @@ curl -X POST https://admin.crystallize.cc/api/admin/keyword-aliases/batch \
 
 ### `POST /api/admin/aliases/suggest`
 
-Suggests concise aliases for `creator` or `keyword` terms (requires `DB`; `character` is intentionally unsupported). Never persists anything to D1.
+Suggests concise Japanese display names for `character` or concise aliases for `creator` / `keyword` terms (requires `DB`). Never persists anything to D1.
 
 ```text
 {
-  kind: 'creator' | 'keyword' // required
-  items: string[]             // required, 1..20 non-empty strings, each trimmed <= 200 chars; deduped in order
+  kind: 'character' | 'creator' | 'keyword' // required
+  items: string[]                           // required, 1..20 non-empty strings, each trimmed <= 200 chars; deduped in order
 }
 ```
 
-- When `ALIAS_LLM_API_KEY` is configured on the worker, calls the OpenAI-compatible Responses API (`{ALIAS_LLM_BASE_URL}/responses`, `ALIAS_LLM_MODEL`, optional `web_search` tool when `ALIAS_LLM_WEB_SEARCH` is truthy), sending only `{ term }` (plus allowlisted creator link handles/platforms and pure-kana readings for `creator`) and up to 6 same-kind existing alias examples. Never sends images, character names, descriptions, or non-allowlisted URLs.
+- When `ALIAS_LLM_API_KEY` is configured on the worker, calls the OpenAI-compatible Responses API (`{ALIAS_LLM_BASE_URL}/responses`, `ALIAS_LLM_MODEL`, optional `web_search` tool when `ALIAS_LLM_WEB_SEARCH` is truthy), sending only `{ term }` (plus allowlisted creator link handles/platforms and pure-kana readings for `creator`) and up to 6 same-kind existing examples (excluding `*`-masked character names from `character` style examples). Never sends images, commission descriptions, or non-allowlisted URLs.
 - If `web_search` is enabled and rejected upstream (`400`/`404`/`422` mentioning `web_search`/`tool`/`unsupported`), retries once without `tools`, sets `webSearchFallback: true`, `mode: "llm"`, and returns an explanatory `notice`.
 - When `ALIAS_LLM_API_KEY` is unset, returns `200` with `mode: "deterministic_only"`, local link-handle / pure-kana hints for `creator` (`source: "link_handle" | "kana" | "none"`), and a `notice`.
-- Post-processing drops self-matches, URLs, control characters, terms over 200 chars, and collisions with higher-priority names/aliases (`character` `name`/`nameJa`/`nameZhTw`/`searchAliases` > `creator` > `keyword`), capping each entry at 2 aliases.
+- Post-processing drops self-matches, URLs, control characters, terms over 200 chars, and (for `creator`/`keyword`) collisions with higher-priority names/aliases (`character` `name`/`nameJa`/`nameZhTw`/`searchAliases` > `creator` > `keyword`), capping each entry at 1 canonical Japanese name for `character` or 2 aliases for `creator`/`keyword`.
 
 **`200`:**
 
 ```typescript
 {
-  kind: 'creator' | 'keyword'
+  kind: 'character' | 'creator' | 'keyword'
   mode: 'llm_web_search' | 'llm' | 'deterministic_only'
   webSearchFallback: boolean
   notice: string | null
