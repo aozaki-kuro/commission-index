@@ -29,16 +29,15 @@ Every preview in the collection shares an exact **2.44:1 panoramic strip ratio (
 
 Implemented with `<meta name="color-scheme" content="light dark">`, `:root { color-scheme: light dark; }`, `light-dark()`, `@media (prefers-color-scheme: dark)` fallback, and manual `html[data-theme='light' | 'dark']` override.
 
-| Token          | Light (`昼の展示室`)    | Dark (`閉館後`)           | Role                                                                                                                                             |
-| :------------- | :---------------------- | :------------------------ | :----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--paper`      | `#F7F8FB`               | `#141720`                 | Primary gallery wall / canvas (cool porcelain / deep indigo-slate)                                                                               |
-| `--wall`       | `#EEF0F5`               | `#1C202C`                 | Recessed plate placeholder surface before image decode                                                                                           |
-| `--ink`        | `#262C3A`               | `#E9ECF4`                 | Primary text, titles, chapter headings, artist signatures (WCAG AAA)                                                                             |
-| `--mist`       | `#646D80`               | `#939CB1`                 | Secondary metadata, dates, counts, archived toggle, colophon (`>= 4.6:1` AA — do not lighten further in light mode)                              |
-| `--water`      | `#1E5B94`               | `#8ABCF0`                 | Interactive links (`Design`, `Pixiv`, `Twitter`, `Fantia` with inline SVG chevron `.label-link-arrow`, character anchor links, `Recent updates`) |
-| `--rose`       | `#9D3757`               | `#D46689`                 | Brand thread (`SiteMeta.themeColor`): active view dot, current-room/filter underline, `Want This` action, AgeGate wash & hairline                |
-| `--rule`       | `rgb(38 44 58 / 0.10)`  | `rgb(233 236 244 / 0.11)` | Whisper-thin structural hairlines (book spine, directory floor, colophon)                                                                        |
-| `--plate-edge` | `rgb(38 44 58 / 0.065)` | `rgb(233 236 244 / 0.08)` | Whisper-thin 1px inset plate edge overlay (`.art-surface::after`) keeping white-margin manga and pale/dark edges crisp against `--paper`         |
+| Token     | Light (`昼の展示室`)   | Dark (`閉館後`)           | Role                                                                                                                                             |
+| :-------- | :--------------------- | :------------------------ | :----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--paper` | `#F7F8FB`              | `#141720`                 | Primary gallery wall / canvas (cool porcelain / deep indigo-slate)                                                                               |
+| `--wall`  | `#EEF0F5`              | `#1C202C`                 | Recessed plate placeholder surface before image decode                                                                                           |
+| `--ink`   | `#262C3A`              | `#E9ECF4`                 | Primary text, titles, chapter headings, artist signatures (WCAG AAA)                                                                             |
+| `--mist`  | `#646D80`              | `#939CB1`                 | Secondary metadata, dates, counts, archived toggle, colophon (`>= 4.6:1` AA — do not lighten further in light mode)                              |
+| `--water` | `#1E5B94`              | `#8ABCF0`                 | Interactive links (`Design`, `Pixiv`, `Twitter`, `Fantia` with inline SVG chevron `.label-link-arrow`, character anchor links, `Recent updates`) |
+| `--rose`  | `#9D3757`              | `#D46689`                 | Brand thread (`SiteMeta.themeColor`): active view dot, current-room/filter underline, `Want This` action, AgeGate wash & hairline                |
+| `--rule`  | `rgb(38 44 58 / 0.10)` | `rgb(233 236 244 / 0.11)` | Whisper-thin structural hairlines (book spine, directory floor, colophon)                                                                        |
 
 ---
 

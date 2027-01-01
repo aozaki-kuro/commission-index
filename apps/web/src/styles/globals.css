@@ -15,7 +15,6 @@
   --water-l: #1e5b94;
   --rose-l: #9d3757;
   --rule-l: rgb(38 44 58 / 0.1);
-  --plate-edge-l: rgb(38 44 58 / 0.065);
   --pop-shadow-l: 0 12px 28px -12px rgb(20 24 36 / 0.14), 0 1px 3px rgb(20 24 36 / 0.06);
   --thumb-l: #b6bccb;
   --glass-bg-l: rgb(247 248 251 / 0.68);
@@ -34,7 +33,6 @@
   --water-d: #8abcf0;
   --rose-d: #d46689;
   --rule-d: rgb(233 236 244 / 0.11);
-  --plate-edge-d: rgb(233 236 244 / 0.08);
   --pop-shadow-d: 0 14px 32px -10px rgb(0 0 0 / 0.45), 0 1px 3px rgb(0 0 0 / 0.24);
   --thumb-d: #3f475b;
   --glass-bg-d: rgb(20 23 32 / 0.66);
@@ -53,7 +51,6 @@
   --water: var(--water-l);
   --rose: var(--rose-l);
   --rule: var(--rule-l);
-  --plate-edge: var(--plate-edge-l);
   --pop-shadow: var(--pop-shadow-l);
   --thumb: var(--thumb-l);
   --glass-bg: var(--glass-bg-l);
@@ -98,7 +95,6 @@
     --water: var(--water-d);
     --rose: var(--rose-d);
     --rule: var(--rule-d);
-    --plate-edge: var(--plate-edge-d);
     --pop-shadow: var(--pop-shadow-d);
     --thumb: var(--thumb-d);
     --glass-bg: var(--glass-bg-d);
@@ -119,7 +115,6 @@
     --water: light-dark(var(--water-l), var(--water-d));
     --rose: light-dark(var(--rose-l), var(--rose-d));
     --rule: light-dark(var(--rule-l), var(--rule-d));
-    --plate-edge: light-dark(var(--plate-edge-l), var(--plate-edge-d));
     --thumb: light-dark(var(--thumb-l), var(--thumb-d));
   }
 }
@@ -134,7 +129,6 @@ html[data-theme='light'],
   --water: var(--water-l);
   --rose: var(--rose-l);
   --rule: var(--rule-l);
-  --plate-edge: var(--plate-edge-l);
   --pop-shadow: var(--pop-shadow-l);
   --thumb: var(--thumb-l);
   --glass-bg: var(--glass-bg-l);
@@ -155,7 +149,6 @@ html[data-theme='dark'],
   --water: var(--water-d);
   --rose: var(--rose-d);
   --rule: var(--rule-d);
-  --plate-edge: var(--plate-edge-d);
   --pop-shadow: var(--pop-shadow-d);
   --thumb: var(--thumb-d);
   --glass-bg: var(--glass-bg-d);
@@ -1367,7 +1360,6 @@ html[data-theme='dark'],
 
   .art-surface {
     position: relative;
-    isolation: isolate;
     aspect-ratio: 1280 / 525;
     background:
       radial-gradient(circle at 18% 22%, var(--lq-a, var(--wall)), transparent 65%),
@@ -1375,16 +1367,6 @@ html[data-theme='dark'],
       radial-gradient(circle at 18% 80%, var(--lq-c, var(--wall)), transparent 65%),
       radial-gradient(circle at 82% 80%, var(--lq-d, var(--wall)), transparent 65%), var(--wall);
     overflow: clip;
-  }
-
-  /* Whisper-thin inset plate edge so pale-sky & white-margin monochrome manga stay crisp on `--paper`. */
-  .art-surface::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-    z-index: 25;
-    box-shadow: inset 0 0 0 1px var(--plate-edge);
-    pointer-events: none;
   }
 
   .art-surface img {
@@ -3052,11 +3034,6 @@ html[data-theme='dark'],
     .dir-mode-btn[aria-current='page'] .mode-dot,
     .spine-nav a[aria-current='page'] .mode-dot {
       background: Highlight;
-    }
-
-    .art-surface::after {
-      border: 1px solid CanvasText;
-      box-shadow: none;
     }
   }
 }
