@@ -1,5 +1,5 @@
 import type { AliasSuggestionKind, AliasSuggestionSource } from '@commission-index/domain'
-import { normalizeAliases, normalizeKeywordAliases } from '@commission-index/domain'
+import { normalizeAliases, normalizeCharacterLocalizedName, normalizeKeywordAliases } from '@commission-index/domain'
 
 export const SUGGEST_BATCH_CHUNK_SIZE = 5
 
@@ -12,6 +12,9 @@ export const SUGGESTION_SOURCE_LABELS: Record<AliasSuggestionSource, string> = {
 }
 
 function normalizeAliasDraft(value: string, kind: AliasSuggestionKind): string {
+  if (kind === 'character') {
+    return normalizeCharacterLocalizedName(value) ?? ''
+  }
   const normalized = kind === 'creator'
     ? normalizeAliases(value)
     : normalizeKeywordAliases(value)
@@ -19,7 +22,12 @@ function normalizeAliasDraft(value: string, kind: AliasSuggestionKind): string {
 }
 
 export function mergeSuggestedAliases(currentValue: string, incoming: string[], kind: AliasSuggestionKind): string {
-  const merged = kind === 'creator'
+  if (kind === 'character') {
+    return normalizeCharacterLocalizedName(incoming[0])
+      ?? normalizeCharacterLocalizedName(currentValue)
+      ?? ''
+  }
+  const normalized = kind === 'creator'
     ? normalizeAliases([
         ...normalizeAliases(currentValue),
         ...incoming,
@@ -28,9 +36,13 @@ export function mergeSuggestedAliases(currentValue: string, incoming: string[], 
         ...normalizeKeywordAliases(currentValue),
         ...incoming,
       ])
-  return merged.join(', ')
+  return normalized.join(', ')
 }
 
 export function hasNewSuggestedAliases(currentValue: string, incoming: string[], kind: AliasSuggestionKind): boolean {
+  if (kind === 'character') {
+    const candidate = normalizeCharacterLocalizedName(incoming[0])
+    return Boolean(candidate && candidate !== normalizeAliasDraft(currentValue, kind))
+  }
   return incoming.length > 0 && mergeSuggestedAliases(currentValue, incoming, kind) !== normalizeAliasDraft(currentValue, kind)
 }

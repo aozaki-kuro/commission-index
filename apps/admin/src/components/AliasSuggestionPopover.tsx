@@ -10,6 +10,7 @@ interface SuggestionEntry { item: AliasSuggestionItem, notice: string | null }
 
 interface AliasSuggestionPopoverProps {
   term: string
+  itemLabel?: string
   open: boolean
   onOpenChange: (open: boolean) => void
   suggestion: SuggestionEntry | undefined
@@ -22,6 +23,7 @@ interface AliasSuggestionPopoverProps {
 
 export function AliasSuggestionPopover({
   term,
+  itemLabel = 'alias',
   open,
   onOpenChange,
   suggestion,
@@ -55,8 +57,8 @@ export function AliasSuggestionPopover({
         className="relative"
         disabled={disabled}
         aria-busy={false}
-        aria-label={`Suggest alias for ${term}`}
-        title={`Suggest alias for ${term}`}
+        aria-label={`Suggest ${itemLabel} for ${term}`}
+        title={`Suggest ${itemLabel} for ${term}`}
         onClick={() => {
           setHasMountedPopover(true)
           onRequestSuggest()
@@ -92,8 +94,8 @@ export function AliasSuggestionPopover({
         render={<Button type="button" variant="outline" size="icon" className="relative" />}
         disabled={disabled || isSuggesting}
         aria-busy={isSuggesting}
-        aria-label={`Suggest alias for ${term}`}
-        title={`Suggest alias for ${term}`}
+        aria-label={`Suggest ${itemLabel} for ${term}`}
+        title={`Suggest ${itemLabel} for ${term}`}
       >
         {isSuggesting
           ? <Spinner className="size-4" />

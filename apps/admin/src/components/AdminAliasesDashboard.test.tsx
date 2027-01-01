@@ -72,7 +72,7 @@ const keywords = [
 ]
 
 function mockSuggest(
-  kind: 'creator' | 'keyword',
+  kind: 'character' | 'creator' | 'keyword',
   suggestions: Array<{ term: string, aliases: string[], source: string, reason: string }>,
   extra: Record<string, unknown> = {},
 ) {
@@ -133,14 +133,14 @@ describe('alias draft and batch editing', () => {
     await render()
     expect(panel('keyword').querySelector('form')).toBe(form)
 
-    await setInputValue(characterInput('Search aliases for Lucia'), 'Lucy, Lu')
+    await setInputValue(characterInput('Lucia Japanese name'), 'ルシア案')
     await tab('keyword')
     await setInputValue(input('keyword'), 'Local draft')
     const keywordTab = dom.container.querySelector<HTMLButtonElement>('#aliases-tab-keyword')!
     await act(async () => keywordTab.focus())
     await act(async () => keywordTab.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Home' })))
     expect(dom.container.querySelector('#aliases-tab-character')?.getAttribute('aria-selected')).toBe('true')
-    expect(characterInput('Search aliases for Lucia').value).toBe('Lucy, Lu')
+    expect(characterInput('Lucia Japanese name').value).toBe('ルシア案')
 
     await render({
       keywords: [
@@ -178,18 +178,18 @@ describe('alias draft and batch editing', () => {
     expect(characterRow(3).querySelector('[data-character-status-icon="true"]')).not.toBeNull()
     expect(characterRow(1).querySelector('[data-character-status-icon="true"]')).toBeNull()
 
-    // Traditional Chinese switch defaults off, but row 2 auto-shows its existing nameZhTw while row 1 hides it.
+    // Traditional Chinese switch defaults off, but row 2 auto-shows its existing nameZhTw while row 1 hides it (no Search aliases input).
     const zhTwSwitch = panel('character').querySelector<HTMLElement>('[role="switch"][aria-label="Traditional Chinese"]')!
     expect(zhTwSwitch.getAttribute('aria-checked')).toBe('false')
-    expect(characterRow(1).querySelectorAll('input[type="text"]')).toHaveLength(2)
-    expect(characterRow(2).querySelectorAll('input[type="text"]')).toHaveLength(3)
+    expect(characterRow(1).querySelectorAll('input[type="text"]')).toHaveLength(1)
+    expect(characterRow(2).querySelectorAll('input[type="text"]')).toHaveLength(2)
     expect(characterInput('Traditional Chinese name for Hanabasami Kyo').value).toBe('花鋏鏡')
 
     // Turning the switch on persists in localStorage and reveals Traditional Chinese on every row.
     await act(async () => zhTwSwitch.click())
     expect(zhTwSwitch.getAttribute('aria-checked')).toBe('true')
     expect(window.localStorage.getItem('admin:character-names:show-zh-tw')).toBe('true')
-    expect(characterRow(1).querySelectorAll('input[type="text"]')).toHaveLength(3)
+    expect(characterRow(1).querySelectorAll('input[type="text"]')).toHaveLength(2)
 
     // Missing (2) filters strictly by !baseline.nameJa.
     const missingToggle = [
@@ -212,18 +212,23 @@ describe('alias draft and batch editing', () => {
     ].map(el => el.dataset.characterNameRow)).toEqual(['2'])
     await setInputValue(filterInput, '')
 
-    // Promote helper appears on row 1 (empty nameJa + non-empty searchAliases), not on row 2 or 3.
+    // Promote helper appears on row 1 (empty nameJa + non-empty legacy searchAliases), not on row 2 or 3.
     const promoteButton = [
       ...characterRow(1).querySelectorAll<HTMLButtonElement>('button'),
     ].find(b => b.textContent === 'Use "ルシア"')!
     expect(promoteButton).toBeDefined()
-    expect(characterRow(2).querySelector('button')).toBeNull()
-    expect(characterRow(3).querySelector('button')).toBeNull()
+    expect([
+      ...characterRow(2).querySelectorAll<HTMLButtonElement>('button'),
+    ].find(b => b.textContent?.startsWith('Use '))).toBeUndefined()
+    expect([
+      ...characterRow(3).querySelectorAll<HTMLButtonElement>('button'),
+    ].find(b => b.textContent?.startsWith('Use '))).toBeUndefined()
 
     await act(async () => promoteButton.click())
-    expect(characterInput('Japanese name for Lucia').value).toBe('ルシア')
-    expect(characterInput('Search aliases for Lucia').value).toBe('Luci')
-    expect(characterRow(1).querySelector('button')).toBeNull()
+    expect(characterInput('Lucia Japanese name').value).toBe('ルシア')
+    expect([
+      ...characterRow(1).querySelectorAll<HTMLButtonElement>('button'),
+    ].find(b => b.textContent?.startsWith('Use '))).toBeUndefined()
     expect(panel('character').textContent).toContain('1 unsaved')
 
     // Save submits ONLY the modified fields on the dirty row (id: 1; nameZhTw untouched -> omitted) and fires signals.
@@ -242,9 +247,9 @@ describe('alias draft and batch editing', () => {
 
     // Failed save retains draft and surfaces error without marking rebuild.
     api.characterNames.mockRejectedValueOnce(new Error('Network down'))
-    await setInputValue(characterInput('Japanese name for Archived Hero'), 'アーカイブ')
+    await setInputValue(characterInput('Archived Hero Japanese name'), 'アーカイブ')
     await submit('character')
-    expect(characterInput('Japanese name for Archived Hero').value).toBe('アーカイブ')
+    expect(characterInput('Archived Hero Japanese name').value).toBe('アーカイブ')
     expect(dom.container.textContent).toContain('Network down')
     expect(api.mark).toHaveBeenCalledTimes(1)
   })
@@ -265,7 +270,7 @@ describe('alias draft and batch editing', () => {
     await render({ characters: commaCharacters })
 
     // Editing only nameJa sends { id, nameJa } without nameZhTw or searchAliases (preserving comma-containing alias untouched).
-    await setInputValue(characterInput('Japanese name for Kyo'), 'キョウ')
+    await setInputValue(characterInput('Kyo Japanese name'), 'キョウ')
     await submit('character')
     expect(api.characterNames).toHaveBeenCalledExactlyOnceWith([
       {
@@ -284,7 +289,7 @@ describe('alias draft and batch editing', () => {
         },
       ],
     })
-    await setInputValue(characterInput('Japanese name for Kyo'), 'ローカル案')
+    await setInputValue(characterInput('Kyo Japanese name'), 'ローカル案')
     expect(characterRow(10).querySelector('[data-field-conflict="true"]')).toBeNull()
 
     // Remote refresh updates untouched nameZhTw -> merged & auto-revealed, while local nameJa stays intact without conflict.
@@ -297,7 +302,7 @@ describe('alias draft and batch editing', () => {
         },
       ],
     })
-    expect(characterInput('Japanese name for Kyo').value).toBe('ローカル案')
+    expect(characterInput('Kyo Japanese name').value).toBe('ローカル案')
     expect(characterInput('Traditional Chinese name for Kyo').value).toBe('鏡')
     expect(characterRow(10).querySelector('[data-field-conflict="true"]')).toBeNull()
 
@@ -311,7 +316,7 @@ describe('alias draft and batch editing', () => {
         },
       ],
     })
-    expect(characterInput('Japanese name for Kyo').value).toBe('ローカル案')
+    expect(characterInput('Kyo Japanese name').value).toBe('ローカル案')
     expect(characterRow(10).querySelector('[data-field-conflict="true"]')?.textContent)
       .toContain('Updated elsewhere; review before saving.')
 
@@ -372,7 +377,7 @@ describe('alias draft and batch editing', () => {
     expect(payload('keyword')).toEqual([])
   })
 
-  it('keeps Character manual, uses zero-CLS Popover for single-row suggestions, dedupes, and surfaces errors out-of-flow', async () => {
+  it('supports AI suggestions on Character, Creator, and Keyword with zero-CLS Popover, batch dialog, and out-of-flow errors', async () => {
     await render({
       creators: [
         {
@@ -397,8 +402,40 @@ describe('alias draft and batch editing', () => {
       ],
     })
 
-    expect(panel('character').querySelector('button[aria-label^="Suggest alias"]')).toBeNull()
-    expect(panel('character').textContent).not.toContain('Suggest missing')
+    // Character single-row AI suggestion popover sets Japanese name cleanly.
+    const charSuggestButton = panel('character').querySelector<HTMLButtonElement>('button[aria-label="Suggest Japanese name for Lucia"]')!
+    expect(charSuggestButton).not.toBeNull()
+    expect(panel('character').textContent).toContain('Suggest missing (2)')
+    api.suggest.mockResolvedValueOnce(mockSuggest('character', [
+      {
+        term: 'Lucia',
+        aliases: ['ルシア'],
+        source: 'web_search',
+        reason: 'Official Japanese name',
+      },
+    ], { mode: 'llm_web_search' }))
+    await act(async () => charSuggestButton.click())
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Official Japanese name'))
+    await clickButton(document.body, 'Accept')
+    expect(characterInput('Lucia Japanese name').value).toBe('ルシア')
+    expect(api.suggest).toHaveBeenLastCalledWith('character', ['Lucia'], expect.any(AbortSignal))
+    expect(panel('character').textContent).toContain('Suggest missing (1)')
+
+    // Character batch Suggest missing dialog applies selected Japanese name to drafts.
+    api.suggest.mockResolvedValueOnce(mockSuggest('character', [
+      {
+        term: 'Archived Hero',
+        aliases: ['アーカイブヒーロー'],
+        source: 'llm',
+        reason: 'Matched Japanese spelling',
+      },
+    ]))
+    await clickButton(panel('character'), 'Suggest missing (1)')
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Suggest missing Japanese names'))
+    await vi.waitFor(() => expect(document.body.textContent).toContain('アーカイブヒーロー'))
+    await clickButton(document.body, 'Apply 1 suggestion')
+    expect(characterInput('Archived Hero Japanese name').value).toBe('アーカイブヒーロー')
+    expect(panel('character').textContent).toContain('Suggest missing (0)')
 
     await tab('creator')
     const missingToggle = () => [

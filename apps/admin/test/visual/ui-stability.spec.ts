@@ -133,7 +133,7 @@ async function waitForMaintenanceReady(page: Page, path: string) {
   if (path === '/edit')
     await expect(page.getByRole('button', { name: 'Add entry for Character 1', exact: true })).toBeVisible()
   if (path === '/aliases')
-    await expect(page.getByLabel('Japanese name for Character 1', { exact: true })).toBeEnabled()
+    await expect(page.getByLabel('Character 1 Japanese name', { exact: true })).toBeEnabled()
   if (path === '/featured') {
     await expect(page.getByRole('heading', { level: 2, name: 'Opening lead plate' })).toBeVisible()
     await expect(page.getByRole('button', { name: 'Save suggestions' })).toBeEnabled()

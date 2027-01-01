@@ -9,6 +9,7 @@ import {
   buildDeterministicCreatorSuggestion,
   normalizeAliases,
   normalizeCharacterAliasKey,
+  normalizeCharacterLocalizedName,
   normalizeCreatorName,
   normalizeKeywordAliases,
   normalizeKeywordBaseTerm,
@@ -24,6 +25,7 @@ const DEFAULT_ALIAS_LLM_MODEL = 'gpt-6-luna'
 const ALIAS_LLM_TIMEOUT_MS = 50_000
 export const MAX_SUGGEST_ITEMS = 20
 const MAX_SUGGESTED_ALIASES_PER_ITEM = 2
+const MAX_SUGGESTED_CHARACTER_NAMES = 1
 const MAX_REASON_LENGTH = 120
 
 const MAX_STYLE_EXAMPLES = 6
@@ -121,16 +123,28 @@ function sanitizeSuggestedAliases(
       return true
     })
 
-  const normalized = kind === 'creator'
-    ? normalizeAliases(rawStrings)
-    : normalizeKeywordAliases(rawStrings)
+  const normalized = kind === 'character'
+    ? rawStrings
+        .map(item => normalizeCharacterLocalizedName(item))
+        .filter((item): item is string => Boolean(item))
+    : kind === 'creator'
+      ? normalizeAliases(rawStrings)
+      : normalizeKeywordAliases(rawStrings)
+
+  const maxResults = kind === 'character'
+    ? MAX_SUGGESTED_CHARACTER_NAMES
+    : MAX_SUGGESTED_ALIASES_PER_ITEM
 
   const selfKey = normalizeCollisionKey(term)
+  const seenKeys = new Set<string>()
   const filtered: string[] = []
 
   for (const alias of normalized) {
     const key = normalizeCollisionKey(alias)
     if (!key) {
+      continue
+    }
+    if (seenKeys.has(key)) {
       continue
     }
     if (selfKey && key === selfKey) {
@@ -139,8 +153,9 @@ function sanitizeSuggestedAliases(
     if (blockedKeys.has(key)) {
       continue
     }
+    seenKeys.add(key)
     filtered.push(alias)
-    if (filtered.length >= MAX_SUGGESTED_ALIASES_PER_ITEM) {
+    if (filtered.length >= maxResults) {
       break
     }
   }
@@ -251,7 +266,33 @@ async function loadSuggestionContext(
   let examples: Array<{ term: string, aliases: string[] }>
   let linksByCreator = new Map<string, string[]>()
 
-  if (kind === 'creator') {
+  if (kind === 'character') {
+    const [styleExampleRows] = await queryBatch(db, [
+      {
+        query: 'SELECT name as term, name_ja as nameJa FROM characters WHERE name_ja IS NOT NULL AND TRIM(name_ja) != \'\' ORDER BY sort_order ASC, id ASC LIMIT ?',
+        values: [STYLE_EXAMPLE_QUERY_LIMIT],
+      },
+    ]) as [Array<{ term: string, nameJa: string | null }>]
+
+    blockedKeys = new Set()
+    examples = []
+    for (const row of styleExampleRows) {
+      const term = normalizeCharacterLocalizedName(row.term)
+      const nameJa = normalizeCharacterLocalizedName(row.nameJa)
+      // Never send masked character names as unrelated style examples.
+      if (!term || !nameJa || term.includes('*')) {
+        continue
+      }
+      examples.push({
+        term,
+        aliases: [nameJa],
+      })
+      if (examples.length >= MAX_STYLE_EXAMPLES) {
+        break
+      }
+    }
+  }
+  else if (kind === 'creator') {
     // `terms` are already canonical API creator terms; do not double-strip `(part N)` suffixes,
     // and let SQL return a strict superset so JS `normalizeCreatorName` handles Unicode whitespace identically.
     const targetCreators = new Set(terms.filter(Boolean))
@@ -379,6 +420,22 @@ function buildInstructions(kind: AliasSuggestionKind, webSearchEnabled: boolean)
     'Keep each reason factual, plain text, and 60 characters or fewer.',
     'Return JSON matching the requested schema with one entry per input term.',
   ]
+
+  if (kind === 'character') {
+    const webSearchGuidance = webSearchEnabled
+      ? 'Verify VTuber, anime, or game character official Japanese names via web search when helpful.'
+      : 'Be conservative without web search; return [] if uncertain.'
+    return [
+      'You identify official Japanese display names for characters in a private artwork commission archive.',
+      'Return at most 1 official Japanese name in the aliases array per character; never return multiple alternatives.',
+      'Do not repeat the input English name itself. Never include URLs, @ prefixes, or uncertain guesses.',
+      'If the official Japanese name uses the same Latin spelling as the input (e.g. "AZKi", "HACHI"), or it is an original character without an established public Japanese name, return [] with a brief factual reason.',
+      'If the input name contains "*" masking (e.g. "K*toha"), stay conservative: do not invent unverified unmasked names; return [] when uncertain.',
+      webSearchGuidance,
+      'Keep each reason factual, plain text, and 60 characters or fewer.',
+      'Return JSON matching the requested schema with one entry per input term.',
+    ].join('\n')
+  }
 
   if (kind === 'creator') {
     const webSearchGuidance = webSearchEnabled

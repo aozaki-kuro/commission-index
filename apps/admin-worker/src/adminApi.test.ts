@@ -1616,7 +1616,7 @@ describe('admin worker reads, source-image serving, writes, and proxies', () => 
 
     // /api/admin/aliases/suggest validation, DB binding, deterministic mode, and 502 mapping
     expect((await handleAdminApiRequest(jsonReq('/api/admin/aliases/suggest', 'POST', {
-      kind: 'character',
+      kind: 'unknown',
       items: ['Lucia'],
     }), {})).status).toBe(400)
     expect((await handleAdminApiRequest(jsonReq('/api/admin/aliases/suggest', 'POST', { kind: 'creator', items: [] }), {})).status).toBe(400)
@@ -1643,6 +1643,24 @@ describe('admin worker reads, source-image serving, writes, and proxies', () => 
           term: 'アタ',
           aliases: ['Ata'],
           source: 'kana',
+        },
+      ],
+    })
+
+    const charSuggestOk = await handleAdminApiRequest(jsonReq('/api/admin/aliases/suggest', 'POST', {
+      kind: 'character',
+      items: ['  Hanabasami   Kyo ', 'hanabasami kyo'],
+    }), { DB: db })
+    expect(charSuggestOk.status).toBe(200)
+    expect(await charSuggestOk.json()).toMatchObject({
+      kind: 'character',
+      mode: 'deterministic_only',
+      suggestions: [
+        {
+          term: 'Hanabasami Kyo',
+          aliases: [],
+          source: 'none',
+          reason: 'Requires LLM connection',
         },
       ],
     })
