@@ -12,7 +12,7 @@
   "dependencies": {
     "@commission-index/domain": "workspace:*",
     "@commission-index/ui": "workspace:*",
-    "@fontsource/ibm-plex-sans": "^5.3.1",
+    "@fontsource/ibm-plex-sans": "^6.0.0",
     "@tabler/icons-react": "^3.61.0",
     "cropperjs": "^2.3.1",
     "react": "^19.3.1",
