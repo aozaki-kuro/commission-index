@@ -209,7 +209,7 @@ export function ImageCropDialog({
                 <span className="block text-base font-semibold text-gray-950 dark:text-gray-100">
                   Crop source image
                 </span>
-                <span className="mt-0.5 block text-xs font-normal tabular-nums text-gray-500 dark:text-gray-400">
+                <span className="mt-0.5 block text-caption font-normal tabular-nums text-gray-500 dark:text-gray-400">
                   {`${SOURCE_IMAGE_WIDTH}×${SOURCE_IMAGE_HEIGHT} JPG · ${SOURCE_IMAGE_JPEG_QUALITY * 100}% quality`}
                 </span>
               </DialogTitle>
@@ -234,13 +234,28 @@ export function ImageCropDialog({
                     />
                   )}
 
-              <div className="pointer-events-none absolute top-3 left-1/2 z-30 -translate-x-1/2 rounded-full border border-white/35 bg-gray-950/55 px-3 py-1.5 text-center text-2xs leading-tight text-white shadow-sm backdrop-blur-md sm:top-4">
-                Drag image · pull frame edges · wheel or pinch · twist or use the rotation handle
+              <div className="pointer-events-none absolute inset-x-4 bottom-3 z-30 flex flex-col items-center sm:bottom-4">
+                <div role="alert" className="flex max-w-full justify-center">
+                  {error && (
+                    <div className="menu-glass flex max-w-full items-start gap-1.5 rounded-lg border-red-300/80 bg-white/95 px-3 py-1.5 text-caption text-red-800 dark:border-red-500/40 dark:bg-gray-900/95 dark:text-red-300">
+                      <IconAlertTriangle className="mt-0.5 size-4 shrink-0" stroke={1.8} aria-hidden="true" />
+                      <span className="min-w-0 break-words">{error}</span>
+                    </div>
+                  )}
+                </div>
+                <div role="status" aria-live="polite" className="flex max-w-full justify-center">
+                  {!error && isUpscaling && (
+                    <div className="menu-glass flex max-w-full items-start gap-1.5 rounded-lg border-amber-300/80 bg-white/95 px-3 py-1.5 text-caption tabular-nums text-amber-800 dark:border-amber-500/40 dark:bg-gray-900/95 dark:text-amber-300">
+                      <IconAlertTriangle className="mt-0.5 size-4 shrink-0" stroke={1.8} aria-hidden="true" />
+                      <span className="min-w-0 break-words">{`Enlarged ${upscaleFactor.toFixed(2)}×; may look softer.`}</span>
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
 
             {/* Fixed px gutters below sm prevent 200% root text from doubling padding and crushing the canvas. */}
-            <div className="shrink-0 border-t border-gray-200/80 bg-white px-[12px] pt-[12px] pb-[max(12px,env(safe-area-inset-bottom))] sm:px-6 sm:pt-4 sm:pb-[max(0.75rem,env(safe-area-inset-bottom))] dark:border-gray-800 dark:bg-gray-900">
+            <div className="shrink-0 border-t border-gray-200/80 bg-white px-[12px] pt-[12px] pb-[max(12px,env(safe-area-inset-bottom))] sm:px-6 sm:py-3.5 sm:pb-[max(0.875rem,env(safe-area-inset-bottom))] dark:border-gray-800 dark:bg-gray-900">
               <div className="flex flex-wrap items-center gap-[6px] sm:gap-1.5">
                 <Toolbar
                   aria-label="Crop controls"
@@ -341,7 +356,7 @@ export function ImageCropDialog({
                 <output
                   aria-label="Image rotation"
                   aria-live="polite"
-                  className="rounded-md bg-gray-900/6 px-2 py-1 text-xs tabular-nums text-gray-600 dark:bg-white/10 dark:text-gray-300"
+                  className="px-1.5 text-caption font-medium tabular-nums text-gray-600 dark:text-gray-300"
                 >
                   {`${Math.round(snapshot?.rotation ?? 0)}°`}
                 </output>
@@ -366,27 +381,6 @@ export function ImageCropDialog({
                     {isProcessing ? 'Processing…' : 'Use image'}
                   </Button>
                 </div>
-              </div>
-
-              <div className="mt-[8px] min-h-5 sm:mt-2" aria-live="polite">
-                {error
-                  ? <p className="text-xs text-red-600 dark:text-red-400">{error}</p>
-                  : isUpscaling
-                    ? (
-                        <p className="flex items-center gap-1.5 text-xs tabular-nums text-amber-700 dark:text-amber-300">
-                          <IconAlertTriangle className="size-4 shrink-0" stroke={1.8} aria-hidden="true" />
-                          {`This crop will be enlarged ${upscaleFactor.toFixed(2)}× and may look softer.`}
-                        </p>
-                      )
-                    : (
-                        <p className="text-xs text-gray-500 dark:text-gray-400">
-                          {allowOverflow
-                            ? `The frame may pass the image edge; empty area exports ${isFillMatched
-                              ? 'in the edge colour'
-                              : 'white'}.`
-                            : 'The frame keeps its output ratio and never extends beyond the rotated image.'}
-                        </p>
-                      )}
               </div>
             </div>
           </DialogPopup>

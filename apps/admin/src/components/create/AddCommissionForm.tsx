@@ -515,7 +515,7 @@ export function AddCommissionForm({
                   disabled={pendingCropFile !== null || isInspectingImage || isSaving}
                   className={`
                     flex aspect-1280/525 w-full cursor-pointer flex-col items-center
-                    justify-center gap-2 rounded-xl px-4 text-center transition
+                    justify-center gap-2 rounded-xl px-4 text-center transition-colors
                     focus-visible:outline-2 focus-visible:outline-offset-2
                     focus-visible:outline-gray-500 dark:focus-visible:outline-gray-400
                     disabled:cursor-not-allowed disabled:opacity-50
@@ -524,9 +524,7 @@ export function AddCommissionForm({
                   : 'border border-dashed border-gray-300 bg-gray-50/90 text-gray-600 hover:border-gray-400 hover:bg-gray-100/80 hover:text-gray-900 dark:border-gray-700 dark:bg-gray-900/40 dark:text-gray-300 dark:hover:border-gray-500 dark:hover:bg-gray-800/60 dark:hover:text-gray-100'}
                   `}
                 >
-                  <span className="inline-flex size-10 items-center justify-center rounded-full border border-gray-200 bg-white text-gray-600 dark:border-gray-800 dark:bg-gray-900 dark:text-gray-300">
-                    <IconPhotoUp className="size-5" stroke={1.8} aria-hidden="true" />
-                  </span>
+                  <IconPhotoUp className="size-5 text-gray-500 dark:text-gray-400" stroke={1.8} aria-hidden="true" />
                   <span className="text-sm font-medium">
                     {isDropTarget
                       ? 'Drop image to upload'
@@ -534,7 +532,7 @@ export function AddCommissionForm({
                         ? 'Checking image…'
                         : 'Click or drop artwork here'}
                   </span>
-                  <span className="text-xs tabular-nums text-gray-500 dark:text-gray-400">
+                  <span className="text-caption tabular-nums text-gray-500 dark:text-gray-400">
                     JPG or PNG · 1280 × 525
                   </span>
                 </Button>

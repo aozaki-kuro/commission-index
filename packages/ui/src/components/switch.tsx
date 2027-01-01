@@ -5,8 +5,8 @@ import { focusOutlineClass, mergeClassName } from '../lib/cn'
 
 export const switchTrackVariants = cva(
   [
-    'flex shrink-0 items-center rounded-full bg-gray-300 p-0.5 transition-[background-color]',
-    'group-hover/switch:bg-gray-400/80',
+    'flex shrink-0 items-center rounded-full bg-gray-500 p-0.5 transition-[background-color]',
+    'group-hover/switch:bg-gray-600',
     'group-data-[checked]/switch:bg-gray-900 group-hover/switch:group-data-[checked]/switch:bg-gray-800',
     'dark:bg-gray-700 dark:group-hover/switch:bg-gray-600',
     'dark:group-data-[checked]/switch:bg-gray-100 dark:group-hover/switch:group-data-[checked]/switch:bg-gray-200',
@@ -26,7 +26,7 @@ export const switchTrackVariants = cva(
 
 export const switchThumbVariants = cva(
   [
-    'block rounded-full bg-white shadow-xs transition-[translate,background-color] duration-150 ease-[var(--ease-enter)] motion-reduce:transition-none',
+    'block rounded-full bg-white transition-[translate,background-color] duration-150 ease-[var(--ease-enter)] motion-reduce:transition-none',
     'dark:bg-gray-200 dark:data-[checked]:bg-gray-950',
   ],
   {

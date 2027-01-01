@@ -490,7 +490,7 @@ export function CharacterManagerDialog({
                     {orderedCharacters.length === 0
                       ? (
                           <p className="px-5 py-8 text-center text-sm text-gray-500 dark:text-gray-400">
-                            No characters yet. Add one above to get started.
+                            No characters yet.
                           </p>
                         )
                       : (

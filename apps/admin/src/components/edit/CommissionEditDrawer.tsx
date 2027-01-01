@@ -84,7 +84,7 @@ export function CommissionEditDrawer({
                 data-commission-public-id={displayCommission.publicId}
                 title={`Public UUID ${displayCommission.publicId}`}
                 aria-label={`Public UUID ${displayCommission.publicId}`}
-                className="shrink-0 text-xs tabular-nums"
+                className="shrink-0 text-caption tabular-nums"
               >
                 #
                 {formatCommissionPublicId(displayCommission.publicId)}

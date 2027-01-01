@@ -151,7 +151,7 @@ function useAnalyticsFeed<T>(
   return [state, retry] as const
 }
 
-const placeholderStyles = 'rounded-xl border border-dashed border-gray-300 px-4 py-8 text-sm leading-relaxed text-gray-500 dark:border-gray-700 dark:text-gray-400'
+const placeholderStyles = 'py-6 text-sm leading-relaxed text-gray-500 dark:text-gray-400'
 const galleryStyles = 'grid gap-x-5 gap-y-6 @min-[34rem]/workspace:grid-cols-2 @min-[62rem]/workspace:grid-cols-3'
 // Six cards fill the one-, two- and three-column grids evenly.
 const rankingLimit = 6
@@ -299,7 +299,7 @@ export function AdminOverviewPage() {
   const resolvedSuggestion = partialPayload.suggestion ?? payload?.suggestion ?? null
   const resolvedHealth = partialPayload.health ?? payload?.health ?? null
   const characters = resolvedBootstrap?.characters
-  const metrics = useMemo(() => {
+  const metrics = useMemo<Array<{ label: string, value: string, detail?: string }>>(() => {
     const count = (value: number | undefined) => value === undefined
       ? '—'
       : String(value)
@@ -307,7 +307,6 @@ export function AdminOverviewPage() {
       {
         label: 'Commissions',
         value: count(characters?.reduce((total, row) => total + row.commissionCount, 0)),
-        detail: 'Indexed works',
       },
       {
         label: 'Characters',
@@ -319,13 +318,10 @@ export function AdminOverviewPage() {
         value: resolvedAliases
           ? String(resolvedAliases.characterAliases.length + resolvedAliases.creatorAliases.length + resolvedAliases.keywordAliases.length)
           : '—',
-        // A fixed caption: one that changed length when data arrived would move the Publish card below it.
-        detail: 'Character, creator & keyword',
       },
       {
         label: 'Featured keywords',
         value: count(resolvedSuggestion?.featuredKeywords.length),
-        detail: 'Shown as search suggestions',
       },
     ]
   }, [characters, resolvedAliases, resolvedSuggestion])
@@ -563,7 +559,7 @@ export function AdminOverviewPage() {
   const panels: Record<RankingKey, { busy: boolean, caption: string | null, content: ReactNode }> = {
     latest: {
       busy: overviewLoading,
-      caption: 'Newest by delivery date',
+      caption: null,
       content: latest.length > 0
         ? renderItems(latest.map(row => ({ row })), activeRanking === 'latest')
         : (
@@ -577,7 +573,7 @@ export function AdminOverviewPage() {
     wanted: {
       busy: interest.status === 'loading' || overviewLoading,
       caption: interest.payload
-        ? `Votes since ${interest.payload.since}`
+        ? `Since ${interest.payload.since}`
         : null,
       content: mostWanted.length > 0
         ? renderItems(mostWanted.map(entry => ({
@@ -591,7 +587,7 @@ export function AdminOverviewPage() {
     popular: {
       busy: linkClicks.status === 'loading' || overviewLoading,
       caption: linkClicks.payload
-        ? `Link clicks since ${linkClicks.payload.since}`
+        ? `Since ${linkClicks.payload.since}`
         : null,
       content: popular.length > 0
         ? renderItems(popular.map(entry => ({
@@ -667,18 +663,27 @@ export function AdminOverviewPage() {
           {metrics.map(metric => (
             <div key={metric.label} className="min-w-0">
               <dt className="text-caption text-gray-500 dark:text-gray-400">{metric.label}</dt>
-              <dd className="mt-1 text-lg/6 font-medium tabular-nums text-gray-900 dark:text-gray-100">{metric.value}</dd>
-              <dd className="mt-0.5 text-caption leading-snug tabular-nums text-gray-500 dark:text-gray-400">{metric.detail}</dd>
+              <dd className="mt-1 text-base/6 font-semibold tabular-nums text-gray-900 dark:text-gray-100">{metric.value}</dd>
+              {metric.detail && (
+                <dd
+                  title={metric.detail}
+                  className="mt-0.5 truncate text-caption leading-snug tabular-nums text-gray-500 dark:text-gray-400"
+                >
+                  {metric.detail}
+                </dd>
+              )}
             </div>
           ))}
         </dl>
       </section>
 
-      <section aria-labelledby="overview-publish" className="min-w-0 space-y-4 rounded-xl border border-gray-200 bg-card p-4 sm:p-6 @min-[50rem]/workspace:col-start-2 @min-[50rem]/workspace:row-span-2 @min-[50rem]/workspace:row-start-1 dark:border-gray-800">
-        <div className="flex min-w-0 flex-col items-start gap-4">
+      <section
+        aria-labelledby="overview-publish"
+        className="min-w-0 space-y-4 border-t border-gray-200 pt-6 @min-[50rem]/workspace:col-start-2 @min-[50rem]/workspace:row-span-2 @min-[50rem]/workspace:row-start-1 @min-[50rem]/workspace:border-t-0 @min-[50rem]/workspace:border-l @min-[50rem]/workspace:pt-0 @min-[50rem]/workspace:pl-7 dark:border-gray-800"
+      >
+        <div className="flex min-w-0 flex-col items-start gap-3">
           <div className="min-w-0 flex-1 space-y-1">
-            <h2 id="overview-publish" className="text-base font-semibold text-gray-900 dark:text-gray-100">Publish website</h2>
-            <p className="text-sm leading-relaxed text-gray-500 dark:text-gray-400">Rebuild the public site from saved content.</p>
+            <h2 id="overview-publish" className="text-base font-semibold text-gray-900 dark:text-gray-100">Publish</h2>
             {(visibleRebuildStatus === 'pending' || visibleRebuildStatus === 'success' || visibleRebuildStatus === 'error' || visibleRebuildStatus === 'unconfirmed') && (
               <p
                 role={visibleRebuildStatus === 'error' || visibleRebuildStatus === 'unconfirmed'
@@ -697,7 +702,11 @@ export function AdminOverviewPage() {
           </Button>
         </div>
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-gray-200 pt-4 text-caption dark:border-gray-800">
-          <p className={hasPending ? 'text-amber-700 dark:text-amber-300' : 'text-gray-500 dark:text-gray-400'}>{hasPending ? 'Saved changes are waiting to be published.' : 'You can rebuild at any time.'}</p>
+          {hasPending && (
+            <p className="text-amber-700 dark:text-amber-300">
+              Saved changes are waiting to be published.
+            </p>
+          )}
           <Collapsible className="w-full">
             <CollapsibleTrigger className="group inline-flex items-center gap-1.5 rounded text-gray-500 transition-colors hover:text-gray-700 pointer-coarse:min-h-11 dark:text-gray-400 dark:hover:text-gray-200">
               <span>Connection details</span>
@@ -740,7 +749,7 @@ export function AdminOverviewPage() {
         </div>
       </section>
 
-      <section aria-labelledby="overview-commissions" className="min-w-0 @min-[50rem]/workspace:col-start-1">
+      <section aria-labelledby="overview-commissions" className="min-w-0 border-t border-gray-200 pt-6 @min-[50rem]/workspace:col-start-1 dark:border-gray-800">
         <Tabs
           value={activeRanking}
           onValueChange={value => handleSelectRanking(value as RankingKey)}
@@ -828,7 +837,7 @@ function AnalyticsPlaceholder({ status, hasOverview, overviewLoading, noun, onRe
   return (
     <p className={placeholderStyles}>
       {status === 'not-connected'
-        ? `Visitor analytics is not connected. ${Noun} appear once the worker has a Rybbit API key.`
+        ? 'Visitor analytics is not connected.'
         : status === 'loading' || overviewLoading
           ? `Loading ${noun}…`
           : hasOverview
@@ -843,7 +852,7 @@ interface ListMetric {
   value: number | null
 }
 
-// Standalone elevated surface card: the whole button opens the inline edit drawer; the right icon signals edit/loading/selected state.
+// Flat tinted tile matching /edit: the whole button opens the inline edit drawer; the right icon signals loading or hover/focus/selected edit state.
 function CommissionCard({
   item,
   metrics = [],
@@ -887,13 +896,13 @@ function CommissionCard({
         onFocus={onPrefetch}
         aria-label={`Edit ${getCommissionAccessibleLabel(item)}`}
         className={cn(
-          'group flex h-full w-full min-w-0 flex-col overflow-hidden rounded-xl border bg-card text-left transition-colors duration-150',
+          'group flex h-full w-full min-w-0 flex-col overflow-hidden rounded-lg border text-left transition-colors duration-150',
           focusOutlineClass,
           isSelected
             ? 'border-blue-500 dark:border-blue-400'
             : isLoading
               ? 'cursor-progress border-gray-400 dark:border-gray-600'
-              : 'border-gray-200 hover:border-gray-400 dark:border-gray-800 dark:hover:border-gray-600',
+              : 'border-transparent',
         )}
       >
         <img
@@ -904,27 +913,44 @@ function CommissionCard({
           fetchPriority={priority ? 'high' : undefined}
           width={1280}
           height={525}
-          className="block aspect-1280/525 w-full border-b border-gray-200 bg-gray-100 object-cover dark:border-gray-800 dark:bg-gray-800"
+          className="block aspect-1280/525 w-full bg-gray-100 object-cover dark:bg-gray-800"
         />
-        <span className="flex w-full min-w-0 flex-1 flex-col gap-1 px-3.5 py-3">
+        <span
+          className={cn(
+            'flex w-full min-w-0 flex-1 flex-col gap-1 px-3 py-2.5 transition-colors duration-150',
+            isSelected
+              ? 'bg-blue-50 dark:bg-blue-950/30'
+              : 'bg-gray-100/70 group-hover:bg-gray-200/70 dark:bg-gray-800/60 dark:group-hover:bg-gray-700/60',
+          )}
+        >
           <span className="flex min-w-0 items-center justify-between gap-2">
-            <span className="min-w-0 truncate text-sm font-medium tabular-nums text-gray-900 dark:text-gray-100" title={title}>{title}</span>
+            <span
+              className={cn(
+                'min-w-0 truncate text-sm font-medium tabular-nums',
+                isSelected
+                  ? 'text-blue-700 dark:text-blue-300'
+                  : 'text-gray-900 dark:text-gray-100',
+              )}
+              title={title}
+            >
+              {title}
+            </span>
             {isLoading
               ? <Spinner className="text-gray-500 dark:text-gray-400" />
               : (
                   <IconPencil
                     className={cn(
-                      'size-4 shrink-0',
+                      'size-4 shrink-0 transition-[color,opacity] duration-150',
                       isSelected
-                        ? 'text-blue-600 dark:text-blue-400'
-                        : 'text-gray-400 transition-colors group-hover:text-gray-900 group-focus-visible:text-gray-900 dark:text-gray-500 dark:group-hover:text-gray-100 dark:group-focus-visible:text-gray-100',
+                        ? 'text-blue-600 opacity-100 dark:text-blue-400'
+                        : 'text-gray-400 opacity-0 group-hover:text-gray-900 group-hover:opacity-100 group-focus-visible:text-gray-900 group-focus-visible:opacity-100 dark:text-gray-500 dark:group-hover:text-gray-100 dark:group-focus-visible:text-gray-100',
                     )}
                     stroke={1.8}
                     aria-hidden="true"
                   />
                 )}
           </span>
-          <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-caption text-gray-500 dark:text-gray-400">
+          <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-caption text-gray-600 dark:text-gray-400">
             <span className="min-w-0 truncate">{item.characterName}</span>
             <span className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-1 tabular-nums">
               {metrics.map(metric => (

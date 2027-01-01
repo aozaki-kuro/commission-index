@@ -142,7 +142,7 @@ function CommissionThumbnail({
       {errorSrc === imageSrc
         ? (
             <div className="
-              flex size-full items-center justify-center text-xs text-gray-500
+              flex size-full items-center justify-center text-caption text-gray-500
               dark:text-gray-300
             "
             >
@@ -196,7 +196,7 @@ const ThumbnailCard = memo(({
       aria-label={accessibleLabel}
       title={`Public ID: ${commission.publicId}`}
       className={`
-        group min-w-0 overflow-hidden rounded-lg border text-left transition
+        group min-w-0 overflow-hidden rounded-lg border text-left transition-colors
         ${focusOutlineClass}
         ${isSelected
       ? `
@@ -246,18 +246,18 @@ const ThumbnailCard = memo(({
           {displayLabel}
         </p>
         <p className="
-          flex items-center justify-between gap-2 text-xs tabular-nums text-gray-500
+          flex items-center justify-between gap-2 overflow-hidden text-caption/4 tabular-nums text-gray-600
           dark:text-gray-400
         "
         >
-          <span>
+          <span className="shrink-0 whitespace-nowrap">
             {commission.links.length}
             {' '}
             {commission.links.length === 1
               ? 'link'
               : 'links'}
           </span>
-          <span className="tabular-nums">
+          <span className="min-w-0 truncate tabular-nums">
             #
             {formatCommissionPublicId(commission.publicId)}
           </span>

@@ -1,6 +1,5 @@
 import type { DragHandleProps } from '../hooks/useNativeDragReorder'
 import { dedupeKeywords, MAX_FEATURED_KEYWORDS, normalizeKeyword, normalizeKeywordKey } from '@commission-index/domain'
-import { Badge } from '@commission-index/ui/badge'
 import { Button } from '@commission-index/ui/button'
 import { Field, FieldLabel, FieldSet } from '@commission-index/ui/field'
 import { Input } from '@commission-index/ui/input'
@@ -221,32 +220,24 @@ export function AdminSuggestionDashboard({ featuredKeywords, keywordOptions, isR
     <form
       action={formAction}
       aria-labelledby="featured-suggestions-title"
-      className="min-w-0 space-y-6 rounded-xl border border-gray-200 bg-card p-4 text-sm text-card-foreground sm:p-6 dark:border-gray-800"
+      className="min-w-0 space-y-6 pt-4 text-sm text-gray-900 dark:text-gray-100"
     >
       <input type="hidden" name="keywordsJson" value={JSON.stringify(selectedKeywords)} />
-      <header className="flex flex-wrap items-start justify-between gap-3 border-b border-gray-200 pb-4 dark:border-gray-800">
-        <div className="min-w-0 space-y-1">
-          <h2 id="featured-suggestions-title" className="text-base font-semibold text-gray-900 dark:text-gray-100">
-            Search suggestions
-          </h2>
-          <p className="text-caption text-gray-500 dark:text-gray-400">
-            Choose up to six keywords visitors see first on the home page.
-          </p>
-        </div>
-        <Badge variant="secondary" className="tabular-nums text-caption font-normal text-gray-600 dark:text-gray-300">
+      <header className="flex flex-wrap items-baseline justify-between gap-3 border-b border-gray-200 pb-3 dark:border-gray-800">
+        <h2 id="featured-suggestions-title" className="text-base font-semibold text-gray-900 dark:text-gray-100">
+          Search suggestions
+        </h2>
+        <span className="text-caption font-medium tabular-nums text-gray-500 dark:text-gray-400">
           {isReady
-            ? `${selectedKeywords.length} / ${MAX_FEATURED_KEYWORDS} selected`
-            : '— / 6 selected'}
-        </Badge>
+            ? `${selectedKeywords.length} / ${MAX_FEATURED_KEYWORDS}`
+            : `— / ${MAX_FEATURED_KEYWORDS}`}
+        </span>
       </header>
       <FieldSet disabled={disabled} aria-busy={!isReady && isLoading} className="min-w-0 gap-6">
         <div className="grid min-w-0 gap-8 @min-[48rem]/workspace:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
           <section className="min-w-0 space-y-3" aria-labelledby="suggestion-order-title">
             <div className="space-y-3" {...containerProps}>
-              <div className="flex items-center justify-between gap-3">
-                <h3 id="suggestion-order-title" className={labelStyles}>Display order</h3>
-                <span className="text-caption text-gray-500 dark:text-gray-400">First to last</span>
-              </div>
+              <h3 id="suggestion-order-title" className={labelStyles}>Display order</h3>
               <div ref={orderListRef} className="h-80 overflow-y-auto border-y border-gray-200 dark:border-gray-800">
                 {!isReady
                   ? isLoading
@@ -263,7 +254,7 @@ export function AdminSuggestionDashboard({ featuredKeywords, keywordOptions, isR
                       )
                     : <p className="p-3 text-sm text-gray-500 dark:text-gray-400">Featured keywords are unavailable.</p>
                   : selectedKeywords.length === 0
-                    ? <p className="p-3 text-sm text-gray-500 dark:text-gray-400">No featured keywords. Choose from the keyword pool or add your own below.</p>
+                    ? <p className="p-3 text-sm text-gray-500 dark:text-gray-400">No featured keywords.</p>
                     : (
                         <div role="list" aria-label="Featured keyword order" className="min-h-full divide-y divide-gray-200 dark:divide-gray-800">
                           {selectedKeywords.map((keyword, index) => (
@@ -285,10 +276,6 @@ export function AdminSuggestionDashboard({ featuredKeywords, keywordOptions, isR
               </div>
             </div>
             <p className="sr-only" aria-live="polite" data-keyword-order-status>{orderAnnouncement}</p>
-            <p className="text-caption text-gray-500 dark:text-gray-400">
-              <span className="hidden sm:inline">Drag to reorder, or use the arrow buttons.</span>
-              <span className="sm:hidden">Use the arrow buttons to reorder.</span>
-            </p>
           </section>
           <section className="min-w-0 space-y-3 @min-[48rem]/workspace:border-l @min-[48rem]/workspace:border-gray-200 @min-[48rem]/workspace:pl-8 @min-[48rem]/workspace:dark:border-gray-800" aria-labelledby="suggestion-pool-title">
             <h3 id="suggestion-pool-title" className={labelStyles}>Keyword pool</h3>
@@ -314,7 +301,7 @@ export function AdminSuggestionDashboard({ featuredKeywords, keywordOptions, isR
                       )
                     : <p className="text-sm text-gray-500 dark:text-gray-400">Keywords are unavailable.</p>
                   : filteredOptions.length === 0
-                    ? <p className="text-sm text-gray-500 dark:text-gray-400">{searchInput ? 'No matching keywords.' : 'No keywords yet. Add one below.'}</p>
+                    ? <p className="text-sm text-gray-500 dark:text-gray-400">{searchInput ? 'No matching keywords.' : 'No keywords yet.'}</p>
                     : (
                         <div className="flex flex-wrap gap-2">
                           {filteredOptions.map((keyword) => {
@@ -339,7 +326,6 @@ export function AdminSuggestionDashboard({ featuredKeywords, keywordOptions, isR
                       )}
               </div>
             </div>
-            <p className="text-caption text-gray-500 dark:text-gray-400">Select to add; select again to remove.</p>
             <Separator className="my-5" />
             <Field className="gap-2">
               <FieldLabel htmlFor="suggestion-manual" className={labelStyles}>Add a keyword</FieldLabel>
@@ -364,11 +350,19 @@ export function AdminSuggestionDashboard({ featuredKeywords, keywordOptions, isR
           </section>
         </div>
       </FieldSet>
-      <footer className="flex flex-wrap items-center justify-between gap-4 border-t border-gray-200 pt-5 dark:border-gray-800">
-        <div className="space-y-1">
-          <p className="text-sm font-medium text-gray-700 dark:text-gray-200" aria-live="polite">{selection.dirty ? 'Unsaved changes' : 'Saved selection'}</p>
-          <p className="text-caption text-gray-500 dark:text-gray-400">Save, then publish to update the home page.</p>
-        </div>
+      <footer className="flex flex-wrap items-center justify-between gap-4 border-t border-gray-200 pt-4 dark:border-gray-800">
+        <p
+          className={selection.dirty
+            ? 'text-caption font-medium text-gray-800 dark:text-gray-200'
+            : 'text-caption font-medium text-gray-500 dark:text-gray-400'}
+          aria-live="polite"
+        >
+          {selection.dirty
+            ? 'Unsaved changes'
+            : isReady
+              ? 'Saved'
+              : ''}
+        </p>
         <SubmitButton disabled={!isReady}>Save suggestions</SubmitButton>
       </footer>
       <FormStatusIndicator status={state.status} message={state.message} successLabel="Suggestions saved" errorFallback="Unable to save featured keywords." />

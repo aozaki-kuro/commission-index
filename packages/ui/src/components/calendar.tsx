@@ -427,7 +427,7 @@ export function Calendar({
               key={day}
               role="columnheader"
               aria-label={day}
-              className="py-1 text-center text-xs font-medium text-gray-500 dark:text-gray-400"
+              className="py-1 text-center text-caption font-medium text-gray-500 dark:text-gray-400"
             >
               {day.slice(0, 1)}
             </div>

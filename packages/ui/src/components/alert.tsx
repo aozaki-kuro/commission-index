@@ -53,7 +53,7 @@ export function AlertDescription({ className, ...props }: ComponentProps<'div'>)
   return (
     <div
       data-slot="alert-description"
-      className={cn('text-xs/4.5 opacity-90', className)}
+      className={cn('text-caption/5 opacity-90', className)}
       {...props}
     />
   )

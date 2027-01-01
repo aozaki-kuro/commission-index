@@ -58,7 +58,6 @@ type AliasPanelConfig = Omit<ComponentProps<typeof AliasPanel>, 'isLoading' | 'i
 
 interface AliasTabMeta {
   count: number
-  description: string
   label: string
   tab: AliasTab
 }
@@ -81,7 +80,7 @@ export function AdminAliasesDashboard({
     title: 'Creator aliases',
     saveLabel: 'Save creator aliases',
     errorFallback: 'Unable to save creator aliases.',
-    emptyMessage: 'No creators available for alias editing.',
+    emptyMessage: 'No CJK creators yet.',
     columnHeader: 'Creator',
     placeholder: 'Comma-separated aliases…',
     suggestionKind: 'creator',
@@ -93,7 +92,7 @@ export function AdminAliasesDashboard({
     title: 'Keyword aliases',
     saveLabel: 'Save keyword aliases',
     errorFallback: 'Unable to save keyword aliases.',
-    emptyMessage: 'No keywords available yet. Add keywords to commissions first.',
+    emptyMessage: 'No keywords yet.',
     columnHeader: 'Base keyword',
     placeholder: 'Comma-separated aliases…',
     suggestionKind: 'keyword',
@@ -103,28 +102,23 @@ export function AdminAliasesDashboard({
   const tabs: AliasTabMeta[] = [
     {
       label: 'Character',
-      description: 'Edit Japanese and Traditional Chinese display names. Character names take top priority over creator and keyword aliases.',
       count: characters.length,
       tab: 'character',
     },
     {
       label: 'Creator',
-      description: 'Edit romanized aliases for creators with CJK names to stabilize search matching.',
       count: creatorRows.length,
       tab: 'creator',
     },
     {
       label: 'Keyword',
-      description: 'Keywords duplicated in character or creator aliases are hidden here to avoid mapping conflicts.',
       count: keywordRows.length,
       tab: 'keyword',
     },
   ]
 
-  const activeDescription = tabs.find(item => item.tab === activeTab)?.description ?? ''
-
   return (
-    <section className="w-full min-w-0 space-y-4">
+    <section className="w-full min-w-0">
       <Tabs
         value={activeTab}
         onValueChange={(value) => {
@@ -132,35 +126,30 @@ export function AdminAliasesDashboard({
             setActiveTab(value as AliasTab)
           }
         }}
-        className="gap-4"
+        className="gap-3"
       >
-        <div className="space-y-2.5">
-          <TabsList
-            variant="line"
-            activateOnFocus
-            aria-label="Alias mapping sections"
-            className="flex-wrap gap-x-1 sm:gap-x-2"
-          >
-            {tabs.map(({ count, label, tab }) => (
-              <TabsTrigger
-                key={tab}
-                id={`aliases-tab-${tab}`}
-                value={tab}
-                className="gap-1.5 px-2.5 sm:px-3.5"
-              >
-                <span>{label}</span>
-                <span className="inline-flex min-w-4 items-center justify-center tabular-nums text-caption leading-none text-gray-500 group-data-[active]/tab:text-gray-700 dark:text-gray-400 dark:group-data-[active]/tab:text-gray-300">
-                  {isLoading || isUnavailable
-                    ? '—'
-                    : count}
-                </span>
-              </TabsTrigger>
-            ))}
-          </TabsList>
-          <p className="min-w-0 text-sm leading-relaxed text-gray-600 dark:text-gray-400">
-            {activeDescription}
-          </p>
-        </div>
+        <TabsList
+          variant="line"
+          activateOnFocus
+          aria-label="Alias mapping sections"
+          className="flex-wrap gap-x-1 sm:gap-x-2"
+        >
+          {tabs.map(({ count, label, tab }) => (
+            <TabsTrigger
+              key={tab}
+              id={`aliases-tab-${tab}`}
+              value={tab}
+              className="gap-1.5 px-2.5 sm:px-3.5"
+            >
+              <span>{label}</span>
+              <span className="inline-flex min-w-4 items-center justify-center tabular-nums text-caption leading-none text-gray-500 group-data-[active]/tab:text-gray-700 dark:text-gray-400 dark:group-data-[active]/tab:text-gray-300">
+                {isLoading || isUnavailable
+                  ? '—'
+                  : count}
+              </span>
+            </TabsTrigger>
+          ))}
+        </TabsList>
 
         <TabsContent
           id="aliases-panel-character"

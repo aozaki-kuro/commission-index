@@ -7,7 +7,6 @@ import {
   DialogClose,
   DialogCloseButton,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -58,7 +57,8 @@ export function AliasSuggestionsDialog({
       }}
     >
       <DialogContent
-        className="h-[min(42rem,calc(100dvh-2rem))] max-h-[calc(100dvh-2rem)]"
+        viewportClassName="p-0 sm:p-4"
+        className="h-dvh max-h-dvh w-full max-w-none rounded-none border-0 sm:h-[min(42rem,85dvh)] sm:max-h-[85dvh] sm:w-full sm:max-w-2xl sm:rounded-2xl sm:border"
         finalFocus={() => returnFocusRef?.current ?? true}
       >
         <FloatingNoticeProvider local>
@@ -263,13 +263,10 @@ function AliasSuggestionsDialogBody({
     : kind === 'creator'
       ? 'Suggest missing creator aliases'
       : 'Suggest missing keyword aliases'
-  const dialogDescription = kind === 'character'
-    ? 'Review suggested Japanese names before adding them to your unsaved drafts.'
-    : 'Review suggested aliases before adding them to your unsaved drafts.'
 
   return (
     <>
-      <DialogHeader>
+      <DialogHeader className="pt-[max(1rem,env(safe-area-inset-top))] sm:pt-4">
         <DialogTitle>
           {dialogTitle}
         </DialogTitle>
@@ -277,29 +274,24 @@ function AliasSuggestionsDialogBody({
       </DialogHeader>
 
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain">
-        <div className="shrink-0 space-y-3 border-b border-gray-200 px-5 py-4 dark:border-gray-800">
-          <DialogDescription>
-            {dialogDescription}
-          </DialogDescription>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="tabular-nums text-sm font-medium text-gray-700 dark:text-gray-200" aria-live="polite">
-              {isRunning && progress
-                ? `Checking ${progress.done} of ${progress.total}…`
-                : `${selectedCount} of ${actionableTerms.length} selected`}
-            </p>
-            {actionableTerms.length > 1 && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={handleToggleAll}
-              >
-                {allSelected
-                  ? 'Clear'
-                  : 'Select all'}
-              </Button>
-            )}
-          </div>
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-gray-200 px-5 py-3 dark:border-gray-800">
+          <p className="tabular-nums text-sm font-medium text-gray-700 dark:text-gray-200" aria-live="polite">
+            {isRunning && progress
+              ? `Checking ${progress.done} of ${progress.total}…`
+              : `${selectedCount} of ${actionableTerms.length} selected`}
+          </p>
+          {actionableTerms.length > 1 && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={handleToggleAll}
+            >
+              {allSelected
+                ? 'Clear'
+                : 'Select all'}
+            </Button>
+          )}
         </div>
 
         <section aria-label="Alias suggestion preview" className="min-h-24 flex-1 px-5 py-4">
@@ -316,7 +308,7 @@ function AliasSuggestionsDialogBody({
                     <span className="min-w-0 text-sm font-medium [overflow-wrap:anywhere] text-gray-700 dark:text-gray-300">
                       {term}
                     </span>
-                    <span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-gray-500 dark:text-gray-400">
+                    <span className="inline-flex shrink-0 items-center gap-1.5 text-caption text-gray-500 dark:text-gray-400">
                       <Spinner className="size-3.5" />
                       <span>Checking…</span>
                     </span>
@@ -342,7 +334,7 @@ function AliasSuggestionsDialogBody({
                         <span className="block text-sm font-medium [overflow-wrap:anywhere] text-emerald-700 dark:text-emerald-300">
                           {item.aliases.join(', ')}
                         </span>
-                        <span className="block text-xs [overflow-wrap:anywhere] text-gray-500 dark:text-gray-400">
+                        <span className="block text-caption [overflow-wrap:anywhere] text-gray-500 dark:text-gray-400">
                           {`${SUGGESTION_SOURCE_LABELS[item.source]} · ${item.reason}`}
                         </span>
                       </span>
@@ -356,7 +348,7 @@ function AliasSuggestionsDialogBody({
                   <p className="text-sm font-medium [overflow-wrap:anywhere] text-gray-500 dark:text-gray-400">
                     {term}
                   </p>
-                  <p className="text-xs [overflow-wrap:anywhere] text-gray-500 dark:text-gray-400">
+                  <p className="text-caption [overflow-wrap:anywhere] text-gray-500 dark:text-gray-400">
                     {item.aliases.length > 0
                       ? `Already includes ${item.aliases.join(', ')}`
                       : item.reason
@@ -394,9 +386,9 @@ function AliasSuggestionsDialogBody({
         </FloatingNotice>
       )}
 
-      <DialogFooter className="flex-row items-center justify-end gap-3 px-5 py-4">
+      <DialogFooter className="flex-row flex-wrap items-center justify-end gap-3 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:pb-4">
         <DialogClose
-          render={<Button type="button" variant="secondary" className="min-w-20 shrink-0" />}
+          render={<Button type="button" variant="secondary" className="h-auto min-h-9 max-w-full shrink py-1.5 whitespace-normal text-center sm:min-w-20 sm:shrink-0 sm:whitespace-nowrap" />}
         >
           Cancel
         </DialogClose>
@@ -405,7 +397,7 @@ function AliasSuggestionsDialogBody({
           variant="default"
           onClick={handleApply}
           disabled={isRunning || selectedCount === 0}
-          className="min-w-40 shrink-0 tabular-nums"
+          className="h-auto min-h-9 max-w-full shrink py-1.5 whitespace-normal text-center tabular-nums sm:min-w-40 sm:shrink-0 sm:whitespace-nowrap"
         >
           {`Apply ${selectedCount} ${selectedCount === 1
             ? 'suggestion'

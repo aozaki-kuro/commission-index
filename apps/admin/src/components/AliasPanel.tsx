@@ -527,12 +527,12 @@ export function AliasPanel({
   }
 
   return (
-    <form action={action} className="min-w-0 rounded-xl border border-gray-200 bg-card text-sm text-card-foreground dark:border-gray-800" aria-busy={isLoading || pending}>
+    <form action={action} className="min-w-0 text-sm text-gray-900 dark:text-gray-100" aria-busy={isLoading || pending}>
       <input type="hidden" name="rowsJson" value={rowsJson} />
       <h2 className="sr-only">{title}</h2>
 
-      <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2.5 rounded-t-xl border-b border-gray-200/80 bg-white/85 px-4 py-3 backdrop-blur-xl sm:px-6 dark:border-gray-800 dark:bg-card/85">
-        <div className="flex w-full max-w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto">
+      <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2.5 border-b border-gray-200/80 bg-background/85 py-3 backdrop-blur-xl dark:border-gray-800">
+        <div className="flex w-full max-w-full min-w-0 flex-wrap items-center gap-x-2.5 gap-y-2 sm:w-auto">
           <SearchInput
             id={`${id}-filter`}
             label={`Filter ${title.toLowerCase()}`}
@@ -540,9 +540,9 @@ export function AliasPanel({
             onValueChange={setQuery}
             disabled={isLoading || isUnavailable}
             placeholder={`Filter ${columnHeader.toLowerCase()} or alias`}
-            className="w-full min-w-0 sm:w-56"
+            className="w-full min-w-0 sm:w-60"
           />
-          <div className="flex w-full flex-wrap items-center justify-between gap-2 sm:w-auto sm:justify-start">
+          <div className="flex w-full flex-wrap items-center justify-between gap-x-2.5 gap-y-2 sm:w-auto sm:justify-start">
             <ToggleGroup
               variant="segmented"
               size="sm"
@@ -566,12 +566,12 @@ export function AliasPanel({
                   : `Missing (${missingBaselineCount})`}
               </Toggle>
             </ToggleGroup>
-            <span className="tabular-nums text-caption text-gray-500 dark:text-gray-400" aria-live="polite">
+            <span className="whitespace-nowrap tabular-nums text-caption text-gray-500 dark:text-gray-400" aria-live="polite">
               {changedRows.length > 0
                 ? `${changedRows.length} unsaved`
                 : isLoading || isUnavailable
-                  ? '— entries'
-                  : `${visibleRows.length} of ${rows.length} entries`}
+                  ? '—'
+                  : `${visibleRows.length} / ${rows.length}`}
             </span>
           </div>
         </div>
@@ -609,7 +609,7 @@ export function AliasPanel({
         </div>
       </div>
 
-      <div className="@container/aliases p-4 sm:p-6">
+      <div className="@container/aliases py-1">
         {isLoading
           ? (
               <div aria-hidden="true" className={ALIAS_GRID_CLASSES}>
@@ -622,14 +622,14 @@ export function AliasPanel({
               </div>
             )
           : isUnavailable
-            ? <p className="py-4 text-sm text-gray-500 dark:text-gray-400">Alias data is unavailable. Use the retry notice to load it.</p>
+            ? <p className="py-6 text-sm text-gray-500 dark:text-gray-400">Alias data unavailable.</p>
             : visibleRows.length === 0
               ? (
-                  <p className="py-4 text-sm text-gray-500 dark:text-gray-400">
+                  <p className="py-6 text-sm text-gray-500 dark:text-gray-400">
                     {rows.length === 0
                       ? emptyMessage
                       : missingOnly && !normalizedQuery
-                        ? 'No entries are missing aliases.'
+                        ? 'No missing aliases.'
                         : 'No aliases match this filter.'}
                   </p>
                 )
@@ -685,7 +685,7 @@ export function AliasPanel({
             setBatchDialogOpen(false)
           }}
         >
-          <p className="text-inherit">Could not load the suggestion review dialog. Try again.</p>
+          <p className="text-inherit">Could not load suggestions.</p>
           <Button
             type="button"
             variant="link"

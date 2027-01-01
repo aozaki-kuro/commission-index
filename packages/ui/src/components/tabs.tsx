@@ -35,7 +35,7 @@ export const tabsListVariants = cva(
     variants: {
       variant: {
         line: 'w-full items-end gap-0 border-b border-gray-300/80 dark:border-gray-700',
-        segmented: 'w-fit gap-1 rounded-lg border border-gray-200/90 bg-gray-100/80 p-0.5 dark:border-gray-800 dark:bg-white/6',
+        segmented: 'w-fit gap-1 rounded-lg border border-gray-200/90 bg-gray-200/70 p-0.5 dark:border-gray-800 dark:bg-white/6',
       },
       size: {
         default: '',
@@ -95,11 +95,11 @@ export const tabsTriggerVariants = cva(
           'data-[active]:text-gray-900 dark:text-gray-400 dark:hover:text-gray-200 dark:data-[active]:text-gray-100',
         ],
         segmented: [
-          'rounded-md text-gray-600 transition-[background-color,color,box-shadow] hover:text-gray-900',
-          'data-[active]:bg-white data-[active]:text-gray-950 data-[active]:shadow-xs',
-          'aria-pressed:bg-white aria-pressed:text-gray-950 aria-pressed:shadow-xs',
-          'dark:text-gray-400 dark:hover:text-gray-200 dark:data-[active]:bg-gray-900 dark:data-[active]:text-gray-100',
-          'dark:aria-pressed:bg-gray-900 dark:aria-pressed:text-gray-100',
+          'rounded-md text-gray-600 transition-[background-color,color] hover:text-gray-900',
+          'data-[active]:bg-white data-[active]:text-gray-950',
+          'aria-pressed:bg-white aria-pressed:text-gray-950',
+          'dark:text-gray-400 dark:hover:text-gray-200 dark:data-[active]:bg-gray-800 dark:data-[active]:text-gray-100',
+          'dark:aria-pressed:bg-gray-800 dark:aria-pressed:text-gray-100',
         ],
       },
       size: {

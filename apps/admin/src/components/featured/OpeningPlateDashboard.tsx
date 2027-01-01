@@ -227,7 +227,7 @@ function OpeningPlatePreviewStage({
       }
       return (
         <div className="flex size-full items-center justify-center p-4 text-center text-caption text-gray-500 dark:text-gray-400">
-          Opening plate preview is unavailable.
+          Preview unavailable.
         </div>
       )
     }
@@ -236,7 +236,7 @@ function OpeningPlatePreviewStage({
       return (
         <div className="flex size-full flex-col items-center justify-center gap-1.5 p-4 text-center text-caption text-gray-500 dark:text-gray-400">
           <IconPhoto className="size-5 opacity-70" stroke={1.8} aria-hidden="true" />
-          <span>No eligible visible work with a source image.</span>
+          <span>No eligible work.</span>
         </div>
       )
     }
@@ -371,8 +371,8 @@ function CandidateRowThumbnail({
     >
       {errorSrc === src
         ? (
-            <div className="flex size-full items-center justify-center text-2xs text-gray-500 dark:text-gray-400">
-              No img
+            <div className="flex size-full items-center justify-center text-gray-400 dark:text-gray-500">
+              <IconPhoto className="size-4" stroke={1.8} aria-hidden="true" />
             </div>
           )
         : (
@@ -967,9 +967,9 @@ export function OpeningPlateDashboard({
   return (
     <section
       aria-labelledby="featured-opening-plate-title"
-      className="min-w-0 space-y-6 rounded-xl border border-gray-200 bg-card p-4 text-sm text-card-foreground sm:p-6 dark:border-gray-800"
+      className="min-w-0 space-y-6 text-sm text-gray-900 dark:text-gray-100"
     >
-      <header className="flex flex-wrap items-baseline justify-between gap-3 border-b border-gray-200 pb-4 dark:border-gray-800">
+      <header className="flex flex-wrap items-baseline justify-between gap-3 border-b border-gray-200 pb-3 dark:border-gray-800">
         <h2 id="featured-opening-plate-title" className="text-base font-semibold text-gray-900 dark:text-gray-100">
           Opening lead plate
         </h2>
@@ -1078,7 +1078,7 @@ export function OpeningPlateDashboard({
                       )
                     : (
                         <p className="py-3 text-caption text-gray-500 dark:text-gray-400">
-                          Opening plate pool is unavailable.
+                          Pool unavailable.
                         </p>
                       )
                   : draftCommissionIds.length === 0
@@ -1261,7 +1261,7 @@ export function OpeningPlateDashboard({
                 clearLabel="Clear opening plate search"
                 preventEnterSubmit
                 showIcon
-                placeholder="Search eligible works"
+                placeholder="Search works"
                 aria-label="Search eligible works"
                 wrapperClassName="relative min-w-0 flex-1 basis-40"
               />
@@ -1354,7 +1354,7 @@ export function OpeningPlateDashboard({
                       )
                     : (
                         <p className="py-3 text-sm text-gray-500 dark:text-gray-400">
-                          Commissions are unavailable.
+                          Works unavailable.
                         </p>
                       )
                   : filteredCandidates.length === 0
@@ -1409,7 +1409,7 @@ export function OpeningPlateDashboard({
         </FloatingNotice>
       )}
 
-      <footer className="flex flex-wrap items-center justify-between gap-4 border-t border-gray-200 pt-5 dark:border-gray-800">
+      <footer className="flex flex-wrap items-center justify-between gap-4 border-t border-gray-200 pt-4 dark:border-gray-800">
         <p
           className={cn(
             'text-caption font-medium tabular-nums',
