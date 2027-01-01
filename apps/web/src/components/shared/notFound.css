@@ -2,16 +2,19 @@
 
 :root {
   color-scheme: light dark;
+  --font-serif: 'Hiragino Mincho ProN', 'Yu Mincho', 'Noto Serif CJK JP', 'Noto Serif CJK TC', Georgia, serif;
   --font-sans: var(--font-zen-kaku-gothic-new), 'Hiragino Sans', 'PingFang TC', 'Noto Sans CJK JP', sans-serif;
   --paper: #f7f8fb;
   --ink: #262c3a;
   --mist: #646d80;
   --water: #1e5b94;
   --rose: #9d3757;
+  --rule: rgb(38 44 58 / 0.1);
   --thumb: #b6bccb;
   --text-sm: 0.8125rem;
   --text-base: 0.9375rem;
   --safe-b: env(safe-area-inset-bottom, 0px);
+  --ease-tactile: cubic-bezier(0.22, 1, 0.36, 1);
   accent-color: var(--rose);
   scrollbar-color: var(--thumb) transparent;
 }
@@ -23,6 +26,7 @@
     --mist: #939cb1;
     --water: #8abcf0;
     --rose: #d46689;
+    --rule: rgb(233 236 244 / 0.11);
     --thumb: #3f475b;
   }
 }
@@ -35,6 +39,7 @@ html[data-theme='light'],
   --mist: #646d80;
   --water: #1e5b94;
   --rose: #9d3757;
+  --rule: rgb(38 44 58 / 0.1);
   --thumb: #b6bccb;
 }
 
@@ -46,6 +51,7 @@ html[data-theme='dark'],
   --mist: #939cb1;
   --water: #8abcf0;
   --rose: #d46689;
+  --rule: rgb(233 236 244 / 0.11);
   --thumb: #3f475b;
 }
 
@@ -90,15 +96,30 @@ html[data-theme='dark'],
   .gallery-canvas {
     max-inline-size: 48rem;
     margin-inline: auto;
+    padding-inline: 1.25rem;
   }
 
   .not-found-page {
     display: flex;
-    min-height: 60dvh;
+    min-height: 68dvh;
+    flex-direction: column;
+    justify-content: center;
+    padding-block: 3.5rem;
+  }
+
+  .not-found-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: end;
+    gap: 1.5rem;
+    padding-bottom: 2.25rem;
+    border-bottom: 1px solid var(--rule);
+  }
+
+  .not-found-main {
+    display: flex;
     flex-direction: column;
     align-items: flex-start;
-    justify-content: center;
-    padding-block: 3rem;
   }
 
   .not-found-code {
@@ -111,18 +132,21 @@ html[data-theme='dark'],
 
   .not-found-title {
     margin: 0.5rem 0 0;
-    font-size: clamp(2rem, 4vw, 2.5rem);
-    line-height: 1.12;
+    font-family: var(--font-serif);
+    font-size: clamp(1.75rem, 1.35rem + 1.4vw, 2.5rem);
+    line-height: 1.15;
     font-weight: 500;
     letter-spacing: -0.02em;
+    text-wrap: balance;
     color: var(--ink);
   }
 
   .not-found-copy {
-    margin: 0.75rem 0 0;
-    max-inline-size: 28rem;
+    margin: 0.875rem 0 0;
+    max-inline-size: 36ch;
     font-size: var(--text-sm);
-    line-height: 1.625;
+    line-height: 1.65;
+    text-wrap: pretty;
     color: var(--mist);
   }
 
@@ -132,44 +156,71 @@ html[data-theme='dark'],
 
   .not-found-home-link {
     display: inline-flex;
-    min-height: 2.25rem;
+    min-block-size: 2rem;
     align-items: center;
-    justify-content: center;
-    padding: 0 1rem;
-    border-radius: 0.5rem;
-    background: var(--ink);
-    color: var(--paper);
-    font-size: var(--text-sm);
-    font-weight: 500;
-    line-height: 1;
+    gap: 0.25rem;
+    font-family: var(--font-serif);
+    font-size: var(--text-base);
+    font-weight: 400;
+    line-height: 1.35;
+    color: var(--water);
     white-space: nowrap;
     text-decoration: none;
     user-select: none;
     outline: 2px none transparent;
-    outline-offset: 2px;
-    transition:
-      background-color 160ms ease,
-      color 160ms ease;
+    outline-offset: 3px;
+    border-radius: 3px;
+    transition: color 150ms var(--ease-tactile);
   }
 
   .not-found-home-link:hover {
-    background: color-mix(in oklab, var(--ink) 86%, var(--paper));
+    color: var(--ink);
   }
 
   .not-found-home-link:focus-visible {
     outline: 2px solid var(--water);
-    outline-offset: 2px;
+    outline-offset: 3px;
+  }
+
+  .not-found-home-arrow {
+    display: inline-block;
+    width: calc(0.8em * 2 / 3);
+    height: 0.8em;
+    pointer-events: none;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .not-found-home-arrow {
+      transition: transform 180ms var(--ease-tactile);
+    }
+
+    .not-found-home-link:hover .not-found-home-arrow {
+      transform: translateX(-2px);
+    }
+  }
+
+  .not-found-seal {
+    margin: 0;
+    writing-mode: vertical-rl;
+    font-family: var(--font-serif);
+    font-weight: 500;
+    font-size: 1.875rem;
+    letter-spacing: 0.28em;
+    line-height: 1;
+    color: var(--ink);
+    margin-bottom: -0.28em;
+    user-select: none;
   }
 
   @media (pointer: coarse) {
     .not-found-home-link {
-      min-height: 2.75rem;
+      min-block-size: 2.75rem;
     }
   }
 
   @media (min-width: 40rem) {
     .not-found-page {
-      padding-block: 4rem;
+      padding-block: 4.5rem;
     }
 
     .not-found-copy {
@@ -186,6 +237,10 @@ html[data-theme='dark'],
       --gutter: clamp(2.5rem, 1rem + 3vw, 4.5rem);
       max-inline-size: calc(48rem + 2 * var(--gutter));
       padding-inline: var(--gutter);
+    }
+
+    .not-found-seal {
+      font-size: 2.625rem;
     }
   }
 }
