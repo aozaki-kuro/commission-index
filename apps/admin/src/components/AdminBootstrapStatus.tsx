@@ -35,7 +35,7 @@ function BootstrapError({ errorMessage, isLoading, hasPayload, onRetry }: AdminB
           {hasPayload ? 'Refresh failed. Showing saved data.' : 'Admin data could not be loaded.'}
         </CollapsibleTrigger>
         <CollapsiblePanel keepMounted>
-          <p className="mt-2 whitespace-pre-wrap text-xs text-inherit">{errorMessage}</p>
+          <p className="mt-2 whitespace-pre-wrap text-caption text-inherit">{errorMessage}</p>
         </CollapsiblePanel>
       </Collapsible>
       <Button

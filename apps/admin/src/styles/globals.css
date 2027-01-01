@@ -223,8 +223,8 @@
     background: rgb(28 28 30 / 0.72);
     box-shadow: 0 4px 14px rgb(0 0 0 / 0.24);
     cursor: grab;
-    -webkit-backdrop-filter: blur(12px) saturate(150%);
-    backdrop-filter: blur(12px) saturate(150%);
+    -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px);
   }
 
   .crop-rotation-handle:active {

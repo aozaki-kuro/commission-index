@@ -686,159 +686,153 @@ export function CommissionManager({
         </FloatingNotice>
       )}
 
-      <div className="space-y-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <SearchInput
-            aria-label="Search commissions"
-            value={searchQuery}
-            onFocus={() => setIsSearchActive(true)}
-            onValueChange={handleSearchChange}
-            placeholder="Search commissions"
-            showIcon
-            onClear={() => handleSearchChange('')}
-            clearLabel="Clear search"
-            resultCount={hasAppliedSearchQuery
-              ? visibleMatchedCount
-              : null}
-            resultCountSrSuffix=" matching commission entries"
-            wrapperClassName="relative min-w-0 basis-full @min-[48rem]/workspace:flex-1 @min-[48rem]/workspace:basis-0"
-          />
+      <div className="flex flex-wrap items-center gap-2">
+        <SearchInput
+          aria-label="Search commissions"
+          value={searchQuery}
+          onFocus={() => setIsSearchActive(true)}
+          onValueChange={handleSearchChange}
+          placeholder="Search commissions"
+          showIcon
+          onClear={() => handleSearchChange('')}
+          clearLabel="Clear search"
+          resultCount={hasAppliedSearchQuery
+            ? visibleMatchedCount
+            : null}
+          resultCountSrSuffix=" matching commission entries"
+          wrapperClassName="relative min-w-0 basis-full @min-[48rem]/workspace:flex-1 @min-[48rem]/workspace:basis-0"
+        />
 
-          <Select
-            items={characterFilterItems}
-            value={isFilterDisabled ? 'all' : effectiveCharacterFilter}
-            onValueChange={(value) => {
-              if (value) {
-                handleCharacterFilterChange(value)
-              }
-            }}
-            disabled={isFilterDisabled}
+        <Select
+          items={characterFilterItems}
+          value={isFilterDisabled ? 'all' : effectiveCharacterFilter}
+          onValueChange={(value) => {
+            if (value) {
+              handleCharacterFilterChange(value)
+            }
+          }}
+          disabled={isFilterDisabled}
+        >
+          <SelectTrigger
+            aria-label="Filter by character"
+            aria-busy={isInitialLoading}
+            className="basis-full @min-[30rem]/workspace:flex-1 @min-[48rem]/workspace:w-56 @min-[48rem]/workspace:flex-none"
           >
-            <SelectTrigger
-              aria-label="Filter by character"
-              aria-busy={isInitialLoading}
-              className="basis-full @min-[30rem]/workspace:flex-1 @min-[48rem]/workspace:w-56 @min-[48rem]/workspace:flex-none"
-            >
-              <SelectValue placeholder="All characters" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectGroup>
-                <SelectItem value="all">
-                  {isFilterDisabled
-                    ? 'All characters'
-                    : `All characters (${totalCommissionCount})`}
-                </SelectItem>
-                {activeCharacters.length > 0 && (
-                  <SelectItem value="active">
-                    {`Active only (${activeCommissionCount})`}
-                  </SelectItem>
-                )}
-                {archivedCharacters.length > 0 && (
-                  <SelectItem value="archived">
-                    {`Archived only (${archivedCommissionCount})`}
-                  </SelectItem>
-                )}
-              </SelectGroup>
+            <SelectValue placeholder="All characters" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectGroup>
+              <SelectItem value="all">
+                {isFilterDisabled
+                  ? 'All characters'
+                  : `All characters (${totalCommissionCount})`}
+              </SelectItem>
               {activeCharacters.length > 0 && (
-                <>
-                  <SelectSeparator />
-                  <SelectGroup>
-                    <SelectLabel>Active</SelectLabel>
-                    {activeCharacters.map(character => (
-                      <SelectItem key={character.id} value={`character:${character.id}`}>
-                        {`${character.name} (${getCharacterCommissionCount(character.id)})`}
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                </>
+                <SelectItem value="active">
+                  {`Active only (${activeCommissionCount})`}
+                </SelectItem>
               )}
               {archivedCharacters.length > 0 && (
-                <>
-                  <SelectSeparator />
-                  <SelectGroup>
-                    <SelectLabel>Archived</SelectLabel>
-                    {archivedCharacters.map(character => (
-                      <SelectItem key={character.id} value={`character:${character.id}`}>
-                        {`${character.name} (${getCharacterCommissionCount(character.id)})`}
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                </>
+                <SelectItem value="archived">
+                  {`Archived only (${archivedCommissionCount})`}
+                </SelectItem>
               )}
-            </SelectContent>
-          </Select>
+            </SelectGroup>
+            {activeCharacters.length > 0 && (
+              <>
+                <SelectSeparator />
+                <SelectGroup>
+                  <SelectLabel>Active</SelectLabel>
+                  {activeCharacters.map(character => (
+                    <SelectItem key={character.id} value={`character:${character.id}`}>
+                      {`${character.name} (${getCharacterCommissionCount(character.id)})`}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </>
+            )}
+            {archivedCharacters.length > 0 && (
+              <>
+                <SelectSeparator />
+                <SelectGroup>
+                  <SelectLabel>Archived</SelectLabel>
+                  {archivedCharacters.map(character => (
+                    <SelectItem key={character.id} value={`character:${character.id}`}>
+                      {`${character.name} (${getCharacterCommissionCount(character.id)})`}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </>
+            )}
+          </SelectContent>
+        </Select>
 
-          <Button
-            type="button"
-            onMouseEnter={prefetchCreateDrawer}
-            onFocus={prefetchCreateDrawer}
-            onClick={() => requestOpenCreateDrawer(selectedFilterCharacterId)}
-            disabled={isToolbarBusy || orderedCharacters.length === 0}
-            className="shrink-0"
-          >
-            <IconPlus className="size-4" stroke={1.8} aria-hidden="true" />
-            <span>New entry</span>
-          </Button>
+        <Button
+          type="button"
+          onMouseEnter={prefetchCreateDrawer}
+          onFocus={prefetchCreateDrawer}
+          onClick={() => requestOpenCreateDrawer(selectedFilterCharacterId)}
+          disabled={isToolbarBusy || orderedCharacters.length === 0}
+          className="shrink-0"
+        >
+          <IconPlus className="size-4" stroke={1.8} aria-hidden="true" />
+          <span>New entry</span>
+        </Button>
 
-          <div
-            className="shrink-0"
-            onMouseEnter={prefetchToolbarDialogs}
-            onFocus={prefetchToolbarDialogs}
-          >
-            <DropdownMenu>
-              <DropdownMenuTrigger
-                render={(
-                  <Button
-                    ref={toolbarMoreButtonRef}
-                    type="button"
-                    variant="outline"
-                    size="icon"
-                    disabled={isToolbarBusy}
-                    aria-label="More actions"
-                  />
-                )}
-              >
-                <IconDots className="size-4" stroke={1.8} aria-hidden="true" />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent
-                align="end"
-                sideOffset={6}
-                className="min-w-48"
-                aria-label="Collection actions"
-                finalFocus={() => {
-                  if (skipToolbarMenuFocusRef.current) {
-                    skipToolbarMenuFocusRef.current = false
-                    return false
-                  }
-                  return true
+        <div
+          className="shrink-0"
+          onMouseEnter={prefetchToolbarDialogs}
+          onFocus={prefetchToolbarDialogs}
+        >
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              render={(
+                <Button
+                  ref={toolbarMoreButtonRef}
+                  type="button"
+                  variant="outline"
+                  size="icon"
+                  disabled={isToolbarBusy}
+                  aria-label="More actions"
+                />
+              )}
+            >
+              <IconDots className="size-4" stroke={1.8} aria-hidden="true" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align="end"
+              sideOffset={6}
+              className="min-w-48"
+              aria-label="Collection actions"
+              finalFocus={() => {
+                if (skipToolbarMenuFocusRef.current) {
+                  skipToolbarMenuFocusRef.current = false
+                  return false
+                }
+                return true
+              }}
+            >
+              <DropdownMenuItem
+                onClick={() => {
+                  skipToolbarMenuFocusRef.current = true
+                  openCharacterManager(false, 'toolbar')
                 }}
               >
-                <DropdownMenuItem
-                  onClick={() => {
-                    skipToolbarMenuFocusRef.current = true
-                    openCharacterManager(false, 'toolbar')
-                  }}
-                >
-                  <IconUsers className="size-4 shrink-0" stroke={1.8} aria-hidden="true" />
-                  <span>Characters</span>
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  onClick={() => {
-                    skipToolbarMenuFocusRef.current = true
-                    openKeywordReplace()
-                  }}
-                >
-                  <IconReplace className="size-4 shrink-0" stroke={1.8} aria-hidden="true" />
-                  <span>Replace keywords</span>
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
+                <IconUsers className="size-4 shrink-0" stroke={1.8} aria-hidden="true" />
+                <span>Characters</span>
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onClick={() => {
+                  skipToolbarMenuFocusRef.current = true
+                  openKeywordReplace()
+                }}
+              >
+                <IconReplace className="size-4 shrink-0" stroke={1.8} aria-hidden="true" />
+                <span>Replace keywords</span>
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
-
-        <p className="text-caption leading-5 text-gray-500 dark:text-gray-400">
-          Active characters appear first on the public site. Archived characters are folded by default.
-        </p>
       </div>
 
       {isInitialLoading
@@ -850,21 +844,16 @@ export function CommissionManager({
           )
         : isInitialError
           ? (
-              <div className="flex min-h-60 items-center justify-center rounded-lg border border-dashed border-gray-300 text-sm text-gray-500 dark:border-gray-700 dark:text-gray-400">
+              <div className="flex min-h-60 items-center justify-center border-t border-gray-200 text-sm text-gray-500 dark:border-gray-800 dark:text-gray-400">
                 Commission list is unavailable.
               </div>
             )
           : orderedCharacters.length === 0
             ? (
-                <div className="flex flex-col items-start gap-4 rounded-xl border border-gray-200 bg-white p-6 dark:border-gray-800 dark:bg-gray-900">
-                  <div className="space-y-1">
-                    <p className="text-sm font-medium text-gray-900 dark:text-gray-100">
-                      No characters yet.
-                    </p>
-                    <p className="text-sm text-gray-500 dark:text-gray-400">
-                      Add a character first to organize and upload commissions.
-                    </p>
-                  </div>
+                <div className="flex flex-col items-start gap-4 border-t border-gray-200 py-8 dark:border-gray-800">
+                  <p className="text-sm font-medium text-gray-900 dark:text-gray-100">
+                    No characters yet.
+                  </p>
                   <Button
                     ref={emptyCreateCharacterButtonRef}
                     type="button"

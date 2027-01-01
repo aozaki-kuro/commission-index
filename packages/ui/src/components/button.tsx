@@ -34,7 +34,7 @@ export const buttonVariants = cva(
       size: {
         'default': 'h-9 px-3.5 text-sm pointer-coarse:min-h-11',
         'sm': 'h-8 px-3 text-caption pointer-coarse:min-h-11',
-        'xs': 'h-7 rounded-md px-2.5 text-xs pointer-coarse:min-h-11',
+        'xs': 'h-7 rounded-md px-2.5 text-caption pointer-coarse:min-h-11',
         'lg': 'h-10 px-4 text-sm pointer-coarse:min-h-11',
         'icon': 'size-9 pointer-coarse:size-11',
         'icon-sm': 'size-8 rounded-md pointer-coarse:size-11',

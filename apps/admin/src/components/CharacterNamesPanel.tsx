@@ -938,13 +938,13 @@ export function CharacterNamesPanel({
   return (
     <form
       action={action}
-      className="min-w-0 rounded-xl border border-gray-200 bg-card text-sm text-card-foreground dark:border-gray-800"
+      className="min-w-0 text-sm text-gray-900 dark:text-gray-100"
       aria-busy={isLoading || pending}
     >
       <h2 className="sr-only">Character names</h2>
 
-      <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2.5 rounded-t-xl border-b border-gray-200/80 bg-white/85 px-4 py-3 backdrop-blur-xl sm:px-6 dark:border-gray-800 dark:bg-card/85">
-        <div className="flex w-full max-w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-2 sm:w-auto">
+      <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2.5 border-b border-gray-200/80 bg-background/85 py-3 backdrop-blur-xl dark:border-gray-800">
+        <div className="flex w-full max-w-full min-w-0 flex-wrap items-center gap-x-2.5 gap-y-2 sm:w-auto">
           <SearchInput
             id={`${id}-filter`}
             label="Filter character names"
@@ -953,9 +953,9 @@ export function CharacterNamesPanel({
             disabled={isLoading || isUnavailable}
             placeholder="Filter character or name"
             preventEnterSubmit
-            className="w-full min-w-0 sm:w-56"
+            className="w-full min-w-0 sm:w-52"
           />
-          <div className="flex w-full flex-wrap items-center justify-between gap-x-3 gap-y-2 sm:w-auto sm:justify-start">
+          <div className="flex w-full flex-wrap items-center justify-between gap-x-2.5 gap-y-2 sm:w-auto sm:justify-start">
             <ToggleGroup
               variant="segmented"
               size="sm"
@@ -991,12 +991,12 @@ export function CharacterNamesPanel({
               <span>Traditional Chinese</span>
             </label>
 
-            <span className="tabular-nums text-caption text-gray-500 dark:text-gray-400" aria-live="polite">
+            <span className="whitespace-nowrap tabular-nums text-caption text-gray-500 dark:text-gray-400" aria-live="polite">
               {changedRows.length > 0
                 ? `${changedRows.length} unsaved`
                 : isLoading || isUnavailable
-                  ? '— characters'
-                  : `${visibleRows.length} of ${orderedCharacters.length} characters`}
+                  ? '—'
+                  : `${visibleRows.length} / ${orderedCharacters.length}`}
             </span>
           </div>
         </div>
@@ -1034,7 +1034,7 @@ export function CharacterNamesPanel({
         </div>
       </div>
 
-      <div className="@container/aliases p-4 sm:p-6">
+      <div className="@container/aliases py-1">
         {isLoading
           ? (
               <div aria-hidden="true" className={CHARACTER_GRID_CLASSES}>
@@ -1050,10 +1050,10 @@ export function CharacterNamesPanel({
               </div>
             )
           : isUnavailable
-            ? <p className="py-4 text-sm text-gray-500 dark:text-gray-400">Character name data is unavailable. Use the retry notice to load it.</p>
+            ? <p className="py-6 text-sm text-gray-500 dark:text-gray-400">Character names unavailable.</p>
             : visibleRows.length === 0
               ? (
-                  <p className="py-4 text-sm text-gray-500 dark:text-gray-400">
+                  <p className="py-6 text-sm text-gray-500 dark:text-gray-400">
                     {orderedCharacters.length === 0
                       ? 'No characters available.'
                       : missingOnly && !normalizedQuery
@@ -1120,7 +1120,7 @@ export function CharacterNamesPanel({
             setBatchDialogOpen(false)
           }}
         >
-          <p className="text-inherit">Could not load the suggestion review dialog. Try again.</p>
+          <p className="text-inherit">Could not load suggestions.</p>
           <Button
             type="button"
             variant="link"

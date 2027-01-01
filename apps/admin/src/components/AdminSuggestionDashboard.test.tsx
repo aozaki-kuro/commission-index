@@ -136,7 +136,7 @@ describe('suggestion editor', () => {
     await render(['Lucia', 'Kanaut Nishe', 'isj'], ['Lucia', 'Kanaut Nishe', 'isj'])
 
     const heading = dom.container.querySelector<HTMLElement>('#suggestion-order-title')!
-    const dragZone = heading.parentElement!.parentElement!
+    const dragZone = heading.parentElement!
     const scrollBox = dom.container.querySelector<HTMLElement>('[role="list"]')!.parentElement!
     const items = [
       ...dom.container.querySelectorAll<HTMLElement>('[data-drag-item-index]'),

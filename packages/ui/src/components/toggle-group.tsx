@@ -11,7 +11,7 @@ export const toggleGroupVariants = cva('', {
   variants: {
     variant: {
       segmented:
-        'relative inline-flex w-fit max-w-full items-center gap-1 rounded-lg border border-gray-200/90 bg-gray-100/80 p-0.5 dark:border-gray-800 dark:bg-white/6',
+        'relative inline-flex w-fit max-w-full items-center gap-1 rounded-lg border border-gray-200/90 bg-gray-200/70 p-0.5 dark:border-gray-800 dark:bg-white/6',
       plain: 'flex flex-wrap items-center gap-2',
     },
   },

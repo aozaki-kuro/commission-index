@@ -8,7 +8,6 @@ import type {
 import type { ChangeEvent } from 'react'
 import type { FormState } from '../../lib/formState'
 import { Alert, AlertDescription, AlertTitle } from '@commission-index/ui/alert'
-import { Badge } from '@commission-index/ui/badge'
 import { Button } from '@commission-index/ui/button'
 import { DialogFooter } from '@commission-index/ui/dialog'
 import { IconAlertTriangle, IconPhotoUp, IconStar, IconTrash } from '@tabler/icons-react'
@@ -519,33 +518,25 @@ export function CommissionEditForm({
         {(isCuratedOpeningPlate || canSetAsOpeningPlate) && (
           <div
             data-opening-plate-control="true"
-            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-gray-200/90 bg-gray-50/70 px-3 py-2 text-caption dark:border-gray-800 dark:bg-white/4"
+            className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-200 pb-4 text-caption dark:border-gray-800"
           >
             <div className="flex min-w-0 items-center gap-2 text-gray-700 dark:text-gray-200">
               <IconStar className="size-4 shrink-0 text-gray-500 dark:text-gray-400" stroke={1.8} aria-hidden="true" />
-              <span className="tabular-nums">
-                {isCuratedOpeningPlate
-                  ? openingPlatePoolIds.length === 1
-                    ? 'Curated as the home opening plate.'
-                    : `In opening plate pool (slot ${openingPlateSlotIndex + 1} of ${openingPlatePoolIds.length}).`
-                  : isOpeningPlatePoolFull
-                    ? `Opening plate pool is full (${openingPlatePoolIds.length} / ${MAX_OPENING_PLATE_POOL_SIZE}).`
-                    : 'Home opening plate'}
-              </span>
+              <span>Home opening plate</span>
             </div>
             {isCuratedOpeningPlate
               ? (
-                  <Badge variant="default" className="text-caption font-medium tabular-nums">
+                  <span className="font-medium tabular-nums text-gray-900 dark:text-gray-100">
                     {openingPlatePoolIds.length === 1
-                      ? 'Opening plate'
-                      : `Pool #${openingPlateSlotIndex + 1}`}
-                  </Badge>
+                      ? 'Active'
+                      : `Slot ${openingPlateSlotIndex + 1} of ${openingPlatePoolIds.length}`}
+                  </span>
                 )
               : isOpeningPlatePoolFull
                 ? (
-                    <Badge variant="secondary" className="text-caption font-medium tabular-nums">
-                      {`${openingPlatePoolIds.length} / ${MAX_OPENING_PLATE_POOL_SIZE}`}
-                    </Badge>
+                    <span className="tabular-nums text-gray-500 dark:text-gray-400">
+                      {`Pool full (${openingPlatePoolIds.length} / ${MAX_OPENING_PLATE_POOL_SIZE})`}
+                    </span>
                   )
                 : (
                     <Button
@@ -600,8 +591,8 @@ export function CommissionEditForm({
               </AlertTitle>
               <AlertDescription>
                 {openingPlatePoolIds.length === 1
-                  ? 'This commission is currently the curated opening plate. Saving it as Hidden will automatically reset the opening plate to Auto.'
-                  : 'This commission is currently in the opening plate pool. Saving it as Hidden will automatically remove it from the pool.'}
+                  ? 'Saving as Hidden will reset the opening plate to Auto.'
+                  : 'Saving as Hidden will remove it from the opening plate pool.'}
               </AlertDescription>
             </div>
           </Alert>

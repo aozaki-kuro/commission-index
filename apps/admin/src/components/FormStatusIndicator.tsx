@@ -58,10 +58,10 @@ function FormNotice({
       <Collapsible>
         <CollapsibleTrigger className="cursor-pointer rounded-sm text-left font-medium pointer-coarse:min-h-11">
           {errorFallback}
-          <span className="ml-1 text-xs underline underline-offset-2">Details</span>
+          <span className="ml-1 text-caption underline underline-offset-2">Details</span>
         </CollapsibleTrigger>
         <CollapsiblePanel keepMounted>
-          <p className="mt-2 whitespace-pre-wrap text-xs text-inherit">{message ?? errorFallback}</p>
+          <p className="mt-2 whitespace-pre-wrap text-caption text-inherit">{message ?? errorFallback}</p>
         </CollapsiblePanel>
       </Collapsible>
     </FloatingNotice>

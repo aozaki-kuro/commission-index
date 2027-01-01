@@ -7,7 +7,6 @@ import {
   DialogClose,
   DialogCloseButton,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -204,22 +203,20 @@ export function KeywordReplaceDialog({
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent
-        className="h-[min(42rem,calc(100dvh-2rem))] max-h-[calc(100dvh-2rem)]"
+        viewportClassName="p-0 sm:p-4"
+        className="h-dvh max-h-dvh w-full max-w-none rounded-none border-0 sm:h-[min(42rem,85dvh)] sm:max-h-[85dvh] sm:w-full sm:max-w-2xl sm:rounded-2xl sm:border"
         finalFocus={returnFocusRef
           ? () => returnFocusRef.current ?? true
           : undefined}
       >
         <FloatingNoticeProvider local>
-          <DialogHeader>
+          <DialogHeader className="pt-[max(1rem,env(safe-area-inset-top))] sm:pt-4">
             <DialogTitle>Replace keywords</DialogTitle>
             <DialogCloseButton disabled={isPending} />
           </DialogHeader>
           <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain">
             <div className="shrink-0 px-5 py-5">
-              <DialogDescription>
-                Preview changes across commission keywords before saving. Matching ignores letter case.
-              </DialogDescription>
-              <div className="mt-5 grid min-w-0 gap-4 sm:grid-cols-2">
+              <div className="grid min-w-0 gap-4 sm:grid-cols-2">
                 <Field>
                   <FieldLabel htmlFor="keyword-replace-find">Find</FieldLabel>
                   <Input
@@ -255,7 +252,7 @@ export function KeywordReplaceDialog({
             <section aria-label="Replacement preview" className="min-h-24 flex-1 space-y-3 border-t border-gray-200 px-5 py-5 dark:border-gray-800">
               <p className="text-sm font-medium tabular-nums text-gray-700 dark:text-gray-200" aria-live="polite">
                 {!findTerm.trim()
-                  ? 'Enter text to preview the affected commissions.'
+                  ? 'Enter a keyword to match.'
                   : matchesWithPreview.length === 0
                     ? 'No commissions match.'
                     : `${matchesWithPreview.length} commission${matchesWithPreview.length === 1
@@ -267,7 +264,7 @@ export function KeywordReplaceDialog({
                   <article key={match.id} className="min-w-0 py-4 first:pt-0 last:pb-0">
                     <p className="truncate text-sm font-medium text-gray-800 dark:text-gray-100">{match.characterName}</p>
                     <p
-                      className="mt-1 truncate text-xs tabular-nums text-gray-500 dark:text-gray-400"
+                      className="mt-1 truncate text-caption tabular-nums text-gray-500 dark:text-gray-400"
                       title={`Public ID: ${match.publicId}`}
                       aria-label={getCommissionAccessibleLabel(match)}
                     >
@@ -275,11 +272,11 @@ export function KeywordReplaceDialog({
                     </p>
                     <dl className="mt-3 grid min-w-0 grid-cols-2 gap-4 text-sm">
                       <div className="min-w-0">
-                        <dt className="mb-1 text-xs text-gray-500 dark:text-gray-400">Before</dt>
+                        <dt className="mb-1 text-caption text-gray-500 dark:text-gray-400">Before</dt>
                         <dd className="break-words text-gray-600 dark:text-gray-300">{match.currentKeyword}</dd>
                       </div>
                       <div className="min-w-0">
-                        <dt className="mb-1 text-xs text-gray-500 dark:text-gray-400">After</dt>
+                        <dt className="mb-1 text-caption text-gray-500 dark:text-gray-400">After</dt>
                         <dd className="break-words text-emerald-700 dark:text-emerald-300">{match.newKeyword}</dd>
                       </div>
                     </dl>
@@ -290,14 +287,14 @@ export function KeywordReplaceDialog({
           </div>
           <DialogNoticeSlot />
           {error && <FloatingNotice tone="error" onDismiss={() => setError(null)}>{error}</FloatingNotice>}
-          <DialogFooter className="flex-row items-center justify-end gap-3 py-4">
+          <DialogFooter className="flex-row flex-wrap items-center justify-end gap-3 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:pb-4">
             <DialogClose
               render={(
                 <Button
                   type="button"
                   variant="secondary"
                   disabled={isPending}
-                  className="min-w-20 shrink-0"
+                  className="h-auto min-h-9 max-w-full shrink py-1.5 whitespace-normal text-center sm:min-w-20 sm:shrink-0 sm:whitespace-nowrap"
                 />
               )}
             >
@@ -307,7 +304,7 @@ export function KeywordReplaceDialog({
               type="button"
               onClick={handleReplaceAll}
               disabled={isPending || matchesWithPreview.length === 0 || !replaceTerm.trim()}
-              className="min-w-36 shrink-0 tabular-nums"
+              className="h-auto min-h-9 max-w-full shrink py-1.5 whitespace-normal text-center tabular-nums sm:min-w-36 sm:shrink-0 sm:whitespace-nowrap"
             >
               {isPending
                 ? `Saving ${progress?.current ?? 0}/${progress?.total ?? matchesWithPreview.length}`

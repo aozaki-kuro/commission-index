@@ -5,7 +5,6 @@ interface AdminSectionDefinition {
   label: string
   path: string
   title: string
-  description: string
 }
 
 export const adminSections: AdminSectionDefinition[] = [
@@ -13,29 +12,25 @@ export const adminSections: AdminSectionDefinition[] = [
     key: 'overview',
     label: 'Overview',
     path: '/',
-    title: 'Admin Overview',
-    description: 'Create, maintain, and publish your collection.',
+    title: 'Overview',
   },
   {
     key: 'edit',
     label: 'Create & Edit',
     path: '/edit',
     title: 'Create & Edit',
-    description: 'Add, search, reorder, and maintain characters and commission records.',
   },
   {
     key: 'aliases',
     label: 'Aliases',
     path: '/aliases',
     title: 'Aliases',
-    description: 'Connect alternate names and keywords for search.',
   },
   {
     key: 'featured',
     label: 'Featured',
     path: '/featured',
     title: 'Featured',
-    description: 'Curate the home page opening lead plate and initial search suggestions.',
   },
 ]
 

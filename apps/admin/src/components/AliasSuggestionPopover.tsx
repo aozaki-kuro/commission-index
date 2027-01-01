@@ -115,7 +115,7 @@ export function AliasSuggestionPopover({
         >
           <div className="space-y-3">
             <div className="flex items-center justify-between gap-2">
-              <PopoverTitle className="min-w-0 truncate text-xs font-medium tracking-normal text-gray-500 dark:text-gray-400">
+              <PopoverTitle className="min-w-0 truncate text-caption font-medium tracking-normal text-gray-500 dark:text-gray-400">
                 {term}
               </PopoverTitle>
               <Button
@@ -141,12 +141,12 @@ export function AliasSuggestionPopover({
               <p className="text-sm font-medium [overflow-wrap:anywhere] text-gray-900 dark:text-gray-100">
                 {activeSuggestion.item.aliases.join(', ')}
               </p>
-              <p className="text-xs [overflow-wrap:anywhere] text-gray-500 dark:text-gray-400">
+              <p className="text-caption [overflow-wrap:anywhere] text-gray-500 dark:text-gray-400">
                 {`${SUGGESTION_SOURCE_LABELS[activeSuggestion.item.source]} · ${activeSuggestion.item.reason}`}
               </p>
             </div>
             {activeSuggestion.notice && (
-              <p className="text-xs [overflow-wrap:anywhere] text-amber-700 dark:text-amber-300">
+              <p className="text-caption [overflow-wrap:anywhere] text-amber-700 dark:text-amber-300">
                 {activeSuggestion.notice}
               </p>
             )}

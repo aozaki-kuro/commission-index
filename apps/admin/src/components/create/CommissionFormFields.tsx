@@ -115,11 +115,11 @@ export function CommissionCharacterField({
           ))}
         </SelectContent>
       </Select>
-      <FieldDescription>
-        {dataState === 'ready' && !hasCharacters
-          ? 'Add a character to get started.'
-          : 'Choose a character.'}
-      </FieldDescription>
+      {dataState === 'ready' && !hasCharacters && (
+        <FieldDescription>
+          Add a character first.
+        </FieldDescription>
+      )}
     </Field>
   )
 }
@@ -182,7 +182,6 @@ export function CommissionDateField({
             )
           }}
           className="h-full min-h-0 tabular-nums pointer-coarse:min-h-0"
-          aria-describedby="create-commission-date-hint"
         />
         <InputGroupAddon align="inline-end" className="h-full self-stretch border-l border-gray-200/90 p-0 dark:border-gray-700/90">
           <CommissionDatePicker
@@ -194,9 +193,6 @@ export function CommissionDateField({
           />
         </InputGroupAddon>
       </InputGroup>
-      <FieldDescription id="create-commission-date-hint">
-        Use YYYY-MM-DD.
-      </FieldDescription>
     </Field>
   )
 }
@@ -276,7 +272,7 @@ export function CommissionCreatorField({ value, onChange }: ControlledTextFieldP
   return (
     <Field>
       <FieldLabel htmlFor="create-commission-creator">
-        Creator (optional)
+        Creator
       </FieldLabel>
       <Input
         id="create-commission-creator"
@@ -287,9 +283,6 @@ export function CommissionCreatorField({ value, onChange }: ControlledTextFieldP
         value={value}
         onChange={event => onChange(event.target.value)}
       />
-      <FieldDescription>
-        Leave blank if unknown.
-      </FieldDescription>
     </Field>
   )
 }
@@ -376,9 +369,6 @@ export function CommissionWorkGroupField({
                     ))}
                   </SelectContent>
                 </Select>
-                <FieldDescription>
-                  Keep separately published parts in one explicit group.
-                </FieldDescription>
               </Field>
               <Field>
                 <FieldLabel htmlFor="create-commission-part-number">
@@ -396,11 +386,11 @@ export function CommissionWorkGroupField({
                   className="tabular-nums"
                   aria-label="Part number"
                 />
-                <FieldDescription className="tabular-nums">
-                  {selectedGroup
-                    ? `Next available: ${selectedGroup.highestPartNumber + 1}.`
-                    : 'Use a positive whole number.'}
-                </FieldDescription>
+                {selectedGroup && (
+                  <FieldDescription className="tabular-nums">
+                    {`Next available: ${selectedGroup.highestPartNumber + 1}.`}
+                  </FieldDescription>
+                )}
               </Field>
             </div>
           )
@@ -416,19 +406,16 @@ export function CommissionLinksField({
   return (
     <Field>
       <FieldLabel htmlFor="create-commission-links">
-        Links (optional, one per line)
+        Links
       </FieldLabel>
       <Textarea
         id="create-commission-links"
         name="links"
         rows={3}
-        placeholder="https://example.com"
+        placeholder="One URL per line"
         value={value}
         onChange={event => onChange(event.target.value)}
       />
-      <FieldDescription>
-        Paste each URL on a separate line, or leave blank if none.
-      </FieldDescription>
     </Field>
   )
 }
@@ -456,7 +443,7 @@ export function CommissionDesignDescriptionFields({
     >
       <Field>
         <FieldLabel htmlFor="create-commission-design">
-          Design link (optional)
+          Design link
         </FieldLabel>
         <Input
           id="create-commission-design"
@@ -471,7 +458,7 @@ export function CommissionDesignDescriptionFields({
 
       <Field>
         <FieldLabel htmlFor="create-commission-description">
-          Description (optional)
+          Description
         </FieldLabel>
         <Input
           id="create-commission-description"
@@ -490,19 +477,16 @@ export function CommissionKeywordField({ value, onChange }: ControlledTextFieldP
   return (
     <Field>
       <FieldLabel htmlFor="create-commission-keyword">
-        Keywords (optional, comma-separated, search-only)
+        Keywords
       </FieldLabel>
       <Input
         id="create-commission-keyword"
         type="text"
         name="keyword"
-        placeholder="e.g. studio k, skeb, private tag"
+        placeholder="Comma-separated, search-only"
         value={value}
         onChange={event => onChange(event.target.value)}
       />
-      <FieldDescription>
-        Separate keywords with commas. They are searchable but never rendered publicly.
-      </FieldDescription>
     </Field>
   )
 }
