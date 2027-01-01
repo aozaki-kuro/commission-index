@@ -21,7 +21,7 @@ Every preview in the collection shares an exact **2.44:1 panoramic strip ratio (
 2. **Zero Technical-Doc Clutter.** No dot leaders, no `<dl>` spec tables, no monospace metadata walls, no decorative `01`/`02` counters, no tracked-out `ALL CAPS` kickers, and no card-in-card chrome.
 3. **Strict Zero Middle-Dot Discipline.** Never use `·`, `･`, or `・` anywhere in public UI chrome, metadata rows, titles, or copy. Separate peers with whitespace (`gap`), weight/color contrast, or `/` only for explicit parallel switches (e.g. `EN / 繁 / 日`).
 4. **Mobile-First (`390×844`), Desktop-Elevated (`1280px+`).** Optimize opening hierarchy, single-hand scanning, and `>= 44×44px` coarse touch targets for phones first, then expand into the left-spine gallery spread on desktop.
-5. **No Decorative Link Underlines.** Text links communicate interactivity via `--water` ink (with `--rose` reserved strictly for active language underline, current-room indicator, `Want This` action, and AgeGate). Never apply default `text-decoration: underline` across body/exhibition links.
+5. **No Decorative Link Underlines.** Text links communicate interactivity via `--water` ink (with `--rose` reserved strictly for active view dot, current-room/filter underline, `Want This` action, and AgeGate). Never apply default `text-decoration: underline` across body/exhibition links.
 
 ---
 
@@ -29,15 +29,16 @@ Every preview in the collection shares an exact **2.44:1 panoramic strip ratio (
 
 Implemented with `<meta name="color-scheme" content="light dark">`, `:root { color-scheme: light dark; }`, `light-dark()`, `@media (prefers-color-scheme: dark)` fallback, and manual `html[data-theme='light' | 'dark']` override.
 
-| Token     | Light (`昼の展示室`)   | Dark (`閉館後`)           | Role                                                                                                                                             |
-| :-------- | :--------------------- | :------------------------ | :----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--paper` | `#F7F8FB`              | `#141720`                 | Primary gallery wall / canvas (cool porcelain / deep indigo-slate)                                                                               |
-| `--wall`  | `#EEF0F5`              | `#1C202C`                 | Recessed plate placeholder surface before image decode                                                                                           |
-| `--ink`   | `#262C3A`              | `#E9ECF4`                 | Primary text, titles, chapter headings, artist signatures (WCAG AAA)                                                                             |
-| `--mist`  | `#646D80`              | `#939CB1`                 | Secondary metadata, dates, counts, archived toggle, colophon (`>= 4.6:1` AA — do not lighten further in light mode)                              |
-| `--water` | `#1E5B94`              | `#8ABCF0`                 | Interactive links (`Design`, `Pixiv`, `Twitter`, `Fantia` with inline SVG chevron `.label-link-arrow`, character anchor links, `Recent updates`) |
-| `--rose`  | `#9D3757`              | `#D46689`                 | Brand thread (`SiteMeta.themeColor`): active view dot, active language/location underline, `Want This` action, AgeGate wash & hairline           |
-| `--rule`  | `rgb(38 44 58 / 0.10)` | `rgb(233 236 244 / 0.11)` | Whisper-thin structural hairlines (book spine, directory floor, colophon)                                                                        |
+| Token          | Light (`昼の展示室`)    | Dark (`閉館後`)           | Role                                                                                                                                             |
+| :------------- | :---------------------- | :------------------------ | :----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--paper`      | `#F7F8FB`               | `#141720`                 | Primary gallery wall / canvas (cool porcelain / deep indigo-slate)                                                                               |
+| `--wall`       | `#EEF0F5`               | `#1C202C`                 | Recessed plate placeholder surface before image decode                                                                                           |
+| `--ink`        | `#262C3A`               | `#E9ECF4`                 | Primary text, titles, chapter headings, artist signatures (WCAG AAA)                                                                             |
+| `--mist`       | `#646D80`               | `#939CB1`                 | Secondary metadata, dates, counts, archived toggle, colophon (`>= 4.6:1` AA — do not lighten further in light mode)                              |
+| `--water`      | `#1E5B94`               | `#8ABCF0`                 | Interactive links (`Design`, `Pixiv`, `Twitter`, `Fantia` with inline SVG chevron `.label-link-arrow`, character anchor links, `Recent updates`) |
+| `--rose`       | `#9D3757`               | `#D46689`                 | Brand thread (`SiteMeta.themeColor`): active view dot, current-room/filter underline, `Want This` action, AgeGate wash & hairline                |
+| `--rule`       | `rgb(38 44 58 / 0.10)`  | `rgb(233 236 244 / 0.11)` | Whisper-thin structural hairlines (book spine, directory floor, colophon)                                                                        |
+| `--plate-edge` | `rgb(38 44 58 / 0.065)` | `rgb(233 236 244 / 0.08)` | Whisper-thin 1px inset plate edge overlay (`.art-surface::after`) keeping white-margin manga and pale/dark edges crisp against `--paper`         |
 
 ---
 
@@ -55,7 +56,7 @@ Implemented with `<meta name="color-scheme" content="light dark">`, `:root { col
 - **Unified Wall Label 1B (`figcaption.wall-label`):**
   - Single unified `15px` (`--text-base`) scale throughout with a 3-part flex row (`.label-left`, `.label-date`, `.label-links`) aligned on `align-items: baseline` (`line-height: 1.35`, `gap: 0 0.75rem`) while coarse-pointer anchors preserve non-overlapping `>= 44×44px` touch targets.
   - **Left (`.label-left`, `gap: 0.125rem 0.875rem`, `margin-inline-end: auto`):** optional character link (`Shippori Mincho 400`, `--water`, links to localized Character route `#<sectionId>`) + artist name (`Shippori Mincho 500`, `--ink`) + optional work title (`Zen Kaku Gothic New 400`) + optional `Part N`. Wide `0.875rem` column gap ensures Japanese readers never misread `Lucia  もけ太` as a single full name.
-  - **Date (`.label-date.num`) & Links (`.label-links`, `gap: 0 0.625rem`):** `tabular-nums` date permalink (`YYYY` in Character view and `#opening-plate`, `MM/dd` in Timeline view, full `yyyy/MM/dd` during active search; abbreviated dates keep full ISO `<time dateTime>` plus `title`/`aria-label="yyyy/MM/dd"`). Followed by `.label-links` (`Design` when present + platform links `Pixiv`, `Twitter`, `Fantia`, etc., each paired with a static `8×12` `1px`-stroke inline SVG chevron `.label-link-arrow` optically aligned to `0.44cap`, or unpublished `Want This` / `Noted` button in `--rose`). On narrow viewports where a title + links exceed one row, `.label-date` stays anchored flush-right on row 1 while `.label-links` wraps cleanly left-aligned onto row 2.
+  - **Date (`.label-date.num`) & Links (`.label-links`, `gap: 0 0.625rem`):** `tabular-nums` date permalink (`YYYY` in Character view and `#opening-plate`, `MM/dd` in Timeline view, full `yyyy/MM/dd` during active search; abbreviated dates keep full ISO `<time dateTime>` plus `title`/`aria-label="yyyy/MM/dd"`). Followed by `.label-links` (`Design` when present + platform links `Pixiv`, `Twitter`, `Fantia`, etc., each paired with an `8×12` `1px`-stroke inline SVG chevron `.label-link-arrow` optically aligned to `0.44cap` with a `2px` `translateX` hover nudge under `prefers-reduced-motion: no-preference`, or unpublished `Want This` / `Noted` button in `--rose`). On narrow viewports where a title + links exceed one row, `.label-date` stays anchored flush-right on row 1 while `.label-links` wraps cleanly left-aligned onto row 2.
 
 ---
 
@@ -86,7 +87,7 @@ Implemented with `<meta name="color-scheme" content="light dark">`, `:root { col
    - Upper-right desktop cluster (`Find   EN / 繁 / 日   ◐`) is `position: absolute` so it scrolls away cleanly rather than floating over artwork.
 4. **Pure-SSR Index Sheet (`IndexSheetDialog.astro`, `#index-dialog`):**
    - Orthogonal to Find: 100% pure Astro SSR `<dialog closedby="any">`, zero search `<input>`, zero React hydration on open.
-   - Mobile (`< 64rem`): modal (`showModal()`) adaptive-height frosted glass top sheet (`max-block-size: 78dvh`, `backdrop-filter: var(--glass-blur)`). Desktop (`>= 64rem`): non-modal (`dialog.show()`) full-height `100dvh` solid `--paper` left book-TOC (`width <= 24rem`, `z-index: 42`) sliding out from beneath the live `60px` spine (`z-index: 45`) while `.index-sheet-scrim` (`z-index: 40`, `inset: 0 0 0 3.75rem`) blurs only the gallery canvas; hides redundant `.index-sheet-modes` and `#close-index-btn` (keeping `Find` at top-right and `Close` in place on the spine), marks `<main>` / `#corner-right` / `#colophon` `inert`, and keeps vertical single-column chapters with flush-right `tabular-nums` counts and top-ruled `13px` sans `.index-archived-toggle`.
+   - Mobile (`< 64rem`): modal (`showModal()`) adaptive-height frosted glass top sheet (`max-block-size: 78dvh`, `backdrop-filter: var(--glass-blur)`), using the same aligned 2-column character / 3-column timeline grid (3-column / 4-column on tablets `42rem–63.99rem`) as `#directory` with flush-right `tabular-nums` counts and a full-width `.index-archived-toggle`. Desktop (`>= 64rem`): non-modal (`dialog.show()`) full-height `100dvh` solid `--paper` left book-TOC (`width <= 24rem`, `z-index: 42`) sliding out from beneath the live `60px` spine (`z-index: 45`) while `.index-sheet-scrim` (`z-index: 40`, `inset: 0 0 0 3.75rem`) blurs only the gallery canvas; hides redundant `.index-sheet-modes` and `#close-index-btn` (keeping `Find` at top-right and `Close` in place on the spine), marks `<main>` / `#corner-right` / `#colophon` `inert`, and keeps vertical single-column chapters with flush-right `tabular-nums` counts and top-ruled `13px` sans `.index-archived-toggle`.
    - Always resets `Archived` to collapsed on open (decoupled from `#directory`); marks `data-contains-current="true"` (`--rose` underline) when reading an archived room while collapsed.
 5. **Find Workbench (`SearchSpotlightIsland.tsx`, `#find-dialog`):**
    - Full-paper frosted `<dialog closedby="any">` (`96% --paper` + `blur(18px)`) with `<search>` landmark and auto-focused underline `Shippori Mincho` input.
@@ -97,7 +98,7 @@ Implemented with `<meta name="color-scheme" content="light dark">`, `:root { col
 7. **Copyright Bookmark Slip (`ImageCopyrightNotice`, `栞`):**
    - Appears strictly on right-click (`contextmenu`) over unlocked artwork plates (no redundant click-image lightbox). Apple frosted-glass slip (`10px` radius, `Shippori Mincho` `13px`, vertical `--rose` silk thread on `::before`, `-webkit-backdrop-filter` before `backdrop-filter`, `forced-colors` and `prefers-reduced-transparency` safe).
 8. **Recent Updates Popover (`Update.astro`, `#updates-pop`):**
-   - Native `[popover="auto"]` (`role="region"`, `aria-labelledby="updates-heading"`), pure `--paper` surface with `1px solid var(--rule)`, `0px` radius, zero drop shadow; anchored via CSS Anchor Positioning (`position-area: block-end span-inline-end`) with `@supports not` bottom-docked fallback.
+   - Native `[popover="auto"]` (`role="region"`, `aria-labelledby="updates-heading"`), frosted gallery paper surface (`94% --paper` + `blur(18px)` with `prefers-reduced-transparency` solid fallback), `1px solid var(--rule)`, `0px` sharp corners, subtle ambient elevation (`--pop-shadow`), hairline heading divider, and `Shippori Mincho` `15px` character names paired with `13px` tabular dates; anchored via CSS Anchor Positioning (`position-area: block-end span-inline-end`) with `@supports not` bottom-docked fallback.
 
 ---
 

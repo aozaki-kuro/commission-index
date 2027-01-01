@@ -7,18 +7,36 @@ import './notFound.css'
   data-not-found-page="true"
   class="not-found-page"
 >
-  <p class="not-found-code">
-    404
-  </p>
-  <h1 id="not-found-title" class="not-found-title">
-    Page not found
-  </h1>
-  <p class="not-found-copy">
-    The requested page does not exist or is no longer available.
-  </p>
-  <div class="not-found-action">
-    <a href="/" class="not-found-home-link">
-      Back to Home
-    </a>
+  <div class="not-found-grid">
+    <div class="not-found-main">
+      <p class="not-found-code">
+        404
+      </p>
+      <h1 id="not-found-title" class="not-found-title">
+        Page not found
+      </h1>
+      <p class="not-found-copy">
+        The requested page does not exist or is no longer available.
+      </p>
+      <div class="not-found-action">
+        <a href="/" class="not-found-home-link">
+          <svg
+            class="not-found-home-arrow"
+            viewBox="0 0 8 12"
+            width="8"
+            height="12"
+            fill="none"
+            aria-hidden="true"
+            focusable="false"
+          >
+            <path d="M6 2.75L2.75 6L6 9.25" stroke="currentColor" stroke-width="1" />
+          </svg>
+          <span>Back to Home</span>
+        </a>
+      </div>
+    </div>
+    <div class="not-found-seal" lang="ja" aria-hidden="true">
+      委託索引
+    </div>
   </div>
 </section>
